@@ -1,0 +1,248 @@
+import { useState } from "react";
+import { useNavigate, useParams, Link } from "react-router-dom";
+import { useProjects, useCreateProject, useUpdateProject, useArchiveProject, useDeleteProject } from "@/hooks/useProjects";
+import { TopBar } from "@/components/layout/TopBar";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import {
+  Plus,
+  Archive,
+  Edit2,
+  Trash2,
+  Folder,
+  ArchiveRestore,
+} from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import { MoreHorizontal } from "lucide-react";
+import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
+import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
+import { useDashboard } from "@/hooks/useDashboard";
+import { Empty } from "@/components/features/common/Empty";
+import type { Project, ProjectInput } from "@/types/project";
+
+export function Projects() {
+  const navigate = useNavigate();
+  const { id: detailId } = useParams();
+  const { data: projects = [], isLoading } = useProjects(false);
+  const { data: archived = [] } = useProjects(true);
+  const createProject = useCreateProject();
+  const updateProject = useUpdateProject();
+  const archiveProject = useArchiveProject();
+  const deleteProject = useDeleteProject();
+  const { data: dashboard } = useDashboard();
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<Project | null>(null);
+
+  // 项目进度的便捷查询
+  const progressMap = new Map(
+    (dashboard?.project_summaries ?? []).map((s) => [s.id, s])
+  );
+
+  const submit = async (input: ProjectInput) => {
+    if (editing) {
+      await updateProject.mutateAsync({ id: editing.id, input });
+    } else {
+      const p = await createProject.mutateAsync(input);
+      navigate(`/projects/${p.id}`);
+    }
+    setEditing(null);
+  };
+
+  return (
+    <>
+      <TopBar
+        title="项目管理"
+        subtitle={`共 ${projects.length} 个进行中 · ${archived.length - projects.length} 个已归档`}
+        right={
+          <Button
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            <Plus className="mr-1 h-4 w-4" />
+            新建项目
+          </Button>
+        }
+      />
+
+      <ScrollArea className="flex-1">
+        <div className="mx-auto max-w-7xl p-6">
+          {isLoading ? (
+            <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
+          ) : projects.length === 0 ? (
+            <Empty
+              title="还没有项目"
+              desc="点击右上角创建你的第一个项目"
+              icon={<Folder className="h-12 w-12" />}
+              cta={
+                <Button
+                  onClick={() => {
+                    setEditing(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  <Plus className="mr-1 h-4 w-4" />
+                  新建项目
+                </Button>
+              }
+            />
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {projects.map((p) => {
+                  const progress = progressMap.get(p.id);
+                  return (
+                    <Card
+                      key={p.id}
+                      className={`group cursor-pointer transition-colors hover:border-primary/40 ${
+                        detailId === p.id ? "border-primary" : ""
+                      }`}
+                      onClick={() => navigate(`/projects/${p.id}`)}
+                    >
+                      <CardHeader className="flex-row items-start justify-between space-y-0">
+                        <div className="min-w-0 flex-1">
+                          <CardTitle className="truncate">{p.name}</CardTitle>
+                          <CardDescription className="mt-1 flex flex-wrap gap-1">
+                            <Badge variant="outline" className="text-[10px]">
+                              {PROJECT_TYPE_LABELS[p.type] ?? p.type}
+                            </Badge>
+                            <Badge variant="secondary" className="text-[10px]">
+                              {PROJECT_PHASE_LABELS[p.phase] ?? p.phase}
+                            </Badge>
+                          </CardDescription>
+                        </div>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 opacity-0 group-hover:opacity-100"
+                              >
+                                <MoreHorizontal className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  setEditing(p);
+                                  setFormOpen(true);
+                                }}
+                              >
+                                <Edit2 className="mr-2 h-3.5 w-3.5" />
+                                编辑
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => archiveProject.mutate({ id: p.id, archived: true })}
+                              >
+                                <Archive className="mr-2 h-3.5 w-3.5" />
+                                归档
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onSelect={async () => {
+                                  if (confirm(`确定删除项目"${p.name}"？\n\n项目文件夹将保留在磁盘上。`)) {
+                                    await deleteProject.mutateAsync({ id: p.id, deleteFolder: false });
+                                  }
+                                }}
+                                className="text-destructive focus:text-destructive"
+                              >
+                                <Trash2 className="mr-2 h-3.5 w-3.5" />
+                                删除
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </CardHeader>
+                      <CardContent>
+                        {p.client && (
+                          <div className="mb-2 text-xs text-muted-foreground">
+                            客户：{p.client}
+                          </div>
+                        )}
+                        {progress && (
+                          <>
+                            <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                              <span>任务进度</span>
+                              <span className="text-mono">
+                                {progress.progress.completed}/{progress.progress.total} · {progress.progress.completion_rate.toFixed(0)}%
+                              </span>
+                            </div>
+                            <Progress value={progress.progress.completion_rate} />
+                            <div className="mt-2 flex gap-3 text-[11px] text-muted-foreground">
+                              <span>待办 {progress.todo_count}</span>
+                              {progress.overdue_count > 0 && (
+                                <span className="text-destructive">逾期 {progress.overdue_count}</span>
+                              )}
+                              {p.end_date && <span>预计 {formatDate(p.end_date)}</span>}
+                            </div>
+                          </>
+                        )}
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+
+              {archived.length > projects.length && (
+                <div className="mt-10">
+                  <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
+                    <Archive className="h-4 w-4" />
+                    已归档
+                  </h2>
+                  <div className="space-y-2">
+                    {archived
+                      .filter((p) => p.status === "archived")
+                      .map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded-md border border-border bg-card p-3 opacity-70"
+                        >
+                          <Link
+                            to={`/projects/${p.id}`}
+                            className="flex-1 truncate text-sm hover:underline"
+                          >
+                            {p.name}
+                          </Link>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => archiveProject.mutate({ id: p.id, archived: false })}
+                          >
+                            <ArchiveRestore className="mr-1 h-3 w-3" />
+                            取消归档
+                          </Button>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </ScrollArea>
+
+      <ProjectFormDialog
+        open={formOpen}
+        onOpenChange={(v) => {
+          setFormOpen(v);
+          if (!v) setEditing(null);
+        }}
+        project={editing}
+        onSubmit={submit}
+      />
+    </>
+  );
+}

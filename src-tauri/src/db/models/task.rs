@@ -1,0 +1,122 @@
+use serde::{Deserialize, Serialize};
+
+/// 任务状态
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskStatus {
+    Todo,
+    Doing,
+    Done,
+    Cancelled,
+}
+
+impl TaskStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TaskStatus::Todo => "todo",
+            TaskStatus::Doing => "doing",
+            TaskStatus::Done => "done",
+            TaskStatus::Cancelled => "cancelled",
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            TaskStatus::Todo => "待办",
+            TaskStatus::Doing => "进行中",
+            TaskStatus::Done => "已完成",
+            TaskStatus::Cancelled => "已取消",
+        }
+    }
+}
+
+/// 任务 DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub project_id: Option<String>,
+    pub title: String,
+    pub description: Option<String>,
+    pub priority: i32,
+    pub status: String,
+    pub due_date: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub estimated_minutes: Option<i32>,
+    pub actual_minutes: Option<i32>,
+    pub is_favorite: bool,
+    pub inbox: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    pub tag_ids: Vec<String>,
+}
+
+/// 创建任务输入
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskInput {
+    pub title: String,
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default = "default_priority")]
+    pub priority: i32,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub estimated_minutes: Option<i32>,
+    #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
+    pub inbox: bool,
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
+}
+
+fn default_priority() -> i32 {
+    2
+}
+
+/// 更新任务输入（所有字段可选）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskUpdate {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub priority: Option<i32>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub estimated_minutes: Option<i32>,
+    #[serde(default)]
+    pub is_favorite: Option<bool>,
+    #[serde(default)]
+    pub inbox: Option<bool>,
+    #[serde(default)]
+    pub tag_ids: Option<Vec<String>>,
+}
+
+/// 任务查询过滤
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskFilter {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub priority: Option<i32>,
+    #[serde(default)]
+    pub inbox: Option<bool>,
+    #[serde(default)]
+    pub tag_id: Option<String>,
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub due_before: Option<String>,
+    #[serde(default)]
+    pub due_after: Option<String>,
+}

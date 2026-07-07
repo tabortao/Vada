@@ -1,0 +1,341 @@
+# Vada 项目总计划（PLAN.md）
+
+> 项目主计划。所有决策、里程碑进度、状态均记录于此。
+> 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
+>
+> 制定日期：2026-07-07
+> 上次更新：2026-07-07
+
+---
+
+## 一、项目定位
+
+- **名称**：Vada（瓦达），北欧/斯拉夫语"了解"
+- **形态**：Tauri 2.x 桌面应用，Windows 优先，本地优先
+- **用户**：绿色建筑 / 海绵城市领域独立工程师
+- **护城河**：项目档案 + 任务 + AI 助理三位一体，本地优先
+
+详细需求：[需求文档.md](./需求文档.md)
+参考 UI：[Reference/OneTask UI.png](./Reference/OneTask%20UI.png)、[Reference/项目工作台.png](./Reference/项目工作台.png)
+
+---
+
+## 二、里程碑（9 周）
+
+| 里程碑  | 周期        | 主题                                | 进度  | 状态     |
+| ---- | --------- | --------------------------------- | --- | ------ |
+| M0   | W0        | 需求 / 计划 / 文档                       | 100% | ✅ 完成   |
+| M1   | W1        | 基础设施 + 项目管理（CRUD + 工作台）             | 100% | ✅ 完成   |
+| M1.5 | W2        | AI 接入骨架（OpenAI 兼容 + 助理面板）            | 100% | ✅ 完成   |
+| M2   | W3-W4     | 任务台增强：视图 / 排序 / 筛选 / 专注 / 能量 / 附件    | 0%  | ⏳ 进行中 |
+| M3   | W5-W6     | 合同 / 收款 / 复盘 / 报告                  | 0%  | 📅 待启动 |
+| M4   | W7-W8     | AI 深度集成 / 备份 / 通知 / 调度               | 0%  | 📅 待启动 |
+| M5   | W9        | 打包优化 / Bug 修复 / 文档收尾                | 0%  | 📅 待启动 |
+
+**总体进度**：M0+M1+M1.5 完成，**项目完成度 33%**。
+
+---
+
+## 三、M2 详细计划（W3-W4）：任务台增强
+
+### 3.1 范围
+
+#### A. 任务视图扩展（M2-A）
+- A1. 排序逻辑封装 ✅ **已完成**（v0.2.0，`lib/sort.ts`）
+- A2. 筛选逻辑封装 ✅ **已完成**（v0.2.0，`lib/filter.ts`）
+- A3. 看板视图：按状态分列（待办 / 进行中 / 已完成）
+- A4. 日历视图：按截止日期在月历上分布
+- A5. 视图切换器（列表 / 看板 / 日历）
+
+#### B. 专注计时（M2-B）
+- B1. 后端：focus_sessions 表已存在，添加 CRUD 命令
+- B2. 前端：番茄钟组件（25/5、50/10、自定义）
+- B3. 自由计时：开始 / 暂停 / 结束
+- B4. 关联任务：完成时自动写入 focus_sessions
+- B5. 专注统计：本日本周本月总时长
+
+#### C. 能量记录（M2-C）
+- C1. 后端：reviews 表已存在，扩展字段支持能量值
+- C2. 前端：能量自评 1-10 滑块
+- C3. 能量曲线图（简易版）
+
+#### D. 附件管理（M2-D）
+- D1. 后端：attachments 表 + CRUD 命令
+- D2. 物理复制到项目子目录
+- D3. 拖拽上传 + 剪贴板粘贴
+- D4. 附件列表 / 预览 / 打开
+- D5. 删除附件
+
+### 3.2 M2 验收标准
+
+- ✅ 任务可按多种维度排序、筛选
+- ✅ 看板视图流畅切换
+- ✅ 番茄钟可启动 / 暂停 / 结束
+- ✅ 能量自评可保存、可视化
+- ✅ 附件可拖拽上传、打开、删除
+- ✅ 单元测试覆盖率 ≥ 60%
+- ✅ `pnpm tauri build` 成功生成 NSIS
+- ✅ 现有 M1 / M1.5 功能无回归
+
+### 3.3 文件结构目标
+
+```
+src/lib/                          # 纯函数层（重点可测）
+├── format.ts                     # ✅ 日期/金额格式化
+├── filter.ts                     # ✅ 任务筛选
+├── sort.ts                       # ✅ 任务排序
+├── focus.ts                      # M2-B 专注时长计算
+├── energy.ts                     # M2-C 能量统计
+└── __tests__/
+    ├── format.test.ts            # ✅
+    ├── filter.test.ts            # ✅
+    └── sort.test.ts              # ✅
+
+src/components/features/
+├── focus/                        # M2-B 新增
+│   ├── PomodoroTimer.tsx
+│   ├── TimerControls.tsx
+│   └── useFocusSession.ts
+├── kanban/                       # M2-A 新增
+│   ├── KanbanView.tsx
+│   ├── KanbanColumn.tsx
+│   └── KanbanCard.tsx
+├── calendar/                     # M2-A 新增
+│   ├── CalendarView.tsx
+│   └── MonthGrid.tsx
+└── attachments/                  # M2-D 新增
+    ├── AttachmentList.tsx
+    ├── AttachmentUpload.tsx
+    └── useAttachments.ts
+
+src-tauri/src/commands/
+├── focus.rs                      # M2-B
+├── attachment.rs                 # M2-D
+└── review.rs                     # M2-C
+```
+
+### 3.4 测试策略
+
+- **纯函数**（filter / sort / format）：100% 覆盖
+- **UI 组件**：用 @testing-library/react 测渲染与交互
+- **Tauri 命令**：集成测试，使用 in-memory SQLite
+- **E2E**（可选）：Playwright 测关键流程
+
+---
+
+## 四、M3 详细计划（W5-W6）：合同 / 收款 / 复盘 / 报告
+
+### 4.1 范围
+
+#### A. 合同与收款（M3-A）
+- A1. 后端：payment_nodes 表已存在，添加 CRUD 命令
+- A2. 项目详情 Tab「合同与收款」启用
+  - 合同信息：编号、金额、签订日期、付款方式
+  - 收款节点列表：节点名、应收金额、应收日期、实收金额、实收日期、状态
+  - 自动计算：累计已收、剩余应收、收款率
+  - 逾期未收：红色高亮
+- A3. 收款提醒：到期未收的节点在工作台卡片 + 弹窗提示
+
+#### B. 复盘中心（M3-B）
+- B1. 日复盘：每日完成清单 + 专注总时长 + 能量值 + 心情标签
+- B2. 周复盘：完成率 + 专注分类 + 能量曲线 + AI 周总结
+- B3. 月复盘：项目对比 + 收款汇总 + AI 月报告
+- B4. 年复盘：完成率排名 + 全年总览
+- B5. 复盘对比：任意两周/两月/两年的对比
+
+#### C. 报告生成（M3-C）
+- C1. 周报 / 月报 / 年报模板编辑
+- C2. 模板占位符自动补全提示
+- C3. AI 润色（已有 ai_chat 命令，调用润色）
+- C4. 保存为 Markdown + 导出 Word（可选 docx-rs 库）
+- C5. 自动调度：每周一 08:00、每月 1 日 09:00 生成
+
+#### D. 资料库（M3-D）
+- D1. 全局搜索：跨项目、任务、附件
+- D2. 项目内资料按子目录组织
+- D3. 标签系统：跨项目标签筛选
+
+### 4.2 M3 验收标准
+
+- ✅ 合同与收款 Tab 完整可用
+- ✅ 复盘日/周/月/年页面可查看、可编辑
+- ✅ 周报自动生成并存入项目文件夹
+- ✅ 全局搜索响应 < 500ms
+- ✅ 测试覆盖率 ≥ 60%
+
+### 4.3 文件结构目标
+
+```
+src/routes/
+├── Review.tsx                    # M3-B 启用（替换占位）
+└── Reports.tsx                   # M3-C 新增
+
+src/components/features/
+├── contracts/                    # M3-A 新增
+│   ├── ContractSection.tsx
+│   ├── PaymentNodeList.tsx
+│   └── PaymentNodeDialog.tsx
+├── review/                       # M3-B 新增
+│   ├── DailyReview.tsx
+│   ├── WeeklyReview.tsx
+│   ├── MonthlyReview.tsx
+│   └── YearlyReview.tsx
+├── reports/                      # M3-C 新增
+│   ├── ReportEditor.tsx
+│   ├── ReportPreview.tsx
+│   └── PlaceholderPicker.tsx
+└── library/                      # M3-D 新增
+    ├── GlobalSearch.tsx
+    └── LibraryTree.tsx
+
+src-tauri/src/commands/
+├── payment.rs                    # M3-A
+├── review.rs                     # M3-B
+├── report.rs                     # M3-C
+└── search.rs                     # M3-D
+```
+
+---
+
+## 五、M4 详细计划（W7-W8）：AI 深度集成 / 备份 / 通知 / 调度
+
+### 5.1 范围
+
+#### A. AI 深度集成（M4-A）
+- A1. 风险扫描：定时 + 手动触发，扫描逾期 / 即将到期 / 高优先级无进展
+- A2. 任务监督：AI 根据优先级 + 能量值给出今日建议
+- A3. 自然语言查询："海绵城市项目本周完成了哪些任务？"
+- A4. AI 周报生成：基于已完成数据 + 模板 + AI 润色
+- A5. AI 风险提醒弹窗
+
+#### B. 自动备份（M4-B）
+- B1. 一键备份：数据库 + 存档根目录打包 ZIP（zip-rs 库）
+- B2. 自动备份：每日 / 每周定时
+- B3. 恢复：选择 ZIP 包还原
+- B4. 与 OneDrive / 坚果云同步盘协同
+
+#### C. 通知与调度（M4-C）
+- C1. 桌面通知：任务到期 / 逾期 / 复盘提醒
+- C2. 定时任务：tokio interval + cron 表达式
+- C3. 启动时调度 bootstrap
+
+#### D. 本地模型支持（M4-D，可选）
+- D1. Ollama 适配（OpenAI 兼容协议）
+- D2. LM Studio 适配
+
+### 5.2 M4 验收标准
+
+- ✅ AI 风险扫描每日自动运行
+- ✅ 一键备份生成带时间戳 ZIP
+- ✅ 桌面通知在到期前 N 小时推送
+- ✅ 周报 / 月报自动调度生成
+
+### 5.3 文件结构目标
+
+```
+src/components/features/
+├── ai/
+│   ├── RiskScanPanel.tsx         # M4-A
+│   ├── NaturalLanguageQuery.tsx  # M4-A
+│   └── ReportGenerator.tsx       # M4-A
+└── backup/                       # M4-B 新增
+    ├── BackupPanel.tsx
+    └── BackupSchedule.tsx
+
+src-tauri/src/
+├── ai/
+│   ├── risk_scanner.rs           # M4-A
+│   ├── nl_query.rs               # M4-A
+│   └── ollama.rs                 # M4-D
+├── backup/
+│   ├── mod.rs
+│   └── zipper.rs
+├── scheduler/
+│   ├── mod.rs
+│   └── jobs.rs
+└── commands/
+    ├── backup.rs
+    └── notification.rs
+```
+
+---
+
+## 六、M5 详细计划（W9）：打包优化 / Bug 修复 / 文档收尾
+
+### 6.1 范围
+
+- 性能优化：LTO = fat、opt-level = 3、strip = true
+- 体积优化：移除未使用依赖、tree-shaking
+- Bug 修复：本轮累积的 issue
+- 文档收尾：用户手册、API 文档
+- 启动器 / 安装包图标优化
+- 启动性能：数据库预热、字体预加载
+
+### 6.2 M5 验收标准
+
+- ✅ NSIS 安装包 < 30MB
+- ✅ 冷启动 < 3s
+- ✅ 主界面操作无明显卡顿
+- ✅ 完整用户手册
+
+---
+
+## 七、决策记录
+
+### D-001：使用手写 SQL（不引入 ORM）
+- **日期**：2026-07-07
+- **理由**：小型 Tauri 项目，ORM 反而增加双重定义负担
+- **影响**：所有 SQL 在 `src-tauri/src/services/*.rs` 中显式书写
+
+### D-002：状态管理分层
+- **UI 状态**：Zustand
+- **服务端状态**：TanStack Query
+- **理由**：单一职责，避免 Zustand 既管 UI 又管数据
+
+### D-003：AI 客户端只用 reqwest
+- **理由**：OpenAI 协议简单，引入 SDK 反而重
+- **影响**：自维护 `openai_compat.rs`，后续如需多 provider 再重构
+
+### D-004：测试框架选择
+- **前端**：vitest + @testing-library/react
+- **后端**：cargo test（内置）
+- **理由**：vitest 与 Vite 集成最自然，速度快
+
+### D-005：M2 起实施测试先行
+- **日期**：2026-07-07
+- **理由**：CLAUDE.md 原则 3
+- **影响**：所有新增代码先写测试；M1 阶段为遗留代码补测试
+
+### D-006：M2 拆分为 A/B/C/D 四个并行子阶段
+- **理由**：四个领域（视图 / 专注 / 能量 / 附件）互相独立可并行
+- **影响**：TASKS.md 按子阶段编号（T-1xx / T-2xx / T-3xx / T-4xx）
+
+---
+
+## 八、风险与缓解
+
+| 风险              | 影响  | 缓解                       |
+| --------------- | --- | ------------------------ |
+| M2 工作量超 W3-W4 | 中   | 先做排序 / 筛选 / 看板（M2-A），其他延后 |
+| Tauri 附件上传 IO  | 中   | 使用 `tokio::fs` 异步 IO，避免阻塞    |
+| 测试覆盖率过低      | 低   | 纯函数先 100%，UI 逐步补           |
+| Tailwind 升级 v4 | 低   | 当前锁定 v3.4，v4 升级留 M5         |
+| M3 报告生成复杂度   | 中   | 先做周报模板，月报 / 年报复用           |
+| M4 备份与同步      | 中   | 简化版（仅 ZIP + 手动同步）         |
+| M5 性能优化 ROI  | 低   | 优先修 Bug，性能次之              |
+
+---
+
+## 九、下一步
+
+- **当前（M2 启动期）**：
+  - ✅ 设置测试框架（vitest + cargo test）
+  - ✅ 为 `lib/format.ts`、`lib/filter.ts`、`lib/sort.ts` 补测试
+  - ⏳ T-101：在 Tasks.tsx 集成 sortTasks 排序选择器
+- **M2 接下来**：T-102 筛选 UI 集成 → T-103 看板视图 → T-104 日历视图 → T-105 视图切换器
+- **M3~M5**：按上述详细计划逐任务推进
+
+---
+
+**计划版本**：v0.3.0（新增 M3 / M4 / M5 详细计划）
+**编制**：皮皮战士 协助 T 先生

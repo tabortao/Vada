@@ -1,0 +1,674 @@
+import { useState, useEffect } from "react";
+import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
+import { call } from "@/lib/tauri";
+import { useUIStore } from "@/stores/ui";
+import { TopBar } from "@/components/layout/TopBar";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import {
+  FolderOpen,
+  RefreshCw,
+  Plus,
+  Trash2,
+  Check,
+  Sparkles,
+  Folder,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  Power,
+  Circle,
+} from "lucide-react";
+import { cn } from "@/lib/cn";
+import { open } from "@tauri-apps/plugin-shell";
+
+const ACCENT_PRESETS = [
+  { name: "蓝紫", value: "#5B5BD6" },
+  { name: "橙黄", value: "#F59E0B" },
+  { name: "薄荷绿", value: "#10B981" },
+  { name: "珊瑚红", value: "#F87171" },
+];
+
+interface Placeholder {
+  key: string;
+  label: string;
+  category: string;
+}
+
+export function Settings() {
+  const { data: settings, isLoading } = useSettings();
+  const update = useUpdateSettings();
+  const { theme, setTheme } = useUIStore();
+
+  if (isLoading || !settings) {
+    return (
+      <>
+        <TopBar title="设置" />
+        <div className="flex-1 p-6 text-sm text-muted-foreground">加载设置…</div>
+      </>
+    );
+  }
+
+  async function patch(partial: Partial<typeof settings>) {
+    if (!settings) return;
+    await update.mutateAsync({ ...settings, ...partial });
+  }
+
+  return (
+    <>
+      <TopBar title="设置" subtitle="个性化 Vada 的行为与外观" />
+      <ScrollArea className="flex-1">
+        <div className="mx-auto max-w-3xl space-y-4 p-6">
+          {/* 数据目录 */}
+          <DataDirSection
+            dataDir={settings.data_dir ?? ""}
+            onChange={(v) => patch({ data_dir: v })}
+          />
+
+          {/* AI 配置 */}
+          <AISection
+            providers={settings.ai_providers}
+            activeAi={settings.active_ai}
+            privacyMode={settings.ai_privacy_mode}
+            onChange={(providers, activeAi, privacyMode) =>
+              patch({
+                ai_providers: providers,
+                active_ai: activeAi,
+                ai_privacy_mode: privacyMode,
+              })
+            }
+          />
+
+          {/* 主题与外观 */}
+          <AppearanceSection
+            theme={theme}
+            onThemeChange={setTheme}
+            accentColor={settings.accent_color}
+            onAccentChange={(v) => patch({ accent_color: v })}
+          />
+
+          {/* 通知 */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Power className="h-4 w-4 text-primary" />
+                通知与提醒
+              </CardTitle>
+              <CardDescription>任务到期、复盘提醒等桌面通知</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium">启用桌面通知</div>
+                  <p className="text-xs text-muted-foreground">
+                    关闭后将通过应用内提示展示，不弹系统通知
+                  </p>
+                </div>
+                <Switch
+                  checked={settings.notification_enabled}
+                  onCheckedChange={(v) => patch({ notification_enabled: v })}
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 占位符说明 */}
+          <PlaceholderSection />
+
+          {/* 备份与危险区（占位） */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Folder className="h-4 w-4 text-muted-foreground" />
+                备份与恢复
+              </CardTitle>
+              <CardDescription>计划于 M4 阶段实现</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-xs text-muted-foreground">
+                将支持一键备份（数据库 + 存档根目录打包 ZIP）、自动备份、ZIP 恢复、与 OneDrive / 坚果云等同步盘协同。
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      </ScrollArea>
+    </>
+  );
+}
+
+// ===== 子组件 =====
+
+function DataDirSection({
+  dataDir,
+  onChange,
+}: {
+  dataDir: string;
+  onChange: (v: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(dataDir);
+
+  useEffect(() => {
+    setDraft(dataDir);
+  }, [dataDir]);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Folder className="h-4 w-4 text-primary" />
+          数据目录
+        </CardTitle>
+        <CardDescription>数据库与项目存档根目录</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Input
+            value={editing ? draft : dataDir}
+            onChange={(e) => setDraft(e.target.value)}
+            readOnly={!editing}
+            className="text-mono text-xs"
+          />
+          {editing ? (
+            <>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  await onChange(draft);
+                  setEditing(false);
+                }}
+              >
+                <Check className="mr-1 h-3.5 w-3.5" />
+                保存
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setDraft(dataDir);
+                  setEditing(false);
+                }}
+              >
+                取消
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                修改
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  try {
+                    if (dataDir) {
+                      await open(dataDir);
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }}
+                title="在文件管理器中打开"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          )}
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          修改路径后建议重启应用以确保所有模块使用新位置。已有项目文件夹不会被自动迁移。
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+type AiProviderRow = {
+  name: string;
+  base_url: string;
+  api_key: string;
+  model: string;
+  enabled: boolean;
+};
+
+function AISection({
+  providers,
+  activeAi,
+  privacyMode,
+  onChange,
+}: {
+  providers: AiProviderRow[];
+  activeAi: string | null;
+  privacyMode: boolean;
+  onChange: (
+    providers: AiProviderRow[],
+    activeAi: string | null,
+    privacyMode: boolean
+  ) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const [draft, setDraft] = useState({
+    name: "",
+    base_url: "https://api.openai.com/v1",
+    api_key: "",
+    model: "gpt-4o-mini",
+    enabled: true,
+  });
+  const [showKey, setShowKey] = useState(false);
+
+  async function test() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const resp = await call<{ reply: string; model: string; provider: string }>(
+        "ai_test_connection"
+      );
+      setTestResult(`✅ 连接成功 · ${resp.provider} · ${resp.model} · ${resp.reply.slice(0, 60)}`);
+    } catch (err) {
+      setTestResult(`❌ ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  function addProvider() {
+    if (!draft.name.trim() || !draft.api_key.trim() || !draft.base_url.trim()) return;
+    if (providers.some((p) => p.name === draft.name.trim())) return;
+    const newList = [...providers, { ...draft, name: draft.name.trim() }];
+    const newActive = activeAi ?? draft.name.trim();
+    onChange(newList, newActive, privacyMode);
+    setDraft({
+      name: "",
+      base_url: "https://api.openai.com/v1",
+      api_key: "",
+      model: "gpt-4o-mini",
+      enabled: true,
+    });
+    setAdding(false);
+  }
+
+  function removeProvider(name: string) {
+    const newList = providers.filter((p) => p.name !== name);
+    const newActive = activeAi === name ? newList[0]?.name ?? null : activeAi;
+    onChange(newList, newActive, privacyMode);
+  }
+
+  function setActive(name: string) {
+    onChange(providers, name, privacyMode);
+  }
+
+  function toggleProvider(name: string, enabled: boolean) {
+    const newList = providers.map((p) => (p.name === name ? { ...p, enabled } : p));
+    onChange(newList, activeAi, privacyMode);
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-accent" />
+          AI 配置
+        </CardTitle>
+        <CardDescription>支持任意 OpenAI 兼容协议的云端模型</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {/* 供应商列表 */}
+        <div className="space-y-2">
+          {providers.length === 0 && !adding && (
+            <div className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+              尚未配置 AI 供应商。点击下方「新增供应商」开始。
+            </div>
+          )}
+          {providers.map((p) => (
+            <div
+              key={p.name}
+              className={cn(
+                "rounded-md border p-3 text-sm transition-colors",
+                activeAi === p.name
+                  ? "border-primary/50 bg-primary/5"
+                  : "border-border bg-card"
+              )}
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Circle
+                    className={cn(
+                      "h-2.5 w-2.5",
+                      p.enabled ? "fill-success text-success" : "fill-muted text-muted"
+                    )}
+                  />
+                  <span className="font-medium">{p.name}</span>
+                  {activeAi === p.name && (
+                    <Badge variant="default" className="text-[10px]">
+                      激活
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  <Switch
+                    checked={p.enabled}
+                    onCheckedChange={(v) => toggleProvider(p.name, v)}
+                  />
+                  {activeAi !== p.name && p.enabled && (
+                    <Button size="sm" variant="outline" onClick={() => setActive(p.name)}>
+                      设为激活
+                    </Button>
+                  )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7"
+                    onClick={() => removeProvider(p.name)}
+                    title="删除"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+                <div className="truncate">
+                  <span className="text-foreground/70">base_url:</span>{" "}
+                  <span className="text-mono">{p.base_url}</span>
+                </div>
+                <div className="truncate">
+                  <span className="text-foreground/70">model:</span>{" "}
+                  <span className="text-mono">{p.model}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* 新增按钮 */}
+        {!adding && (
+          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+            <Plus className="mr-1 h-3.5 w-3.5" />
+            新增供应商
+          </Button>
+        )}
+
+        {/* 新增表单 */}
+        {adding && (
+          <div className="space-y-2 rounded-md border border-border bg-secondary/30 p-3">
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-xs">名称</Label>
+                <Input
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  placeholder="OpenAI / DeepSeek / 通义千问…"
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-xs">模型</Label>
+                <Input
+                  value={draft.model}
+                  onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                  placeholder="gpt-4o-mini / deepseek-chat…"
+                  className="h-8 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <Label className="text-xs">Base URL</Label>
+              <Input
+                value={draft.base_url}
+                onChange={(e) => setDraft({ ...draft, base_url: e.target.value })}
+                placeholder="https://api.openai.com/v1"
+                className="h-8 text-mono text-xs"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">API Key</Label>
+              <div className="flex gap-1">
+                <Input
+                  type={showKey ? "text" : "password"}
+                  value={draft.api_key}
+                  onChange={(e) => setDraft({ ...draft, api_key: e.target.value })}
+                  placeholder="sk-…"
+                  className="h-8 text-mono text-xs"
+                />
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8"
+                  onClick={() => setShowKey(!showKey)}
+                >
+                  {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </Button>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
+                取消
+              </Button>
+              <Button size="sm" onClick={addProvider}>
+                保存
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <Separator />
+
+        {/* 测试连接 */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={test} disabled={testing || !activeAi}>
+              {testing ? (
+                <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="mr-1 h-3.5 w-3.5" />
+              )}
+              测试连接
+            </Button>
+            <span className="text-[11px] text-muted-foreground">
+              使用当前激活的供应商发送一次「连接测试」请求
+            </span>
+          </div>
+          {testResult && (
+            <div className="rounded-md border border-border bg-secondary/30 p-2 text-xs">
+              {testResult}
+            </div>
+          )}
+        </div>
+
+        <Separator />
+
+        {/* 隐私模式 */}
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-sm font-medium">AI 隐私模式</div>
+            <p className="text-xs text-muted-foreground">
+              启用后所有云端 AI 调用将被阻止，仅依赖本地规则（M2+ 提供降级实现）
+            </p>
+          </div>
+          <Switch
+            checked={privacyMode}
+            onCheckedChange={(v) => onChange(providers, activeAi, v)}
+          />
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function AppearanceSection({
+  theme,
+  onThemeChange,
+  accentColor,
+  onAccentChange,
+}: {
+  theme: "light" | "dark" | "system";
+  onThemeChange: (t: "light" | "dark" | "system") => void;
+  accentColor: string;
+  onAccentChange: (v: string) => void;
+}) {
+  function applyAccent(hex: string) {
+    onAccentChange(hex);
+    // 动态写 CSS 变量
+    const root = document.documentElement;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2 / 255;
+    const s = max === min ? 0 : (max - min) / (1 - Math.abs(2 * l - 1)) / 255;
+    const h =
+      max === min
+        ? 0
+        : max === r
+        ? ((g - b) / (max - min)) % 6
+        : max === g
+        ? (b - r) / (max - min) + 2
+        : (r - g) / (max - min) + 4;
+    const H = ((h * 60 + 360) % 360) | 0;
+    const S = (s * 100) | 0;
+    const L = (l * 100) | 0;
+    root.style.setProperty("--primary", `${H} ${S}% ${L}%`);
+    root.style.setProperty("--ring", `${H} ${S}% ${L}%`);
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-primary" />
+          主题与外观
+        </CardTitle>
+        <CardDescription>调整 Vada 的视觉风格</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div>
+          <Label className="text-xs">主题</Label>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {(["light", "dark", "system"] as const).map((t) => (
+              <button
+                key={t}
+                onClick={() => onThemeChange(t)}
+                className={cn(
+                  "rounded-md border px-3 py-2 text-xs transition-colors",
+                  theme === t
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border bg-card hover:bg-secondary"
+                )}
+              >
+                {t === "light" ? "浅色" : t === "dark" ? "深色" : "跟随系统"}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Separator />
+        <div>
+          <Label className="text-xs">主色</Label>
+          <div className="mt-2 flex items-center gap-2">
+            {ACCENT_PRESETS.map((p) => (
+              <button
+                key={p.value}
+                onClick={() => applyAccent(p.value)}
+                title={p.name}
+                className={cn(
+                  "h-8 w-8 rounded-md border-2 transition-all",
+                  accentColor === p.value
+                    ? "border-foreground scale-110"
+                    : "border-transparent hover:scale-105"
+                )}
+                style={{ background: p.value }}
+              />
+            ))}
+            <div className="ml-2 flex items-center gap-1">
+              <Input
+                value={accentColor}
+                onChange={(e) => applyAccent(e.target.value)}
+                placeholder="#5B5BD6"
+                className="h-8 w-28 text-mono text-xs"
+                maxLength={7}
+              />
+            </div>
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            当前主色将实时应用到主按钮、激活状态、聚焦环等元素
+          </p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function PlaceholderSection() {
+  const [open, setOpen] = useState(false);
+  const [placeholders, setPlaceholders] = useState<Placeholder[] | null>(null);
+
+  useEffect(() => {
+    if (open && !placeholders) {
+      call<Placeholder[]>("ai_placeholders_list")
+        .then(setPlaceholders)
+        .catch(() => setPlaceholders([]));
+    }
+  }, [open, placeholders]);
+
+  // 按 category 分组
+  const grouped = (placeholders ?? []).reduce<Record<string, Placeholder[]>>((acc, p) => {
+    (acc[p.category] ??= []).push(p);
+    return acc;
+  }, {});
+
+  return (
+    <Card>
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center justify-between p-4 text-left"
+      >
+        <div className="flex items-center gap-2">
+          <Info className="h-4 w-4 text-muted-foreground" />
+          <div>
+            <div className="text-sm font-semibold">报告占位符说明</div>
+            <div className="text-xs text-muted-foreground">
+              M4 周报/月报生成时支持的双花括号占位符
+            </div>
+          </div>
+        </div>
+        {open ? (
+          <ChevronDown className="h-4 w-4 text-muted-foreground" />
+        ) : (
+          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+        )}
+      </button>
+      {open && (
+        <CardContent className="space-y-3 pt-0">
+          {!placeholders && (
+            <div className="text-xs text-muted-foreground">加载中…</div>
+          )}
+          {placeholders && placeholders.length === 0 && (
+            <div className="text-xs text-muted-foreground">暂无占位符</div>
+          )}
+          {Object.entries(grouped).map(([cat, list]) => (
+            <div key={cat}>
+              <div className="mb-1 text-xs font-medium text-foreground/80">{cat}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {list.map((p) => (
+                  <Badge key={p.key} variant="outline" className="text-mono text-[10px]">
+                    {p.label}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          ))}
+        </CardContent>
+      )}
+    </Card>
+  );
+}

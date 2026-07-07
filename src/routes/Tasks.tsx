@@ -1,0 +1,225 @@
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask } from "@/hooks/useTasks";
+import { useProjects } from "@/hooks/useProjects";
+import { TopBar } from "@/components/layout/TopBar";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
+import { TaskItem } from "@/components/features/tasks/TaskItem";
+import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
+import { SortSelector } from "@/components/features/tasks/SortSelector";
+import { Button } from "@/components/ui/button";
+import { Filter, ListChecks } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuCheckboxItem,
+} from "@/components/ui/dropdown-menu";
+import type { Task, TaskFilter } from "@/types/task";
+import { TASK_STATUS_LABELS } from "@/lib/format";
+import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
+import { Empty } from "@/components/features/common/Empty";
+import type { TaskViewKey } from "@/stores/feature";
+
+type ViewKey = "all" | "inbox" | "today" | "week" | "doing";
+const VALID_VIEWS: ViewKey[] = ["all", "inbox", "today", "week", "doing"];
+
+export function Tasks() {
+  const { data: projects = [] } = useProjects();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const viewParam = searchParams.get("view") ?? "all";
+  const view: ViewKey = VALID_VIEWS.includes(viewParam as ViewKey) ? (viewParam as ViewKey) : "all";
+  const setView = (v: ViewKey) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("view", v);
+      return next;
+    });
+  };
+
+  const [statusFilter, setStatusFilter] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<SortKey>("due_date");
+  const [sortOrder, setSortOrder] = useState<SortOrder>("asc");
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  const filter = buildFilter(view, statusFilter);
+  const { data: tasks = [], isLoading } = useTasks(filter);
+  const sortedTasks = sortTasks(tasks, sortKey, sortOrder);
+  const createTask = useCreateTask();
+  const updateTask = useUpdateTask();
+  const completeTask = useCompleteTask();
+  const deleteTask = useDeleteTask();
+  const moveTask = useMoveTask();
+
+  const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const projectName = (id: string | null) =>
+    id ? projectMap.get(id)?.name : "收件箱";
+
+  const groups = groupByProject(sortedTasks, projects);
+
+  return (
+    <>
+      <TopBar
+        title="任务台"
+        subtitle={
+          view === "today" ? "今天" :
+          view === "week" ? "本周" :
+          view === "inbox" ? "收件箱" :
+          view === "doing" ? "进行中" : "全部任务"
+        }
+        right={
+          <div className="flex items-center gap-2">
+            <SortSelector
+              value={{ key: sortKey, order: sortOrder }}
+              onChange={(v) => {
+                setSortKey(v.key);
+                setSortOrder(v.order);
+              }}
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <Filter className="mr-1 h-3 w-3" /> 筛选
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel>状态</DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  checked={statusFilter == null}
+                  onCheckedChange={() => setStatusFilter(null)}
+                >
+                  全部
+                </DropdownMenuCheckboxItem>
+                {Object.entries(TASK_STATUS_LABELS).map(([k, v]) => (
+                  <DropdownMenuCheckboxItem
+                    key={k}
+                    checked={statusFilter === k}
+                    onCheckedChange={() => setStatusFilter(statusFilter === k ? null : k)}
+                  >
+                    {v}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        }
+      />
+
+      <div className="border-b border-border p-4">
+        <TaskInputBar
+          projects={projects}
+          onCreate={async (input) => {
+            await createTask.mutateAsync(input);
+          }}
+        />
+      </div>
+
+      <ScrollArea className="flex-1">
+        <div className="mx-auto max-w-4xl space-y-4 p-6">
+          {isLoading ? (
+            <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
+          ) : tasks.length === 0 ? (
+            <Empty
+              title="没有任务"
+              desc="在上方输入框回车创建，或切换视图查看其它"
+              icon={<ListChecks className="h-8 w-8" />}
+            />
+          ) : (
+            groups.map((g) => (
+              <div key={g.projectId ?? "_inbox"}>
+                <div className="sticky top-0 z-10 mb-2 flex items-center gap-2 border-b border-border bg-background/95 py-1.5 backdrop-blur">
+                  <span className="text-sm font-medium">{g.projectName}</span>
+                  <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
+                </div>
+                <div className="space-y-1">
+                  {g.tasks.map((t) => (
+                    <TaskItem
+                      key={t.id}
+                      task={t}
+                      projectName={projectName(t.project_id) ?? undefined}
+                      onComplete={() =>
+                        completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                      }
+                      onEdit={() => {
+                        setEditingTask(t);
+                        setDialogOpen(true);
+                      }}
+                      onDelete={() => deleteTask.mutate(t.id)}
+                      onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
+                      projects={projects}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </ScrollArea>
+
+      <TaskFormDialog
+        open={dialogOpen}
+        onOpenChange={(v) => {
+          setDialogOpen(v);
+          if (!v) setEditingTask(null);
+        }}
+        task={editingTask}
+        projects={projects}
+        onSubmit={async (input) => {
+          if (editingTask) {
+            await updateTask.mutateAsync({ id: editingTask.id, input });
+          } else {
+            await createTask.mutateAsync(input);
+          }
+        }}
+      />
+    </>
+  );
+}
+
+function buildFilter(view: TaskViewKey, status: string | null): TaskFilter {
+  const f: TaskFilter = {};
+  if (status) f.status = status;
+  if (view === "inbox") f.inbox = true;
+  else if (view === "doing") f.status = "doing";
+  else if (view === "today") {
+    const today = new Date();
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    f.due_after = start.toISOString();
+    f.due_before = end.toISOString();
+  } else if (view === "week") {
+    const now = new Date();
+    const day = now.getDay() || 7;
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (day - 1));
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+    f.due_after = start.toISOString();
+    f.due_before = end.toISOString();
+  }
+  return f;
+}
+
+function groupByProject(tasks: Task[], projects: { id: string; name: string }[]) {
+  const map = new Map<string | null, Task[]>();
+  for (const t of tasks) {
+    const k = t.project_id;
+    if (!map.has(k)) map.set(k, []);
+    map.get(k)!.push(t);
+  }
+  const groups: { projectId: string | null; projectName: string; tasks: Task[] }[] = [];
+  for (const [k, list] of map) {
+    const projectName =
+      k == null
+        ? "收件箱"
+        : projects.find((p) => p.id === k)?.name ?? "已删除项目";
+    groups.push({ projectId: k, projectName, tasks: list });
+  }
+  groups.sort((a, b) => {
+    if (a.projectId == null) return -1;
+    if (b.projectId == null) return 1;
+    return a.projectName.localeCompare(b.projectName);
+  });
+  return groups;
+}

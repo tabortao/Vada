@@ -1,0 +1,83 @@
+//! Vada 应用入口
+
+use std::sync::Arc;
+use tauri::Manager;
+
+mod ai;
+mod commands;
+mod db;
+mod services;
+mod utils;
+
+use db::DbPool;
+use services::settings_service::SettingsService;
+
+pub struct AppState {
+    pub db: Arc<DbPool>,
+    pub settings: Arc<SettingsService>,
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // 日志初始化
+    utils::logger::init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            // 解析数据目录
+            let data_dir = utils::paths::resolve_data_dir(app.handle())?;
+            std::fs::create_dir_all(&data_dir).ok();
+            let db_path = data_dir.join("vada.db");
+
+            // 初始化数据库
+            let pool = db::init_pool(&db_path).expect("数据库初始化失败");
+            db::migrations::run(&pool).expect("数据库迁移失败");
+
+            // 初始化设置
+            let settings_service = Arc::new(SettingsService::new(pool.clone(), data_dir.clone()));
+            settings_service.bootstrap().expect("设置初始化失败");
+
+            app.manage(AppState {
+                db: pool.clone(),
+                settings: settings_service,
+            });
+
+            tracing::info!("Vada 启动完成 - 数据目录: {}", data_dir.display());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::project::project_list,
+            commands::project::project_get,
+            commands::project::project_create,
+            commands::project::project_update,
+            commands::project::project_archive,
+            commands::project::project_unarchive,
+            commands::project::project_delete,
+            commands::project::project_progress,
+            commands::task::task_list,
+            commands::task::task_get,
+            commands::task::task_create,
+            commands::task::task_update,
+            commands::task::task_complete,
+            commands::task::task_reopen,
+            commands::task::task_delete,
+            commands::task::task_move,
+            commands::tag::tag_list,
+            commands::tag::tag_create,
+            commands::tag::tag_delete,
+            commands::settings::settings_get,
+            commands::settings::settings_update,
+            commands::settings::settings_open_data_dir,
+            commands::dashboard::dashboard_stats,
+            commands::ai::ai_chat,
+            commands::ai::ai_test_connection,
+            commands::ai::ai_placeholders_list,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Tauri 启动失败");
+}

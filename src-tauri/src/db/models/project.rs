@@ -1,0 +1,132 @@
+use serde::{Deserialize, Serialize};
+
+/// 项目类型
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectType {
+    Green,
+    Sponge,
+    Energy,
+    Other,
+}
+
+impl ProjectType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProjectType::Green => "green",
+            ProjectType::Sponge => "sponge",
+            ProjectType::Energy => "energy",
+            ProjectType::Other => "other",
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            ProjectType::Green => "绿建评价",
+            ProjectType::Sponge => "海绵城市",
+            ProjectType::Energy => "节能咨询",
+            ProjectType::Other => "其他",
+        }
+    }
+}
+
+/// 项目阶段
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectPhase {
+    PreConsult,
+    Scheme,
+    Construction,
+    ConstructionSupport,
+    Closing,
+}
+
+impl ProjectPhase {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProjectPhase::PreConsult => "pre_consult",
+            ProjectPhase::Scheme => "scheme",
+            ProjectPhase::Construction => "construction",
+            ProjectPhase::ConstructionSupport => "construction_support",
+            ProjectPhase::Closing => "closing",
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            ProjectPhase::PreConsult => "前期咨询",
+            ProjectPhase::Scheme => "方案设计",
+            ProjectPhase::Construction => "施工图设计",
+            ProjectPhase::ConstructionSupport => "施工配合",
+            ProjectPhase::Closing => "收尾交付",
+        }
+    }
+}
+
+/// 项目状态
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectStatus {
+    Active,
+    Archived,
+}
+
+impl ProjectStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProjectStatus::Active => "active",
+            ProjectStatus::Archived => "archived",
+        }
+    }
+}
+
+/// 项目 DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub code: Option<String>,
+    #[serde(rename = "type")]
+    pub project_type: String,
+    pub phase: String,
+    pub client: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub status: String,
+    pub archived_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub notes: Option<String>,
+    pub folder_path: String,
+    pub color: Option<String>,
+}
+
+/// 创建/更新项目输入
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectInput {
+    pub name: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(rename = "type")]
+    pub project_type: String,
+    pub phase: String,
+    #[serde(default)]
+    pub client: Option<String>,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// 阶段进度（项目内任务完成率）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectProgress {
+    pub project_id: String,
+    pub total: i64,
+    pub completed: i64,
+    pub overdue: i64,
+    pub in_progress: i64,
+    pub completion_rate: f64,
+}
