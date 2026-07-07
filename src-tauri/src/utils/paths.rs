@@ -10,7 +10,8 @@ use crate::AppState;
 pub fn resolve_data_dir(app: &AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
     // 尝试从已初始化的 settings 读取
     if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(cfg) = state.settings.get() {
+        let cfg = tauri::async_runtime::block_on(state.settings.get());
+        if let Ok(cfg) = cfg {
             if let Some(dir) = cfg.data_dir {
                 return Ok(PathBuf::from(dir));
             }

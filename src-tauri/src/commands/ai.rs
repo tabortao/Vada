@@ -28,7 +28,7 @@ pub async fn ai_chat(
     state: State<'_, AppState>,
     input: ChatInput,
 ) -> CmdResult<ChatOutput> {
-    let settings = state.settings.get()?;
+    let settings = state.settings.get().await?;
     let client = build_from_settings(&settings)?;
     let provider_name = client.provider.name.clone();
     let model = client.provider.model.clone();
@@ -58,7 +58,7 @@ pub async fn ai_chat(
 pub async fn ai_test_connection(
     state: State<'_, AppState>,
 ) -> CmdResult<ChatOutput> {
-    let settings = state.settings.get()?;
+    let settings = state.settings.get().await?;
     let client = build_from_settings(&settings)?;
     let provider_name = client.provider.name.clone();
     let model = client.provider.model.clone();

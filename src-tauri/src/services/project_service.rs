@@ -1,198 +1,241 @@
-//! 项目服务
+//! 项目服务（SeaORM 异步版本）
+//!
+//! 替换原 `rusqlite` 实现，使用 `sea_orm::DatabaseConnection`。
+//! 所有方法为 `async fn`，由 Tauri 命令直接 `await` 调用。
+//!
+//! 旧 service 已删除；新 service 在 `db/entities/project.rs` 的 Entity 之上
+//! 使用 `ActiveModel` / `Column` / `Entity` API。
 
+use std::path::Path;
 use std::sync::Arc;
 
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, ModelTrait,
+    QueryFilter, QueryOrder, Set,
+};
+
+use crate::db::entities::project::{ActiveModel, Column, Entity, Model};
 use crate::db::models::project::{Project, ProjectInput, ProjectProgress};
-use crate::db::DbPool;
+use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::{new_uuid, now_iso};
 
+/// 项目服务（持有 SeaORM 异步连接）
+#[derive(Clone)]
 pub struct ProjectService {
-    db: Arc<DbPool>,
+    db: Arc<DatabaseConnection>,
 }
 
 impl ProjectService {
-    pub fn new(db: Arc<DbPool>) -> Self {
+    /// 构造
+    pub fn new(db: Arc<DatabaseConnection>) -> Self {
         Self { db }
     }
 
-    pub fn list(&self, include_archived: bool) -> crate::utils::error::CmdResult<Vec<Project>> {
-        let conn = self.db.get()?;
-        let sql = if include_archived {
-            "SELECT id, name, code, type, phase, client, start_date, end_date, status, archived_at, created_at, updated_at, notes, folder_path, color
-             FROM projects ORDER BY status ASC, updated_at DESC"
-        } else {
-            "SELECT id, name, code, type, phase, client, start_date, end_date, status, archived_at, created_at, updated_at, notes, folder_path, color
-             FROM projects WHERE status = 'active' ORDER BY updated_at DESC"
-        };
-        let mut stmt = conn.prepare(sql)?;
-        let rows = stmt.query_map([], row_to_project)?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
+    /// 列出项目
+    ///
+    /// `include_archived = false` 时仅返回 `status = 'active'` 的项目；
+    /// 否则同时返回已归档项目，按 `status asc, updated_at desc` 排序。
+    pub async fn list(&self, include_archived: bool) -> CmdResult<Vec<Project>> {
+        let mut q = Entity::find();
+        if !include_archived {
+            q = q.filter(Column::Status.eq("active"));
         }
-        Ok(out)
+        let rows: Vec<Model> = q
+            .order_by_asc(Column::Status)
+            .order_by_desc(Column::UpdatedAt)
+            .all(self.db.as_ref())
+            .await?;
+        Ok(rows.into_iter().map(model_to_dto).collect())
     }
 
-    pub fn get(&self, id: &str) -> crate::utils::error::CmdResult<Project> {
-        let conn = self.db.get()?;
-        let p = conn.query_row(
-            "SELECT id, name, code, type, phase, client, start_date, end_date, status, archived_at, created_at, updated_at, notes, folder_path, color
-             FROM projects WHERE id = ?1",
-            [id],
-            row_to_project,
-        )?;
-        Ok(p)
+    /// 按 ID 查询
+    pub async fn get(&self, id: &str) -> CmdResult<Project> {
+        let m = Entity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("项目不存在: {id}")))?;
+        Ok(model_to_dto(m))
     }
 
-    pub fn create(
-        &self,
-        input: ProjectInput,
-        data_dir: &std::path::Path,
-    ) -> crate::utils::error::CmdResult<Project> {
+    /// 创建项目
+    ///
+    /// 1. 生成 UUID + 计算项目文件夹路径
+    /// 2. 在 `data_dir/<sanitized_name>` 下创建标准子目录
+    /// 3. INSERT 默认状态 active + 计算的 folder_path
+    pub async fn create(&self, input: ProjectInput, data_dir: &Path) -> CmdResult<Project> {
         let now = now_iso();
         let id = new_uuid();
-        // 计算项目文件夹路径
         let folder_name = sanitize_folder_name(&input.name);
         let folder_path = data_dir.join(&folder_name);
         std::fs::create_dir_all(&folder_path).ok();
 
-        let conn = self.db.get()?;
-        conn.execute(
-            "INSERT INTO projects (id, name, code, type, phase, client, start_date, end_date, status, created_at, updated_at, notes, folder_path, color)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'active', ?9, ?9, ?10, ?11, ?12)",
-            rusqlite::params![
-                id,
-                input.name,
-                input.code,
-                input.project_type,
-                input.phase,
-                input.client,
-                input.start_date,
-                input.end_date,
-                now,
-                input.notes,
-                folder_path.to_string_lossy().to_string(),
-                input.color,
-            ],
-        )?;
-        drop(conn);
-
-        // 创建标准子目录
         for sub in ["资料", "任务附件", "周报", "月报"] {
             let _ = std::fs::create_dir_all(folder_path.join(sub));
         }
 
-        self.get(&id)
+        let active = ActiveModel {
+            id: Set(id.clone()),
+            name: Set(input.name),
+            code: Set(input.code),
+            project_type: Set(input.project_type),
+            phase: Set(input.phase),
+            client: Set(input.client),
+            start_date: Set(input.start_date),
+            end_date: Set(input.end_date),
+            status: Set("active".to_string()),
+            archived_at: Set(None),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+            notes: Set(input.notes),
+            folder_path: Set(folder_path.to_string_lossy().to_string()),
+            color: Set(input.color),
+        };
+        active.insert(self.db.as_ref()).await?;
+        self.get(&id).await
     }
 
-    pub fn update(
-        &self,
-        id: &str,
-        input: ProjectInput,
-    ) -> crate::utils::error::CmdResult<Project> {
+    /// 更新项目
+    pub async fn update(&self, id: &str, input: ProjectInput) -> CmdResult<Project> {
+        let m = Entity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("项目不存在: {id}")))?;
         let now = now_iso();
-        let conn = self.db.get()?;
-        let affected = conn.execute(
-            "UPDATE projects SET name=?1, code=?2, type=?3, phase=?4, client=?5, start_date=?6, end_date=?7, notes=?8, color=?9, updated_at=?10
-             WHERE id=?11",
-            rusqlite::params![
-                input.name,
-                input.code,
-                input.project_type,
-                input.phase,
-                input.client,
-                input.start_date,
-                input.end_date,
-                input.notes,
-                input.color,
-                now,
-                id,
-            ],
-        )?;
-        if affected == 0 {
-            return Err(crate::utils::error::AppError::NotFound(format!("项目不存在: {id}")));
-        }
-        drop(conn);
-        self.get(id)
+        let mut active: ActiveModel = m.into_active_model();
+        active.name = Set(input.name);
+        active.code = Set(input.code);
+        active.project_type = Set(input.project_type);
+        active.phase = Set(input.phase);
+        active.client = Set(input.client);
+        active.start_date = Set(input.start_date);
+        active.end_date = Set(input.end_date);
+        active.notes = Set(input.notes);
+        active.color = Set(input.color);
+        active.updated_at = Set(now);
+        active.update(self.db.as_ref()).await?;
+        self.get(id).await
     }
 
-    pub fn archive(&self, id: &str, archived: bool) -> crate::utils::error::CmdResult<Project> {
+    /// 归档 / 取消归档
+    pub async fn archive(&self, id: &str, archived: bool) -> CmdResult<Project> {
+        let m = Entity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("项目不存在: {id}")))?;
         let now = now_iso();
-        let conn = self.db.get()?;
-        let status = if archived { "archived" } else { "active" };
-        let archived_at = if archived { Some(now.clone()) } else { None };
-        let affected = conn.execute(
-            "UPDATE projects SET status=?1, archived_at=?2, updated_at=?3 WHERE id=?4",
-            rusqlite::params![status, archived_at, now, id],
-        )?;
-        if affected == 0 {
-            return Err(crate::utils::error::AppError::NotFound(format!("项目不存在: {id}")));
-        }
-        drop(conn);
-        self.get(id)
+        let mut active: ActiveModel = m.into_active_model();
+        active.status = Set(if archived { "archived" } else { "active" }.to_string());
+        active.archived_at = Set(if archived { Some(now.clone()) } else { None });
+        active.updated_at = Set(now);
+        active.update(self.db.as_ref()).await?;
+        self.get(id).await
     }
 
-    pub fn delete(&self, id: &str, delete_folder: bool) -> crate::utils::error::CmdResult<()> {
-        let project = self.get(id)?;
-        let conn = self.db.get()?;
-        conn.execute("DELETE FROM projects WHERE id=?1", [id])?;
-        drop(conn);
+    /// 删除项目（可选删除文件夹）
+    pub async fn delete(&self, id: &str, delete_folder: bool) -> CmdResult<()> {
+        let m = Entity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("项目不存在: {id}")))?;
+        let folder_path = m.folder_path.clone();
+        m.delete(self.db.as_ref()).await?;
         if delete_folder {
-            let _ = std::fs::remove_dir_all(&project.folder_path);
+            let _ = std::fs::remove_dir_all(&folder_path);
         }
         Ok(())
     }
 
-    pub fn progress(&self, project_id: &str) -> crate::utils::error::CmdResult<ProjectProgress> {
-        let conn = self.db.get()?;
-        let row = conn.query_row(
-            "SELECT
-                COUNT(*) AS total,
-                SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS completed,
-                SUM(CASE WHEN status IN ('todo','doing') AND due_date IS NOT NULL AND due_date < ?1 THEN 1 ELSE 0 END) AS overdue,
-                SUM(CASE WHEN status='doing' THEN 1 ELSE 0 END) AS in_progress
-             FROM tasks WHERE project_id=?2",
-            rusqlite::params![now_iso(), project_id],
-            |r| {
-                let total: i64 = r.get(0).unwrap_or(0);
-                let completed: i64 = r.get(1).unwrap_or(0);
-                let overdue: i64 = r.get(2).unwrap_or(0);
-                let in_progress: i64 = r.get(3).unwrap_or(0);
-                let rate = if total == 0 { 0.0 } else { (completed as f64) * 100.0 / (total as f64) };
-                Ok(ProjectProgress {
-                    project_id: project_id.to_string(),
-                    total,
-                    completed,
-                    overdue,
-                    in_progress,
-                    completion_rate: (rate * 10.0).round() / 10.0,
-                })
-            },
-        )?;
-        Ok(row)
+    /// 计算项目内任务进度
+    ///
+    /// 返回 `ProjectProgress { total, completed, overdue, in_progress, completion_rate }`。
+    /// 使用 `Expr::cust` + `SUM(CASE WHEN ...)` 聚合。
+    pub async fn progress(&self, project_id: &str) -> CmdResult<ProjectProgress> {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+        // 单条 SQL 聚合查询，复用迁移表的字段命名。
+        let stmt = Statement::from_string(
+            DbBackend::Sqlite,
+            format!(
+                "SELECT \
+                    COUNT(*) AS total, \
+                    SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS completed, \
+                    SUM(CASE WHEN status IN ('todo','doing') AND due_date IS NOT NULL AND due_date < '{now}' THEN 1 ELSE 0 END) AS overdue, \
+                    SUM(CASE WHEN status='doing' THEN 1 ELSE 0 END) AS in_progress \
+                 FROM tasks WHERE project_id = '{pid}'",
+                now = now_iso(),
+                pid = project_id.replace('\'', "''"),
+            ),
+        );
+
+        let row = self
+            .db
+            .as_ref()
+            .query_one(stmt)
+            .await?
+            .ok_or_else(|| AppError::Other("progress query returned no row".into()))?;
+
+        // SUM() 在无匹配行时返回 NULL；try_get_by 拿到 Option<i64>，
+        // None → 0 视作空项目（0 任务）。
+        let total: i64 = row
+            .try_get_by::<Option<i64>, _>("total")
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        let completed: i64 = row
+            .try_get_by::<Option<i64>, _>("completed")
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        let overdue: i64 = row
+            .try_get_by::<Option<i64>, _>("overdue")
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        let in_progress: i64 = row
+            .try_get_by::<Option<i64>, _>("in_progress")
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        let rate = if total == 0 {
+            0.0
+        } else {
+            (completed as f64) * 100.0 / (total as f64)
+        };
+        let completion_rate = (rate * 10.0).round() / 10.0;
+
+        Ok(ProjectProgress {
+            project_id: project_id.to_string(),
+            total,
+            completed,
+            overdue,
+            in_progress,
+            completion_rate,
+        })
     }
 }
 
-fn row_to_project(r: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
-    Ok(Project {
-        id: r.get(0)?,
-        name: r.get(1)?,
-        code: r.get(2)?,
-        project_type: r.get(3)?,
-        phase: r.get(4)?,
-        client: r.get(5)?,
-        start_date: r.get(6)?,
-        end_date: r.get(7)?,
-        status: r.get(8)?,
-        archived_at: r.get(9)?,
-        created_at: r.get(10)?,
-        updated_at: r.get(11)?,
-        notes: r.get(12)?,
-        folder_path: r.get(13)?,
-        color: r.get(14)?,
-    })
+/// 把 SeaORM `Model` 转换为前端 DTO
+fn model_to_dto(m: Model) -> Project {
+    Project {
+        id: m.id,
+        name: m.name,
+        code: m.code,
+        project_type: m.project_type,
+        phase: m.phase,
+        client: m.client,
+        start_date: m.start_date,
+        end_date: m.end_date,
+        status: m.status,
+        archived_at: m.archived_at,
+        created_at: m.created_at,
+        updated_at: m.updated_at,
+        notes: m.notes,
+        folder_path: m.folder_path,
+        color: m.color,
+    }
 }
 
+/// 把文件名中的非法字符替换为下划线
 fn sanitize_folder_name(name: &str) -> String {
     name.chars()
         .map(|c| match c {
@@ -202,4 +245,172 @@ fn sanitize_folder_name(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::entities::project;
+    use sea_orm::{ConnectionTrait, DbBackend, Schema};
+    use std::path::PathBuf;
+    use tempfile::tempdir;
+
+    #[test]
+    fn sanitize_replaces_illegal_chars() {
+        let n = sanitize_folder_name("a/b\\c:d*e?f\"g<h>i|j");
+        assert!(!n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']));
+        assert_eq!(n, "a_b_c_d_e_f_g_h_i_j");
+    }
+
+    #[test]
+    fn sanitize_trims_whitespace() {
+        let n = sanitize_folder_name("  hello  ");
+        assert_eq!(n, "hello");
+    }
+
+    #[test]
+    fn sanitize_keeps_chinese() {
+        let n = sanitize_folder_name("海绵城市项目");
+        assert_eq!(n, "海绵城市项目");
+    }
+
+    /// 构造内存 SQLite + 应用 schema 的 SeaORM 连接
+    async fn build_test_db() -> Arc<DatabaseConnection> {
+        use crate::db::entities::task;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = DbBackend::Sqlite;
+        let schema = Schema::new(backend);
+        // projects（被测主体）
+        let stmt = schema.create_table_from_entity(project::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        // tasks（progress 聚合查询需要的副表）
+        let stmt = schema.create_table_from_entity(task::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        Arc::new(db)
+    }
+
+    fn sample_input(name: &str) -> ProjectInput {
+        ProjectInput {
+            name: name.to_string(),
+            code: Some("C-001".to_string()),
+            project_type: "sponge".to_string(),
+            phase: "scheme".to_string(),
+            client: Some("T 先生".to_string()),
+            start_date: Some("2026-01-01".to_string()),
+            end_date: Some("2026-12-31".to_string()),
+            notes: Some("test notes".to_string()),
+            color: Some("#5B5BD6".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_and_get_round_trip() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+        let p = svc
+            .create(sample_input("海绵项目"), dir.path())
+            .await
+            .unwrap();
+        assert_eq!(p.name, "海绵项目");
+        assert_eq!(p.status, "active");
+        assert!(p.folder_path.contains("海绵项目"));
+        // 文件夹已创建
+        assert!(PathBuf::from(&p.folder_path).exists());
+        // 子目录已创建
+        assert!(PathBuf::from(&p.folder_path).join("资料").exists());
+        // get 回来
+        let got = svc.get(&p.id).await.unwrap();
+        assert_eq!(got.id, p.id);
+    }
+
+    #[tokio::test]
+    async fn list_filters_archived() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+
+        let p1 = svc.create(sample_input("A"), dir.path()).await.unwrap();
+        let p2 = svc.create(sample_input("B"), dir.path()).await.unwrap();
+        // 仅 active
+        let active = svc.list(false).await.unwrap();
+        assert_eq!(active.len(), 2);
+        // 归档 p1
+        svc.archive(&p1.id, true).await.unwrap();
+        let active = svc.list(false).await.unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, p2.id);
+        // 包含归档
+        let all = svc.list(true).await.unwrap();
+        assert_eq!(all.len(), 2);
+        // 取消归档
+        svc.archive(&p1.id, false).await.unwrap();
+        let active = svc.list(false).await.unwrap();
+        assert_eq!(active.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn update_changes_fields() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+        let p = svc.create(sample_input("原名"), dir.path()).await.unwrap();
+        let mut input = sample_input("新名");
+        input.notes = Some("已更新".to_string());
+        let updated = svc.update(&p.id, input).await.unwrap();
+        assert_eq!(updated.name, "新名");
+        assert_eq!(updated.notes.as_deref(), Some("已更新"));
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_folder_by_default() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+        let p = svc.create(sample_input("ToDelete"), dir.path()).await.unwrap();
+        let folder = PathBuf::from(&p.folder_path);
+        assert!(folder.exists());
+        // delete_folder = false：文件夹保留
+        svc.delete(&p.id, false).await.unwrap();
+        assert!(folder.exists());
+        // get 失败
+        assert!(svc.get(&p.id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn delete_with_folder_removes_files() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+        let p = svc.create(sample_input("ToDel2"), dir.path()).await.unwrap();
+        let folder = PathBuf::from(&p.folder_path);
+        assert!(folder.exists());
+        // delete_folder = true：物理删除
+        svc.delete(&p.id, true).await.unwrap();
+        assert!(!folder.exists());
+    }
+
+    #[tokio::test]
+    async fn get_missing_returns_not_found() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db);
+        let r = svc.get("non-existent-id").await;
+        assert!(matches!(r, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn progress_empty_project_returns_zero() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db);
+        let p = svc
+            .create(sample_input("Empty"), std::env::temp_dir().as_path())
+            .await
+            .unwrap();
+        let prog = svc.progress(&p.id).await.unwrap();
+        assert_eq!(prog.total, 0);
+        assert_eq!(prog.completed, 0);
+        assert_eq!(prog.overdue, 0);
+        assert_eq!(prog.in_progress, 0);
+        assert!((prog.completion_rate - 0.0).abs() < 1e-9);
+    }
 }

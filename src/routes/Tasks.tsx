@@ -8,18 +8,14 @@ import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
 import { TaskItem } from "@/components/features/tasks/TaskItem";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
 import { SortSelector } from "@/components/features/tasks/SortSelector";
-import { Button } from "@/components/ui/button";
-import { Filter, ListChecks } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuCheckboxItem,
-} from "@/components/ui/dropdown-menu";
+import { FilterSelector } from "@/components/features/tasks/FilterSelector";
+import { KanbanView } from "@/components/features/tasks/KanbanView";
+import { CalendarView } from "@/components/features/tasks/CalendarView";
+import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
+import { ListChecks } from "lucide-react";
 import type { Task, TaskFilter } from "@/types/task";
-import { TASK_STATUS_LABELS } from "@/lib/format";
 import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
+import { filterByExtra, type TaskExtraFilter } from "@/lib/filter";
 import { Empty } from "@/components/features/common/Empty";
 import type { TaskViewKey } from "@/stores/feature";
 
@@ -39,15 +35,18 @@ export function Tasks() {
     });
   };
 
-  const [statusFilter, setStatusFilter] = useState<string | null>(null);
+  const [extra, setExtra] = useState<TaskExtraFilter>({});
   const [sortKey, setSortKey] = useState<SortKey>("due_date");
   const [sortOrder, setSortOrder] = useState<SortOrder>("asc");
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
 
-  const filter = buildFilter(view, statusFilter);
+  const filter = buildFilter(view, extra.status ?? null);
   const { data: tasks = [], isLoading } = useTasks(filter);
-  const sortedTasks = sortTasks(tasks, sortKey, sortOrder);
+  // 二次过滤：priority / overdueOnly / favoriteOnly 在后端 filter 之外
+  const filteredTasks = filterByExtra(tasks, extra);
+  const sortedTasks = sortTasks(filteredTasks, sortKey, sortOrder);
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const completeTask = useCompleteTask();
@@ -59,6 +58,14 @@ export function Tasks() {
     id ? projectMap.get(id)?.name : "收件箱";
 
   const groups = groupByProject(sortedTasks, projects);
+
+  const handleEdit = (taskId: string) => {
+    const t = tasks.find((x) => x.id === taskId);
+    if (t) {
+      setEditingTask(t);
+      setDialogOpen(true);
+    }
+  };
 
   return (
     <>
@@ -72,6 +79,7 @@ export function Tasks() {
         }
         right={
           <div className="flex items-center gap-2">
+            <ViewSwitcher value={viewMode} onChange={setViewMode} />
             <SortSelector
               value={{ key: sortKey, order: sortOrder }}
               onChange={(v) => {
@@ -79,31 +87,7 @@ export function Tasks() {
                 setSortOrder(v.order);
               }}
             />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
-                  <Filter className="mr-1 h-3 w-3" /> 筛选
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>状态</DropdownMenuLabel>
-                <DropdownMenuCheckboxItem
-                  checked={statusFilter == null}
-                  onCheckedChange={() => setStatusFilter(null)}
-                >
-                  全部
-                </DropdownMenuCheckboxItem>
-                {Object.entries(TASK_STATUS_LABELS).map(([k, v]) => (
-                  <DropdownMenuCheckboxItem
-                    key={k}
-                    checked={statusFilter === k}
-                    onCheckedChange={() => setStatusFilter(statusFilter === k ? null : k)}
-                  >
-                    {v}
-                  </DropdownMenuCheckboxItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <FilterSelector value={extra} onChange={setExtra} />
           </div>
         }
       />
@@ -118,7 +102,7 @@ export function Tasks() {
       </div>
 
       <ScrollArea className="flex-1">
-        <div className="mx-auto max-w-4xl space-y-4 p-6">
+        <div className="mx-auto max-w-6xl p-6">
           {isLoading ? (
             <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
           ) : tasks.length === 0 ? (
@@ -127,34 +111,46 @@ export function Tasks() {
               desc="在上方输入框回车创建，或切换视图查看其它"
               icon={<ListChecks className="h-8 w-8" />}
             />
+          ) : viewMode === "kanban" ? (
+            <KanbanView
+              tasks={sortedTasks}
+              onComplete={(id) =>
+                completeTask.mutate({ id, complete: true })
+              }
+              onEdit={handleEdit}
+            />
+          ) : viewMode === "calendar" ? (
+            <CalendarView tasks={sortedTasks} onEdit={handleEdit} />
           ) : (
-            groups.map((g) => (
-              <div key={g.projectId ?? "_inbox"}>
-                <div className="sticky top-0 z-10 mb-2 flex items-center gap-2 border-b border-border bg-background/95 py-1.5 backdrop-blur">
-                  <span className="text-sm font-medium">{g.projectName}</span>
-                  <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
+            <div className="space-y-4">
+              {groups.map((g) => (
+                <div key={g.projectId ?? "_inbox"}>
+                  <div className="sticky top-0 z-10 mb-2 flex items-center gap-2 border-b border-border bg-background/95 py-1.5 backdrop-blur">
+                    <span className="text-sm font-medium">{g.projectName}</span>
+                    <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
+                  </div>
+                  <div className="space-y-1">
+                    {g.tasks.map((t) => (
+                      <TaskItem
+                        key={t.id}
+                        task={t}
+                        projectName={projectName(t.project_id) ?? undefined}
+                        onComplete={() =>
+                          completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                        }
+                        onEdit={() => {
+                          setEditingTask(t);
+                          setDialogOpen(true);
+                        }}
+                        onDelete={() => deleteTask.mutate(t.id)}
+                        onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
+                        projects={projects}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  {g.tasks.map((t) => (
-                    <TaskItem
-                      key={t.id}
-                      task={t}
-                      projectName={projectName(t.project_id) ?? undefined}
-                      onComplete={() =>
-                        completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                      }
-                      onEdit={() => {
-                        setEditingTask(t);
-                        setDialogOpen(true);
-                      }}
-                      onDelete={() => deleteTask.mutate(t.id)}
-                      onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
-                      projects={projects}
-                    />
-                  ))}
-                </div>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       </ScrollArea>

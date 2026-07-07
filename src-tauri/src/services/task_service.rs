@@ -1,277 +1,489 @@
-//! 任务服务
+//! 任务服务（SeaORM 异步版本）
+//!
+//! 替换原 `rusqlite` 实现，使用 `sea_orm::DatabaseConnection`。
+//! `task_tags` 多对多通过 `task_tag` Entity + 两条 `INSERT OR IGNORE` 维护。
 
 use std::sync::Arc;
 
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, Set,
+};
+
+use crate::db::entities::task::{ActiveModel as TaskActive, Column, Entity as TaskEntity, Model as TaskModel};
+use crate::db::entities::task_tag::{ActiveModel as TaskTagActive, Entity as TaskTagEntity};
 use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate};
-use crate::db::DbPool;
+use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::{new_uuid, now_iso};
 
+/// 任务服务（持有 SeaORM 异步连接）
+#[derive(Clone)]
 pub struct TaskService {
-    db: Arc<DbPool>,
+    db: Arc<DatabaseConnection>,
 }
 
 impl TaskService {
-    pub fn new(db: Arc<DbPool>) -> Self {
+    pub fn new(db: Arc<DatabaseConnection>) -> Self {
         Self { db }
     }
 
-    pub fn list(&self, filter: TaskFilter) -> crate::utils::error::CmdResult<Vec<Task>> {
-        let conn = self.db.get()?;
-        let (where_sql, params) = build_where(&filter);
+    /// 列出任务，支持多种过滤条件
+    pub async fn list(&self, filter: TaskFilter) -> CmdResult<Vec<Task>> {
+        let mut q = TaskEntity::find();
 
-        let sql = format!(
-            "SELECT id, project_id, title, description, priority, status, due_date, started_at, completed_at,
-                    estimated_minutes, actual_minutes, is_favorite, inbox, created_at, updated_at
-             FROM tasks
-             WHERE {}
-             ORDER BY status ASC, priority ASC, due_date ASC, created_at DESC",
-            where_sql
-        );
+        if let Some(pid) = &filter.project_id {
+            q = q.filter(Column::ProjectId.eq(pid.clone()));
+        }
+        if let Some(s) = &filter.status {
+            q = q.filter(Column::Status.eq(s.clone()));
+        }
+        if let Some(p) = filter.priority {
+            q = q.filter(Column::Priority.eq(p));
+        }
+        if let Some(b) = filter.inbox {
+            q = q.filter(Column::Inbox.eq(if b { 1 } else { 0 }));
+        }
+        if let Some(t) = &filter.search {
+            q = q.filter(Column::Title.like(format!("%{t}%")));
+        }
+        if let Some(d) = &filter.due_before {
+            q = q.filter(Column::DueDate.is_not_null());
+            q = q.filter(Column::DueDate.lte(d.clone()));
+        }
+        if let Some(d) = &filter.due_after {
+            q = q.filter(Column::DueDate.is_not_null());
+            q = q.filter(Column::DueDate.gte(d.clone()));
+        }
+        if let Some(tid) = &filter.tag_id {
+            // 命中 task_tags 的子查询
+            q = q.filter(Expr::cust(format!(
+                "id IN (SELECT task_id FROM task_tags WHERE tag_id = '{}')",
+                tid.replace('\'', "''")
+            )));
+        }
 
-        let mut stmt = conn.prepare(&sql)?;
-        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        let rows = stmt.query_map(param_refs.as_slice(), row_to_task)?;
+        let rows: Vec<TaskModel> = q
+            .order_by_asc(Column::Status)
+            .order_by_asc(Column::Priority)
+            .order_by_asc(Column::DueDate)
+            .order_by_desc(Column::CreatedAt)
+            .all(self.db.as_ref())
+            .await?;
 
-        let mut out = Vec::new();
-        for r in rows {
-            let t = r?;
-            let tags = self.tags_of(&t.id)?;
-            let mut t = t;
-            t.tag_ids = tags;
-            out.push(t);
+        let mut out = Vec::with_capacity(rows.len());
+        for m in rows {
+            let tags = self.tags_of(&m.id).await?;
+            out.push(model_to_dto(m, tags));
         }
         Ok(out)
     }
 
-    pub fn get(&self, id: &str) -> crate::utils::error::CmdResult<Task> {
-        let conn = self.db.get()?;
-        let t = conn.query_row(
-            "SELECT id, project_id, title, description, priority, status, due_date, started_at, completed_at,
-                    estimated_minutes, actual_minutes, is_favorite, inbox, created_at, updated_at
-             FROM tasks WHERE id=?1",
-            [id],
-            row_to_task,
-        )?;
-        let tags = self.tags_of(&t.id)?;
-        Ok(Task { tag_ids: tags, ..t })
+    /// 按 ID 查询
+    pub async fn get(&self, id: &str) -> CmdResult<Task> {
+        let m = TaskEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("任务不存在: {id}")))?;
+        let tags = self.tags_of(&m.id).await?;
+        Ok(model_to_dto(m, tags))
     }
 
-    pub fn create(&self, input: TaskInput) -> crate::utils::error::CmdResult<Task> {
+    /// 创建任务（含 tag_ids 关联）
+    pub async fn create(&self, input: TaskInput) -> CmdResult<Task> {
         let now = now_iso();
         let id = new_uuid();
         let inbox = if input.project_id.is_none() { 1 } else { input.inbox as i32 };
 
-        let conn = self.db.get()?;
-        conn.execute(
-            "INSERT INTO tasks (id, project_id, title, description, priority, status, due_date, estimated_minutes, is_favorite, inbox, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'todo', ?6, ?7, ?8, ?9, ?10, ?10)",
-            rusqlite::params![
-                id,
-                input.project_id,
-                input.title,
-                input.description,
-                input.priority,
-                input.due_date,
-                input.estimated_minutes,
-                input.is_favorite as i32,
-                inbox,
-                now,
-            ],
-        )?;
+        let active = TaskActive {
+            id: Set(id.clone()),
+            project_id: Set(input.project_id),
+            title: Set(input.title),
+            description: Set(input.description),
+            priority: Set(input.priority),
+            status: Set("todo".to_string()),
+            due_date: Set(input.due_date),
+            started_at: Set(None),
+            completed_at: Set(None),
+            estimated_minutes: Set(input.estimated_minutes),
+            actual_minutes: Set(0),
+            is_favorite: Set(input.is_favorite as i32),
+            inbox: Set(inbox),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+        };
+        active.insert(self.db.as_ref()).await?;
 
         // 关联标签
         for tag_id in &input.tag_ids {
-            conn.execute(
-                "INSERT OR IGNORE INTO task_tags (task_id, tag_id) VALUES (?1, ?2)",
-                rusqlite::params![id, tag_id],
-            )?;
+            let link = TaskTagActive {
+                task_id: Set(id.clone()),
+                tag_id: Set(tag_id.clone()),
+            };
+            // 静默忽略重复
+            let _ = link.insert(self.db.as_ref()).await;
         }
 
-        drop(conn);
-        self.get(&id)
+        self.get(&id).await
     }
 
-    pub fn update(&self, id: &str, input: TaskUpdate) -> crate::utils::error::CmdResult<Task> {
+    /// 更新任务
+    ///
+    /// - `tag_ids` 若为 `Some(vec)` 则整表覆盖该任务的关联
+    /// - 未提供的字段沿用旧值
+    /// - `project_id` 改变时自动调整 `inbox`
+    pub async fn update(&self, id: &str, input: TaskUpdate) -> CmdResult<Task> {
+        let m = TaskEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("任务不存在: {id}")))?;
         let now = now_iso();
-        let conn = self.db.get()?;
-        let existing = self.get(id)?;
+        let mut active: TaskActive = m.into_active_model();
 
-        let title = input.title.unwrap_or(existing.title);
-        let project_id = input.project_id.or(existing.project_id);
-        let description = input.description.or(existing.description);
-        let priority = input.priority.unwrap_or(existing.priority);
-        let status = input.status.unwrap_or(existing.status);
-        let due_date = input.due_date.or(existing.due_date);
-        let estimated = input.estimated_minutes.or(existing.estimated_minutes);
-        let favorite = input.is_favorite.unwrap_or(existing.is_favorite) as i32;
-        let inbox = if input.inbox.is_some() {
-            input.inbox.unwrap() as i32
-        } else if project_id.is_none() {
-            1
-        } else {
-            existing.inbox as i32
-        };
-
-        let affected = conn.execute(
-            "UPDATE tasks SET title=?1, project_id=?2, description=?3, priority=?4, status=?5, due_date=?6,
-                estimated_minutes=?7, is_favorite=?8, inbox=?9, updated_at=?10
-             WHERE id=?11",
-            rusqlite::params![
-                title,
-                project_id,
-                description,
-                priority,
-                status,
-                due_date,
-                estimated,
-                favorite,
-                inbox,
-                now,
-                id,
-            ],
-        )?;
-        if affected == 0 {
-            return Err(crate::utils::error::AppError::NotFound(format!("任务不存在: {id}")));
+        if let Some(t) = input.title {
+            active.title = Set(t);
         }
+        if let Some(p) = input.project_id.clone() {
+            active.project_id = Set(Some(p));
+        }
+        if let Some(d) = input.description {
+            active.description = Set(Some(d));
+        }
+        if let Some(p) = input.priority {
+            active.priority = Set(p);
+        }
+        if let Some(s) = input.status {
+            active.status = Set(s);
+        }
+        if let Some(d) = input.due_date {
+            active.due_date = Set(Some(d));
+        }
+        if let Some(e) = input.estimated_minutes {
+            active.estimated_minutes = Set(Some(e));
+        }
+        if let Some(f) = input.is_favorite {
+            active.is_favorite = Set(f as i32);
+        }
+        if let Some(i) = input.inbox {
+            active.inbox = Set(i as i32);
+        } else if input.project_id.is_some() {
+            // 显式指定 project_id：inbox 自动关闭
+            active.inbox = Set(0);
+        }
+        active.updated_at = Set(now);
+
+        active.update(self.db.as_ref()).await?;
 
         // 同步标签
-        if let Some(tag_ids) = input.tag_ids {
-            conn.execute("DELETE FROM task_tags WHERE task_id=?1", [id])?;
-            for tag_id in &tag_ids {
-                conn.execute(
-                    "INSERT OR IGNORE INTO task_tags (task_id, tag_id) VALUES (?1, ?2)",
-                    rusqlite::params![id, tag_id],
-                )?;
+        if let Some(tag_ids) = &input.tag_ids {
+            TaskTagEntity::delete_many()
+                .filter(crate::db::entities::task_tag::Column::TaskId.eq(id.to_string()))
+                .exec(self.db.as_ref())
+                .await?;
+            for tag_id in tag_ids {
+                let link = TaskTagActive {
+                    task_id: Set(id.to_string()),
+                    tag_id: Set(tag_id.clone()),
+                };
+                let _ = link.insert(self.db.as_ref()).await;
             }
         }
 
-        drop(conn);
-        self.get(id)
+        self.get(id).await
     }
 
-    pub fn complete(&self, id: &str, completed: bool) -> crate::utils::error::CmdResult<Task> {
+    /// 完成 / 重新打开
+    pub async fn complete(&self, id: &str, completed: bool) -> CmdResult<Task> {
+        let m = TaskEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("任务不存在: {id}")))?;
         let now = now_iso();
-        let conn = self.db.get()?;
-        let (status, completed_at) = if completed {
-            ("done", Some(now.clone()))
+        let mut active: TaskActive = m.into_active_model();
+        if completed {
+            active.status = Set("done".to_string());
+            active.completed_at = Set(Some(now.clone()));
         } else {
-            ("todo", None::<String>)
-        };
-        let affected = conn.execute(
-            "UPDATE tasks SET status=?1, completed_at=?2, updated_at=?3 WHERE id=?4",
-            rusqlite::params![status, completed_at, now, id],
-        )?;
-        if affected == 0 {
-            return Err(crate::utils::error::AppError::NotFound(format!("任务不存在: {id}")));
+            active.status = Set("todo".to_string());
+            active.completed_at = Set(None);
         }
-        drop(conn);
-        self.get(id)
+        active.updated_at = Set(now);
+        active.update(self.db.as_ref()).await?;
+        self.get(id).await
     }
 
-    pub fn move_to_project(
+    /// 移动任务到指定项目（None 表示收件箱）
+    pub async fn move_to_project(
         &self,
         id: &str,
         project_id: Option<String>,
-    ) -> crate::utils::error::CmdResult<Task> {
-        let inbox = project_id.is_none();
+    ) -> CmdResult<Task> {
+        let is_inbox = project_id.is_none();
         self.update(
             id,
             TaskUpdate {
                 project_id,
-                inbox: Some(inbox),
+                inbox: Some(is_inbox),
                 ..Default::default()
             },
         )
+        .await
     }
 
-    pub fn delete(&self, id: &str) -> crate::utils::error::CmdResult<()> {
-        let conn = self.db.get()?;
-        let affected = conn.execute("DELETE FROM tasks WHERE id=?1", [id])?;
-        if affected == 0 {
-            return Err(crate::utils::error::AppError::NotFound(format!("任务不存在: {id}")));
+    /// 删除任务（关联的 task_tags 通过外键 ON DELETE CASCADE 自动清理）
+    pub async fn delete(&self, id: &str) -> CmdResult<()> {
+        let res = TaskEntity::delete_by_id(id.to_string())
+            .exec(self.db.as_ref())
+            .await?;
+        if res.rows_affected == 0 {
+            return Err(AppError::NotFound(format!("任务不存在: {id}")));
         }
         Ok(())
     }
 
-    fn tags_of(&self, task_id: &str) -> crate::utils::error::CmdResult<Vec<String>> {
-        let conn = self.db.get()?;
-        let mut stmt = conn.prepare("SELECT tag_id FROM task_tags WHERE task_id=?1 ORDER BY tag_id")?;
-        let rows = stmt.query_map([task_id], |r| r.get::<_, String>(0))?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
+    /// 任务的关联 tag id 列表（按 tag_id 排序）
+    async fn tags_of(&self, task_id: &str) -> CmdResult<Vec<String>> {
+        let rows: Vec<crate::db::entities::task_tag::Model> = TaskTagEntity::find()
+            .filter(crate::db::entities::task_tag::Column::TaskId.eq(task_id.to_string()))
+            .all(self.db.as_ref())
+            .await?;
+        let mut out: Vec<String> = rows.into_iter().map(|r| r.tag_id).collect();
+        out.sort();
         Ok(out)
     }
 }
 
-fn build_where(f: &TaskFilter) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
-    let mut clauses: Vec<String> = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-
-    if let Some(pid) = &f.project_id {
-        clauses.push("project_id = ?".to_string());
-        params.push(Box::new(pid.clone()));
-    }
-    if let Some(s) = &f.status {
-        clauses.push("status = ?".to_string());
-        params.push(Box::new(s.clone()));
-    }
-    if let Some(p) = f.priority {
-        clauses.push("priority = ?".to_string());
-        params.push(Box::new(p));
-    }
-    if let Some(b) = f.inbox {
-        clauses.push("inbox = ?".to_string());
-        params.push(Box::new(if b { 1 } else { 0 }));
-    }
-    if let Some(t) = &f.search {
-        clauses.push("title LIKE ?".to_string());
-        params.push(Box::new(format!("%{t}%")));
-    }
-    if let Some(tid) = &f.tag_id {
-        clauses.push("id IN (SELECT task_id FROM task_tags WHERE tag_id = ?)".to_string());
-        params.push(Box::new(tid.clone()));
-    }
-    if let Some(d) = &f.due_before {
-        clauses.push("(due_date IS NOT NULL AND due_date <= ?)".to_string());
-        params.push(Box::new(d.clone()));
-    }
-    if let Some(d) = &f.due_after {
-        clauses.push("(due_date IS NOT NULL AND due_date >= ?)".to_string());
-        params.push(Box::new(d.clone()));
-    }
-
-    if clauses.is_empty() {
-        ("1=1".to_string(), params)
-    } else {
-        (clauses.join(" AND "), params)
+/// 把 SeaORM `Model` 转换为前端 DTO
+fn model_to_dto(m: TaskModel, tag_ids: Vec<String>) -> Task {
+    Task {
+        id: m.id,
+        project_id: m.project_id,
+        title: m.title,
+        description: m.description,
+        priority: m.priority,
+        status: m.status,
+        due_date: m.due_date,
+        started_at: m.started_at,
+        completed_at: m.completed_at,
+        estimated_minutes: m.estimated_minutes,
+        actual_minutes: Some(m.actual_minutes),
+        is_favorite: m.is_favorite != 0,
+        inbox: m.inbox != 0,
+        created_at: m.created_at,
+        updated_at: m.updated_at,
+        tag_ids,
     }
 }
 
-fn row_to_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
-    Ok(Task {
-        id: r.get(0)?,
-        project_id: r.get(1)?,
-        title: r.get(2)?,
-        description: r.get(3)?,
-        priority: r.get(4)?,
-        status: r.get(5)?,
-        due_date: r.get(6)?,
-        started_at: r.get(7)?,
-        completed_at: r.get(8)?,
-        estimated_minutes: r.get(9)?,
-        actual_minutes: r.get(10)?,
-        is_favorite: {
-            let v: i32 = r.get(11)?;
-            v != 0
-        },
-        inbox: {
-            let v: i32 = r.get(12)?;
-            v != 0
-        },
-        created_at: r.get(13)?,
-        updated_at: r.get(14)?,
-        tag_ids: vec![],
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::entities::project;
+    use sea_orm::{ConnectionTrait, DbBackend, Schema};
+    use tempfile::tempdir;
+
+    /// 构造内存 SQLite + 应用 schema（projects + tasks + task_tags）的连接
+    async fn build_test_db() -> Arc<DatabaseConnection> {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = DbBackend::Sqlite;
+        let schema = Schema::new(backend);
+        let stmts = [
+            schema.create_table_from_entity(project::Entity),
+            schema.create_table_from_entity(TaskEntity),
+            schema.create_table_from_entity(TaskTagEntity),
+        ];
+        for stmt in stmts {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        Arc::new(db)
+    }
+
+    fn sample_input(title: &str) -> TaskInput {
+        TaskInput {
+            title: title.to_string(),
+            project_id: None,
+            description: Some("desc".to_string()),
+            priority: 1,
+            due_date: None,
+            estimated_minutes: Some(60),
+            is_favorite: false,
+            inbox: true,
+            tag_ids: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn create_and_get_round_trip() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("Hello")).await.unwrap();
+        assert_eq!(t.title, "Hello");
+        assert_eq!(t.priority, 1);
+        assert_eq!(t.status, "todo");
+        assert!(t.inbox);
+
+        let got = svc.get(&t.id).await.unwrap();
+        assert_eq!(got.id, t.id);
+        assert_eq!(got.title, "Hello");
+    }
+
+    #[tokio::test]
+    async fn inbox_auto_when_no_project() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("A")).await.unwrap();
+        assert!(t.inbox, "no project → inbox=true");
+    }
+
+    #[tokio::test]
+    async fn update_partial_fields() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("原标题")).await.unwrap();
+        let updated = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    title: Some("新标题".to_string()),
+                    priority: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.title, "新标题");
+        assert_eq!(updated.priority, 0);
+    }
+
+    #[tokio::test]
+    async fn complete_and_reopen() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("X")).await.unwrap();
+        let done = svc.complete(&t.id, true).await.unwrap();
+        assert_eq!(done.status, "done");
+        assert!(done.completed_at.is_some());
+        let reopened = svc.complete(&t.id, false).await.unwrap();
+        assert_eq!(reopened.status, "todo");
+        assert!(reopened.completed_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn delete_then_get_not_found() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("Y")).await.unwrap();
+        svc.delete(&t.id).await.unwrap();
+        let r = svc.get(&t.id).await;
+        assert!(matches!(r, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn list_filters_by_status() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t1 = svc.create(sample_input("todo-task")).await.unwrap();
+        let _ = svc.create(sample_input("another-todo")).await.unwrap();
+        svc.complete(&t1.id, true).await.unwrap();
+
+        let dones = svc
+            .list(TaskFilter {
+                status: Some("done".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(dones.len(), 1);
+        assert_eq!(dones[0].id, t1.id);
+    }
+
+    #[tokio::test]
+    async fn list_search_by_title() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        svc.create(sample_input("设计海绵城市")).await.unwrap();
+        svc.create(sample_input("编写报告")).await.unwrap();
+        let found = svc
+            .list(TaskFilter {
+                search: Some("海绵".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "设计海绵城市");
+    }
+
+    #[tokio::test]
+    async fn tag_ids_associations() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let mut input = sample_input("tagged");
+        input.tag_ids = vec!["tag-1".to_string(), "tag-2".to_string()];
+        let t = svc.create(input).await.unwrap();
+        let mut ids = t.tag_ids.clone();
+        ids.sort();
+        assert_eq!(ids, vec!["tag-1".to_string(), "tag-2".to_string()]);
+        // 更新：覆盖标签
+        let updated = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    tag_ids: Some(vec!["tag-3".to_string()]),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.tag_ids, vec!["tag-3".to_string()]);
+        // 不传 tag_ids：保留原标签
+        let kept = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    title: Some("保持".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(kept.tag_ids, vec!["tag-3".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn move_to_project_clears_inbox() {
+        let db = build_test_db().await;
+        // 创建一个项目
+        use crate::db::entities::project::ActiveModel as ProjectActive;
+        let pid = new_uuid();
+        let now = now_iso();
+        let tmp = tempdir().unwrap();
+        ProjectActive {
+            id: Set(pid.clone()),
+            name: Set("P1".to_string()),
+            code: Set(None),
+            project_type: Set("sponge".to_string()),
+            phase: Set("scheme".to_string()),
+            client: Set(None),
+            start_date: Set(None),
+            end_date: Set(None),
+            status: Set("active".to_string()),
+            archived_at: Set(None),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+            notes: Set(None),
+            folder_path: Set(tmp.path().to_string_lossy().to_string()),
+            color: Set(None),
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("move-me")).await.unwrap();
+        assert!(t.inbox);
+        let moved = svc.move_to_project(&t.id, Some(pid.clone())).await.unwrap();
+        assert_eq!(moved.project_id.as_deref(), Some(pid.as_str()));
+        assert!(!moved.inbox);
+    }
 }

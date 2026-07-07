@@ -1,0 +1,168 @@
+/**
+ * KanbanView 组件
+ *
+ * 任务看板视图：4 列（待办 / 进行中 / 已完成 / 已取消）。
+ * 每列内任务卡片紧凑显示（标题 + 优先级徽章 + 截止日期）。
+ */
+import { Check, Inbox } from "lucide-react";
+import type { Task } from "@/types/task";
+import { PRIORITY_LABELS, formatDate } from "@/lib/format";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/ui/button";
+import { isOverdue, isToday } from "@/lib/format";
+import { Empty } from "@/components/features/common/Empty";
+
+type Status = "todo" | "doing" | "done" | "cancelled";
+
+interface Props {
+  tasks: Task[];
+  onComplete?: (taskId: string) => void;
+  onEdit?: (taskId: string) => void;
+  onDelete?: (taskId: string) => void;
+}
+
+interface Column {
+  key: Status;
+  label: string;
+  match: (s: string) => boolean;
+}
+
+const COLUMNS: Column[] = [
+  { key: "todo", label: "待办", match: (s) => s === "todo" },
+  { key: "doing", label: "进行中", match: (s) => s === "doing" },
+  { key: "done", label: "已完成", match: (s) => s === "done" },
+  { key: "cancelled", label: "已取消", match: (s) => s === "cancelled" },
+];
+
+function bucketize(tasks: Task[]): Record<Status, Task[]> {
+  const out: Record<Status, Task[]> = {
+    todo: [],
+    doing: [],
+    done: [],
+    cancelled: [],
+  };
+  for (const t of tasks) {
+    const col = COLUMNS.find((c) => c.match(t.status));
+    if (col) out[col.key].push(t);
+  }
+  return out;
+}
+
+export function KanbanView({ tasks, onComplete, onEdit }: Props) {
+  if (tasks.length === 0) {
+    return <Empty title="没有任务" desc="在列表视图下创建新任务" icon={<Inbox className="h-8 w-8" />} />;
+  }
+
+  const buckets = bucketize(tasks);
+
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {COLUMNS.map((col) => (
+        <KanbanColumn
+          key={col.key}
+          column={col}
+          tasks={buckets[col.key]}
+          onComplete={onComplete}
+          onEdit={onEdit}
+        />
+      ))}
+    </div>
+  );
+}
+
+interface ColumnProps {
+  column: Column;
+  tasks: Task[];
+  onComplete?: (taskId: string) => void;
+  onEdit?: (taskId: string) => void;
+}
+
+function KanbanColumn({ column, tasks, onComplete, onEdit }: ColumnProps) {
+  return (
+    <div
+      data-testid={`kanban-col-${column.key}`}
+      className="flex h-full flex-col rounded-lg border border-border bg-card"
+    >
+      <div className="flex items-center justify-between border-b border-border px-3 py-2">
+        <span className="text-sm font-semibold">{column.label}</span>
+        <span className="text-xs text-muted-foreground">{tasks.length}</span>
+      </div>
+      <div className="flex-1 space-y-2 p-2">
+        {tasks.length === 0 ? (
+          <div className="rounded border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
+            暂无
+          </div>
+        ) : (
+          tasks.map((t) => (
+            <KanbanCard
+              key={t.id}
+              task={t}
+              onComplete={onComplete}
+              onEdit={onEdit}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface CardProps {
+  task: Task;
+  onComplete?: (taskId: string) => void;
+  onEdit?: (taskId: string) => void;
+}
+
+function KanbanCard({ task, onComplete, onEdit }: CardProps) {
+  const overdue = task.status !== "done" && task.status !== "cancelled" && isOverdue(task.due_date);
+  const today = isToday(task.due_date);
+  return (
+    <div
+      data-testid={`kanban-card-${task.id}`}
+      className="group rounded-md border border-border bg-background p-2 shadow-sm transition-colors hover:bg-secondary"
+    >
+      <div
+        className="cursor-pointer text-sm font-medium leading-snug"
+        onClick={() => onEdit?.(task.id)}
+      >
+        {task.title}
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-1 text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5">
+          <span
+            className={cn(
+              "rounded px-1.5 py-0.5 text-[10px] font-medium",
+              task.priority === 0 && "bg-red-100 text-red-700",
+              task.priority === 1 && "bg-amber-100 text-amber-700",
+              task.priority === 2 && "bg-blue-100 text-blue-700",
+              task.priority === 3 && "bg-gray-100 text-gray-700"
+            )}
+          >
+            {PRIORITY_LABELS[task.priority] ?? `P${task.priority}`}
+          </span>
+          {task.due_date && (
+            <span
+              className={cn(
+                overdue && "font-semibold text-red-600",
+                today && !overdue && "font-semibold text-amber-600"
+              )}
+            >
+              {formatDate(task.due_date)}
+            </span>
+          )}
+        </div>
+        {task.status !== "done" && task.status !== "cancelled" && onComplete && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-xs"
+            onClick={() => onComplete(task.id)}
+            aria-label={`完成 ${task.title}`}
+          >
+            <Check className="h-3 w-3" />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -40,6 +40,12 @@ impl From<reqwest::Error> for AppError {
     }
 }
 
+impl From<sea_orm::DbErr> for AppError {
+    fn from(e: sea_orm::DbErr) -> Self {
+        AppError::Other(format!("数据库错误: {e}"))
+    }
+}
+
 /// Tauri 命令返回类型
 pub type CmdResult<T> = Result<T, AppError>;
 

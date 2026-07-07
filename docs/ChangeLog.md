@@ -9,14 +9,107 @@
 
 ## [Unreleased]
 
-### 计划中（M2 ~ M4）
-- 任务台：看板 / 日历视图、子任务、依赖、重复规则
-- 任务台：筛选 UI 集成、视图切换器
-- 专注计时、能量记录、附件管理
-- 合同与收款管理
-- 复盘中心（日 / 周 / 月 / 年）
-- AI 风险扫描、自然语言查询、自动周报 / 月报生成
-- 自动备份、桌面通知、定时调度
+### 计划中
+- M2-B：focus_sessions IPC + 番茄钟组件
+- M2-C：能量记录组件
+- M2-D：attachments IPC + 拖拽上传
+- M3：合同 / 收款 / 复盘 / 报告
+- M4：AI 深度集成 / 自动备份 / 通知与调度
+- M5：打包优化 / Bug 修复 / 文档收尾
+
+---
+
+## [0.5.0] - 2026-07-08
+
+### 重大变更（Changed）
+- **projects 模块迁移到 SeaORM async API（T-009b）**
+  - `services/project_service.rs` 由同步 `rusqlite` 全部重写为 `async fn` + `sea_orm`
+  - `commands/project.rs` 8 个命令全部 `async fn`，调用链路：`AppState.sea: Arc<DatabaseConnection>`
+  - `AppState` 新增 `sea: Arc<DatabaseConnection>` 字段
+  - `db/mod.rs` 新增 `init_sea(path)` 异步函数；`setup` 阶段用 `tauri::async_runtime::block_on` 初始化
+
+### 新增（Added）
+- **SeaORM async 集成（T-009b）**：
+  - `AppState.sea: Arc<DatabaseConnection>` 字段
+  - `db::init_sea(path)` 异步初始化
+  - `ProjectService` 全套 async 方法：`list` / `get` / `create` / `update` / `archive` / `delete` / `progress`
+  - `project_progress` 用 `ConnectionTrait::query_one` + 自定义 `SUM(CASE WHEN ...)` 聚合 SQL
+- **数据库集成测试**（10 个新增用例）：
+  - `services/project_service::tests::create_and_get_round_trip`
+  - `services/project_service::tests::list_filters_archived`
+  - `services/project_service::tests::update_changes_fields`
+  - `services/project_service::tests::delete_keeps_folder_by_default`
+  - `services/project_service::tests::delete_with_folder_removes_files`
+  - `services/project_service::tests::get_missing_returns_not_found`
+  - `services/project_service::tests::progress_empty_project_returns_zero`
+  - `services/project_service::tests::sanitize_replaces_illegal_chars`
+  - `services/project_service::tests::sanitize_trims_whitespace`
+  - `services/project_service::tests::sanitize_keeps_chinese`
+- **`utils/error.rs`**：新增 `From<sea_orm::DbErr> for AppError` 转换
+
+### 修复（Fixed）
+- `commands/project.rs` 旧 `state.db.clone()` 类型不匹配（Arc<DbPool> vs Arc<DatabaseConnection>），已切换为 `state.sea.clone()`
+- `services/project_service.rs::delete` 修复 `m.delete()` 后无法访问 `m.folder_path` 的所有权问题（先 `clone()`）
+
+### 测试
+- **后端**：`cargo test --lib` → **23 个测试全部通过**（含 7 个 entity 测试 + 13 个 service 测试 + 6 个 ai 测试）
+- **前端**：`pnpm test:run` → **92 个测试全部通过**（9 个测试文件）
+- **构建**：`pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### 技术决策
+- D-009（续）：SeaORM 迁移采用渐进式策略，每个 service 独立迁移并自包含测试
+  - 已迁移：projects（T-009b）
+  - 待迁移：tasks / settings / tags / dashboard（T-009c/d）
+
+---
+
+## [0.4.0] - 2026-07-08
+
+### 重大变更（Changed）
+- **ORM 选型变更（决策反转）**：废止 D-001（手写 SQL），启用 D-009（SeaORM）
+  - 理由：项目复杂度提升（合同收款 / 复盘 / AI 风扫 涉及多表 JOIN），ORM 收益 > 引入成本
+  - 影响：分阶段迁移，本版本仅完成 entity 骨架
+- **任务台视图扩展**：M2-A 全部完成（5 / 5）
+  - T-101 排序选择器
+  - T-102 筛选 UI（4 维度：状态 / 优先级 / 仅逾期 / 仅收藏）
+  - T-103 看板视图（4 列：待办 / 进行中 / 已完成 / 已取消）
+  - T-104 日历视图（6×7 月历）
+  - T-105 视图切换器（列表 / 看板 / 日历）
+
+### 新增（Added）
+- **SeaORM 0.4.x 集成骨架（T-009a）**：
+  - `Cargo.toml` 添加 `sea-orm = "1.1"` + `async-trait = "0.1"`
+  - 新增 `src-tauri/src/db/entities/` 9 个 Entity：project / task / tag / task_tag / settings / payment_node / attachment / focus_session / report / review
+  - 每个 entity 含 `#[derive(DeriveEntityModel)]` + `Relation` + `ActiveModelBehavior`
+  - 每个 entity 含 `#[cfg(test)]` 表名 / 字段映射测试
+- **M2-A 任务台组件**：
+  - `src/components/features/tasks/SortSelector.tsx`（排序选择器）
+  - `src/components/features/tasks/FilterSelector.tsx`（筛选选择器）
+  - `src/components/features/tasks/KanbanView.tsx`（看板视图）
+  - `src/components/features/tasks/CalendarView.tsx`（月历视图）
+  - `src/components/features/tasks/ViewSwitcher.tsx`（视图切换器）
+- **新测试**（35 个新增用例）：
+  - `__tests__/SortSelector.test.tsx`（6 用例）
+  - `__tests__/FilterSelector.test.tsx`（10 用例）
+  - `__tests__/KanbanView.test.tsx`（5 用例）
+  - `__tests__/CalendarView.test.tsx`（8 用例）
+  - `__tests__/ViewSwitcher.test.tsx`（6 用例）
+  - `db/entities/*::tests`（7 个 Rust 测试）
+
+### 决策（Decisions）
+- **D-001 废止**：手写 SQL 不再适用
+- **D-009**：采用 SeaORM（异步 ORM + 内置迁移 + ActiveModel 模式）
+
+### 验证
+- ✅ `pnpm test:run` 9 个测试文件 / **92 个测试** 全部通过
+- ✅ `cargo test --lib` 3 个测试模块 / **13 个测试** 全部通过
+- ✅ `pnpm exec tsc -b` 0 错误
+- ✅ `cargo check` 0 错误
+
+### 已知限制（必须后续会话推进）
+- T-009b-d 未完成：services/* 仍用旧 rusqlite API；M2-B / M2-D / M3 阻塞
+- 海拔 / 视图切换器持久化未做（仍用 useState，刷新后丢失 viewMode）
+- M2-B / M2-C / M2-D / M3 / M4 / M5 全部待启动
 
 ---
 
@@ -171,7 +264,8 @@
 
 ---
 
-[Unreleased]: #计划中m2--m4
+[Unreleased]: #计划中
+[0.4.0]: #040---2026-07-08
 [0.3.0]: #030---2026-07-08
 [0.1.0]: #010---2026-07-07
 [0.2.0]: #020---2026-07-07

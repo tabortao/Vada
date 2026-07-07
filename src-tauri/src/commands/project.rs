@@ -1,4 +1,4 @@
-use std::sync::Arc;
+//! 项目 IPC 命令（SeaORM 异步）
 
 use tauri::State;
 
@@ -8,72 +8,65 @@ use crate::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> ProjectService {
-    ProjectService::new(state.db.clone())
+    ProjectService::new(state.sea.clone())
 }
 
 #[tauri::command]
-pub fn project_list(
+pub async fn project_list(
     state: State<'_, AppState>,
     include_archived: Option<bool>,
 ) -> CmdResult<Vec<Project>> {
-    service(&state).list(include_archived.unwrap_or(false))
+    service(&state).list(include_archived.unwrap_or(false)).await
 }
 
 #[tauri::command]
-pub fn project_get(state: State<'_, AppState>, id: String) -> CmdResult<Project> {
-    service(&state).get(&id)
+pub async fn project_get(state: State<'_, AppState>, id: String) -> CmdResult<Project> {
+    service(&state).get(&id).await
 }
 
 #[tauri::command]
-pub fn project_create(
+pub async fn project_create(
     state: State<'_, AppState>,
     input: ProjectInput,
 ) -> CmdResult<Project> {
     let data_dir = state.settings.data_dir();
-    let s = service(&state);
-    // 把 Arc<DbPool> 传出去不再用 service
-    let _ = Arc::clone(&state.db);
-    s.create(input, data_dir)
+    service(&state).create(input, data_dir).await
 }
 
 #[tauri::command]
-pub fn project_update(
+pub async fn project_update(
     state: State<'_, AppState>,
     id: String,
     input: ProjectInput,
 ) -> CmdResult<Project> {
-    service(&state).update(&id, input)
+    service(&state).update(&id, input).await
 }
 
 #[tauri::command]
-pub fn project_archive(
-    state: State<'_, AppState>,
-    id: String,
-) -> CmdResult<Project> {
-    service(&state).archive(&id, true)
+pub async fn project_archive(state: State<'_, AppState>, id: String) -> CmdResult<Project> {
+    service(&state).archive(&id, true).await
 }
 
 #[tauri::command]
-pub fn project_unarchive(
-    state: State<'_, AppState>,
-    id: String,
-) -> CmdResult<Project> {
-    service(&state).archive(&id, false)
+pub async fn project_unarchive(state: State<'_, AppState>, id: String) -> CmdResult<Project> {
+    service(&state).archive(&id, false).await
 }
 
 #[tauri::command]
-pub fn project_delete(
+pub async fn project_delete(
     state: State<'_, AppState>,
     id: String,
     delete_folder: Option<bool>,
 ) -> CmdResult<()> {
-    service(&state).delete(&id, delete_folder.unwrap_or(false))
+    service(&state)
+        .delete(&id, delete_folder.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]
-pub fn project_progress(
+pub async fn project_progress(
     state: State<'_, AppState>,
     project_id: String,
 ) -> CmdResult<ProjectProgress> {
-    service(&state).progress(&project_id)
+    service(&state).progress(&project_id).await
 }

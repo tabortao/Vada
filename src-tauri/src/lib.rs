@@ -10,10 +10,14 @@ mod services;
 mod utils;
 
 use db::DbPool;
+use sea_orm::DatabaseConnection;
 use services::settings_service::SettingsService;
 
 pub struct AppState {
+    /// 旧 rusqlite 连接池（settings / 渐进式迁移中的表仍在用）
     pub db: Arc<DbPool>,
+    /// SeaORM 异步连接（projects 等已迁移模块使用）
+    pub sea: Arc<DatabaseConnection>,
     pub settings: Arc<SettingsService>,
 }
 
@@ -34,16 +38,24 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir).ok();
             let db_path = data_dir.join("vada.db");
 
-            // 初始化数据库
+            // 初始化 rusqlite 连接池
             let pool = db::init_pool(&db_path).expect("数据库初始化失败");
             db::migrations::run(&pool).expect("数据库迁移失败");
 
+            // 初始化 SeaORM 异步连接（同步上下文用 block_on 启动）
+            let sea = tauri::async_runtime::block_on(async {
+                db::init_sea(&db_path).await.expect("SeaORM 初始化失败")
+            });
+
             // 初始化设置
-            let settings_service = Arc::new(SettingsService::new(pool.clone(), data_dir.clone()));
-            settings_service.bootstrap().expect("设置初始化失败");
+            let settings_service = Arc::new(SettingsService::new(Arc::new(sea.clone()), data_dir.clone()));
+            tauri::async_runtime::block_on(async {
+                settings_service.bootstrap().await.expect("设置初始化失败");
+            });
 
             app.manage(AppState {
                 db: pool.clone(),
+                sea: Arc::new(sea),
                 settings: settings_service,
             });
 

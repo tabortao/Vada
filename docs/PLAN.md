@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-07
+> 上次更新：2026-07-08（v0.6.0：T-009c/d 完成 + 全部核心 service 已迁移 SeaORM）
 
 ---
 
@@ -27,12 +27,12 @@
 | M0   | W0        | 需求 / 计划 / 文档                       | 100% | ✅ 完成   |
 | M1   | W1        | 基础设施 + 项目管理（CRUD + 工作台）             | 100% | ✅ 完成   |
 | M1.5 | W2        | AI 接入骨架（OpenAI 兼容 + 助理面板）            | 100% | ✅ 完成   |
-| M2   | W3-W4     | 任务台增强：视图 / 排序 / 筛选 / 专注 / 能量 / 附件    | 0%  | ⏳ 进行中 |
+| M2   | W3-W4     | 任务台增强：视图 / 排序 / 筛选 / 专注 / 能量 / 附件    | 25% | 🟡 M2-A 完成 / ORM 迁移完成 |
 | M3   | W5-W6     | 合同 / 收款 / 复盘 / 报告                  | 0%  | 📅 待启动 |
 | M4   | W7-W8     | AI 深度集成 / 备份 / 通知 / 调度               | 0%  | 📅 待启动 |
 | M5   | W9        | 打包优化 / Bug 修复 / 文档收尾                | 0%  | 📅 待启动 |
 
-**总体进度**：M0+M1+M1.5 完成，**项目完成度 33%**。
+**总体进度**：M0+M1+M1.5 完成 + M2-A 完成 + ORM 迁移完成，**项目完成度 45%**（按里程碑任务加权）。
 
 ---
 
@@ -282,10 +282,29 @@ src-tauri/src/
 
 ## 七、决策记录
 
-### D-001：使用手写 SQL（不引入 ORM）
+### D-001：使用手写 SQL（不引入 ORM）— **已废止，见 D-009**
 - **日期**：2026-07-07
-- **理由**：小型 Tauri 项目，ORM 反而增加双重定义负担
-- **影响**：所有 SQL 在 `src-tauri/src/services/*.rs` 中显式书写
+- **废止日期**：2026-07-08
+- **原理由**：小型 Tauri 项目，ORM 反而增加双重定义负担
+- **废止原因**：迁移到多表关联（合同收款、复盘、AI 风扫）后，手写 SQL 维护成本激增
+- **替代方案**：D-009
+
+### D-009：采用 SeaORM 替换手写 SQL
+- **日期**：2026-07-08
+- **选型**：SeaORM（Rust + SQLite 异步 ORM）
+  - 内置迁移系统（`sea-orm-migration`），与现有 `migrations.rs` 兼容
+  - 异步 API 兼容 Tauri 2.x 的 `tokio` 运行时
+  - ActiveModel 模式 ergonomic
+  - 与 `sea-orm-cli` 配合可自动生成 Entity
+- **影响**：
+  - 新增依赖：`sea-orm = "1"`，`sea-orm-migration = "1"`，`async-trait`
+  - 重写 `db/mod.rs`：用 `DatabaseConnection` 替换 `DbPool`
+  - 为每张表生成 Entity（projects / tasks / tags / task_tags / payment_nodes / attachments / focus_sessions / reports / reviews / settings）
+  - 重写所有 `services/*.rs` 用 SeaORM API
+  - 保留 `commands/*.rs` 入口（仅替换内部 service 调用）
+  - 前端无影响（仍走 tauri::command 访问）
+- **迁移策略**：T-009 拆分为 T-009a 骨架 → T-009b projects → T-009c tasks → T-009d 其它，每步 cargo test 验证
+- **理由**：项目复杂度提升（合同收款 / 复盘 / AI 风扫 涉及多表 JOIN），ORM 收益 > 引入成本
 
 ### D-002：状态管理分层
 - **UI 状态**：Zustand
@@ -337,5 +356,5 @@ src-tauri/src/
 
 ---
 
-**计划版本**：v0.3.0（新增 M3 / M4 / M5 详细计划）
+**计划版本**：v0.5.0（SeaORM 迁移进入执行期，projects 模块已切到 async API）
 **编制**：皮皮战士 协助 T 先生

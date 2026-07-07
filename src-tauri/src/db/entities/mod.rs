@@ -1,0 +1,16 @@
+//! SeaORM Entity 集合
+//!
+//! 每张表对应一个 entity 模块，与 `migrations/0001_init.sql` 字段保持一致。
+//! 业务服务（`services/*.rs`）的 ORM 迁移是后续 T-009 任务；
+//! 本模块当前只做 entity 定义与字段映射的单元测试。
+
+pub mod attachment;
+pub mod focus_session;
+pub mod payment_node;
+pub mod project;
+pub mod report;
+pub mod review;
+pub mod settings;
+pub mod tag;
+pub mod task;
+pub mod task_tag;
