@@ -95,7 +95,26 @@ describe("CalendarView", () => {
     expect(screen.getByText(/2026.*6.*月/)).toBeInTheDocument();
   });
 
-  it("点击任务触发 onEdit", async () => {
+  it("点击任务优先触发 onOpenDetail（fallback 到 onEdit）", async () => {
+    const onEdit = vi.fn();
+    const onOpenDetail = vi.fn();
+    const user = userEvent.setup();
+    const tasks = [makeTask("t1", "2026-07-15T00:00:00.000Z", "中期评审")];
+    render(
+      <CalendarView
+        tasks={tasks}
+        initialDate={new Date(2026, 6, 1)}
+        onEdit={onEdit}
+        onOpenDetail={onOpenDetail}
+      />
+    );
+    const day15 = screen.getByTestId("cal-day-2026-07-15");
+    await user.click(within(day15).getByText("中期评审"));
+    expect(onOpenDetail).toHaveBeenCalledWith("t1");
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it("没有 onOpenDetail 时回退到 onEdit", async () => {
     const onEdit = vi.fn();
     const user = userEvent.setup();
     const tasks = [makeTask("t1", "2026-07-15T00:00:00.000Z", "中期评审")];

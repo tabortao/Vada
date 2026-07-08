@@ -16,6 +16,70 @@
 
 ---
 
+## [1.2.0] - 2026-07-08
+
+### 重大变更（Changed）
+- **窄导航栏主题适配**：在亮 / 暗主题下分别使用合适的浅 / 深配色
+  - 亮主题：白底深字 + 浅灰描边，与主内容区视觉一致
+  - 暗主题：深底浅字 + 中灰描边，保留原有「深色工具栏」观感
+  - 完全由 CSS 变量驱动，组件本身无主题判断逻辑
+- **AI 上下文注入**：AI 助理侧栏在对话时可读取当前项目 / 任务数据
+  - 调用 `ai_chat` 前构造 system prompt 片段，包含项目列表、任务统计、最近 30 条任务
+  - 支持「我在做什么项目」「有哪些逾期任务」「本周要做什么」等数据型问题
+- **任务详情面板**：点击任务行 / 看板卡片 / 日历事件，自动从右侧滑入 420px 详情面板
+  - 三个 Tab：专注（番茄钟 / 自由计时）/ 附件（拖拽上传 + 列表 + 删除）/ 详情（描述 + 字段）
+  - 任务必须已关联项目才能添加附件（`AttachmentPanel` 通过 `projectId` 限定）
+  - Esc 键 / 点击遮罩 关闭面板
+- **工作台移除二级面板**：`AppShell` 在未显式提供 `secondary` 内容时不再渲染 `SecondaryPanel`
+
+### 新增（Added）
+- **`src/lib/ai_context.ts`**：AI 上下文构建器
+  - `buildAiContext({ projects, tasks, maxTasks? })` 序列化为 system prompt 片段
+  - 仅包含 active 状态项目 + 按 `updated_at` 倒序的最近 N 条任务
+  - 含 8 项任务统计：总数 / 待办 / 进行中 / 已完成 / 已取消 / 逾期 / 今日截止 / 本周截止
+  - 任务标注：所属项目 / 截止日期 / 已完成 / 逾期 / 描述截断
+- **`src/lib/__tests__/ai_context.test.ts`**：8 个单测
+  - 标题 / 过滤归档 / 空数据 / 4 状态统计 / 逾期检测 / 收件箱与项目归属 / 描述截断 / maxTasks 上限
+- **`src/components/features/tasks/TaskDetailPanel.tsx`**：任务详情侧栏
+  - 三个 Tabs + 编辑 / 关闭按钮
+  - 复用 `PomodoroTimer` / `FreeTimer` / `AttachmentPanel`
+  - 描述 / 优先级 / 截止日期 / 状态 / 预估 / 实际 字段
+- **`src/components/features/tasks/__tests__/TaskDetailPanel.test.tsx`**：11 个测试
+- **`src/components/layout/__tests__/PrimaryNav.test.tsx`**：10 个测试
+  - Logo + 9 个导航项 / NavLink href / AI 助理 button / 高亮 / 主题适配 CSS 变量
+- **`src/components/features/tasks/TaskItem.tsx`**：任务行组件
+  - `onOpenDetail` 回调（点击任务行触发详情面板）
+  - 拖拽菜单加 `onClick stopPropagation` 包装，避免点击菜单触发详情
+
+### 修复（Fixed）
+- 修复 `globals.css` 浅色主题下窄导航栏仍为深底（`--sidebar: 240 6% 14%`）的问题 → 改为白底深字
+- 修复 `tailwind.config.ts` 缺少 `sidebar-accent` / `sidebar-border` 两个颜色键（hover / 描边无主题色）
+- 修复 `Project` 类型字段名不一致（`project_type` → `type`），对齐 `services/project_service.rs` 的 DTO
+- 修复 `Tasks.tsx` 缺少 `useEffect` 导入与 `detailTaskId` / `setDetailTaskId` state（详情面板 Esc 监听 + 详情对象派生）
+- 修复 `AIAssistantPanelContent.tsx` 缺少 `useProjects` / `useTasks` hook 调用（`projects` / `tasks` 引用未定义）
+
+### 测试
+- **后端**：`cargo test --lib` → **95 个测试全部通过**（无新增）
+- **前端**：`pnpm test:run` → **243 个测试全部通过**（29 个测试文件，含 10 个新增 PrimaryNav + 11 个 TaskDetailPanel + 8 个 ai_context）
+- **TS**：`pnpm tsc -b` 0 错误
+- **Rust**：`cargo check` 0 错误
+- **构建**：`pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`（构建耗时 5m 11s）
+
+### 技术决策
+- D-033：窄导航栏颜色全部由 CSS 变量驱动（`--sidebar` / `--sidebar-foreground` / `--sidebar-accent` / `--sidebar-border`），组件层不引入主题判断逻辑
+- D-034：AI 上下文注入复用 `ai_chat` 命令，system prompt 在前端拼接，避免新增 IPC
+- D-035：任务详情面板采用「右侧滑入 420px 抽屉」而非 modal，与 AI 侧栏对称；面板外的遮罩点击关闭
+- D-036：任务附件关联条件为「任务有 `project_id`」—— 收件箱任务无法添加附件（数据归属明确）
+- D-037：工作台路由（`Dashboard`）不向 `AppShell` 传 `secondary`，从而 `SecondaryPanel` 不渲染（KISS，避免在 Dashboard 内部加「禁用二级面板」状态）
+- D-038：`Project` 类型的「项目类型」字段统一为 `type`（不是 `project_type`），与后端 DTO 保持一致
+
+### 已知限制
+- AI 上下文注入目前每次发送都重新构造（无缓存）；高频对话时建议在 service 层缓存（V1.3）
+- 任务详情面板暂不支持深链（`/tasks?focus=xxx` 还没绑定自动打开详情，停留在 Dashboard 跳转）
+- 窄导航栏 AI 助理按钮在 AI 侧栏折叠时不再高亮（仅 `aria-pressed` 标识，对辅助技术友好）
+
+---
+
 ## [1.1.0] - 2026-07-08
 
 ### 重大变更（Changed）
@@ -575,6 +639,8 @@
 ---
 
 [Unreleased]: #计划中
+[1.2.0]: #120---2026-07-08
+[1.1.0]: #110---2026-07-08
 [1.0.0]: #100---2026-07-08
 [0.9.0]: #090---2026-07-08
 [0.8.0]: #080---2026-07-08

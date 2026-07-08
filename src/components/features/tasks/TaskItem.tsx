@@ -27,6 +27,7 @@ interface Props {
   onEdit: () => void;
   onDelete: () => void;
   onMove: (projectId: string | null) => void;
+  onOpenDetail?: (taskId: string) => void;
   projects: Project[];
 }
 
@@ -37,15 +38,23 @@ export function TaskItem({
   onEdit,
   onDelete,
   onMove,
+  onOpenDetail,
   projects,
 }: Props) {
   const isDone = task.status === "done";
   return (
     <div
       className={cn(
-        "group flex items-center gap-3 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
+        "group flex cursor-pointer items-center gap-3 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
         isDone && "opacity-60"
       )}
+      onClick={() => onOpenDetail?.(task.id)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onOpenDetail?.(task.id);
+      }}
+      role="button"
+      tabIndex={0}
+      data-testid="task-item"
     >
       {/* 优先级色条 */}
       <div
@@ -53,7 +62,9 @@ export function TaskItem({
         title={PRIORITY_LABELS[task.priority]}
       />
 
-      <Checkbox checked={isDone} onCheckedChange={onComplete} />
+      <div onClick={(e) => e.stopPropagation()}>
+        <Checkbox checked={isDone} onCheckedChange={onComplete} />
+      </div>
 
       <div className="flex-1 min-w-0">
         <div
@@ -61,7 +72,6 @@ export function TaskItem({
             "truncate text-sm",
             isDone && "line-through text-muted-foreground"
           )}
-          onDoubleClick={onEdit}
         >
           {task.title}
         </div>
@@ -92,32 +102,34 @@ export function TaskItem({
         </div>
       </div>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100">
-            <MoreHorizontal className="h-4 w-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onEdit}>编辑</DropdownMenuItem>
-          <DropdownMenuLabel>移动到项目</DropdownMenuLabel>
-          <DropdownMenuItem onSelect={() => onMove(null)}>📥 收件箱</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {projects.map((p) => (
-            <DropdownMenuItem key={p.id} onSelect={() => onMove(p.id)}>
-              {p.name}
+      <div onClick={(e) => e.stopPropagation()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100">
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={onEdit}>编辑</DropdownMenuItem>
+            <DropdownMenuLabel>移动到项目</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => onMove(null)}>📥 收件箱</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {projects.map((p) => (
+              <DropdownMenuItem key={p.id} onSelect={() => onMove(p.id)}>
+                {p.name}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={onDelete}
+              className="text-destructive focus:text-destructive"
+            >
+              <Trash2 className="mr-2 h-3.5 w-3.5" />
+              删除
             </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onSelect={onDelete}
-            className="text-destructive focus:text-destructive"
-          >
-            <Trash2 className="mr-2 h-3.5 w-3.5" />
-            删除
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
   );
 }

@@ -26,13 +26,27 @@ const items = [
   { to: "/settings", icon: Settings, label: "设置" },
 ];
 
+/**
+ * 窄导航栏
+ *
+ * - 60px 宽，垂直居中
+ * - 颜色完全由 `sidebar` / `sidebar-foreground` / `sidebar-accent` / `sidebar-border` CSS 变量驱动
+ *   亮 / 暗主题自动切换：亮主题 → 白底深字；暗主题 → 深底浅字
+ * - 激活项使用 `bg-primary/15 text-primary`，两个主题下都保持蓝紫色高亮
+ */
 export function PrimaryNav() {
   const { aiPanelOpen, toggleAiPanel } = useUIStore();
 
   return (
-    <aside className="flex h-full w-[60px] flex-shrink-0 flex-col items-center bg-sidebar py-3 text-sidebar-foreground">
+    <aside
+      data-testid="primary-nav"
+      className="flex h-full w-[60px] flex-shrink-0 flex-col items-center border-r border-sidebar-border bg-sidebar py-3 text-sidebar-foreground"
+    >
       {/* Logo */}
-      <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold">
+      <div
+        className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold"
+        title="Vada"
+      >
         V
       </div>
 
@@ -47,9 +61,13 @@ export function PrimaryNav() {
                 key={it.to}
                 onClick={toggleAiPanel}
                 title={it.label}
+                aria-label={it.label}
+                aria-pressed={aiPanelOpen}
+                data-testid={`nav-${it.to.slice(1)}`}
                 className={cn(
-                  "flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
-                  aiPanelOpen && "bg-secondary text-foreground"
+                  "flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors",
+                  "hover:bg-sidebar-accent hover:text-sidebar-foreground",
+                  aiPanelOpen && "bg-sidebar-accent text-sidebar-foreground"
                 )}
               >
                 <Icon className="h-5 w-5" />
@@ -62,10 +80,13 @@ export function PrimaryNav() {
               to={it.to}
               end={it.to === "/"}
               title={it.label}
+              aria-label={it.label}
+              data-testid={`nav-${it.to.slice(1) || "home"}`}
               className={({ isActive }) =>
                 cn(
-                  "flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
-                  isActive && "bg-primary/20 text-primary"
+                  "flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors",
+                  "hover:bg-sidebar-accent hover:text-sidebar-foreground",
+                  isActive && "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
                 )
               }
             >
@@ -76,7 +97,10 @@ export function PrimaryNav() {
       </nav>
 
       {/* 头像 */}
-      <div className="mt-2 flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary">
+      <div
+        className="mt-2 flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary"
+        title="个人"
+      >
         <User className="h-4 w-4" />
       </div>
     </aside>

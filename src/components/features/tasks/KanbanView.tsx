@@ -19,6 +19,7 @@ interface Props {
   onComplete?: (taskId: string) => void;
   onEdit?: (taskId: string) => void;
   onDelete?: (taskId: string) => void;
+  onOpenDetail?: (taskId: string) => void;
 }
 
 interface Column {
@@ -48,7 +49,7 @@ function bucketize(tasks: Task[]): Record<Status, Task[]> {
   return out;
 }
 
-export function KanbanView({ tasks, onComplete, onEdit }: Props) {
+export function KanbanView({ tasks, onComplete, onEdit, onOpenDetail }: Props) {
   if (tasks.length === 0) {
     return <Empty title="没有任务" desc="在列表视图下创建新任务" icon={<Inbox className="h-8 w-8" />} />;
   }
@@ -64,6 +65,7 @@ export function KanbanView({ tasks, onComplete, onEdit }: Props) {
           tasks={buckets[col.key]}
           onComplete={onComplete}
           onEdit={onEdit}
+          onOpenDetail={onOpenDetail}
         />
       ))}
     </div>
@@ -75,9 +77,10 @@ interface ColumnProps {
   tasks: Task[];
   onComplete?: (taskId: string) => void;
   onEdit?: (taskId: string) => void;
+  onOpenDetail?: (taskId: string) => void;
 }
 
-function KanbanColumn({ column, tasks, onComplete, onEdit }: ColumnProps) {
+function KanbanColumn({ column, tasks, onComplete, onEdit, onOpenDetail }: ColumnProps) {
   return (
     <div
       data-testid={`kanban-col-${column.key}`}
@@ -99,6 +102,7 @@ function KanbanColumn({ column, tasks, onComplete, onEdit }: ColumnProps) {
               task={t}
               onComplete={onComplete}
               onEdit={onEdit}
+              onOpenDetail={onOpenDetail}
             />
           ))
         )}
@@ -111,19 +115,20 @@ interface CardProps {
   task: Task;
   onComplete?: (taskId: string) => void;
   onEdit?: (taskId: string) => void;
+  onOpenDetail?: (taskId: string) => void;
 }
 
-function KanbanCard({ task, onComplete, onEdit }: CardProps) {
+function KanbanCard({ task, onComplete, onEdit, onOpenDetail }: CardProps) {
   const overdue = task.status !== "done" && task.status !== "cancelled" && isOverdue(task.due_date);
   const today = isToday(task.due_date);
   return (
     <div
       data-testid={`kanban-card-${task.id}`}
-      className="group rounded-md border border-border bg-background p-2 shadow-sm transition-colors hover:bg-secondary"
+      className="group cursor-pointer rounded-md border border-border bg-background p-2 shadow-sm transition-colors hover:bg-secondary"
+      onClick={() => onOpenDetail?.(task.id)}
     >
       <div
-        className="cursor-pointer text-sm font-medium leading-snug"
-        onClick={() => onEdit?.(task.id)}
+        className="text-sm font-medium leading-snug"
       >
         {task.title}
       </div>
@@ -156,7 +161,10 @@ function KanbanCard({ task, onComplete, onEdit }: CardProps) {
             variant="ghost"
             size="sm"
             className="h-6 px-2 text-xs"
-            onClick={() => onComplete(task.id)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onComplete(task.id);
+            }}
             aria-label={`完成 ${task.title}`}
           >
             <Check className="h-3 w-3" />

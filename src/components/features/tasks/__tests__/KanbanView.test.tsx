@@ -80,15 +80,24 @@ describe("KanbanView", () => {
     expect(onComplete).toHaveBeenCalledWith("t1");
   });
 
-  it("点击卡片触发 onEdit", async () => {
+  it("点击卡片触发 onOpenDetail", async () => {
+    const onOpenDetail = vi.fn();
     const onEdit = vi.fn();
     const user = userEvent.setup();
-    render(<KanbanView tasks={sample} onEdit={onEdit} />);
+    render(
+      <KanbanView
+        tasks={sample}
+        onEdit={onEdit}
+        onOpenDetail={onOpenDetail}
+      />,
+    );
 
     const card = screen.getByTestId("kanban-card-t1");
     await user.click(within(card).getByText("任务1-待办"));
 
-    expect(onEdit).toHaveBeenCalledWith("t1");
+    expect(onOpenDetail).toHaveBeenCalledWith("t1");
+    // 编辑应该不被触发
+    expect(onEdit).not.toHaveBeenCalled();
   });
 
   it("空状态显示占位文字", () => {

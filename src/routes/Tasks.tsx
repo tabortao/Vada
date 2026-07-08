@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
@@ -41,6 +41,7 @@ export function Tasks() {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
 
   const filter = buildFilter(view, extra.status ?? null);
   const { data: tasks = [], isLoading } = useTasks(filter);
@@ -66,6 +67,26 @@ export function Tasks() {
       setDialogOpen(true);
     }
   };
+
+  const handleOpenDetail = (taskId: string) => {
+    setDetailTaskId(taskId);
+  };
+
+  // Esc 键关闭详情面板
+  useEffect(() => {
+    if (!detailTaskId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailTaskId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailTaskId]);
+
+  // 详情任务对象
+  const detailTask = detailTaskId ? tasks.find((x) => x.id === detailTaskId) ?? null : null;
+  const detailProjectName = detailTask?.project_id
+    ? projectMap.get(detailTask.project_id)?.name
+    : "收件箱";
 
   return (
     <>
@@ -118,9 +139,10 @@ export function Tasks() {
                 completeTask.mutate({ id, complete: true })
               }
               onEdit={handleEdit}
+              onOpenDetail={handleOpenDetail}
             />
           ) : viewMode === "calendar" ? (
-            <CalendarView tasks={sortedTasks} onEdit={handleEdit} />
+            <CalendarView tasks={sortedTasks} onEdit={handleEdit} onOpenDetail={handleOpenDetail} />
           ) : (
             <div className="space-y-4">
               {groups.map((g) => (
@@ -144,6 +166,7 @@ export function Tasks() {
                         }}
                         onDelete={() => deleteTask.mutate(t.id)}
                         onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
+                        onOpenDetail={handleOpenDetail}
                         projects={projects}
                       />
                     ))}

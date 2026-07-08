@@ -15,6 +15,7 @@ interface Props {
   tasks: Task[];
   initialDate?: Date;
   onEdit?: (taskId: string) => void;
+  onOpenDetail?: (taskId: string) => void;
 }
 
 const WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
@@ -93,7 +94,7 @@ function buildMonthGrid(year: number, monthIdx: number, tasks: Task[]): Cell[] {
   return cells;
 }
 
-export function CalendarView({ tasks, initialDate, onEdit }: Props) {
+export function CalendarView({ tasks, initialDate, onEdit, onOpenDetail }: Props) {
   const [cursor, setCursor] = useState<Date>(
     initialDate ?? new Date()
   );
@@ -149,7 +150,7 @@ export function CalendarView({ tasks, initialDate, onEdit }: Props) {
 
       <div className="grid flex-1 grid-cols-7 grid-rows-6 gap-px overflow-hidden rounded border border-border bg-border">
         {cells.map((c) => (
-          <CalendarCell key={c.key} cell={c} onEdit={onEdit} />
+          <CalendarCell key={c.key} cell={c} onEdit={onEdit} onOpenDetail={onOpenDetail} />
         ))}
       </div>
     </div>
@@ -159,9 +160,10 @@ export function CalendarView({ tasks, initialDate, onEdit }: Props) {
 interface CellProps {
   cell: Cell;
   onEdit?: (taskId: string) => void;
+  onOpenDetail?: (taskId: string) => void;
 }
 
-function CalendarCell({ cell, onEdit }: CellProps) {
+function CalendarCell({ cell, onEdit, onOpenDetail }: CellProps) {
   const shown = cell.tasks.slice(0, MAX_TASKS_PER_CELL);
   const more = cell.tasks.length - shown.length;
   return (
@@ -179,9 +181,9 @@ function CalendarCell({ cell, onEdit }: CellProps) {
         {shown.map((t) => (
           <button
             key={t.id}
-            onClick={() => onEdit?.(t.id)}
+            onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
             className={cn(
-              "truncate rounded px-1 text-left text-[11px] hover:bg-secondary",
+              "cursor-pointer truncate rounded px-1 text-left text-[11px] hover:bg-secondary",
               t.status === "done" && "line-through text-muted-foreground"
             )}
             title={t.title}

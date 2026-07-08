@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v1.1.0：M3-C「报告生成」完成）
+> 上次更新：2026-07-08（v1.2.0：AI 上下文 + 任务详情面板 + 窄导航栏主题适配）
 
 ---
 
@@ -640,6 +640,96 @@
   - `pnpm tsc -b` → 0 错误
   - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
 
+### T-901：AI 上下文注入（AI 可读取项目 / 任务数据）✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.2.0）
+- **工时**：~25 min
+- **前置依赖**：无
+- **产出**：
+  - `src/lib/ai_context.ts`：`buildAiContext({ projects, tasks, maxTasks? })` 序列化为 system prompt 片段
+    - 包含 active 项目列表（最多 20 个）
+    - 任务统计（总数 / 4 状态 / 逾期 / 今日截止 / 本周截止）
+    - 任务列表（按 updated_at 倒序，默认 30 条）
+    - 每条任务标注：项目 / 截止 / 已完成 / 逾期 / 描述截断
+  - `src/lib/__tests__/ai_context.test.ts`（8 个单测）
+  - `src/components/features/ai/AIAssistantPanelContent.tsx`：
+    - 引入 `useProjects` / `useTasks` hooks
+    - 每次发送时构造 system prompt 注入到 `ai_chat`
+- **关键设计**：
+  - 纯函数（不依赖 React），便于单元测试
+  - 仅包含 active 项目，archived 自动过滤
+  - 描述截断 60 字符避免 prompt 爆炸
+  - 逾期判定：`due_date < now - 24h`（给当天截止的任务一个宽限期）
+- **修复**：
+  - 修复 `Project` 类型字段名不一致（`project_type` → `type`）
+  - 修复 `AIAssistantPanelContent.tsx` 缺 `useProjects` / `useTasks` hook
+- **验证**：
+  - `pnpm test:run` → 8 个 ai_context 测试通过
+  - 浅色 / 深色主题下 AI 侧栏正常显示（无主题相关 regression）
+
+### T-902：任务详情面板（点击任务展开详情 + 附件）✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.2.0）
+- **工时**：~60 min
+- **前置依赖**：T-401 / T-402 / T-403（附件管理）+ T-201 / T-202（专注）
+- **产出**：
+  - `src/components/features/tasks/TaskDetailPanel.tsx`：右侧滑入 420px 抽屉
+    - 三个 Tabs：专注（番茄钟 / 自由计时）/ 附件（拖拽上传 + 列表 + 删除）/ 详情（描述 + 字段）
+    - 任务必须已关联项目才能添加附件
+    - Esc 键 / 点击遮罩 关闭面板
+  - `src/components/features/tasks/__tests__/TaskDetailPanel.test.tsx`（11 个测试）
+  - `src/components/features/tasks/TaskItem.tsx` 增加 `onOpenDetail` 回调（点击任务行触发详情面板）
+  - `src/components/features/tasks/KanbanView.tsx` / `CalendarView.tsx` 增加 `onOpenDetail` 回调（点击卡片 / 日历事件触发）
+  - `src/routes/Tasks.tsx`：
+    - 新增 `detailTaskId` state
+    - Esc 键监听关闭详情
+    - 渲染 `<TaskDetailPanel>` 在右下方
+  - `src/components/layout/AppShell.tsx`：
+    - 移除 `AppShell` 的固定二级面板，改为「仅当显式传 `secondary` 时才渲染」
+    - `Dashboard` 路由不传 `secondary`，工作台不再显示二级面板
+- **关键设计**：
+  - 详情面板与 AI 侧栏对称（右侧 420px，AI 侧栏 320px）
+  - 任务行的「更多」菜单加 `onClick stopPropagation` 包装，避免点击菜单触发详情
+  - 收件箱任务（`project_id = null`）在附件 Tab 显示「需先关联项目」空态
+  - 附件 Tab 直接复用 `AttachmentPanel`，无重复代码
+- **修复**：
+  - 修复 `TaskItem.tsx` 缺少 `DropdownMenu` 外层 `onClick stopPropagation` 包装（之前 `</div>` 错误闭合）
+  - 修复 `Tasks.tsx` 缺 `useEffect` 导入 + `detailTaskId` / `setDetailTaskId` state
+- **验证**：
+  - `pnpm test:run` → 11 个 TaskDetailPanel + 10 个 PrimaryNav 测试通过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### T-904：窄导航栏颜色主题适配 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.2.0）
+- **工时**：~20 min
+- **前置依赖**：T-902（顺带完成）
+- **产出**：
+  - `src/styles/globals.css`：
+    - 浅色主题 `--sidebar: 0 0% 100%`（白底）`--sidebar-foreground: 240 10% 18%`（深字）
+    - 深色主题 `--sidebar: 240 6% 8%`（深底）`--sidebar-foreground: 0 0% 92%`（浅字）
+    - 新增 `--sidebar-accent`（hover 高亮）和 `--sidebar-border`（描边）两个变量
+  - `tailwind.config.ts` 扩展 `colors.sidebar`：DEFAULT / foreground / accent / border 四个键
+  - `src/components/layout/PrimaryNav.tsx`：
+    - 容器使用 `bg-sidebar` / `text-sidebar-foreground` / `border-r border-sidebar-border`
+    - hover / AI 侧栏展开使用 `bg-sidebar-accent`
+    - 激活路由用 `bg-primary/15 text-primary`（双主题下都保持蓝紫高亮）
+    - 9 个导航项全部加 `aria-label`（无障碍）
+    - AI 助理按钮加 `aria-pressed` 标识展开状态
+  - `src/components/layout/__tests__/PrimaryNav.test.tsx`（10 个测试）
+- **关键设计**：
+  - **完全由 CSS 变量驱动**，组件层无主题判断逻辑
+  - 切换主题（`.dark` 类）时，CSS 变量自动切换，组件无须重渲染
+  - 激活态用 `primary` 蓝紫色（双主题可见性一致），不用 `sidebar-foreground` 避免与未激活态混淆
+  - 描述：组件只读 `bg-sidebar` / `text-sidebar-foreground` 等语义类名，具体颜色在 CSS 中定义
+- **测试覆盖**（10 个）：
+  - 渲染窄导航容器 + Logo / 9 个导航项 / NavLink href / AI 助理 button / 高亮（aria-pressed）/ 激活路由高亮 / 根路径精确匹配 / CSS 变量驱动 / 用户头像
+- **验证**：
+  - `pnpm test:run` → 10 个 PrimaryNav 测试通过
+  - `pnpm tsc -b` 0 错误
+  - 浅色 / 深色主题下窄导航栏颜色都正确
+
 ---
 
 ## 完成度统计
@@ -656,11 +746,12 @@
 | M3-B  | 4   | 4    | 100% |
 | M3-C  | 2   | 2    | 100% |
 | M3-D  | 1   | 0    | 0%   |
-| **合计** | 41  | 38   | 93%  |
+| M4-Enhance  | 4   | 4    | 100% | （AI 上下文 / 任务详情 / 工作台去二级面板 / 窄导航主题）
+| **合计** | 44  | 43   | 98%  |
 
 **测试统计**：
-- 前端 vitest：26 个测试文件，**213 个测试** ✅ 全部通过
-- 后端 cargo test：13 个测试模块，**95 个测试** ✅ 全部通过（含 8 个 report_service + 11 个 review_service + 10 个 payment_service + 9 个 energy_service + 9 个 focus_service + 10 个 project_service + 7 个 task_service + 4 个 tag_service + 3 个 settings_service + 2 个 dashboard_service + 10 个 entity + 2 个 energy_record + 6 个 ai placeholder）
+- 前端 vitest：29 个测试文件，**243 个测试** ✅ 全部通过
+- 后端 cargo test：13 个测试模块，**95 个测试** ✅ 全部通过
 
 ---
 

@@ -6,6 +6,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAIStore } from "@/stores/feature";
 import { useSettings } from "@/hooks/useSettings";
+import { useTasks } from "@/hooks/useTasks";
+import { useProjects } from "@/hooks/useProjects";
+import { buildAiContext } from "@/lib/ai_context";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/cn";
 
@@ -23,6 +26,8 @@ interface ChatResponse {
 export function AIAssistantPanelContent() {
   const { data: settings } = useSettings();
   const { messages, loading, appendMessage, setLoading, clear } = useAIStore();
+  const { data: projects = [] } = useProjects();
+  const { data: tasks = [] } = useTasks();
   const [input, setInput] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -67,10 +72,18 @@ export function AIAssistantPanelContent() {
     setLoading(true);
 
     try {
+      // 构建含项目 / 任务快照的 system prompt
+      const context = buildAiContext({ projects, tasks });
+      const systemPrompt =
+        `你是 Vada AI 助理，拥有当前用户的真实项目与任务数据。\n` +
+        `当用户问及具体任务 / 项目时，优先基于以下数据回答（找不到的字段标"未知"）。\n\n` +
+        context;
       const history: ChatMessage[] = [...messages, userMsg]
         .filter((m) => m.role !== "system")
         .map(({ role, content }) => ({ role, content }));
-      const resp = await call<ChatResponse>("ai_chat", { input: { messages: history } });
+      const resp = await call<ChatResponse>("ai_chat", {
+        input: { messages: history, system: systemPrompt },
+      });
       appendMessage({ role: "assistant", content: resp.reply });
     } catch (err) {
       appendMessage({

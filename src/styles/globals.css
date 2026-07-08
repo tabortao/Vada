@@ -4,7 +4,7 @@
 
 @layer base {
   :root {
-    /* 浅色主题（备用） */
+    /* 浅色主题 */
     --background: 240 5% 96%;
     --foreground: 240 10% 10%;
 
@@ -39,8 +39,11 @@
     --input: 240 6% 88%;
     --ring: 242 64% 60%;
 
-    --sidebar: 240 6% 14%;
-    --sidebar-foreground: 0 0% 92%;
+    /* 窄导航栏：浅色主题用浅底深字 */
+    --sidebar: 0 0% 100%;
+    --sidebar-foreground: 240 10% 18%;
+    --sidebar-accent: 240 5% 94%;
+    --sidebar-border: 240 6% 88%;
 
     --radius: 0.5rem;
   }
@@ -81,8 +84,11 @@
     --input: 240 5% 22%;
     --ring: 242 64% 60%;
 
+    /* 窄导航栏：深色主题用深底浅字 */
     --sidebar: 240 6% 8%;
     --sidebar-foreground: 0 0% 92%;
+    --sidebar-accent: 240 4% 18%;
+    --sidebar-border: 240 5% 22%;
   }
 }
 
