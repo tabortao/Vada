@@ -19,7 +19,9 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { X, Pause } from "lucide-react";
 import type { FloatingBallState } from "@/lib/floatingBall";
+import type { FocusStats } from "@/types/focus";
 import { call } from "@/lib/tauri";
+import { POMODORO_MINUTES } from "@/types/focus";
 
 export function FloatingBall() {
   const [state, setState] = useState<FloatingBallState | null>(null);
@@ -52,6 +54,50 @@ export function FloatingBall() {
     const t = setInterval(() => setTick((x) => x + 1), 1000);
     return () => clearInterval(t);
   }, [state?.running]);
+
+  // 【关键修复】mount 时主动拉取当前 state，消除「等待中」竞态：
+  // 主窗口 emit 可能早于子窗口 listen 注册，导致第一条事件丢失；
+  // 通过 invoke("focus_stats") 主动拉取当前运行中 session，确保悬浮球
+  // 即使在事件丢失的情况下也能立刻显示正确状态。
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const stats = await call<FocusStats>("focus_stats");
+        if (cancelled || !stats?.current_session || stateRef.current) return;
+        const cur = stats.current_session;
+        const isPomodoro = cur.mode === "pomodoro";
+        // 计算已跑秒数（与 FocusLauncher 一致）
+        const startedMs = new Date(cur.started_at).getTime();
+        const pausedTotal = cur.paused_total_seconds ?? 0;
+        const isPaused = !!cur.paused_at;
+        const frozenAt = isPaused && cur.paused_at
+          ? new Date(cur.paused_at).getTime()
+          : Date.now();
+        const elapsedSec = Number.isFinite(startedMs) && startedMs > 0
+          ? Math.max(0, Math.floor((frozenAt - startedMs) / 1000) - pausedTotal)
+          : 0;
+        const totalSec = isPomodoro ? (POMODORO_MINUTES * 60) : 0;
+        const displaySec = isPomodoro ? Math.max(0, totalSec - elapsedSec) : elapsedSec;
+        setState({
+          mode: isPomodoro ? "pomodoro" : "free",
+          task_title: "",
+          seconds: displaySec,
+          total_seconds: totalSec,
+          running: !isPaused,
+          paused: isPaused,
+          session_id: cur.id,
+        });
+      } catch {
+        // 非 Tauri 环境忽略
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // 仅在 mount 时执行一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 单击 / 双击判定
   // 用一个 250ms 窗口延迟处理单击：若 250ms 内有第二次 click 触发则视为双击

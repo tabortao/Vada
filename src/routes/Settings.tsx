@@ -32,7 +32,7 @@ import {
   FolderSearch,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { open as openExternal } from "@tauri-apps/plugin-shell";
+import { utilOpen } from "@/lib/system";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { BackupPanel } from "@/components/features/backup/BackupPanel";
 
@@ -208,18 +208,12 @@ function DataDirSection({
           >
             <FolderSearch className="h-3.5 w-3.5" />
           </Button>
-          {/* 在文件管理器中打开当前数据目录 */}
+          {/* 在文件管理器中打开当前数据目录（后端 util_open，绕过 plugin-shell 本地路径 scope 限制） */}
           <Button
             size="sm"
             variant="outline"
             onClick={async () => {
-              try {
-                if (dataDir) {
-                  await openExternal(dataDir);
-                }
-              } catch {
-                // ignore
-              }
+              if (dataDir) await utilOpen(dataDir);
             }}
             title="在文件管理器中打开数据目录"
             data-testid="settings-data-dir-open"
@@ -236,11 +230,7 @@ function DataDirSection({
           backupDirOverride={backupDir}
           onBackupDirChange={onBackupDirChange}
           onOpenBackupsDir={async (p) => {
-            try {
-              await openExternal(p);
-            } catch {
-              // ignore
-            }
+            await utilOpen(p);
           }}
         />
       </CardContent>

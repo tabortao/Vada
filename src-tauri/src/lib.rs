@@ -132,6 +132,7 @@ pub fn run() {
             commands::ai::ai_chat,
             commands::ai::ai_test_connection,
             commands::ai::ai_placeholders_list,
+            commands::util::util_open,
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");

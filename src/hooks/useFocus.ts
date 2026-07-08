@@ -15,7 +15,8 @@ export function useFocusStats() {
   return useQuery({
     queryKey: ["focus", "stats"],
     queryFn: () => call<FocusStats>("focus_stats"),
-    refetchInterval: 30_000, // 30s 自动刷新
+    // 5s 自动刷新：保证暂停/恢复后悬浮球状态较快同步
+    refetchInterval: 5_000,
   });
 }
 

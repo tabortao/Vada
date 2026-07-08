@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon } from "lucide-react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open as openExternal } from "@tauri-apps/plugin-shell";
+import { utilOpen } from "@/lib/system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +50,46 @@ interface Props {
  * - 附件列表（文件名 / 大小 / 分类 / 时间 / 删除）—— readonly 模式下隐藏删除
  * - 双击用系统默认工具打开（图片查看器 / Word / PDF）
  */
+/**
+ * 附件缩略图（支持图片预览 + 加载失败回退占位）
+ *
+ * - 图片附件：用 `convertFileSrc` 渲染本地文件为 32×32 缩略图
+ * - 加载失败（文件损坏 / 被删除 / scope 拒绝）：自动回退到预留占位图标
+ * - 非图片附件：渲染文件图标
+ */
+function AttachmentThumbnail({
+  isImage,
+  thumbSrc,
+  fileName,
+}: {
+  isImage: boolean;
+  thumbSrc: string | null;
+  fileName: string;
+}) {
+  const [imgError, setImgError] = useState(false);
+  if (isImage && thumbSrc && !imgError) {
+    return (
+      <img
+        src={thumbSrc}
+        alt={fileName}
+        className="h-8 w-8 flex-shrink-0 rounded-sm border border-border object-cover"
+        data-testid="attachment-thumb"
+        onError={() => setImgError(true)}
+      />
+    );
+  }
+  // 预留占位：图片加载失败 或 非图片附件
+  return (
+    <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-sm border border-border bg-muted/40 text-muted-foreground">
+      {isImage ? (
+        <ImageIcon className="h-4 w-4" data-testid="attachment-thumb-fallback" />
+      ) : (
+        <FileText className="h-4 w-4" />
+      )}
+    </span>
+  );
+}
+
 export function AttachmentPanel({
   projectId,
   taskId,
@@ -100,7 +140,8 @@ export function AttachmentPanel({
   const handleOpen = async (id: string) => {
     try {
       const path = await openMutation.mutateAsync(id);
-      await openExternal(path);
+      // 使用后端 util_open 命令打开（绕过 Tauri plugin-shell 的本地路径 scope 限制）
+      await utilOpen(path);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error("打开附件失败:", e);
@@ -235,18 +276,11 @@ export function AttachmentPanel({
                   onDoubleClick={() => handleOpen(a.id)}
                   title="双击用系统默认工具打开"
                 >
-                  {isImage && thumbSrc ? (
-                    <img
-                      src={thumbSrc}
-                      alt={a.file_name}
-                      className="h-8 w-8 flex-shrink-0 rounded-sm border border-border object-cover"
-                      data-testid="attachment-thumb"
-                    />
-                  ) : isImage ? (
-                    <ImageIcon className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <FileText className="h-4 w-4 text-muted-foreground" />
-                  )}
+                  <AttachmentThumbnail
+                    isImage={isImage}
+                    thumbSrc={thumbSrc}
+                    fileName={a.file_name}
+                  />
                   <div className="flex-1 min-w-0">
                     <div className="truncate text-xs font-medium">{a.file_name}</div>
                     <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">

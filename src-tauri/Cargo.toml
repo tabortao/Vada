@@ -14,7 +14,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# protocol-asset：启用 asset protocol，配合 tauri.conf.json 的
+# app.security.assetProtocol.scope= ["**"] 允许 convertFileSrc 读取任意本地路径
+# （如项目自定义目录 D:\Projects\...），用于附件图片缩略图预览
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-notification = "2"

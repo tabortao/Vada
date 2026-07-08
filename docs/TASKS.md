@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v1.5.1：T-1010 悬浮球球形 + 侧栏改版 + Ctrl+P + 数据/备份目录可改）
+> 上次更新：2026-07-08（v1.6.0：T-1011 悬浮球"等待中"竞态 + 附件打开/缩略图 + 设置文件夹打开）
 
 ---
 
@@ -1036,6 +1036,43 @@
   - `cargo clippy --lib` 1 个无关旧 warning（`utils/id.rs:34` 旧代码）
   - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`（4m 27s）
 
+### T-1011：修复悬浮球"等待中"竞态 + 附件缩略图/双击打开 + 设置文件夹打开 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.6.0）
+- **工时**：~40 min
+- **前置依赖**：T-1009（悬浮球交互）+ T-1008（附件预览）+ T-1010（设置数据/备份目录 UI）
+- **问题描述**：
+  - 用户反馈 v1.5.1 版本中：(1) 工作区 Tab 点击番茄钟/自由计时图标后悬浮球一直显示"等待中"；(2) 附件双击不能打开、图片缩略图不显示；(3) 设置「打开数据目录」/「打开备份目录」图标点击无任何反应
+  - 诊断发现三者的共性根因是 **Tauri 2.x scope 限制**：`plugin-shell.open()` 默认仅允许 http/https/mailto 等 URL 协议，本地文件/目录路径被静默拒绝（不抛错也不执行）；同时 `convertFileSrc` 走 asset protocol，默认 scope 限制在标准目录（`$APPDATA`/`$DOCUMENT`），项目自定义目录被拦截
+  - 悬浮球"等待中"的根因是 emit/listen 竞态：`FocusLauncher` 只在 `isThisTask` 渲染时 emit 状态（延迟 2 次 IPC 往返），而子窗口 `listen` 注册可能晚于首条 emit
+- **产出**：
+  - **新增后端命令**：`src-tauri/src/commands/util.rs::util_open(path)` — 用原生进程（Windows `cmd /c start` / macOS `open` / Linux `xdg-open`）打开本地文件/目录，绕过 plugin-shell scope 限制
+  - **新增前端封装**：`src/lib/system.ts::utilOpen(path)` — 统一封装 IPC 调用
+  - **替换调用点**：
+    - `src/components/features/attachments/AttachmentPanel.tsx::handleOpen` — 附件双击打开改用 `utilOpen`
+    - `src/routes/Settings.tsx::DataDirSection` — 打开数据目录改用 `utilOpen`
+    - `src/routes/Settings.tsx::onOpenBackupsDir` — 打开备份目录改用 `utilOpen`
+  - **附件缩略图修复**：
+    - `tauri.conf.json`：启用 `app.security.assetProtocol.{enable:true, scope:["**"]}` 放开 asset scope
+    - `Cargo.toml`：tauri 添加 `protocol-asset` feature（asset protocol 启用前提）
+    - `AttachmentPanel.tsx`：提取 `AttachmentThumbnail` 组件，用 React state `imgError` 捕获加载失败回退到预留占位图标
+  - **悬浮球竞态修复**：
+    - `FocusLauncher.handleStart()`：`startMutation.mutateAsync()` 返回 `FocusSession` 后立即 `sendFloatingBallState(...)` emit 初始状态（含 `session_id`/`seconds`/`mode`）
+    - `FloatingBall.tsx`：mount 时主动 `invoke("focus_stats")` 拉取 `current_session` 构造 state，作为事件丢失安全兜底
+    - `useFocusStats.refetchInterval`：30s → 5s
+- **关键设计**：
+  - **D-071**：所有涉及本地文件/目录的操作不再走 `plugin-shell.open()`，改用后端命令原生进程
+  - **D-072**：放开 `protocol-asset.scope=["**"]`，允许 `convertFileSrc` 读取任意本地路径（对本地优先桌面应用是合理取舍）
+  - **D-073**：悬浮球 state 同步采用"推送为主 + 拉取兜底"双通道 — 推送（emit）保持实时性，拉取（invoke focus_stats on mount）消除子窗口启动事件丢失竞态，refetchInterval 5s 是第三兜底
+- **测试**：
+  - 前端 36 文件 / **308 测试** 全部通过
+  - 后端 **111 测试** 全部通过
+  - `pnpm tsc -b` 0 错误
+  - `cargo check` 0 错误
+- **踩坑**：
+  - `tauri.conf.json` 的 assetProtocol 字段名是 `enable`（不是 `enabled`）→ 编译报错 "unknown field `enabled`, expected `scope` or `enable`"
+  - 配置 `assetProtocol.scope=["**"]` 后 Tauri 报 "tauri 依赖 features 不匹配" → 必须在 `Cargo.toml` 的 tauri 依赖中添加 `protocol-asset` feature 才能启用 asset protocol；该 feature 未被广泛使用，需显式声明
+
 ---
 
 ## 完成度统计
@@ -1057,7 +1094,8 @@
 | T-1008 | 1   | 1    | 100% | （v1.4.0 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开）
 | T-1009 | 1   | 1    | 100% | （v1.5.0 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复）
 | T-1010 | 1   | 1    | 100% | （v1.5.1 悬浮球球形重构 + 侧栏去设置头像入口 + Ctrl+P + 数据/备份目录可改）
-| **合计** | 50  | 50   | 100% |
+| T-1011 | 1   | 1    | 100% | （v1.6.0 修复：悬浮球"等待中"竞态 + 附件缩略图/双击打开 + 设置文件夹打开）
+| **合计** | 51  | 51   | 100% |
 
 **测试统计**：
 - 前端 vitest：36 个测试文件，**308 个测试** ✅ 全部通过

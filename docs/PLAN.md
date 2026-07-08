@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-08（v1.5.0：T-1009 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复）
+> 上次更新：2026-07-08（v1.6.0：T-1011 修复悬浮球"等待中"竞态 + 附件缩略图/双击打开 + 设置数据/备份目录打开）
 
 ---
 
@@ -331,6 +331,26 @@ src-tauri/src/
 ### D-006：M2 拆分为 A/B/C/D 四个并行子阶段
 - **理由**：四个领域（视图 / 专注 / 能量 / 附件）互相独立可并行
 - **影响**：TASKS.md 按子阶段编号（T-1xx / T-2xx / T-3xx / T-4xx）
+
+### D-071：本地文件/目录打开改用后端命令，绕开 plugin-shell scope 限制
+- **日期**：2026-07-08
+- **问题**：Tauri 2.x 的 `plugin-shell.open()` 默认 scope 仅允许 http/https/mailto 等 URL 协议，本地文件路径被静默拒绝（不抛错也不执行，仅"无反应"）
+- **影响范围**：附件双击打开、设置「打开数据目录」、备份「打开备份目录」
+- **方案**：新增后端 IPC 命令 `util_open(path)`，用原生进程打开（Windows `cmd /c start` / macOS `open` / Linux `xdg-open`）
+- **理由**：本地文件/目录打开是桌面应用刚需，plugin-shell 的 URL 协议 scope 不适合此场景
+
+### D-072：放开 asset protocol scope 到 `**`
+- **日期**：2026-07-08
+- **问题**：`convertFileSrc()` 走 asset protocol，默认 scope 限制在标准目录；项目附件路径由用户在设置中任意指定，无法穷举
+- **方案**：`tauri.conf.json` 配置 `app.security.assetProtocol.{enable:true, scope:["**"]}` + `Cargo.toml` tauri feature 添加 `protocol-asset`
+- **注意**：字段名是 `enable`（不是 `enabled`），否则报 "unknown field" 编译错误；同时必须启用 `protocol-asset` feature，否则报 "tauri 依赖 features 不匹配"
+- **风险**：asset protocol 借此可访问任意文件 — 对本地优先桌面应用是合理取舍
+
+### D-073：悬浮球 state 同步采用"推送为主 + 拉取兜底"双通道
+- **日期**：2026-07-08
+- **问题**：`FloatingBall` 只靠 emit/listen；emit 早于子窗口 listen 注册时事件丢失导致"等待中"卡住
+- **方案**：推送（`sendFloatingBallState`）保持实时性；子窗口 `invoke("focus_stats")` on mount 主动拉取兜底；`useFocusStats.refetchInterval` 30s → 5s 第三兜底
+- **最长同步延迟**：最差 5s 内必然同步
 
 ---
 

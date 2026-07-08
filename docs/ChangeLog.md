@@ -17,6 +17,56 @@
 
 ---
 
+## [1.6.0] - 2026-07-08
+
+### 重大变更（Changed）
+- **附件图片预览机制加固（v1.6.0）**：
+  - 启用 Tauri 2.x `protocol-asset` feature + 配置 `app.security.assetProtocol.scope=["**"]`，允许 `convertFileSrc` 读取任意本地路径（如项目自定义目录 `D:\Projects\...`），修复项目不在标准目录时图片缩略图不显示的问题
+  - `AttachmentPanel` 提取 `AttachmentThumbnail` 组件，图片加载失败（文件损坏/被删除/scope 拒绝）自动回退到预留占位图标，解决"不能显示预留图"
+- **本地文件/目录打开重构（v1.6.0）**：
+  - 新增后端 IPC 命令 `util_open(path)`，用原生进程打开本地路径：Windows `cmd /c start ""` / macOS `open` / Linux `xdg-open`
+  - 前端 `@/lib/system.ts::utilOpen()` 统一封装，替代 `@tauri-apps/plugin-shell` 的 `open()`
+  - **影响范围**：附件双击打开、设置「打开数据目录」图标、备份「打开备份目录」图标——全部从 plugin-shell 迁移到 `util_open`
+  - 移除三处对本地路径调用 `plugin-shell.open()` 的代码（Tauri 2.x 默认 scope 仅允许 http/https/mailto 等 URL 协议，本地路径被静默拒绝）
+- **悬浮球"等待中"竞态消除（v1.6.0）**：
+  - `FocusLauncher.handleStart()` 启动专注后立即 emit 初始 state（由 mutation 返回的 `FocusSession` 构造），不等 `isThisTask` 渲染环
+  - `FloatingBall.tsx` mount 时主动 `invoke("focus_stats")` 拉取当前 `current_session` 构造 state，作为事件丢失的安全兜底
+  - `useFocusStats.refetchInterval` 从 30s 降到 5s，加快暂停/恢复后状态同步
+
+### 新增（Added）
+- **`src-tauri/src/commands/util.rs`**：`util_open(path)` 命令
+  - 跨平台打开本地文件/目录，绕过 `plugin-shell` scope 限制
+  - `std::process::Command` 原生进程调用（Windows cmd / macOS open / Linux xgdf-open）
+- **`src-tauri/src/commands/mod.rs`**：注册 `pub mod util`
+- **`src-tauri/src/lib.rs`**：invoke_handler 注册 `commands::util::util_open`
+- **`src/lib/system.ts`**：`utilOpen(path)` 前端封装
+- **`src/components/features/attachments/AttachmentPanel.tsx::AttachmentThumbnail`**：带 onError 回退的缩略图组件
+  - 图片正常 → 32×32 缩略图（`convertFileSrc`）
+  - 图片失败 → React state `imgError: true`, 渲染预留占位 `ImageIcon`
+
+### 修复（Fixed）
+- 修复附件双击打开无效：`plugin-shell.open()` 对本地文件路径 scope 限制导致静默拒绝，改用 `util_open` 后端命令
+- 修复附件图片缩略图不显示：`fs:default` scope 限制在标准目录（`$APPDATA`/`$DOCUMENT` 等），项目自定义路径（如 `D:\Projects\...`）被 asset protocol 拦截；放开 `protocol-asset` scope 到 `**`
+- 修复悬浮球显示"等待中"一直不变：emit 早于子窗口 listen 注册导致事件丢失 + `FocusLauncher` 只在 `isThisTask` render 时 emit（延迟 2 次 IPC 往返）
+- 修复设置「打开数据目录」/「打开备份目录」图标无反应：同上 plugin-shell 本地路径 scope 限制
+
+### 测试
+- **前端**：`pnpm test:run` → 36 文件 / **308 个测试** 全部通过（未新增单元测试，但确保现有测试继续在修改后通过）
+- **后端**：`cargo test --lib` → **111 个测试** 全部通过（未新增单元测试）
+- **TS**：`pnpm tsc -b` → 0 错误
+- **Rust**：`cargo check` → 0 错误
+
+### 技术决策
+- **D-071**：附件图片 + 本地文件打开绕开 `plugin-shell` scope 限制 — Tauri 2.x 的 `plugin-shell` 默认只允许 URL 协议，本地路径会被静默拒绝（不抛错、不执行）；通过后端命令调用原生进程方式彻底解决
+- **D-072**：放开 `protocol-asset.scope = ["**"]` — 与 plugin-shell 类似，asset protocol 默认 scope 也限制在标准目录；项目附件路径由用户在设置中任意指定，无法提前穷举，故放开到全路径。风险：asset protocol 借此可访问任意文件，但此为桌面本地优先应用的合理取舍
+- **D-073**：悬浮球 state 同步采用"推送为主 + 拉取兜底"双通道 — 推送（emit）保持实时性，拉取（invoke focus_stats on mount）消除子窗口启动事件丢失竞态，双通道最长 ~5s 内必然同步（refetchInterval 5s 兜底）
+
+### 已知限制
+- `util_open` 调用失败（如路径不存在）会静默忽略 — 后续可加错误提示（依赖桌面通知 T-1007）
+- `protocol-asset.scope=["**"]` 放开全部路径访问，比 `$APPLOCALDATA/**` 更宽松 — 对本地优先桌面应用可接受
+
+---
+
 ## [1.5.1] - 2026-07-08
 
 ### 重大变更（Changed）

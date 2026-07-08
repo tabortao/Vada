@@ -321,9 +321,23 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
           interrupt_reason: "switch_task",
         });
       }
-      await startMutation.mutateAsync({ task_id: taskId, mode: m });
+      // 启动新 session（返回创建的 FocusSession）
+      const session = await startMutation.mutateAsync({ task_id: taskId, mode: m });
       // 弹出桌面悬浮球
       await openFloatingBall();
+      // 【关键修复】立刻推送初始状态给悬浮球，不等 isThisTask 渲染环：
+      // 子窗口 listen 注册需要时间，先 emit 一个初始 state 让悬浮球立刻
+      // 显示倒计时/正计时而不是「等待中」；即便该事件被子窗口错过，
+      // 子窗口 mount 时也会 invoke("focus_stats") 主动拉取兜底。
+      void sendFloatingBallState({
+        mode: m,
+        task_title: taskTitle,
+        seconds: m === "pomodoro" ? totalMin * 60 : 0,
+        total_seconds: m === "pomodoro" ? totalMin * 60 : 0,
+        running: true,
+        paused: false,
+        session_id: session.id,
+      });
     } catch (e) {
       // ignore
     }
