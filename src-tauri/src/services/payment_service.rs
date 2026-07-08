@@ -18,7 +18,7 @@ use sea_orm::{
 use crate::db::entities::payment_node::{
     ActiveModel as PayActive, Column as PayCol, Entity as PayEntity, Model as PayModel,
 };
-use crate::db::entities::project::{Column as ProjCol, Entity as ProjEntity};
+use crate::db::entities::project::Entity as ProjEntity;
 use crate::db::models::payment_node::{
     OverduePayments, PaymentFilter, PaymentNode, PaymentNodeInput, PaymentReceiveInput,
     PaymentStatus, PaymentSummary,
@@ -317,7 +317,6 @@ mod tests {
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
 
     use crate::db::entities::{payment_node, project};
-    use crate::db::models::project::{ProjectInput, ProjectPhase, ProjectStatus, ProjectType};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
@@ -530,7 +529,7 @@ mod tests {
         let pid = seed_project(db.as_ref()).await;
         let svc = PaymentService::new(db);
         // 节点1：已收 1000
-        let n1 = svc
+        let _n1 = svc
             .create(PaymentNodeInput {
                 project_id: pid.clone(),
                 node_name: "已收".to_string(),

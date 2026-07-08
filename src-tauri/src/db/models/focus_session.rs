@@ -4,7 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 专注模式
+/// 专注模式（M1 预留字段）
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum FocusMode {
@@ -14,6 +15,7 @@ pub enum FocusMode {
     Free,
 }
 
+#[allow(dead_code)]
 impl FocusMode {
     pub fn as_str(&self) -> &'static str {
         match self {

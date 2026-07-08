@@ -3,6 +3,7 @@ import { Play, Square, Timer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useFocusStats, useStartFocus, useStopFocus } from "@/hooks/useFocus";
+import { useSettings } from "@/hooks/useSettings";
 import { POMODORO_MINUTES } from "@/types/focus";
 import { cn } from "@/lib/cn";
 
@@ -20,21 +21,29 @@ interface Props {
  *
  * 行为：
  * - 选中任务后点击「开始」→ 调用 `focus_start` (mode=pomodoro)
- * - 倒计时 25 分钟，归零 / 手动「停止」→ 调用 `focus_stop`
+ * - 倒计时读取设置中的 `pomodoro_default_minutes`（默认 25），归零 / 手动「停止」→ 调用 `focus_stop`
  * - 显示当前运行中 session（来自 `focus_stats`）
  * - 任务为空时按钮 disabled
  */
 export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
   const { data: stats } = useFocusStats();
+  const { data: settings } = useSettings();
   const startMutation = useStartFocus();
   const stopMutation = useStopFocus();
+
+  // 番茄钟时长优先从 settings 读取，fallback 到 25
+  const totalMin = Math.max(
+    1,
+    settings?.pomodoro_default_minutes ?? POMODORO_MINUTES
+  );
+  const totalSec = totalMin * 60;
 
   const current = stats?.current_session ?? null;
   const isRunningPomodoro =
     current !== null && current.mode === "pomodoro" && current.task_id === taskId;
 
   // 倒计时（秒）
-  const [remainingSec, setRemainingSec] = useState(POMODORO_MINUTES * 60);
+  const [remainingSec, setRemainingSec] = useState(totalSec);
 
   // 当新 session 启动时重置倒计时
   useEffect(() => {
@@ -42,11 +51,11 @@ export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
       // 服务端 started_at 到现在的差值
       const start = new Date(current.started_at).getTime();
       const elapsedSec = Math.max(0, Math.floor((Date.now() - start) / 1000));
-      setRemainingSec(Math.max(0, POMODORO_MINUTES * 60 - elapsedSec));
+      setRemainingSec(Math.max(0, totalSec - elapsedSec));
     } else {
-      setRemainingSec(POMODORO_MINUTES * 60);
+      setRemainingSec(totalSec);
     }
-  }, [isRunningPomodoro, current?.started_at]);
+  }, [isRunningPomodoro, current?.started_at, totalSec]);
 
   // 倒计时 tick
   useEffect(() => {
@@ -73,7 +82,7 @@ export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
 
   const mm = String(Math.floor(remainingSec / 60)).padStart(2, "0");
   const ss = String(remainingSec % 60).padStart(2, "0");
-  const progress = ((POMODORO_MINUTES * 60 - remainingSec) / (POMODORO_MINUTES * 60)) * 100;
+  const progress = ((totalSec - remainingSec) / totalSec) * 100;
 
   return (
     <Card className={cn("overflow-hidden", className)}>

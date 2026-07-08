@@ -9,6 +9,7 @@ import { Library } from "@/routes/Library";
 import { Review } from "@/routes/Review";
 import { Reports } from "@/routes/Reports";
 import { Settings } from "@/routes/Settings";
+import { FloatingBall } from "@/routes/FloatingBall";
 import { AIAssistantPanelContent } from "@/components/features/ai/AIAssistantPanelContent";
 import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryPanel";
 import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsSecondaryPanel";
@@ -97,6 +98,11 @@ function App() {
           </AppShell>
         }
       />
+      {/*
+        悬浮球子窗口入口：Tauri WebviewUrl::App("floating-ball") 加载该路由
+        极简布局：无 AppShell / 无侧栏，仅悬浮卡片
+      */}
+      <Route path="/floating-ball" element={<FloatingBall />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

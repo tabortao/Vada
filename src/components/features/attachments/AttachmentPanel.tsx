@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon } from "lucide-react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +17,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   useAttachmentList,
   useDeleteAttachment,
+  useOpenAttachment,
   useUploadAttachment,
 } from "@/hooks/useAttachments";
 import { ATTACHMENT_CATEGORIES, formatFileSize } from "@/types/attachment";
@@ -50,6 +53,7 @@ export function AttachmentPanel({
   const { data: attachments = [], isLoading } = useAttachmentList({ project_id: projectId });
   const uploadMutation = useUploadAttachment();
   const deleteMutation = useDeleteAttachment();
+  const openMutation = useOpenAttachment();
 
   const [category, setCategory] = useState<string>("reference");
   const [uploading, setUploading] = useState(false);
@@ -79,6 +83,21 @@ export function AttachmentPanel({
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
     await uploadPaths(paths);
+  };
+
+  /**
+   * 双击用系统默认工具打开附件（图片查看器、Word、PDF 阅读器等）
+   * - 后端校验文件存在（已移动 / 删除会报错）
+   * - 前端用 plugin-shell 的 open() 调起系统默认应用
+   */
+  const handleOpen = async (id: string) => {
+    try {
+      const path = await openMutation.mutateAsync(id);
+      await openExternal(path);
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("打开附件失败:", e);
+    }
   };
 
   /** 监听 Tauri 原生拖拽事件 */
@@ -195,13 +214,24 @@ export function AttachmentPanel({
           <div className="space-y-1" data-testid="attachment-list">
             {attachments.map((a) => {
               const isImage = a.mime_type?.startsWith("image/") ?? false;
+              // 图片附件用 Tauri convertFileSrc 渲染本地文件为可显示的 URL
+              const thumbSrc = isImage ? convertFileSrc(a.absolute_path) : null;
               return (
                 <div
                   key={a.id}
-                  className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/40"
+                  className="group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/40"
                   data-testid="attachment-item"
+                  onDoubleClick={() => handleOpen(a.id)}
+                  title="双击用系统默认工具打开"
                 >
-                  {isImage ? (
+                  {isImage && thumbSrc ? (
+                    <img
+                      src={thumbSrc}
+                      alt={a.file_name}
+                      className="h-8 w-8 flex-shrink-0 rounded-sm border border-border object-cover"
+                      data-testid="attachment-thumb"
+                    />
+                  ) : isImage ? (
                     <ImageIcon className="h-4 w-4 text-muted-foreground" />
                   ) : (
                     <FileText className="h-4 w-4 text-muted-foreground" />
@@ -227,7 +257,10 @@ export function AttachmentPanel({
                     variant="ghost"
                     size="icon"
                     className="h-6 w-6 opacity-0 group-hover:opacity-100"
-                    onClick={() => deleteMutation.mutate(a.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteMutation.mutate(a.id);
+                    }}
                     disabled={deleteMutation.isPending}
                     data-testid="attachment-delete"
                     title="删除"

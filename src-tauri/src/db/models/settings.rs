@@ -15,6 +15,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_pomodoro_min() -> i32 {
+    25
+}
+
 /// 报告调度配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportSchedule {
@@ -61,6 +65,9 @@ pub struct Settings {
     pub notification_enabled: bool,
     /// 自动备份
     pub auto_backup: AutoBackup,
+    /// 番茄钟默认时长（分钟）
+    #[serde(default = "default_pomodoro_min")]
+    pub pomodoro_default_minutes: i32,
 }
 
 impl Default for Settings {
@@ -87,6 +94,7 @@ impl Default for Settings {
                 cron: "0 2 * * *".to_string(),
                 keep_count: 7,
             },
+            pomodoro_default_minutes: 25,
         }
     }
 }

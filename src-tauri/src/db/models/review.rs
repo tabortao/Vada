@@ -10,7 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 复盘类型
+/// 复盘类型（M1 预留字段）
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ReviewType {
@@ -24,6 +25,7 @@ pub enum ReviewType {
     Yearly,
 }
 
+#[allow(dead_code)]
 impl ReviewType {
     pub fn as_str(&self) -> &'static str {
         match self {

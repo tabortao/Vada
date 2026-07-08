@@ -209,7 +209,12 @@ pub fn list_backups(target_dir: &Path) -> CmdResult<Vec<BackupInfo>> {
         entries.push((path, meta.len(), modified));
     }
 
-    entries.sort_by(|a, b| b.2.cmp(&a.2));
+    entries.sort_by(|a, b| {
+        // 主排序：mtime 倒序（最新在前）
+        // 次排序：文件名字典序倒序（mtime 相同时用文件名时间戳，20260708 > 20260101）
+        b.2.cmp(&a.2)
+            .then_with(|| b.0.file_name().cmp(&a.0.file_name()))
+    });
 
     let result = entries
         .into_iter()

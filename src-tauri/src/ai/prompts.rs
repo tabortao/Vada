@@ -17,7 +17,8 @@ pub const SYSTEM_PROMPT: &str = r#"
 - 报告生成时使用 Markdown 格式。
 "#;
 
-/// 占位符说明（用于 UI 提示）
+/// 占位符说明（用于 UI 提示，M3-C 报告生成时使用）
+#[allow(dead_code)]
 pub const PLACEHOLDER_HINT: &str = r#"
 支持以下占位符（M4 周报生成使用）：
   {{报告类型}}   {{报告周期}}   {{生成日期}}   {{作者}}

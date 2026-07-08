@@ -60,6 +60,7 @@ pub fn run(pool: &DbPool) -> anyhow::Result<()> {
 }
 
 /// 帮助函数：在一次性连接上执行 SQL（用于 bootstrap）
+#[allow(dead_code)]
 pub fn execute_once<F>(conn: &Connection, f: F) -> rusqlite::Result<()>
 where
     F: FnOnce(&Connection) -> rusqlite::Result<()>,

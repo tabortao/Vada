@@ -6,7 +6,10 @@ import { AttachmentPanel } from "../AttachmentPanel";
 const mockList = vi.fn();
 const mockUpload = vi.fn();
 const mockDelete = vi.fn();
-const mockOpen = vi.fn();
+const mockOpenAttachment = vi.fn();
+const mockOpenDialog = vi.fn();
+const mockOpenExternal = vi.fn();
+const mockConvertFileSrc = vi.fn((p: string) => `asset://${p}`);
 /** 由测试主动调用的 drag-drop 触发器（模拟 getCurrentWebview().onDragDropEvent 的回调） */
 const dragDropHandler: { current: ((event: { payload: unknown }) => void) | null } = { current: null };
 
@@ -23,10 +26,22 @@ vi.mock("@/hooks/useAttachments", () => ({
     mutate: mockDelete,
     isPending: false,
   }),
+  useOpenAttachment: () => ({
+    mutateAsync: mockOpenAttachment,
+    isPending: false,
+  }),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
-  open: (...args: unknown[]) => mockOpen(...args),
+  open: (...args: unknown[]) => mockOpenDialog(...args),
+}));
+
+vi.mock("@tauri-apps/plugin-shell", () => ({
+  open: (...args: unknown[]) => mockOpenExternal(...args),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (p: string) => mockConvertFileSrc(p),
 }));
 
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -49,7 +64,10 @@ beforeEach(() => {
   mockList.mockReset();
   mockUpload.mockReset();
   mockDelete.mockReset();
-  mockOpen.mockReset();
+  mockOpenAttachment.mockReset();
+  mockOpenDialog.mockReset();
+  mockOpenExternal.mockReset();
+  mockConvertFileSrc.mockClear();
   dragDropHandler.current = null;
 });
 
@@ -84,12 +102,12 @@ describe("AttachmentPanel", () => {
 
   it("clicking upload opens dialog and uploads", async () => {
     mockList.mockReturnValue([]);
-    mockOpen.mockResolvedValue("C:/Users/me/file.pdf");
+    mockOpenDialog.mockResolvedValue("C:/Users/me/file.pdf");
     mockUpload.mockResolvedValue({});
     render(wrap(<AttachmentPanel projectId="p1" />));
     fireEvent.click(screen.getByTestId("attachment-upload"));
     await waitFor(() => {
-      expect(mockOpen).toHaveBeenCalled();
+      expect(mockOpenDialog).toHaveBeenCalled();
       expect(mockUpload).toHaveBeenCalledWith({
         project_id: "p1",
         task_id: null,
@@ -122,7 +140,7 @@ describe("AttachmentPanel", () => {
 
   it("passes taskId to upload", async () => {
     mockList.mockReturnValue([]);
-    mockOpen.mockResolvedValue("C:/file.docx");
+    mockOpenDialog.mockResolvedValue("C:/file.docx");
     mockUpload.mockResolvedValue({});
     render(wrap(<AttachmentPanel projectId="p1" taskId="t1" />));
     fireEvent.click(screen.getByTestId("attachment-upload"));

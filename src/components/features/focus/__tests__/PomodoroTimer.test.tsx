@@ -7,11 +7,16 @@ import { PomodoroTimer } from "../PomodoroTimer";
 const mockStats = vi.fn();
 const mockStart = vi.fn();
 const mockStop = vi.fn();
+const mockSettings = vi.fn();
 
 vi.mock("@/hooks/useFocus", () => ({
   useFocusStats: () => ({ data: mockStats() }),
   useStartFocus: () => ({ mutate: mockStart, isPending: false }),
   useStopFocus: () => ({ mutate: mockStop, isPending: false }),
+}));
+
+vi.mock("@/hooks/useSettings", () => ({
+  useSettings: () => ({ data: mockSettings() }),
 }));
 
 function wrap(ui: React.ReactNode) {
@@ -23,6 +28,9 @@ beforeEach(() => {
   mockStats.mockReset();
   mockStart.mockReset();
   mockStop.mockReset();
+  mockSettings.mockReset();
+  // 默认 25 分钟
+  mockSettings.mockReturnValue({ pomodoro_default_minutes: 25 });
 });
 
 describe("PomodoroTimer", () => {
@@ -116,5 +124,19 @@ describe("PomodoroTimer", () => {
     render(wrap(<PomodoroTimer taskId="t1" taskTitle="T" />));
     expect(screen.getByTestId("pomodoro-start")).toBeInTheDocument();
     expect(screen.queryByTestId("pomodoro-stop")).not.toBeInTheDocument();
+  });
+
+  it("uses pomodoro_default_minutes from settings (45 min)", () => {
+    mockSettings.mockReturnValue({ pomodoro_default_minutes: 45 });
+    mockStats.mockReturnValue({ current_session: null });
+    render(wrap(<PomodoroTimer taskId="t1" taskTitle="T" />));
+    expect(screen.getByTestId("pomodoro-timer")).toHaveTextContent("45:00");
+  });
+
+  it("falls back to 25 when settings is undefined", () => {
+    mockSettings.mockReturnValue(undefined);
+    mockStats.mockReturnValue({ current_session: null });
+    render(wrap(<PomodoroTimer taskId="t1" taskTitle="T" />));
+    expect(screen.getByTestId("pomodoro-timer")).toHaveTextContent("25:00");
   });
 });

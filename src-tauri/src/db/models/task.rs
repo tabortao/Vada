@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// 任务状态
+/// 任务状态（M1 预留字段）
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskStatus {
@@ -10,6 +11,7 @@ pub enum TaskStatus {
     Cancelled,
 }
 
+#[allow(dead_code)]
 impl TaskStatus {
     pub fn as_str(&self) -> &'static str {
         match self {

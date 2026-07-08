@@ -36,3 +36,10 @@ export function useAttachmentList(filter: AttachmentFilter = {}) {
     queryFn: () => call<Attachment[]>("attachment_list", { filter }),
   });
 }
+
+/** 取附件的绝对路径（用于双击调用系统默认工具打开） */
+export function useOpenAttachment() {
+  return useMutation({
+    mutationFn: (id: string) => call<string>("attachment_open", { id }),
+  });
+}

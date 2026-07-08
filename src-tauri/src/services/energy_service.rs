@@ -196,7 +196,6 @@ fn today_date_prefix() -> String {
 
 /// 本周起始日期（周一，YYYY-MM-DD，UTC）
 fn week_start_date_prefix() -> String {
-    use time::Weekday;
     let now = OffsetDateTime::now_utc().date();
     let days_from_monday = now.weekday().number_days_from_monday() as i64;
     let week_start = now - time::Duration::days(days_from_monday);

@@ -16,7 +16,7 @@ use sea_orm::{
 use crate::db::entities::attachment::{
     ActiveModel as AttActive, Column as AttCol, Entity as AttEntity, Model as AttModel,
 };
-use crate::db::entities::project::{Column as ProjCol, Entity as ProjEntity};
+use crate::db::entities::project::Entity as ProjEntity;
 use crate::db::models::attachment::{
     Attachment, AttachmentCategory, AttachmentFilter, AttachmentUploadInput,
 };
@@ -140,6 +140,28 @@ impl AttachmentService {
         active.delete(self.db.as_ref()).await?;
         Ok(())
     }
+
+    /// 取附件的绝对路径（用于双击调用系统默认工具打开）
+    ///
+    /// 校验：
+    /// 1. 附件 ID 存在
+    /// 2. 物理文件存在
+    ///
+    /// 返回 `absolute_path` 字符串供前端 `open(path)` 使用。
+    pub async fn open_path(&self, id: &str) -> CmdResult<String> {
+        let m = AttEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("附件不存在: {id}")))?;
+        let path = Path::new(&m.absolute_path);
+        if !path.is_file() {
+            return Err(AppError::NotFound(format!(
+                "文件已被移动或删除: {}",
+                m.absolute_path
+            )));
+        }
+        Ok(m.absolute_path)
+    }
 }
 
 fn model_to_dto(m: AttModel) -> Attachment {
@@ -208,7 +230,6 @@ mod tests {
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
 
     use crate::db::entities::{attachment, project};
-    use crate::db::models::project::{ProjectInput, ProjectPhase, ProjectStatus, ProjectType};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
@@ -374,6 +395,62 @@ mod tests {
         assert!(!copy.exists());
         // get 失败
         assert!(svc.get(&att.id).await.is_err());
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn open_path_returns_existing_absolute_path() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let src = data_dir.join("openme.txt");
+        std::fs::write(&src, b"open me").unwrap();
+        let svc = AttachmentService::new(db);
+        let att = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid,
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("reference".to_string()),
+            })
+            .await
+            .unwrap();
+        let path = svc.open_path(&att.id).await.unwrap();
+        assert_eq!(path, att.absolute_path);
+        assert!(PathBuf::from(&path).is_file());
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn open_path_rejects_missing_id() {
+        let db = build_test_db().await;
+        let svc = AttachmentService::new(db);
+        let err = svc.open_path("nonexistent-id").await.unwrap_err();
+        assert!(err.to_string().contains("附件不存在"));
+    }
+
+    #[tokio::test]
+    async fn open_path_reports_missing_file() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let src = data_dir.join("gone.txt");
+        std::fs::write(&src, b"temp").unwrap();
+        let svc = AttachmentService::new(db);
+        let att = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid,
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("reference".to_string()),
+            })
+            .await
+            .unwrap();
+        // 物理删除文件（但 row 还在）
+        std::fs::remove_file(&att.absolute_path).unwrap();
+        let err = svc.open_path(&att.id).await.unwrap_err();
+        assert!(
+            err.to_string().contains("已被移动或删除"),
+            "unexpected error: {err}"
+        );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

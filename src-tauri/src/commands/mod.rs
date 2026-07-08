@@ -5,6 +5,7 @@ pub mod attachment;
 pub mod backup;
 pub mod dashboard;
 pub mod energy;
+pub mod floating_ball;
 pub mod focus;
 pub mod payment;
 pub mod project;

@@ -32,3 +32,11 @@ pub async fn attachment_list(
 pub async fn attachment_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     AttachmentService::new(state.sea.clone()).delete(&id).await
 }
+
+/// 取附件的绝对路径（用于双击调用系统默认工具打开）
+///
+/// 返回 `absolute_path` 字符串，前端用 `@tauri-apps/plugin-shell` 的 `open()` 打开。
+#[tauri::command]
+pub async fn attachment_open(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    AttachmentService::new(state.sea.clone()).open_path(&id).await
+}

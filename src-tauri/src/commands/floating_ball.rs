@@ -1,0 +1,51 @@
+//! 悬浮球（Tauri 子窗口）IPC 命令
+//!
+//! - `floating_ball_show`：创建 / 前置 悬浮球窗口
+//! - `floating_ball_hide`：关闭悬浮球窗口
+//!
+//! 窗口 label: `floating-ball`
+//! 入口页面：前端路由 `/floating-ball`（实际通过 `WebviewUrl::App("floating-ball")` 加载）
+//! 状态推送：前端通过 `floating-ball:state` 事件把计时状态从主窗口推到子窗口
+
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+const BALL_LABEL: &str = "floating-ball";
+const BALL_URL_PATH: &str = "floating-ball";
+
+/// 弹出悬浮球窗口（已存在则前置 + unminimize）
+#[tauri::command]
+pub async fn floating_ball_show(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(BALL_LABEL) {
+        // 已存在：取消最小化 + 显示 + 聚焦
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+
+    // 新建：右下角浮窗，无边框 + 透明背景 + 置顶 + 跳过任务栏
+    WebviewWindowBuilder::new(&app, BALL_LABEL, WebviewUrl::App(BALL_URL_PATH.into()))
+        .title("Vada 悬浮球")
+        .inner_size(290.0, 80.0)
+        .min_inner_size(120.0, 56.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .shadow(false)
+        .build()
+        .map_err(|e| format!("创建悬浮球失败: {e}"))?;
+
+    Ok(())
+}
+
+/// 关闭悬浮球窗口
+#[tauri::command]
+pub async fn floating_ball_hide(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(BALL_LABEL) {
+        let _ = win.close();
+    }
+    Ok(())
+}

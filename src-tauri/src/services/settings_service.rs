@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Set};
 
-use crate::db::entities::settings::{ActiveModel, Column, Entity, Model};
+use crate::db::entities::settings::{ActiveModel, Entity, Model};
 use crate::db::models::settings::Settings;
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::now_iso;

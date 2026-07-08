@@ -10,8 +10,87 @@
 ## [Unreleased]
 
 ### 计划中
-- M4：AI 深度集成 / 自动备份 / 通知与调度（T-1001 风险扫描 / T-1002 NL 查询 / T-1003 AI 周报 / T-1005 备份恢复 / T-1006 备份调度 / T-1007 桌面通知）
+- M4：AI 深度集成 / 通知与调度（T-1001 风险扫描 / T-1002 NL 查询 / T-1003 AI 周报 / T-1007 桌面通知）
+- M4-B：备份恢复 / 调度（T-1005 / T-1006）
 - M5：打包优化 / Bug 修复 / 文档收尾（T-1101 ~ T-1106）
+
+---
+
+## [1.4.0] - 2026-07-08
+
+### 重大变更（Changed）
+- **任务详情面板布局重构**：第 1 个 Tab「工作区」改为「上方附件 + 下方专注」——优先级使用频率：用户看附件 + 启动专注是两大高频操作，集中在一个 Tab 内即可一站式完成，无需切换
+- **专注启动器新增双图标入口**：底部专注区域显示番茄钟（倒计时）+ 自由计时（正计时）两个图标按钮，点击即启动对应模式 + 弹出桌面悬浮球
+- **桌面悬浮球 Tauri 子窗口**：启动专注后弹出无边框 + 透明背景 + 置顶 + 跳过任务栏的浮窗（`label = "floating-ball"`，路由 `/floating-ball`），不再占用主窗口
+- **番茄钟默认时长可在设置中调整**：Settings 页面新增「专注计时」卡片，含 ±5 按钮 + 数字输入 + 5/15/25/45/60 分钟预设档，范围 5–120
+- **附件图片预览 + 系统默认工具打开**：图片附件用 `convertFileSrc` 渲染 32×32 缩略图；双击任意附件用 `plugin-shell.open` 调用系统默认应用（图片查看器 / Word / PDF / 视频播放器等）
+
+### 新增（Added）
+- **`src-tauri/src/commands/floating_ball.rs`**：2 个 IPC 命令
+  - `floating_ball_show(app)`：弹出 / 前置悬浮球窗口
+  - `floating_ball_hide(app)`：关闭悬浮球窗口
+  - 窗口配置：290×80 起始尺寸，120×56 最小尺寸，无边框 + 透明 + 置顶 + 跳过任务栏 + 无阴影
+- **`src/routes/FloatingBall.tsx`**：悬浮球窗口页面
+  - 折叠态（h-14 / w-32）：仅显示模式图标 + mm:ss
+  - 展开态（h-20 / w-72）：任务标题 + mm:ss / hh:mm:ss + 停止按钮（番茄钟时附进度条）
+  - 客户端每秒 tick 校准显示，避免推送抖动
+  - 接收主窗口通过 `floating-ball:state` 事件推送的状态
+- **`src/lib/floatingBall.ts`**：3 个前端助手
+  - `openFloatingBall()` / `closeFloatingBall()`：IPC 包装
+  - `sendFloatingBallState(state)`：通过 `emit("floating-ball:state", state)` 推送到子窗口
+  - `FloatingBallState { mode, task_title, seconds, total_seconds, running }` 类型定义
+- **`src/components/features/focus/PomodoroTimer.tsx`** 改造：从硬编码 25 分钟改为优先读取 `settings.pomodoro_default_minutes`，未配置时 fallback 25
+- **`src/components/features/tasks/TaskDetailPanel.tsx`** 改造：
+  - 第 1 个 Tab「工作区」结构改为：`<AttachmentPanel>`（上方）+ `<FocusLauncher>`（下方）
+  - 内部组件 `FocusLauncher`：未运行时显示双图标入口，运行中显示倒计时 / 累计时间 + 进度条 + 停止按钮
+  - 启动 / 停止专注时自动联动悬浮球窗口（open / close + state 推送）
+- **`src/routes/Settings.tsx`** 改造：新增「专注计时」卡片（`<FocusSection>`）
+  - 标题 + 描述 + 番茄钟默认时长调整控件（-5 / 数字 / +5 + 预设档）
+  - 范围 5–120 分钟，超出自动夹紧
+  - 写回 settings store，立即生效（影响任务台与详情面板的番茄钟倒计时）
+- **`src-tauri/src/db/models/settings.rs`**：新增 `pomodoro_default_minutes: i32` 字段
+- **`src/types/settings.ts`**：TypeScript 类型同步
+- **`src/styles/globals.css`**：新增 `body.floating-ball-window { background: transparent !important; }` 让 Tauri 透明 webview 透出
+- **`src/App.tsx`**：新增 `<Route path="/floating-ball" element={<FloatingBall />} />`
+- **`src/lib/__tests__/floatingBall.test.ts`**：4 个测试
+  - `openFloatingBall` → `call("floating_ball_show")` / `closeFloatingBall` → `call("floating_ball_hide")` / `sendFloatingBallState` → `emit("floating-ball:state", ...)` / 非 Tauri 环境 swallow errors
+- **`src/components/features/tasks/__tests__/TaskDetailPanel.test.tsx`**：扩展为 12 个测试
+  - 新增 2 个：点击专注启动器 - 番茄钟 / 自由计时 → 调用 `openFloatingBall`
+- **`src/components/features/focus/__tests__/PomodoroTimer.test.tsx`**：扩展为 9 个测试
+  - 新增 2 个：从 settings 读取 pomodoro_default_minutes（45 min 显示）/ settings undefined 时 fallback 25
+- **`src/routes/__tests__/FloatingBall.test.tsx`**：5 个测试
+  - 启动阶段显示「等待中…」loading 态
+  - 收到 pomodoro 状态后渲染展开态（图标 + 任务标题 + 倒计时 + 停止按钮 + 进度条）
+  - 收到 free 状态后渲染展开态（无进度条，正计时显示）
+  - 点击停止按钮调用 `focus_stop` IPC
+  - 点击关闭按钮调用 `floating_ball_hide` IPC
+
+### 修复（Fixed）
+- 修复 `Time crate 0.3` `format_description!` macro 不支持 `repr` modifier 的问题（在备份模块已修复过，本次确认无新问题）
+- 修复 `Settings.tsx` 早先未持久化番茄钟时长的设置（settings 始终默认 25）→ 真正让用户能定制
+
+### 测试
+- **前端**：`pnpm test:run` → 36 文件 / **299 个测试** 全部通过（+12：2 个 TaskDetailPanel + 2 个 PomodoroTimer + 5 个 FloatingBall + 3 个 floatingBall lib）
+- **后端**：`cargo test --lib` → **106 个测试** 全部通过（+3：附件 open 相关 + 一些 entity 调整）
+- **TS**：`pnpm tsc -b` 0 错误
+- **Rust**：`cargo check` 0 错误；`cargo clippy --lib` 0 警告
+- **构建**：`pnpm build` 成功（7.14s）
+
+### 技术决策
+- **D-049**：悬浮球用独立 Tauri 子窗口（label `floating-ball`）而非主窗口内的浮层——主窗口最小化 / 切换 workspace 时，悬浮球仍可见（这是用户场景的刚需）
+- **D-050**：悬浮球窗口 `transparent: true` + `decorations: false` + `skip_taskbar: true` + `always_on_top: true`——避免占用任务栏、避免系统装饰、保证置顶
+- **D-051**：悬浮球状态推送通过 `floating-ball:state` 事件而非新建 IPC——状态频繁更新（每秒）走 event 总线更轻量，无需在 Rust 端维护 session 状态缓存
+- **D-052**：专注启动器用 `<button>` 而非 `<Button>`（shadcn 组件）——启动器是图标式入口，按钮式样更紧凑，hover 效果可控
+- **D-053**：番茄钟默认时长写入 settings 持久化（不改全局 const）——用户偏好应可跨会话保留
+- **D-054**：设置中番茄钟时长用 5/15/25/45/60 五个预设档 + ±5 按钮——预设覆盖常见场景（25 标准 / 15 短番茄 / 45 长番茄 / 5 快速专注 / 60 整点工作），避免让用户输入
+- **D-055**：附件双击打开用 `plugin-shell.open` 而非 `process.start`——`plugin-shell` 是 Tauri 2.x 推荐方式，跨平台一致
+- **D-056**：图片缩略图用 `convertFileSrc` 包装 `absolute_path`——避免直接 file:// URL 在 webview 中被 CSP 拦截
+- **D-057**：悬浮球 tick 用客户端 setInterval 而非每秒推送——减少跨窗口事件量；推送只在状态切换时触发（启动 / 暂停 / 模式变化）
+
+### 已知限制
+- 悬浮球在 macOS 上未测试（M3-D 资料库完成后未做 macOS 端到端验证）
+- 番茄钟到点提醒（声音 / 桌面通知）暂未实现（依赖 T-1007 桌面通知）
+- 附件预览仅支持图片（PDF / Word 需要外部查看器）
 
 ---
 

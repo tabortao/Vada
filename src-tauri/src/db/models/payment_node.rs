@@ -5,7 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 收款节点状态
+/// 收款节点状态（M1 预留）
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PaymentStatus {
@@ -17,6 +18,7 @@ pub enum PaymentStatus {
     Overdue,
 }
 
+#[allow(dead_code)]
 impl PaymentStatus {
     pub fn as_str(&self) -> &'static str {
         match self {

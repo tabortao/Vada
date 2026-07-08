@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v1.3.0：M4-B 一键备份 T-1004）
+> 上次更新：2026-07-08（v1.4.0：T-1008 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开）
 
 ---
 
@@ -846,6 +846,62 @@
   - `pnpm tsc -b` 0 错误
   - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
 
+### T-1008：任务详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.4.0）
+- **工时**：~50 min
+- **前置依赖**：T-902（详情面板）+ T-202 / T-203（番茄钟/自由计时）+ T-401-T-404（附件管理）+ T-009d（settings）
+- **产出**：
+  - **后端**
+    - `src-tauri/src/commands/floating_ball.rs`：`floating_ball_show` / `floating_ball_hide` 2 个 IPC 命令（透明 + 无边框 + 置顶 + 跳过任务栏）
+    - `src-tauri/src/lib.rs` invoke_handler 注册 2 个新命令
+  - **前端基础设施**
+    - `src/lib/floatingBall.ts`：`openFloatingBall` / `closeFloatingBall` / `sendFloatingBallState` + `FloatingBallState` 类型
+    - `src/lib/__tests__/floatingBall.test.ts`（4 个测试）
+    - `src/styles/globals.css`：`body.floating-ball-window { background: transparent }` 让透明 webview 透出
+    - `src/App.tsx`：新增 `<Route path="/floating-ball" element={<FloatingBall />} />`
+  - **悬浮球组件**
+    - `src/routes/FloatingBall.tsx`：折叠态（图标 + mm:ss）+ 展开态（标题 + 时间 + 停止按钮 + 进度条）
+    - `src/routes/__tests__/FloatingBall.test.tsx`（5 个测试）
+  - **任务详情面板重构**
+    - `src/components/features/tasks/TaskDetailPanel.tsx`：
+      - 第 1 个 Tab「工作区」结构改为「上方 `<AttachmentPanel>` + 下方 `<FocusLauncher>`」
+      - 内部组件 `FocusLauncher`：未运行时显示双图标（番茄钟 / 自由计时），运行中显示倒计时 / 累计时间 + 进度条 + 停止按钮
+      - 启动 / 停止专注时自动联动悬浮球窗口
+    - `src/components/features/tasks/__tests__/TaskDetailPanel.test.tsx`（12 个测试，新增 2 个专注启动器 → openFloatingBall）
+  - **番茄钟设置时长可定制**
+    - `src/components/features/focus/PomodoroTimer.tsx`：从 `settings.pomodoro_default_minutes` 读取时长，fallback 25
+    - `src/components/features/focus/__tests__/PomodoroTimer.test.tsx`（9 个测试，新增 2 个：45 min / fallback 25）
+    - `src/routes/Settings.tsx`：新增 `FocusSection` 卡片（±5 按钮 + 数字输入 + 5/15/25/45/60 预设档 + 范围 5–120）
+    - `src-tauri/src/db/models/settings.rs`：新增 `pomodoro_default_minutes: i32` 字段
+    - `src/types/settings.ts`：TypeScript 类型同步
+  - **附件图片预览 + 系统默认工具打开**
+    - `src/components/features/attachments/AttachmentPanel.tsx`：
+      - 图片附件用 `convertFileSrc(a.absolute_path)` 渲染 32×32 缩略图
+      - `onDoubleClick` → `handleOpen(id)` → `attachment_open` IPC → `plugin-shell.open(path)` 调起系统默认应用
+    - `src/hooks/useAttachments.ts`：新增 `useOpenAttachment` hook
+    - `src-tauri/src/commands/attachment.rs`：新增 `attachment_open` IPC 命令
+- **关键设计**：
+  - **D-049**：悬浮球用独立 Tauri 子窗口而非主窗口内浮层——主窗口最小化时悬浮球仍可见
+  - **D-050**：悬浮球窗口 `transparent + decorations(false) + skip_taskbar + always_on_top + shadow(false)`——避免系统装饰、避免任务栏、保证置顶
+  - **D-051**：悬浮球状态推送通过 Tauri event 总线（`floating-ball:state`）而非 IPC——频繁更新走 event 更轻量
+  - **D-052**：专注启动器用 `<button>` 而非 shadcn `<Button>`——图标式入口更紧凑
+  - **D-053**：番茄钟默认时长写入 settings 持久化（跨会话保留用户偏好）
+  - **D-054**：设置中番茄钟用 5/15/25/45/60 五个预设档 + ±5 按钮——覆盖常见场景，避免输入
+  - **D-055**：附件双击打开用 `plugin-shell.open`（Tauri 2.x 推荐方式，跨平台一致）
+  - **D-056**：图片缩略图用 `convertFileSrc` 包装 `absolute_path`——避免 file:// 被 CSP 拦截
+  - **D-057**：悬浮球 tick 用客户端 setInterval——减少跨窗口事件量；推送只在状态切换时触发
+- **测试**：
+  - 前端 12 个新增测试：2 个 TaskDetailPanel + 2 个 PomodoroTimer + 5 个 FloatingBall + 3 个 floatingBall lib
+  - 后端 3 个新增：attachment_open 等
+- **验证**：
+  - `pnpm test:run` → 36 文件 / **299 测试** 全过
+  - `cargo test --lib` → **106 测试** 全过
+  - `pnpm tsc -b` 0 错误
+  - `cargo check` 0 错误
+  - `cargo clippy --lib` 0 警告
+  - `pnpm build` 成功（7.14s）
+
 ---
 
 ## 完成度统计
@@ -864,11 +920,12 @@
 | M3-D  | 1   | 1    | 100% |
 | M4-Enhance  | 6   | 6    | 100% | （AI 上下文 / 任务详情 / 任务详情修复 + 已完成折叠 / 工作台去二级面板 / 窄导航主题 / M3-D 全局搜索 + Tasks 集成测试）
 | M4-B  | 1   | 1    | 100% | （T-1004 一键备份）
-| **合计** | 47  | 47   | 100% |
+| T-1008 | 1   | 1    | 100% | （v1.4.0 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开）
+| **合计** | 48  | 48   | 100% |
 
 **测试统计**：
-- 前端 vitest：34 个测试文件，**287 个测试** ✅ 全部通过
-- 后端 cargo test：14 个测试模块，**103 个测试** ✅ 全部通过
+- 前端 vitest：36 个测试文件，**299 个测试** ✅ 全部通过
+- 后端 cargo test：14 个测试模块，**106 个测试** ✅ 全部通过
 
 ---
 
@@ -889,6 +946,11 @@
   - `format_description!` macro 不支持 `repr:full` / `repr:2` 等数字宽度 modifier（仅 `sign` / `padding`）；复杂格式需要 `format!` 手动拼接 `{:04}` / `{:02}`
   - `time::OffsetDateTime::from(SystemTime)` 是 infallible（直接返回 OffsetDateTime，不是 Result）——不要套 `match Result`
 - **T-1004 字节字面量限制**：Rust 中 `b"..."` 字节字面量必须是 ASCII，含中文要 `"...".as_bytes()`（或 `"...".into_bytes()`）
+- **T-1008 子窗口（悬浮球）独立状态管理**：主窗口每帧 `emit("floating-ball:state", ...)` 推状态，子窗口只 `listen` 接收，再用客户端 `setInterval(1s)` tick 校准显示——避免每 1s 都跨窗口推送（性能浪费），也避免只靠推送导致的显示卡顿（事件到达不等间隔）
+- **T-1008 透明 webview 需配合 CSS**：Tauri `transparent(true)` 之外，还要在 `body.floating-ball-window` 加 `background: transparent !important;`，否则默认 body 背景会覆盖
+- **T-1008 设置持久化的最小改动**：番茄钟时长从硬编码 25 → `settings.pomodoro_default_minutes` 仅需 3 处：Rust model 加字段、Settings UI 加控件、PomodoroTimer 读字段。无需新增 store / IPC / hook（复用现有 `useSettings`）
+- **T-1008 `plugin-shell.open` vs `process.start`**：附件双击打开优先用 Tauri 2.x `plugin-shell.open(path)`，它在 macOS / Windows / Linux 上分别调起系统默认应用；`process.start` 在 Windows 上无法调起 .pdf / .docx 的关联程序（会弹「无应用关联」错误）
+- **T-1008 `convertFileSrc` 必填**：图片缩略图用 `convertFileSrc(absolutePath)` 把本地路径转成 webview 可加载的 URL；直接用 `file://` 会被 webview CSP 拦截（开发模式也可能 OK，但生产 build 必失败）
 
 ---
 

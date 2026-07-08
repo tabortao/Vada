@@ -16,7 +16,7 @@ use time::OffsetDateTime;
 use crate::db::entities::focus_session::{
     ActiveModel as FocusActive, Column as FocusCol, Entity as FocusEntity, Model as FocusModel,
 };
-use crate::db::entities::task::{Column as TaskCol, Entity as TaskEntity};
+use crate::db::entities::task::Entity as TaskEntity;
 use crate::db::models::focus_session::{
     FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput,
 };
@@ -75,7 +75,7 @@ impl FocusService {
 
         let now = now_iso();
         let duration_min = compute_minutes(&m.started_at, &now);
-        let mut active: FocusActive = FocusActive {
+        let active: FocusActive = FocusActive {
             id: Set(m.id.clone()),
             task_id: Set(m.task_id),
             project_id: Set(m.project_id),
@@ -232,7 +232,6 @@ fn today_date_prefix() -> String {
 
 /// 本周起始日期（周一，YYYY-MM-DD，UTC）
 fn week_start_date_prefix() -> String {
-    use time::Weekday;
     let now = OffsetDateTime::now_utc().date();
     let days_from_monday = now.weekday().number_days_from_monday() as i64;
     let week_start = now - time::Duration::days(days_from_monday);

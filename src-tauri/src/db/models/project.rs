@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// 项目类型
+/// 项目类型（M1 预留字段）
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectType {
@@ -10,6 +11,7 @@ pub enum ProjectType {
     Other,
 }
 
+#[allow(dead_code)]
 impl ProjectType {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -29,7 +31,8 @@ impl ProjectType {
     }
 }
 
-/// 项目阶段
+/// 项目阶段（M1 预留字段）
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectPhase {
@@ -40,6 +43,7 @@ pub enum ProjectPhase {
     Closing,
 }
 
+#[allow(dead_code)]
 impl ProjectPhase {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -61,7 +65,8 @@ impl ProjectPhase {
     }
 }
 
-/// 项目状态
+/// 项目状态（M1 预留字段）
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectStatus {
@@ -69,6 +74,7 @@ pub enum ProjectStatus {
     Archived,
 }
 
+#[allow(dead_code)]
 impl ProjectStatus {
     pub fn as_str(&self) -> &'static str {
         match self {

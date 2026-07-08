@@ -5,9 +5,9 @@
  * - task 为 null 时不渲染
  * - 标题 / 项目徽章 / 优先级色点显示
  * - 关闭按钮触发 onClose
- * - 三个 Tab 切换正常
+ * - Tab 切换正常（工作区 / 详情）
  * - 编辑按钮触发 onEdit
- * - Esc 关闭行为（在 Tasks.tsx 中实现，不在面板内）
+ * - 工作区 Tab：附件 + 专注启动器（两图标）
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -16,19 +16,33 @@ import userEvent from "@testing-library/user-event";
 import { TaskDetailPanel } from "../TaskDetailPanel";
 import type { Task } from "@/types/task";
 
-// mock 依赖（避免拉起 Tauri webview / focus hook）
-vi.mock("@/components/features/focus/PomodoroTimer", () => ({
-  PomodoroTimer: () => <div data-testid="pomodoro-timer-stub">Pomodoro</div>,
-}));
-vi.mock("@/components/features/focus/FreeTimer", () => ({
-  FreeTimer: () => <div data-testid="free-timer-stub">Free</div>,
-}));
+const mockOpenFloatingBall = vi.fn();
+const mockCloseFloatingBall = vi.fn();
+const mockSendFloatingBallState = vi.fn();
+
+// mock 依赖（避免拉起 Tauri webview / focus hook / 设置 hook / 悬浮球）
 vi.mock("@/components/features/attachments/AttachmentPanel", () => ({
   AttachmentPanel: ({ projectId, taskId }: { projectId: string; taskId?: string | null }) => (
     <div data-testid="attachment-panel-stub" data-project={projectId} data-task={taskId ?? ""}>
       Attachments
     </div>
   ),
+}));
+
+vi.mock("@/hooks/useFocus", () => ({
+  useFocusStats: () => ({ data: { current_session: null } }),
+  useStartFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useStopFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+}));
+
+vi.mock("@/hooks/useSettings", () => ({
+  useSettings: () => ({ data: { pomodoro_default_minutes: 25 } }),
+}));
+
+vi.mock("@/lib/floatingBall", () => ({
+  openFloatingBall: (...args: unknown[]) => mockOpenFloatingBall(...args),
+  closeFloatingBall: (...args: unknown[]) => mockCloseFloatingBall(...args),
+  sendFloatingBallState: (...args: unknown[]) => mockSendFloatingBallState(...args),
 }));
 
 const sampleTask: Task = {
@@ -106,26 +120,17 @@ describe("TaskDetailPanel", () => {
     expect(onEdit.mock.calls[0][0].id).toBe("t1");
   });
 
-  it("三个 Tab 默认显示「专注」", () => {
+  it("工作区 Tab 默认显示：附件 + 专注启动器（番茄钟 / 自由计时）", () => {
     render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
-    expect(screen.getByTestId("pomodoro-timer-stub")).toBeInTheDocument();
-    expect(screen.getByTestId("free-timer-stub")).toBeInTheDocument();
-  });
-
-  it("切换到「附件」Tab 显示 AttachmentPanel（无项目时显示提示）", async () => {
-    const user = userEvent.setup();
-    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
-    await user.click(screen.getByTestId("tab-attachments"));
     expect(screen.getByTestId("attachment-panel-stub")).toBeInTheDocument();
-    expect(screen.getByTestId("attachment-panel-stub").getAttribute("data-project")).toBe("p1");
-    expect(screen.getByTestId("attachment-panel-stub").getAttribute("data-task")).toBe("t1");
+    expect(screen.getByTestId("focus-launcher")).toBeInTheDocument();
+    expect(screen.getByTestId("focus-launcher-pomodoro")).toBeInTheDocument();
+    expect(screen.getByTestId("focus-launcher-free")).toBeInTheDocument();
   });
 
-  it("无项目时「附件」Tab 显示「需先关联项目」", async () => {
+  it("无项目时显示「需先关联项目」", () => {
     const inboxTask: Task = { ...sampleTask, project_id: null };
-    const user = userEvent.setup();
     render(<TaskDetailPanel task={inboxTask} onClose={() => {}} />);
-    await user.click(screen.getByTestId("tab-attachments"));
     expect(screen.getByText(/需先关联项目/)).toBeInTheDocument();
   });
 
@@ -140,5 +145,19 @@ describe("TaskDetailPanel", () => {
     const doneTask: Task = { ...sampleTask, status: "done" };
     render(<TaskDetailPanel task={doneTask} onClose={() => {}} />);
     expect(screen.getByTestId("task-detail-title")).toHaveClass("line-through");
+  });
+
+  it("点击专注启动器 - 番茄钟图标触发悬浮球", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    await user.click(screen.getByTestId("focus-launcher-pomodoro"));
+    expect(mockOpenFloatingBall).toHaveBeenCalled();
+  });
+
+  it("点击专注启动器 - 自由计时图标触发悬浮球", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    await user.click(screen.getByTestId("focus-launcher-free"));
+    expect(mockOpenFloatingBall).toHaveBeenCalled();
   });
 });

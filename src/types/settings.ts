@@ -34,4 +34,6 @@ export interface Settings {
   accent_color: string;
   notification_enabled: boolean;
   auto_backup: AutoBackup;
+  /** 番茄钟默认时长（分钟） */
+  pomodoro_default_minutes: number;
 }

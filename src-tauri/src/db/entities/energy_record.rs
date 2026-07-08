@@ -22,7 +22,6 @@ impl ActiveModelBehavior for ActiveModel {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::EntityTrait;
 
     #[test]
     fn table_name_is_energy_records() {
