@@ -47,6 +47,9 @@ pub struct AutoBackup {
 pub struct Settings {
     /// 数据目录（None 表示使用默认）
     pub data_dir: Option<String>,
+    /// 备份目录（None 表示使用默认 `${data_dir}/backups`，v1.5.0）
+    #[serde(default)]
+    pub backup_dir: Option<String>,
     /// AI 供应商列表
     pub ai_providers: Vec<AiProvider>,
     /// 当前激活的 AI 供应商名称
@@ -74,6 +77,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             data_dir: None,
+            backup_dir: None,
             ai_providers: vec![],
             active_ai: None,
             ai_privacy_mode: false,

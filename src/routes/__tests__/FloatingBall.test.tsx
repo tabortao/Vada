@@ -39,7 +39,7 @@ describe("FloatingBall", () => {
   it("shows loading state when no state received", () => {
     render(<FloatingBall />);
     expect(screen.getByTestId("floating-ball-loading")).toBeInTheDocument();
-    expect(screen.getByText("等待中…")).toBeInTheDocument();
+    expect(screen.getByText("等待中")).toBeInTheDocument();
   });
 
   it("shows pomodoro countdown when state is received", async () => {
@@ -60,7 +60,8 @@ describe("FloatingBall", () => {
     });
     // 等待 re-render
     expect(screen.getByTestId("floating-ball")).toBeInTheDocument();
-    expect(screen.getByText("写周报")).toBeInTheDocument();
+    // v1.5.0 球形 UI：时间倒计时显示
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("25:00");
   });
 
   it("shows free timer when state mode is free", async () => {
@@ -77,7 +78,8 @@ describe("FloatingBall", () => {
         },
       });
     });
-    expect(screen.getByText("写代码")).toBeInTheDocument();
+    // v1.5.0 球形 UI：时间正计时显示
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("10:00");
   });
 
   it("双击整体触发 focus_stop IPC（v1.5.0：停止按钮已移除，改为双击结束）", async () => {

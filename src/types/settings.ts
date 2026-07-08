@@ -25,6 +25,8 @@ export interface AutoBackup {
 
 export interface Settings {
   data_dir: string | null;
+  /** 备份目录（null = 默认 `${data_dir}/backups`，v1.5.0） */
+  backup_dir: string | null;
   ai_providers: AiProvider[];
   active_ai: string | null;
   ai_privacy_mode: boolean;

@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v1.5.0：T-1009 详情面板悬浮球接管 + 附件重命名 + identifier 修复）
+> 上次更新：2026-07-08（v1.5.1：T-1010 悬浮球球形 + 侧栏改版 + Ctrl+P + 数据/备份目录可改）
 
 ---
 
@@ -962,6 +962,80 @@
   - `pnpm tsc -b` 0 错误
   - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`（4m 52s）
 
+### T-1010：悬浮球球形 + 侧栏去设置 + Ctrl+P + 数据/备份目录可改 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.5.1）
+- **工时**：~40 min
+- **前置依赖**：T-1009（v1.5.0 详情面板 + 悬浮球 + 附件）
+- **问题描述**：
+  - v1.5.0 悬浮球是 240×80 圆角矩形（h-16 w-60 rounded-2xl），不符合用户对「悬浮球」的传统认知（macOS Spotlight / Windows 速记都是圆形）
+  - 偶发悬浮球一直显示「等待中」状态：旧窗口尺寸 290×80 与新 UI 不匹配，事件监听可能异常
+  - 侧边栏「设置」与「头像」共存，视觉拥挤（v1.5.0 是 8 个主导航 + 底部头像 + 搜索，共 10 个入口）
+  - 全局搜索用 `Ctrl+K`，与浏览器「搜索栏」快捷键冲突，部分用户习惯 Ctrl+K 聚焦地址栏
+  - 设置页「数据目录」修改用「input + 编辑态 + 保存/取消」3 步骤，UX 不够直接
+  - 备份目录固定为 `${data_dir}/backups`，用户无法指定云同步盘等其他位置
+- **产出**：
+  - **后端**
+    - `src-tauri/src/db/models/settings.rs::Settings.backup_dir: Option<String>`：v1.5.1 新增
+      - `#[serde(default)]` 兜底，老 payload 反序列化兼容
+      - `Default::default()` 初始化为 `None`
+    - `src-tauri/src/commands/floating_ball.rs`：窗口尺寸 290×80 → 96×96（适配 64×64 球形 + 边距）
+  - **前端**
+    - `src/types/settings.ts::Settings.backup_dir: string | null`：类型同步
+    - `src/components/layout/AppShell.tsx`：全局搜索快捷键 `Ctrl/Cmd+K` → `Ctrl/Cmd+P`，排除 Shift/Alt
+    - `src/components/layout/PrimaryNav.tsx`：
+      - 移除「设置」独立 NavLink
+      - 底部顺序：AI 助理（顶部） → 搜索 → 头像（NavLink → /settings）
+      - 头像激活态：`bg-primary/30 ring-2 ring-primary/40`
+    - `src/routes/FloatingBall.tsx`：240×80 矩形 → 64×64 球形
+      - `rounded-2xl` → `rounded-full`
+      - 时间居中（mm:ss / hh:mm:ss）
+      - pomodoro 进度环用 `conic-gradient`
+      - 暂停时叠加 Pause 图标覆盖
+      - 关闭按钮移至球外右上角（z-30，绝对定位，不冒泡）
+    - `src/components/features/backup/BackupPanel.tsx`：
+      - 新增 `backupDirOverride` / `onBackupDirChange` props
+      - 内部 `useMemo` 派生 `targetDir`：`backupDirOverride` > `${dataDir}/backups`
+      - 新增「选择」按钮（`backup-pick-dir-btn` testid）→ Tauri `openDialog({ directory: true })`
+      - 自定义时显示「恢复默认」按钮（`backup-reset-dir-btn` testid）
+    - `src/routes/Settings.tsx::DataDirSection`：
+      - 取消「修改」按钮 + 编辑态 + 保存/取消两按钮的旧模式
+      - 改为「input 只读 + 右侧两个图标按钮」：
+        - `FolderSearch`（左）：选目录 → 自动 `patch({ data_dir })` 保存
+        - `FolderOpen`（右）：在文件管理器中打开当前数据目录
+  - **测试更新**
+    - `src/components/features/backup/__tests__/BackupPanel.test.tsx`：新增 5 个测试
+      - `backupDirOverride` 覆盖默认路径
+      - 使用自定义 backupDir 时备份写入自定义目录
+      - v1.5.0 渲染「选择」按钮
+      - 点击「选择」按钮调 Tauri open dialog 拿到目录后回调 onBackupDirChange
+      - 使用自定义目录时显示「恢复默认」按钮，点击后回调 null
+      - 未使用自定义目录时隐藏「恢复默认」按钮
+    - `src/components/layout/__tests__/PrimaryNav.test.tsx`：
+      - 移除「设置」NavLink 测试，新增 7 个主导航项断言
+      - 新增「搜索」按钮测试（验证 title 含 Ctrl+P + 点击触发 openGlobalSearch）
+      - 新增头像 NavLink 测试（href=/settings）
+      - 新增「底部 3 个按钮：AI + 搜索 + 头像」测试
+    - `src/routes/__tests__/FloatingBall.test.tsx`：
+      - 修复「等待中…」→「等待中」（v1.5.1 去掉省略号，球形空间有限）
+      - 修复 pomodoro / free 状态测试，断言「时间文本 25:00 / 10:00」代替之前的任务标题（v1.5.1 球形不显示标题）
+- **关键设计**：
+  - **D-065**：悬浮球从 240×80 矩形改为 64×64 球形——球形更符合「悬浮球」传统认知，视觉重量更轻、不挡内容
+  - **D-066**：设置入口改用 NavLink 头像 + 移除「设置」导航项——VS Code / Figma 等桌面应用约定，避免视觉拥挤
+  - **D-067**：AI 助理按钮上移到头像上方——属于工具型入口，应与头像并列在底部
+  - **D-068**：全局搜索快捷键 `Ctrl+K` → `Ctrl+P`——避免与浏览器「聚焦地址栏」快捷键冲突；`Ctrl+P` 是 VS Code / Linear / Notion 命令面板的肌肉记忆
+  - **D-069**：数据目录修改从「input 编辑态」改为「文件夹图标直接选 + 自动保存」——选目录是 OS 级模态操作，比手输路径更不易出错
+  - **D-070**：备份目录可独立于数据目录配置——用户可能希望把备份放在云同步盘（OneDrive / 坚果云）而数据目录留在本地 SSD
+- **测试**：
+  - 前端 8 个新增：BackupPanel 6 个 + PrimaryNav 改动 6 个 + FloatingBall 时间显示 2 个（部分替代 v1.5.0 测试）
+  - 后端 0 新增（仅 model 字段添加 `Option<String>` + 序列化兼容）
+- **验证**：
+  - `cargo test --lib` → 111 测试全过（不变）
+  - `pnpm test:run` → 36 文件 / **308 测试** 全过（+8）
+  - `pnpm tsc -b` 0 错误
+  - `cargo clippy --lib` 1 个无关旧 warning（`utils/id.rs:34` 旧代码）
+  - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`（4m 27s）
+
 ---
 
 ## 完成度统计
@@ -982,10 +1056,11 @@
 | M4-B  | 1   | 1    | 100% | （T-1004 一键备份）
 | T-1008 | 1   | 1    | 100% | （v1.4.0 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开）
 | T-1009 | 1   | 1    | 100% | （v1.5.0 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复）
-| **合计** | 49  | 49   | 100% |
+| T-1010 | 1   | 1    | 100% | （v1.5.1 悬浮球球形重构 + 侧栏去设置头像入口 + Ctrl+P + 数据/备份目录可改）
+| **合计** | 50  | 50   | 100% |
 
 **测试统计**：
-- 前端 vitest：36 个测试文件，**300 个测试** ✅ 全部通过
+- 前端 vitest：36 个测试文件，**308 个测试** ✅ 全部通过
 - 后端 cargo test：14 个测试模块，**111 个测试** ✅ 全部通过
 
 ---

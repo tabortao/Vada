@@ -29,9 +29,11 @@ import {
   Timer,
   Minus,
   Hourglass,
+  FolderSearch,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { open } from "@tauri-apps/plugin-shell";
+import { open as openExternal } from "@tauri-apps/plugin-shell";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { BackupPanel } from "@/components/features/backup/BackupPanel";
 
 const ACCENT_PRESETS = [
@@ -74,7 +76,9 @@ export function Settings() {
           {/* 数据目录 */}
           <DataDirSection
             dataDir={settings.data_dir ?? ""}
-            onChange={(v) => patch({ data_dir: v })}
+            backupDir={settings.backup_dir ?? null}
+            onDataDirChange={(v) => patch({ data_dir: v })}
+            onBackupDirChange={(v) => patch({ backup_dir: v })}
           />
 
           {/* AI 配置 */}
@@ -158,18 +162,15 @@ export function Settings() {
 
 function DataDirSection({
   dataDir,
-  onChange,
+  backupDir,
+  onDataDirChange,
+  onBackupDirChange,
 }: {
   dataDir: string;
-  onChange: (v: string) => void;
+  backupDir: string | null;
+  onDataDirChange: (v: string) => void;
+  onBackupDirChange: (v: string | null) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(dataDir);
-
-  useEffect(() => {
-    setDraft(dataDir);
-  }, [dataDir]);
-
   return (
     <Card>
       <CardHeader>
@@ -180,21 +181,41 @@ function DataDirSection({
         <CardDescription>数据库与项目存档根目录</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
+        {/* 数据目录：input 只读 + 文件夹图标按钮（v1.5.0：直接选择 + 自动保存） */}
         <div className="flex items-center gap-2">
           <Input
-            value={editing ? draft : dataDir}
-            onChange={(e) => setDraft(e.target.value)}
-            readOnly={!editing}
+            value={dataDir}
+            readOnly
             className="text-mono text-xs"
+            data-testid="settings-data-dir-input"
           />
-          {/* 打开数据目录文件夹（始终可用） */}
+          {/* 选择新数据目录（自动保存） */}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={async () => {
+              try {
+                const picked = await openDialog({ directory: true, multiple: false });
+                if (typeof picked === "string" && picked && picked !== dataDir) {
+                  await onDataDirChange(picked);
+                }
+              } catch {
+                // ignore
+              }
+            }}
+            title="选择数据目录（自动保存）"
+            data-testid="settings-data-dir-pick"
+          >
+            <FolderSearch className="h-3.5 w-3.5" />
+          </Button>
+          {/* 在文件管理器中打开当前数据目录 */}
           <Button
             size="sm"
             variant="outline"
             onClick={async () => {
               try {
                 if (dataDir) {
-                  await open(dataDir);
+                  await openExternal(dataDir);
                 }
               } catch {
                 // ignore
@@ -205,50 +226,18 @@ function DataDirSection({
           >
             <FolderOpen className="h-3.5 w-3.5" />
           </Button>
-          {editing ? (
-            <>
-              <Button
-                size="sm"
-                onClick={async () => {
-                  await onChange(draft);
-                  setEditing(false);
-                }}
-              >
-                <Check className="mr-1 h-3.5 w-3.5" />
-                保存
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setDraft(dataDir);
-                  setEditing(false);
-                }}
-              >
-                取消
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setEditing(true)}
-              data-testid="settings-data-dir-edit"
-            >
-              <RefreshCw className="mr-1 h-3.5 w-3.5" />
-              修改
-            </Button>
-          )}
         </div>
         <p className="text-[11px] text-muted-foreground">
-          修改路径后建议重启应用以确保所有模块使用新位置。已有项目文件夹不会被自动迁移。
+          点击文件夹图标选择新的数据目录，选择后自动保存。修改路径后建议重启应用以确保所有模块使用新位置，已有项目文件夹不会被自动迁移。
         </p>
         <Separator className="my-3" />
         <BackupPanel
           dataDir={dataDir}
+          backupDirOverride={backupDir}
+          onBackupDirChange={onBackupDirChange}
           onOpenBackupsDir={async (p) => {
             try {
-              await open(p);
+              await openExternal(p);
             } catch {
               // ignore
             }

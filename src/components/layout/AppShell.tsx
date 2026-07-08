@@ -29,11 +29,11 @@ export function AppShell({ secondary, ai, children }: AppShellProps) {
   const { data: tasks = [] } = useTasks();
   const { data: attachments = [] } = useAttachmentList();
 
-  // Cmd/Ctrl+K 打开全局搜索
+  // Cmd/Ctrl+P 打开全局搜索
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const isK = e.key === "k" || e.key === "K";
-      if (isK && (e.metaKey || e.ctrlKey)) {
+      const isP = e.key === "p" || e.key === "P";
+      if (isP && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         openGlobalSearch();
       }

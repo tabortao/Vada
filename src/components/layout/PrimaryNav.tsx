@@ -8,7 +8,6 @@ import {
   Brain,
   FileText,
   Bot,
-  Settings,
   User,
   Search,
 } from "lucide-react";
@@ -23,18 +22,17 @@ const items = [
   { to: "/library", icon: Library, label: "资料库" },
   { to: "/review", icon: Brain, label: "复盘" },
   { to: "/reports", icon: FileText, label: "报告" },
-  { to: "/ai", icon: Bot, label: "AI 助理" },
-  { to: "/settings", icon: Settings, label: "设置" },
 ];
 
 /**
- * 窄导航栏
+ * 窄导航栏（v1.5.0）
  *
  * - 60px 宽，垂直居中
  * - 颜色完全由 `sidebar` / `sidebar-foreground` / `sidebar-accent` / `sidebar-border` CSS 变量驱动
  *   亮 / 暗主题自动切换：亮主题 → 白底深字；暗主题 → 深底浅字
  * - 激活项使用 `bg-primary/15 text-primary`，两个主题下都保持蓝紫色高亮
- * - 底部「搜索」按钮（Search 图标）触发全局搜索（Cmd/Ctrl+K）
+ * - 底部布局（v1.5.0）：AI 助理图标 → 搜索图标（Ctrl+P）→ 用户头像（点击进入设置页）
+ * - v1.5.0 调整：移除「设置」导航项；点击用户头像进入设置页；AI 助理按钮上移
  */
 export function PrimaryNav() {
   const { aiPanelOpen, toggleAiPanel, openGlobalSearch } = useUIStore();
@@ -52,30 +50,10 @@ export function PrimaryNav() {
         V
       </div>
 
-      {/* 导航图标 */}
+      {/* 主导航图标 */}
       <nav className="flex flex-1 flex-col items-center gap-1">
         {items.map((it) => {
           const Icon = it.icon;
-          // AI 助理：点击切换侧栏
-          if (it.to === "/ai") {
-            return (
-              <button
-                key={it.to}
-                onClick={toggleAiPanel}
-                title={it.label}
-                aria-label={it.label}
-                aria-pressed={aiPanelOpen}
-                data-testid={`nav-${it.to.slice(1)}`}
-                className={cn(
-                  "flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors",
-                  "hover:bg-sidebar-accent hover:text-sidebar-foreground",
-                  aiPanelOpen && "bg-sidebar-accent text-sidebar-foreground"
-                )}
-              >
-                <Icon className="h-5 w-5" />
-              </button>
-            );
-          }
           return (
             <NavLink
               key={it.to}
@@ -98,11 +76,28 @@ export function PrimaryNav() {
         })}
       </nav>
 
-      {/* 头像 */}
+      {/* 底部工具区：AI 助理 → 搜索 → 头像(进入设置) */}
       <div className="mt-2 flex w-full flex-col items-center gap-1">
+        {/* AI 助理（点击切换右侧 AI 侧栏）—— 移至头像上方 */}
+        <button
+          onClick={toggleAiPanel}
+          title="AI 助理"
+          aria-label="AI 助理"
+          aria-pressed={aiPanelOpen}
+          data-testid="nav-ai"
+          className={cn(
+            "flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors",
+            "hover:bg-sidebar-accent hover:text-sidebar-foreground",
+            aiPanelOpen && "bg-sidebar-accent text-sidebar-foreground"
+          )}
+        >
+          <Bot className="h-4 w-4" />
+        </button>
+
+        {/* 全局搜索（Ctrl+P） */}
         <button
           onClick={openGlobalSearch}
-          title="搜索 (Ctrl+K)"
+          title="搜索 (Ctrl+P)"
           aria-label="全局搜索"
           data-testid="nav-search"
           className={cn(
@@ -112,12 +107,23 @@ export function PrimaryNav() {
         >
           <Search className="h-4 w-4" />
         </button>
-        <div
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary"
-          title="个人"
+
+        {/* 用户头像：点击进入设置页（v1.5.0 替代「设置」导航项） */}
+        <NavLink
+          to="/settings"
+          title="个人设置"
+          aria-label="个人设置"
+          data-testid="nav-settings"
+          className={({ isActive }) =>
+            cn(
+              "flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary transition-colors",
+              "hover:bg-primary/30",
+              isActive && "bg-primary/30 ring-2 ring-primary/40"
+            )
+          }
         >
           <User className="h-4 w-4" />
-        </div>
+        </NavLink>
       </div>
     </aside>
   );

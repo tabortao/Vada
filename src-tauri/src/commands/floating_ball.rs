@@ -23,11 +23,11 @@ pub async fn floating_ball_show(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    // 新建：右下角浮窗，无边框 + 透明背景 + 置顶 + 跳过任务栏
+    // 新建：右下角浮窗（v1.5.0 球形：90x90，含 64x64 圆 + 边距）
     WebviewWindowBuilder::new(&app, BALL_LABEL, WebviewUrl::App(BALL_URL_PATH.into()))
         .title("Vada 悬浮球")
-        .inner_size(290.0, 80.0)
-        .min_inner_size(120.0, 56.0)
+        .inner_size(96.0, 96.0)
+        .min_inner_size(80.0, 80.0)
         .resizable(false)
         .decorations(false)
         .transparent(true)

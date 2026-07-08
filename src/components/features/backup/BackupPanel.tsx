@@ -1,11 +1,16 @@
-import { useMemo } from "react";
-import { Database, FolderOpen, Loader2, RotateCw } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { Database, FolderOpen, FolderSearch, Loader2, RotateCw, X } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { useBackupList, useCreateBackup } from "@/hooks/useBackup";
 
 interface Props {
   /** Vada 数据目录（备份默认输出到 `${dataDir}/backups`） */
   dataDir?: string;
+  /** 用户自定义的备份目录（v1.5.0：可独立于 dataDir 单独配置） */
+  backupDirOverride?: string | null;
+  /** 通知设置层保存新的备份目录 */
+  onBackupDirChange?: (path: string | null) => void;
   /** 暴露「打开备份目录」回调（由 settings 调用 shell:open） */
   onOpenBackupsDir?: (path: string) => void;
 }
@@ -19,17 +24,29 @@ function formatBytes(n: number): string {
 }
 
 /**
- * 一键备份面板（T-1004）
+ * 一键备份面板（T-1004 / v1.5.0 升级）
  *
- * - 默认备份输出目录：`{dataDir}/backups/`
+ * - 备份目录优先级：`backupDirOverride` > `${dataDir}/backups`
+ * - 「选择」按钮 → 调 Tauri `open({ directory: true })` → `onBackupDirChange`
+ * - 「恢复默认」按钮 → 清空自定义，回到 `${dataDir}/backups`
  * - 点击「立即备份」→ 调用 `backup_create` → 刷新列表
  * - 列表显示文件名 + 字节数 + 创建时间，最新在前
  */
-export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
-  const targetDir = useMemo(
-    () => (dataDir ? `${dataDir.replace(/[/\\]+$/, "")}/backups` : undefined),
-    [dataDir],
-  );
+export function BackupPanel({
+  dataDir,
+  backupDirOverride,
+  onBackupDirChange,
+  onOpenBackupsDir,
+}: Props) {
+  // 实际生效的备份目录
+  const targetDir = useMemo(() => {
+    if (backupDirOverride && backupDirOverride.trim()) return backupDirOverride;
+    if (!dataDir) return undefined;
+    return `${dataDir.replace(/[/\\]+$/, "")}/backups`;
+  }, [backupDirOverride, dataDir]);
+
+  // 标记是否使用了自定义目录
+  const isCustom = !!(backupDirOverride && backupDirOverride.trim());
 
   const list = useBackupList(targetDir);
   const create = useCreateBackup();
@@ -45,6 +62,12 @@ export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
       console.error("备份失败:", e);
     }
   };
+
+  // 让列表在 targetDir 变化时自动刷新（TanStack Query 的 queryKey 已包含 targetDir）
+  useEffect(() => {
+    void list.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetDir]);
 
   return (
     <section className="space-y-4" data-testid="backup-panel">
@@ -74,27 +97,67 @@ export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
         </Button>
       </div>
 
-      {/* 备份路径 + 打开目录 */}
-      {targetDir && (
+      {/* 备份路径 + 修改 / 打开 / 恢复默认 */}
+      <div className="space-y-2">
         <div
-          className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
+          className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
           data-testid="backup-target-dir"
         >
-          <code className="truncate text-foreground/80">{targetDir}</code>
-          {onOpenBackupsDir && (
+          <code className="min-w-0 flex-1 truncate text-foreground/80">
+            {targetDir ?? "（未配置数据目录）"}
+          </code>
+          <div className="flex shrink-0 items-center gap-1">
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => onOpenBackupsDir(targetDir)}
+              onClick={async () => {
+                try {
+                  const picked = await openDialog({ directory: true, multiple: false });
+                  if (typeof picked === "string" && picked) {
+                    onBackupDirChange?.(picked);
+                  }
+                } catch {
+                  // ignore
+                }
+              }}
               className="h-7 px-2"
-              data-testid="backup-open-dir-btn"
+              data-testid="backup-pick-dir-btn"
+              title="选择备份目录"
             >
-              <FolderOpen className="mr-1 h-3.5 w-3.5" />
-              打开
+              <FolderSearch className="mr-1 h-3.5 w-3.5" />
+              选择
             </Button>
-          )}
+            {onOpenBackupsDir && targetDir && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onOpenBackupsDir(targetDir)}
+                className="h-7 px-2"
+                data-testid="backup-open-dir-btn"
+                title="在文件管理器中打开"
+              >
+                <FolderOpen className="mr-1 h-3.5 w-3.5" />
+                打开
+              </Button>
+            )}
+          </div>
         </div>
-      )}
+        {isCustom && onBackupDirChange && (
+          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+            <span>当前使用自定义目录</span>
+            <button
+              type="button"
+              onClick={() => onBackupDirChange(null)}
+              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-secondary/60 hover:text-foreground"
+              data-testid="backup-reset-dir-btn"
+              title="恢复为默认目录（${dataDir}/backups）"
+            >
+              <X className="h-3 w-3" />
+              恢复默认
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* 最近一次备份反馈 */}
       {last && (

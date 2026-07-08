@@ -17,6 +17,70 @@
 
 ---
 
+## [1.5.1] - 2026-07-08
+
+### 重大变更（Changed）
+- **桌面悬浮球形态重构（v1.5.1）**：从 240×80 圆角矩形（h-16 w-60 rounded-2xl）改为 **64×64 球形**（h-16 w-16 rounded-full）
+  - 窗口起始尺寸同步调整为 96×96（v1.5.0 是 290×80）
+  - 中央显示时间 `mm:ss / hh:mm:ss`；pomodoro 时叠加 conic-gradient 进度环；暂停时叠加 Pause 图标
+  - 关闭按钮从球内顶部条移到球外右上角（小圆 × 按钮），点击不冒泡
+  - 交互保持 v1.5.0 不变：单击 = 暂停 / 恢复（250ms 内不重复触发），双击 = 结束 + 关闭
+- **侧边栏导航布局重构（v1.5.1）**：
+  - **移除「设置」独立导航项**（v1.5.0 还在 8 个主导航最后一项）
+  - **底部顺序改为「AI 助理 → 全局搜索 → 头像」**：AI 助理按钮提到头像上方；全局搜索按钮保留并更新快捷键；头像从静态装饰变为 `NavLink → /settings`
+  - 头像激活态（`/settings` 当前路由）用 `bg-primary/30 ring-2 ring-primary/40` 强化
+- **全局搜索快捷键升级（v1.5.1）**：`Ctrl/Cmd+K` → **`Ctrl/Cmd+P`**
+  - 同步排除 `Shift` / `Alt` 修饰键，避免误触发
+  - 侧边栏搜索按钮 `title` 同步显示 "搜索 (Ctrl+P)"
+- **设置页数据目录改造（v1.5.1）**：
+  - **取消「修改」按钮 + 编辑态 + 保存/取消两按钮**的旧模式（v1.5.0 用 input 草稿 + 「修改」按钮进入编辑态）
+  - 改为「input 只读 + 右侧两个图标按钮」：左 `FolderSearch`（点击 → 调 Tauri `open({ directory: true })` 选目录 → 自动 `patch({ data_dir })` 保存）；右 `FolderOpen`（在文件管理器中打开当前数据目录）
+  - 用户选完即保存，无需"修改"进入编辑态的中间步骤
+- **数据备份目录可独立配置（v1.5.1）**：
+  - 新增 `Settings.backup_dir: Option<String>` 字段（v1.5.0 不可配，固定为 `${data_dir}/backups`）
+  - 备份面板新增「选择」按钮 → 调 Tauri `open({ directory: true })` → `patch({ backup_dir })` 保存
+  - 「打开」按钮（v1.5.0 就有）现在指向实际生效的 targetDir（自定义 / 默认）
+  - 使用自定义目录时显示「恢复默认」链接，一键清空自定义回到 `${data_dir}/backups`
+
+### 新增（Added）
+- **`src-tauri/src/db/models/settings.rs::Settings.backup_dir: Option<String>`**：v1.5.1 新增
+  - `#[serde(default)]` 兜底，确保老 payload 也能正常反序列化
+  - `Default::default()` 中初始化为 `None`（即用默认目录）
+- **`src/types/settings.ts::Settings.backup_dir: string | null`**：前端类型同步
+- **`src/components/features/backup/BackupPanel.tsx`** 新增 props：
+  - `backupDirOverride?: string | null`（自定义目录）
+  - `onBackupDirChange?: (path: string | null) => void`（通知设置层）
+  - 内部 `useMemo` 派生 `targetDir`：`backupDirOverride` 优先 → `${dataDir}/backups` fallback
+  - 新增 `backup-pick-dir-btn` / `backup-reset-dir-btn` testid
+
+### 修复（Fixed）
+- 修复悬浮球窗口一直显示「等待中」状态（v1.5.0 偶发）：窗口尺寸从 290×80 调整为 96×96，与 64×64 球形 UI + 边距匹配，避免子窗口内容被裁切导致 `floating-ball:state` 事件监听失效
+- 修复 v1.5.0 设置页「修改」按钮不会触发文件夹选择（旧版用 input + 编辑态修改路径）→ v1.5.1 直接点文件夹图标触发 `openDialog` 选目录
+- 修复 v1.5.0 备份目录固定为 `${dataDir}/backups` 不可改 → v1.5.1 可独立指定
+- 修复 v1.5.0 `Ctrl+K` 误触（与 `Ctrl+Shift+K` 等浏览器快捷键冲突）→ 改为 `Ctrl+P` 且排除 Shift/Alt 修饰
+
+### 测试
+- **前端**：`pnpm test:run` → 36 文件 / **308 个测试** 全部通过（+8：BackupPanel 备份目录选择 / PrimaryNav 头像 / FloatingBall 时间显示）
+- **后端**：`cargo test --lib` → **111 个测试** 全部通过
+- **TS**：`pnpm tsc -b` 0 错误
+- **Rust**：`cargo check` 0 错误；`cargo clippy --lib` 1 个无关旧 warning（`utils/id.rs:34`）
+- **构建**：`pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`（4m 27s）
+
+### 技术决策
+- **D-065**：悬浮球从 240×80 矩形改为 64×64 球形——球形更符合用户对「悬浮球」的传统认知（macOS Spotlight / Windows 速记等参考），且球形面积小、不挡内容；与 v1.5.0 矩形相比视觉重量更轻
+- **D-066**：设置入口改用 NavLink 头像 + 移除「设置」导航项——避免「7 个主导航 + 底部 3 个按钮 + 1 个设置」共 11 个入口的视觉拥挤；用户点击头像进入设置是更符合桌面应用约定的方式（VS Code / Figma 都用此模式）
+- **D-067**：AI 助理按钮上移到头像上方——与 M3-D「全局搜索」一样属于「工具型入口」，应与头像并列在底部而非混在主导航中；放最顶方便点击（最高频操作）
+- **D-068**：全局搜索快捷键 `Ctrl+K` → `Ctrl+P`——`Ctrl+K` 在 Tauri webview 中与浏览器「搜索栏」快捷键冲突（部分用户习惯 Ctrl+K 聚焦地址栏 / 搜索栏）；`Ctrl+P` 是 VS Code / Linear / Notion 的命令面板快捷键约定，更符合用户对"全局搜索"的肌肉记忆
+- **D-069**：数据目录修改从「input 编辑态」改为「文件夹图标直接选 + 自动保存」——选目录是 OS 级模态操作，比手输路径更不易出错；选中即保存减少状态切换（编辑态 / 取消态）
+- **D-070**：备份目录可独立于数据目录配置——用户可能希望把备份放在云同步盘（如 OneDrive / 坚果云）而数据目录留在本地 SSD；分离配置满足此场景
+
+### 已知限制
+- 修改数据目录后需要重启应用以确保所有模块使用新位置（v1.5.0 已有提示）
+- 备份目录变更不会迁移已存在的备份文件（用户可手动 `mv` 旧目录到新位置）
+- 任务详情面板「详情」Tab 中项目描述为空时不显示（v1.5.0 行为，不影响功能）
+
+---
+
 ## [1.5.0] - 2026-07-08
 
 ### 重大变更（Changed）

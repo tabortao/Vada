@@ -1,13 +1,15 @@
 /**
- * 悬浮球窗口（Tauri 子窗口，v1.5.0 重构）
+ * 悬浮球窗口（Tauri 子窗口，v1.5.0 球形重构）
  *
+ * 形状：**圆形**（`rounded-full`，等高 = 等宽 = 64px）
  * 颜色：浅蓝色（`bg-sky-500/95`）+ `text-white` 文字
  *
  * 交互（v1.5.0）：
- * - **单击** = 暂停 / 恢复（toggle）
+ * - **单击** = 暂停 / 恢复（toggle），250ms 内没有第二次点击才执行
  * - **双击** = 结束专注（focus_stop）+ 关闭悬浮球
+ * - 中央时间区显示倒计时/正计时（mm:ss / hh:mm:ss）
+ * - 暂停时叠加一个 ⏸ 图标覆盖
  * - 右上角 × = 仅关闭悬浮球（不结束 session）
- * - 折叠态只显示图标 + mm:ss；展开态显示任务标题 + 时间 + 提示
  *
  * 数据：
  * - 通过 `floating-ball:state` 事件接收主窗口推送的计时状态
@@ -15,7 +17,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Timer, Hourglass, X, Pause, Play } from "lucide-react";
+import { X, Pause } from "lucide-react";
 import type { FloatingBallState } from "@/lib/floatingBall";
 import { call } from "@/lib/tauri";
 
@@ -133,9 +135,9 @@ export function FloatingBall() {
       >
         <div
           data-testid="floating-ball-loading"
-          className="m-2 flex h-14 min-w-[120px] items-center justify-center rounded-full bg-sky-500/95 px-3 text-xs text-white shadow-lg backdrop-blur"
+          className="m-2 flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/95 text-[10px] font-medium text-white shadow-2xl backdrop-blur"
         >
-          等待中…
+          等待中
         </div>
       </div>
     );
@@ -159,77 +161,73 @@ export function FloatingBall() {
       ? `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`
       : `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
 
-  const Icon = isPomodoro ? Timer : Hourglass;
-  const PausedIcon = state.paused ? Play : Pause;
+  // 进度环：pomodoro 才显示
   const progress =
     isPomodoro && state.total_seconds > 0
       ? Math.max(
           0,
           Math.min(100, ((state.total_seconds - displaySec) / state.total_seconds) * 100)
         )
-      : 100;
+      : 0;
 
   return (
     <div
       className="flex h-screen w-screen items-end justify-end bg-transparent p-0"
       data-testid="floating-ball-root"
     >
+      {/* 球形悬浮球：64x64 圆 */}
       <div
         data-testid="floating-ball"
         data-paused={state.paused ? "true" : "false"}
         onClick={handleClick}
-        className="m-2 flex h-16 w-60 select-none cursor-pointer flex-col gap-1 rounded-2xl border border-sky-300/50 bg-sky-500/95 px-3 py-1.5 text-white shadow-2xl backdrop-blur transition-colors hover:bg-sky-500"
+        className="relative m-2 flex h-16 w-16 select-none cursor-pointer items-center justify-center rounded-full border border-sky-300/50 bg-sky-500/95 text-white shadow-2xl backdrop-blur transition-colors hover:bg-sky-500"
         title="单击暂停 / 双击结束"
       >
-        {/* 第一行：图标 + 任务标题 + 关闭按钮 */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex min-w-0 flex-1 items-center gap-1">
-            <Icon className="h-3.5 w-3.5 flex-shrink-0 text-white" />
-            <span className="truncate text-[10px] font-medium text-sky-50">
-              {state.task_title}
-            </span>
-          </div>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleClose();
-            }}
-            className="flex h-5 w-5 items-center justify-center rounded-md text-sky-50 hover:bg-sky-400/60 hover:text-white"
-            title="隐藏悬浮球（不结束专注）"
-            data-testid="floating-ball-close"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
-
-        {/* 第二行：时间 + 暂停/播放小指示 */}
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="tabular-nums text-xl font-semibold text-white"
-            data-testid="floating-ball-time"
-          >
-            {fmt}
-          </span>
-          {state.paused && (
-            <span
-              className="flex items-center gap-0.5 text-[9px] text-sky-50"
-              data-testid="floating-ball-paused-badge"
-            >
-              <Pause className="h-2.5 w-2.5" />
-              已暂停
-            </span>
-          )}
-        </div>
-
-        {/* 进度条（仅 pomodoro） */}
+        {/* 进度环（仅 pomodoro 模式）：用 conic-gradient 渲染 */}
         {isPomodoro && (
-          <div className="h-1 w-full overflow-hidden rounded-full bg-sky-300/40">
-            <div
-              className="h-full bg-white transition-all duration-1000"
-              style={{ width: `${progress}%` }}
-            />
+          <div
+            aria-hidden
+            data-testid="floating-ball-progress"
+            className="absolute inset-0 rounded-full"
+            style={{
+              background: `conic-gradient(rgba(255,255,255,0.55) ${progress}%, transparent ${progress}%)`,
+            }}
+          />
+        )}
+
+        {/* 内圈遮罩（让中间区域可读） */}
+        <div className="absolute inset-[3px] rounded-full bg-sky-500/95" />
+
+        {/* 时间文本 */}
+        <span
+          className="relative z-10 tabular-nums text-[13px] font-semibold tracking-tight text-white"
+          data-testid="floating-ball-time"
+        >
+          {fmt}
+        </span>
+
+        {/* 暂停指示 */}
+        {state.paused && (
+          <div
+            className="absolute inset-0 z-20 flex items-center justify-center rounded-full bg-sky-700/40"
+            data-testid="floating-ball-pause-overlay"
+          >
+            <Pause className="h-5 w-5 text-white" data-testid="floating-ball-pause-icon" />
           </div>
         )}
+
+        {/* 关闭按钮（球内右上角，绝对定位，不冒泡） */}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleClose();
+          }}
+          className="absolute -right-1 -top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full border border-sky-300 bg-sky-700 text-white shadow hover:bg-sky-800"
+          title="隐藏悬浮球（不结束专注）"
+          data-testid="floating-ball-close"
+        >
+          <X className="h-3 w-3" />
+        </button>
 
         {/* 隐藏的指示（测试用） */}
         <span data-testid="floating-ball-mode" className="hidden">
@@ -237,9 +235,6 @@ export function FloatingBall() {
         </span>
         <span data-testid="floating-ball-state-icon" className="hidden">
           {state.paused ? "paused" : state.running ? "running" : "stopped"}
-        </span>
-        <span data-testid="floating-ball-paused-icon" className="hidden">
-          {state.paused ? PausedIcon.name : ""}
         </span>
       </div>
     </div>

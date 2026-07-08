@@ -1,4 +1,4 @@
-// BackupPanel 组件测试（T-1004 一键备份）
+// BackupPanel 组件测试（T-1004 一键备份 + v1.5.0 备份目录可改）
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -10,6 +10,12 @@ const mockMutateAsync = vi.fn();
 const mockListRefetch = vi.fn();
 let mockListData: unknown = undefined;
 let mockListLoading = false;
+
+// v1.5.0：mock Tauri dialog 的 open 函数
+const mockPickDirectory = vi.fn();
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: (..._args: unknown[]) => mockPickDirectory(),
+}));
 
 vi.mock("@/hooks/useBackup", () => ({
   useBackupList: (_target: string | undefined) => ({
@@ -38,6 +44,7 @@ describe("BackupPanel", () => {
     mockMutateAsync.mockReset();
     mockListData = undefined;
     mockListLoading = false;
+    mockPickDirectory.mockReset();
   });
 
   it("未传 dataDir 时按钮被禁用", () => {
@@ -61,6 +68,18 @@ describe("BackupPanel", () => {
     expect(screen.queryByText("//backups")).not.toBeInTheDocument();
   });
 
+  it("backupDirOverride 覆盖默认路径", () => {
+    render(
+      wrap(
+        <BackupPanel
+          dataDir="D:/VadaData"
+          backupDirOverride="E:/MyBackups"
+        />,
+      ),
+    );
+    expect(screen.getByTestId("backup-target-dir")).toHaveTextContent("E:/MyBackups");
+  });
+
   it("点击立即备份调用 mutateAsync(targetDir)", async () => {
     mockMutateAsync.mockResolvedValue({
       zip_path: "D:/VadaData/backups/vada-backup.zip",
@@ -73,6 +92,27 @@ describe("BackupPanel", () => {
     fireEvent.click(btn);
     await waitFor(() => {
       expect(mockMutateAsync).toHaveBeenCalledWith("D:/VadaData/backups");
+    });
+  });
+
+  it("使用自定义 backupDir 时备份写入自定义目录", async () => {
+    mockMutateAsync.mockResolvedValue({
+      zip_path: "E:/MyBackups/vada.zip",
+      total_files: 0,
+      total_bytes: 0,
+      duration_ms: 0,
+    });
+    render(
+      wrap(
+        <BackupPanel
+          dataDir="D:/VadaData"
+          backupDirOverride="E:/MyBackups"
+        />,
+      ),
+    );
+    fireEvent.click(screen.getByTestId("backup-create-btn"));
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith("E:/MyBackups");
     });
   });
 
@@ -129,6 +169,57 @@ describe("BackupPanel", () => {
     render(wrap(<BackupPanel dataDir="D:/VadaData" />));
     expect(
       screen.queryByTestId("backup-open-dir-btn"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("v1.5.0 渲染「选择」按钮（默认布局）", () => {
+    render(wrap(<BackupPanel dataDir="D:/VadaData" />));
+    expect(screen.getByTestId("backup-pick-dir-btn")).toBeInTheDocument();
+  });
+
+  it("点击「选择」按钮调用 Tauri open dialog 拿到目录后回调 onBackupDirChange", async () => {
+    mockPickDirectory.mockResolvedValue("E:/MyBackups");
+    const onChange = vi.fn();
+    render(
+      wrap(
+        <BackupPanel dataDir="D:/VadaData" onBackupDirChange={onChange} />,
+      ),
+    );
+    fireEvent.click(screen.getByTestId("backup-pick-dir-btn"));
+    await waitFor(() => {
+      expect(mockPickDirectory).toHaveBeenCalled();
+      expect(onChange).toHaveBeenCalledWith("E:/MyBackups");
+    });
+  });
+
+  it("使用自定义目录时显示「恢复默认」按钮，点击后回调 null", () => {
+    const onChange = vi.fn();
+    render(
+      wrap(
+        <BackupPanel
+          dataDir="D:/VadaData"
+          backupDirOverride="E:/MyBackups"
+          onBackupDirChange={onChange}
+        />,
+      ),
+    );
+    const resetBtn = screen.getByTestId("backup-reset-dir-btn");
+    expect(resetBtn).toBeInTheDocument();
+    fireEvent.click(resetBtn);
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
+
+  it("未使用自定义目录时隐藏「恢复默认」按钮", () => {
+    render(
+      wrap(
+        <BackupPanel
+          dataDir="D:/VadaData"
+          onBackupDirChange={vi.fn()}
+        />,
+      ),
+    );
+    expect(
+      screen.queryByTestId("backup-reset-dir-btn"),
     ).not.toBeInTheDocument();
   });
 });
