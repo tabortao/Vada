@@ -17,7 +17,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { X, Pause } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { X, Pause, Grip } from "lucide-react";
 import type { FloatingBallState } from "@/lib/floatingBall";
 import type { FocusStats } from "@/types/focus";
 import { call } from "@/lib/tauri";
@@ -227,7 +228,7 @@ export function FloatingBall() {
         data-paused={state.paused ? "true" : "false"}
         onClick={handleClick}
         className="relative m-2 flex h-16 w-16 select-none cursor-pointer items-center justify-center rounded-full border border-sky-300/50 bg-sky-500/95 text-white shadow-2xl backdrop-blur transition-colors hover:bg-sky-500"
-        title="单击暂停 / 双击结束"
+        title="单击暂停 / 双击结束 / 拖动移动位置"
       >
         {/* 进度环（仅 pomodoro 模式）：用 conic-gradient 渲染 */}
         {isPomodoro && (
@@ -261,6 +262,21 @@ export function FloatingBall() {
             <Pause className="h-5 w-5 text-white" data-testid="floating-ball-pause-icon" />
           </div>
         )}
+
+        {/* 拖动把手：左键长按拖动可移动悬浮球位置（不触发点击暂停） */}
+        <div
+          onMouseDown={(e) => {
+            // 仅响应鼠标左键 且 阻止冒泡到 onClick（避免触发暂停）
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            void getCurrentWindow().startDragging().catch(() => {});
+          }}
+          className="absolute -bottom-1 -left-1 z-30 flex h-5 w-5 cursor-grab items-center justify-center rounded-full border border-sky-300 bg-sky-700 text-white shadow hover:bg-sky-800 active:cursor-grabbing"
+          title="拖动移动悬浮球位置"
+          data-testid="floating-ball-drag-handle"
+        >
+          <Grip className="h-3 w-3" />
+        </div>
 
         {/* 关闭按钮（球内右上角，绝对定位，不冒泡） */}
         <button

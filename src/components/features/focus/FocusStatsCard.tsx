@@ -107,6 +107,13 @@ export function FocusStatsCard({ className }: Props) {
             </div>
           </div>
         </div>
+
+        {/* 统计说明：focus_sessions.duration_min 已扣减暂停，等于任务实际花费的净时长 */}
+        {(s.today_total_min > 0 || s.week_total_min > 0) && (
+          <p className="border-t pt-2 text-[10px] leading-relaxed text-muted-foreground">
+            统计数据来源于每次专注的净时长（已扣除暂停），与任务详情中"任务花费时间"累计一致。
+          </p>
+        )}
       </CardContent>
     </Card>
   );

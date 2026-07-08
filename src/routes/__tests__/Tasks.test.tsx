@@ -116,6 +116,16 @@ vi.mock("@/stores/ui", () => ({
 }));
 
 // 简化 TaskDetailPanel 子组件（避免拉起 focus / attachment 真实实现）
+// 简化 focus hooks（避免拉起 useTaskTimeline 查询 task 维度专注记录）
+vi.mock("@/hooks/useFocus", () => ({
+  useFocusStats: () => ({ data: { current_session: null } }),
+  useStartFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useStopFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  usePauseFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useResumeFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useTaskTimeline: () => ({ data: [] }),
+}));
+
 vi.mock("@/components/features/focus/PomodoroTimer", () => ({
   PomodoroTimer: () => <div data-testid="pomodoro-timer-stub">Pomodoro</div>,
 }));

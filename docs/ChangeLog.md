@@ -15,6 +15,54 @@
 - M4-B：备份恢复 / 调度（T-1005 / T-1006）
 - M5：打包优化 / Bug 修复 / 文档收尾（T-1101 ~ T-1106）
 
+### 修复（Fixed）
+- **修复任务详情面板点击不展开 Bug（v1.6.1 热修复）**：v1.6.1 引入 `useTaskTimeline(task.id)` hook 放在 `TaskDetailPanel` 顶层，当 task 从 null 变为非 null 时，`useQuery` 的 `enabled` 从 false 变为 true，导致 TanStack Query 内部 hook 数量变化 → "Rendered more hooks than during the previous render" 错误 → 任务行点击后面板不渲染。
+  - 修复方案：将 task 非 null 时的所有 hook（含 useTaskTimeline）下沉到内层组件 `TaskDetailPanelInner`，并通过 `key={task.id}` 保证每次任务切换时内层组件完全重挂载。外层 `TaskDetailPanel` 在 `if (!task) return null` 时不挂载内层组件，hook 数量恒定。
+  - 新增回归测试确认：点击任务行 → `task-detail-panel` 真实出现在 DOM。
+
+---
+
+## [1.6.1] - 2026-07-08
+
+### 重大变更（Changed）
+- **悬浮球可拖动 + 单击暂停强化（v1.6.1）**：
+  - 球体左下角新增 `Grip` 拖动把手：按住拖动可移动悬浮球在屏幕上的位置（`getCurrentWindow().startDragging()`）。拖动把手 `stopPropagation` 不触发单击暂停。
+  - 单击暂停 / 双击结束交互保持不变（250ms 延迟判定）
+- **任务实际花费时间累计（v1.6.1）**：
+  - `focus_service.stop` 结束后，将本次 `duration_min`（墙钟 − 暂停，扣除暂停的净时长）累加回 `task.actual_minutes`
+  - 任务详情 Tab 新增「任务花费时间」区域：按时间倒序列出每次专注记录（结束时间、番茄钟/自由计时、本次分钟数），底部显示总计
+  - 工作台专注统计说明：`focus_sessions.duration_min` 已扣减暂停，等于任务实际花费净时长
+- **附件打开 cmd 窗口消除 + 图片灯箱预览（v1.6.1）**：
+  - `util_open` 在 Windows 下使用 `CREATE_NO_WINDOW` 标志（0x08000000）启动 cmd 进程，消除黑色控制台窗口闪烁
+  - 图片附件单击缩略图 → 全屏灯箱放大预览（Esc / 点击背景 / 关闭按钮退出）；双击保持系统默认工具打开
+
+### 新增（Added）
+- **`src/routes/FloatingBall.tsx` `floating-ball-drag-handle`**：球体左下方的拖动把手 span
+- **`src-tauri/src/commands/util.rs` `CREATE_NO_WINDOW` 常量**：Windows NoWindow 标志（0x08000000）
+- **`src/hooks/useFocus.ts` `useTaskTimeline(taskId)`**：任务专注时间线 Hook（按 taskId 过滤 + 限 100 条），用于任务详情"多次记录"展示
+- **`src/components/features/tasks/TaskDetailPanel.tsx` `FocusTimeline` 子组件**：多次专注记录列表 + 合计条（空态/记录态）
+- **`src/components/features/attachments/AttachmentPanel.tsx` `lightboxPath` 状态 + 灯箱 div**：`attachment-lightbox` / `attachment-lightbox-img` / `attachment-lightbox-close` testids
+- **`AttachmentThumbnail`** 新增 `onClick` prop（图片点击触发灯箱）
+
+### 修复（Fixed）
+- 修复双击附件时 cmd 黑框闪烁（`cmd /c start` 启动的黑色控制台窗口）→ `CREATE_NO_WINDOW` 标志抑制
+- 修复任务详情/工作台统计任务时长与感知不符：`task.actual_minutes` 现在每次 focus_stop 后自动累计 duration_min
+- 修复悬浮球无法移动位置（仅能吸附在窗口右下角固定位置）→ 新增拖动把手
+
+### 测试
+- 前端 36 文件 / **308 测试** 全部通过（mock `@/hooks/useFocus.useTaskTimeline` 返回 `{ data: [] }`，确保 TaskDetailPanel / Tasks 路由层测试稳定）
+- 后端 **111 测试** 全部通过
+- TypeScript 0 错误 / cargo check 0 错误
+
+### 技术决策
+- **D-074**：悬浮球移动通过独立拖动把手而非整个球体 — 球体 onClick 负责暂停，把手 startDragging 负责移动，避免拖动触发暂停的交互冲突
+- **D-075**：任务花费时间采用"每次 focus_stop 累计回 task.actual_minutes"方案，而不是单独建 timeline 表 — 复用现有 focus_sessions 记录 + task 冗余字段，简单且与 focus_stats SUM(duration_min) 一致
+- **D-076**：图片灯箱用 `convertFileSrc` 直接展示原图（不压缩），模态 z-index=60（高于详情面板 z-40、遮罩 z-30）；单击打开灯箱，双击保持打开外部程序
+
+### 已知限制
+- 图片灯箱不支持缩放/旋转/左右切换；仅当前预览单张
+- 任务实际花费时间包含 focus_stop 时一次性累计；若同一 task 在不同 task 间断续切换（如 task A → task B → 回 task A），需要手动 stop 旧 session 才会累计到旧 task
+
 ---
 
 ## [1.6.0] - 2026-07-08

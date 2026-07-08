@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon } from "lucide-react";
+import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon, X } from "lucide-react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { utilOpen } from "@/lib/system";
@@ -61,21 +61,31 @@ function AttachmentThumbnail({
   isImage,
   thumbSrc,
   fileName,
+  onClick,
 }: {
   isImage: boolean;
   thumbSrc: string | null;
   fileName: string;
+  /** 单击缩略图回调（图片 => 灯箱预览）；非图片附件忽略 */
+  onClick?: () => void;
 }) {
   const [imgError, setImgError] = useState(false);
   if (isImage && thumbSrc && !imgError) {
     return (
-      <img
-        src={thumbSrc}
-        alt={fileName}
-        className="h-8 w-8 flex-shrink-0 rounded-sm border border-border object-cover"
-        data-testid="attachment-thumb"
-        onError={() => setImgError(true)}
-      />
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex-shrink-0 rounded-sm border border-transparent transition-colors hover:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
+        title="单击放大预览 / 双击打开"
+      >
+        <img
+          src={thumbSrc}
+          alt={fileName}
+          className="h-8 w-8 rounded-sm border border-border object-cover"
+          data-testid="attachment-thumb"
+          onError={() => setImgError(true)}
+        />
+      </button>
     );
   }
   // 预留占位：图片加载失败 或 非图片附件
@@ -105,6 +115,18 @@ export function AttachmentPanel({
   const [category, setCategory] = useState<string>("reference");
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  // 灯箱预览：当前展示的本地图片绝对路径（null = 未打开）
+  const [lightboxPath, setLightboxPath] = useState<string | null>(null);
+
+  // Esc 键关闭灯箱
+  useEffect(() => {
+    if (!lightboxPath) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxPath(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightboxPath]);
 
   /** 上传一组文件路径 */
   const uploadPaths = async (paths: string[]) => {
@@ -191,6 +213,7 @@ export function AttachmentPanel({
   }, [projectId, taskId, category, readonly]);
 
   return (
+    <>
     <Card
       className={cn(
         "relative overflow-hidden transition-colors",
@@ -268,18 +291,23 @@ export function AttachmentPanel({
               const isImage = a.mime_type?.startsWith("image/") ?? false;
               // 图片附件用 Tauri convertFileSrc 渲染本地文件为可显示的 URL
               const thumbSrc = isImage ? convertFileSrc(a.absolute_path) : null;
+              // 灯箱预览（图片单击）。utilOpen 双击打开时先查询返回路径，灯箱直接用绝对路径。
+              const openLightbox = isImage
+                ? () => setLightboxPath(a.absolute_path)
+                : undefined;
               return (
                 <div
                   key={a.id}
                   className="group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/40"
                   data-testid="attachment-item"
                   onDoubleClick={() => handleOpen(a.id)}
-                  title="双击用系统默认工具打开"
+                  title="单击放大预览 / 双击用系统默认工具打开"
                 >
                   <AttachmentThumbnail
                     isImage={isImage}
                     thumbSrc={thumbSrc}
                     fileName={a.file_name}
+                    onClick={openLightbox}
                   />
                   <div className="flex-1 min-w-0">
                     <div className="truncate text-xs font-medium">{a.file_name}</div>
@@ -320,6 +348,33 @@ export function AttachmentPanel({
           </div>
         )}
       </CardContent>
-    </Card>
+      </Card>
+      {/* 图片灯箱（放大预览）— 放在 Card 外部避免 overflow:hidden 截断 */}
+      {lightboxPath && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm"
+          onClick={() => setLightboxPath(null)}
+          data-testid="attachment-lightbox"
+        >
+          {/* 点击背景关闭；点击图片本身不关闭 */}
+          <button
+            type="button"
+            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            onClick={() => setLightboxPath(null)}
+            title="关闭 (Esc)"
+            data-testid="attachment-lightbox-close"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={convertFileSrc(lightboxPath)}
+            alt="预览"
+            className="max-h-[90vh] max-w-[90vw] rounded-md object-contain shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            data-testid="attachment-lightbox-img"
+          />
+        </div>
+      )}
+    </>
   );
 }

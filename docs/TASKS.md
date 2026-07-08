@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v1.6.0：T-1011 悬浮球"等待中"竞态 + 附件打开/缩略图 + 设置文件夹打开）
+> 上次更新：2026-07-08（v1.6.1：T-1012 悬浮球拖动 + cmd 消除 + 任务时长记录累计 + 图片灯箱预览）
 
 ---
 
@@ -1073,6 +1073,26 @@
   - `tauri.conf.json` 的 assetProtocol 字段名是 `enable`（不是 `enabled`）→ 编译报错 "unknown field `enabled`, expected `scope` or `enable`"
   - 配置 `assetProtocol.scope=["**"]` 后 Tauri 报 "tauri 依赖 features 不匹配" → 必须在 `Cargo.toml` 的 tauri 依赖中添加 `protocol-asset` feature 才能启用 asset protocol；该 feature 未被广泛使用，需显式声明
 
+### T-1012：悬浮球拖动 + cmd 窗口消除 + 任务时长累计 + 图片灯箱 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.6.1）
+- **工时**：~45 min
+- **前置依赖**：T-1011（悬浮球 + 附件机制）+ T-1009（focus pause/resume）
+- **问题描述**：
+  - 用户反馈 v1.6.0 中：(1) 悬浮球无法移动；(2) 双击附件时出现黑色 cmd 窗口闪烁；(3) 任务花费时间没有记录到 task 维度，工作台统计不是任务实际花费时间；(4) 图片附件单击不能放大查看
+- **产出**：
+  - **悬浮球拖动**：`FloatingBall.tsx` 球体左下方新增 `Grip` 拖动把手（`data-testid="floating-ball-drag-handle"`），`onMouseDown` 触发 `getCurrentWindow().startDragging()`；冒泡被 `stopPropagation` 阻止，不触发 onClick 暂停
+  - **cmd 窗口消除**：`src-tauri/src/commands/util.rs` 在 Windows 下使用 `std::os::windows::process::CommandExt::creation_flags(cmd, 0x08000000 /* CREATE_NO_WINDOW */)` 抑制 cmd 进程弹出黑色控制台窗口
+  - **任务时长累计**：`focus_service.stop` 结束后调用 `add_duration_to_task(task_id, duration_min)` 将本次净专注时长（墙钟 − 暂停）累加到 `task.actual_minutes`
+  - **任务详情时长展示**：新增 `useTaskTimeline(taskId)` hook 查询 focus_sessions；`TaskDetailPanel` 新增 `FocusTimeline` 子组件（多次记录 + 合计条 + 空态引导）
+  - **工作台统计说明**：`FocusStatsCard` 添加"统计数据来源于每次专注的净时长（已扣除暂停），与任务详情中'任务花费时间'累计一致"说明文字
+  - **图片灯箱**：`AttachmentPanel` 用 `lightboxPath` 状态控制全屏灯箱模态（z-60），图片缩略图 `<button onClick=openLightbox>`；Esc / 点击背景 / 关闭按钮退出；双击保留原有系统默认工具打开行为
+- **关键设计**：
+  - **D-074**：拖动把手与球体 onClick 分离 — 避免拖动触发暂停
+  - **D-075**：任务花费时间采用"每次 stop 累计回 task.actual_minutes"— 复用现有 focus_sessions + task 冗余字段
+  - **D-076**：图片灯箱用 convertFileSrc 展示原图，单击打开，双击打开外部程序
+- **测试**：36 文件 / 308 测试全部通过，后端 111 测试全部通过
+
 ---
 
 ## 完成度统计
@@ -1095,7 +1115,8 @@
 | T-1009 | 1   | 1    | 100% | （v1.5.0 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复）
 | T-1010 | 1   | 1    | 100% | （v1.5.1 悬浮球球形重构 + 侧栏去设置头像入口 + Ctrl+P + 数据/备份目录可改）
 | T-1011 | 1   | 1    | 100% | （v1.6.0 修复：悬浮球"等待中"竞态 + 附件缩略图/双击打开 + 设置文件夹打开）
-| **合计** | 51  | 51   | 100% |
+| T-1012 | 1   | 1    | 100% | （v1.6.1 悬浮球拖动 + cmd 窗口消除 + 任务时长累计 + 图片灯箱）
+| **合计** | 52  | 52   | 100% |
 
 **测试统计**：
 - 前端 vitest：36 个测试文件，**308 个测试** ✅ 全部通过

@@ -15,14 +15,22 @@ use crate::utils::error::{AppError, CmdResult};
 ///
 /// 对文件：调起系统默认应用（图片查看器 / Word / PDF 等）。
 /// 对目录：在文件管理器中打开该目录。
+/// Windows 进程创建标志：不创建控制台窗口（消除 cmd 黑框闪烁）。
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 #[tauri::command]
 pub async fn util_open(path: String) -> CmdResult<()> {
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/c", "start", "", &path])
-            .spawn()
-            .map_err(|e| AppError::Io(e))?;
+        // CREATE_NO_WINDOW 防止 cmd 进程弹出黑色控制台窗口（"一闪而过"）
+        let _ = std::os::windows::process::CommandExt::creation_flags(
+            std::process::Command::new("cmd")
+                .args(["/c", "start", "", &path]),
+            CREATE_NO_WINDOW,
+        )
+        .spawn()
+        .map_err(|e| AppError::Io(e))?;
     }
     #[cfg(target_os = "macos")]
     {

@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag } from "lucide-react";
+import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag, Clock, History } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { Empty } from "@/components/features/common/Empty";
-import { useFocusStats, useStartFocus, useStopFocus } from "@/hooks/useFocus";
+import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/hooks/useFocus";
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
 import { openFloatingBall, sendFloatingBallState } from "@/lib/floatingBall";
@@ -13,11 +13,13 @@ import {
   PRIORITY_LABELS,
   PRIORITY_COLORS,
   formatDate,
+  formatDateTime,
   isOverdue,
 } from "@/lib/format";
 import { POMODORO_MINUTES } from "@/types/focus";
 import { cn } from "@/lib/cn";
 import type { Task } from "@/types/task";
+import type { FocusSession } from "@/types/focus";
 
 interface Props {
   /** 当前展开的任务（null 则面板不显示） */
@@ -48,11 +50,54 @@ export function TaskDetailPanel({ task, projectName, onClose, onEdit }: Props) {
   // 项目信息（用于显示项目名称 / 描述等）
   const { data: project } = useProject(task?.project_id ?? undefined);
 
+  // 关键：当 task 为 null 时不挂载内层组件，避免 task 从 null 变为非 null 时
+  // useTaskTimeline 中的 useQuery enabled 从 false 变为 true 导致
+  // TanStack Query 内部 hook 数量变化，触发 "Rendered more hooks than during the previous render"。
+  // 同时通过 key={task.id} 保证每次切换任务时内层组件完全重挂载。
   if (!task) return null;
 
+  return (
+    <TaskDetailPanelInner
+      key={task.id}
+      task={task}
+      projectName={projectName}
+      project={project}
+      tab={tab}
+      onTabChange={setTab}
+      onClose={onClose}
+      onEdit={onEdit}
+    />
+  );
+}
+
+/** 内层组件：仅在 task 非 null 时渲染，承接所有 hooks（包括 useTaskTimeline）。 */
+function TaskDetailPanelInner({
+  task,
+  projectName,
+  project,
+  tab,
+  onTabChange,
+  onClose,
+  onEdit,
+}: {
+  task: Task;
+  projectName?: string;
+  project: ReturnType<typeof useProject>["data"];
+  tab: "workspace" | "details";
+  onTabChange: (v: "workspace" | "details") => void;
+  onClose: () => void;
+  onEdit?: (task: Task) => void;
+}) {
   const isDone = task.status === "done";
   const hasProject = !!task.project_id;
   const displayProjectName = projectName ?? project?.name ?? "收件箱";
+
+  // 任务专注时间线（多次记录）— 内层组件仅在 task 非 null 时挂载，
+  // useQuery 的 enabled 始终为 true，不会跨 render 变化。
+  const { data: timeline = [] } = useTaskTimeline(task.id);
+
+  // 合计专注时长（= timeline 所有 duration_min 之和，与 task.actual_minutes 保持同步）
+  const totalFocusMin = timeline.reduce((s, r) => s + (r.duration_min || 0), 0);
 
   return (
     <>
@@ -130,7 +175,7 @@ export function TaskDetailPanel({ task, projectName, onClose, onEdit }: Props) {
         {/* Tabs */}
         <Tabs
           value={tab}
-          onValueChange={(v) => setTab(v as typeof tab)}
+          onValueChange={(v) => onTabChange(v as typeof tab)}
           className="flex flex-1 flex-col overflow-hidden"
         >
           <TabsList className="mx-3 mt-2 grid grid-cols-2" data-testid="task-detail-tabs">
@@ -234,6 +279,19 @@ export function TaskDetailPanel({ task, projectName, onClose, onEdit }: Props) {
                 </div>
               </div>
 
+              {/* 任务花费时间（按专注记录） */}
+              <div className="space-y-1.5" data-testid="task-detail-focus-timeline">
+                <p className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <History className="h-3 w-3" />
+                  任务花费时间
+                </p>
+                <FocusTimeline
+                  timeline={timeline}
+                  totalFocusMin={totalFocusMin}
+                  actualMinutes={task.actual_minutes ?? 0}
+                />
+              </div>
+
               {/* 任务描述 */}
               <div className="space-y-1">
                 <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -265,6 +323,92 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
     <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-secondary/30">
       <span className="text-muted-foreground">{label}</span>
       <span className="text-foreground">{children}</span>
+    </div>
+  );
+}
+
+/** 将分钟格式化为"X 小时 Y 分钟" / "Y 分钟" */
+function fmtMin(min: number): string {
+  if (min <= 0) return "0 分钟";
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (h === 0) return `${m} 分钟`;
+  if (m === 0) return `${h} 小时`;
+  return `${h} 小时 ${m} 分钟`;
+}
+
+/** 专注模式中文标签 */
+function modeLabel(mode: string | null): string {
+  if (mode === "pomodoro") return "番茄钟";
+  if (mode === "free") return "自由计时";
+  return "专注";
+}
+
+/**
+ * 任务花费时间（按多次专注记录 + 合计）。
+ *
+ * - 每条记录：日期、模式、本次专注分钟数（墙钟时长 − 暂停）
+ * - 合计：所有记录的 duration_min 之和（与 task.actual_minutes 同步）
+ */
+function FocusTimeline({
+  timeline,
+  totalFocusMin,
+  actualMinutes,
+}: {
+  timeline: FocusSession[];
+  totalFocusMin: number;
+  actualMinutes: number;
+}) {
+  if (timeline.length === 0) {
+    return (
+      <div
+        className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground"
+        data-testid="task-detail-focus-timeline-empty"
+      >
+        暂无专注记录。在工作区 Tab 启动专注，完成后会自动记录。
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-md border border-border" data-testid="task-detail-focus-timeline">
+      <ul className="divide-y divide-border">
+        {timeline.map((r, idx) => (
+          <li
+            key={r.id}
+            className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs"
+            data-testid="task-detail-focus-record"
+          >
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <Clock className="h-3 w-3" />
+              {/* 优先展示结束时间；未结束则显示开始时间 */}
+              <span data-testid="task-detail-focus-record-time">
+                {formatDateTime(r.ended_at ?? r.started_at)}
+              </span>
+            </span>
+            <Badge variant="outline" className="h-4 px-1 text-[9px]">
+              {modeLabel(r.mode)}
+            </Badge>
+            <span className="ml-auto font-medium tabular-nums text-foreground">
+              <span data-testid="task-detail-focus-record-min">{r.duration_min}</span> 分钟
+            </span>
+          </li>
+        ))}
+      </ul>
+      {/* 合计条 */}
+      <div className="flex items-center justify-between border-t border-border bg-muted/30 px-2 py-1.5 text-xs">
+        <span className="font-medium text-foreground">
+          总共已花费
+          <span className="ml-1 text-[10px] text-muted-foreground">
+            (共 {timeline.length} 次专注)
+          </span>
+        </span>
+        <span
+          className="font-semibold tabular-nums text-foreground"
+          data-testid="task-detail-focus-total"
+        >
+          {fmtMin(totalFocusMin)}
+        </span>
+      </div>
     </div>
   );
 }

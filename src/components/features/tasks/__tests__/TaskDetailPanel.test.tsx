@@ -35,6 +35,7 @@ vi.mock("@/hooks/useFocus", () => ({
   useStopFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
   usePauseFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
   useResumeFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useTaskTimeline: () => ({ data: [] }),
 }));
 
 vi.mock("@/hooks/useProjects", () => ({

@@ -10,6 +10,22 @@ export function useFocusList(filter: FocusFilter = {}) {
   });
 }
 
+/**
+ * 查询某个任务的全部专注时间线（用于任务详情 Tab 展示）。
+ * queryKey 仅依赖 taskId 字符串，避免 filter 对象引用变化导致的重复请求。
+ */
+export function useTaskTimeline(taskId: string | undefined) {
+  return useQuery({
+    queryKey: ["focus", "timeline", taskId ?? ""],
+    queryFn: () =>
+      call<FocusSession[]>("focus_list", {
+        filter: { task_id: taskId ?? null, limit: 100 },
+      }),
+    // 仅在 taskId 非空时启用；停止搜索中的 query 不被主动重拉
+    enabled: !!taskId,
+  });
+}
+
 /** 专注统计（含当前运行中 session） */
 export function useFocusStats() {
   return useQuery({

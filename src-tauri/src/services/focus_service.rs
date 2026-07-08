@@ -9,14 +9,15 @@
 use std::sync::Arc;
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, Set,
 };
 use time::OffsetDateTime;
 
 use crate::db::entities::focus_session::{
     ActiveModel as FocusActive, Column as FocusCol, Entity as FocusEntity, Model as FocusModel,
 };
-use crate::db::entities::task::Entity as TaskEntity;
+use crate::db::entities::task::{ActiveModel as TaskActive, Entity as TaskEntity};
 use crate::db::models::focus_session::{
     FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput,
 };
@@ -154,7 +155,7 @@ impl FocusService {
         );
         let active: FocusActive = FocusActive {
             id: Set(m.id.clone()),
-            task_id: Set(m.task_id),
+            task_id: Set(m.task_id.clone()),
             project_id: Set(m.project_id),
             started_at: Set(m.started_at),
             ended_at: Set(Some(now)),
@@ -167,7 +168,28 @@ impl FocusService {
             paused_total_seconds: Set(paused_total),
         };
         active.update(self.db.as_ref()).await?;
+
+        // 【v1.6.0】将本次专注时长累加到任务的 actual_minutes，
+        // 使任务维度的"实际花费时间"与专注记录一致。
+        self.add_duration_to_task(&m.task_id, duration_min).await.ok();
+
         self.get(&input.id).await
+    }
+
+    /// 将指定分钟数累加到任务的 actual_minutes 字段。
+    /// 失败不影响 stop 主流程（仅 log，不返回 Err）。
+    async fn add_duration_to_task(&self, task_id: &str, delta_min: i32) -> CmdResult<()> {
+        let task = TaskEntity::find_by_id(task_id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("任务不存在: {task_id}")))?;
+        // 先读出 actual_minutes，再 move into_active_model
+        let new_actual = task.actual_minutes.saturating_add(delta_min);
+        let mut active: TaskActive = task.into_active_model();
+        active.actual_minutes = Set(new_actual);
+        active.updated_at = Set(now_iso());
+        active.update(self.db.as_ref()).await?;
+        Ok(())
     }
 
     /// 按 ID 查询
