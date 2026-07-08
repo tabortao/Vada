@@ -190,7 +190,15 @@ function TaskDetailPanelInner({
           </TabsList>
 
           <div className="flex-1 overflow-y-auto px-3 py-3">
-            <TabsContent value="workspace" className="mt-0 flex h-full flex-col gap-3">
+            {/* forceMount 保证 inactive content 也保留在 DOM 中，
+                避免 Radix 默认 unmount 后重新 mount 导致的测试环境/特定场景下
+                tab 切换后内容不显示的问题。通过 tab 值控制显示。 */}
+            <TabsContent
+              value="workspace"
+              className="mt-0 flex h-full flex-col gap-3"
+              forceMount
+              style={tab === "workspace" ? undefined : { display: "none" }}
+            >
               {/* 上方：项目附件（只读） */}
               {hasProject ? (
                 <AttachmentPanel
@@ -211,7 +219,12 @@ function TaskDetailPanelInner({
               <FocusLauncher taskId={task.id} taskTitle={task.title} />
             </TabsContent>
 
-            <TabsContent value="details" className="mt-0 space-y-4">
+            <TabsContent
+              value="details"
+              className="mt-0 space-y-4"
+              forceMount
+              style={tab === "details" ? undefined : { display: "none" }}
+            >
               {/* 所属项目 */}
               {hasProject && project && (
                 <div className="space-y-1.5" data-testid="task-detail-project">

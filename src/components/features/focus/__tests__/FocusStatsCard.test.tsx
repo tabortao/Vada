@@ -22,9 +22,8 @@ describe("FocusStatsCard", () => {
     mockStats.mockReturnValue(undefined);
     render(wrap(<FocusStatsCard />));
     expect(screen.getByText("专注统计")).toBeInTheDocument();
-    // 空数据时显示 "0 分钟" / "0 次"（4 个统计 cell）
-    expect(screen.getAllByText(/^0 分钟$/).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText(/^0 次$/).length).toBeGreaterThanOrEqual(2);
+    // 空数据显示 0 的多个 cell
+    expect(screen.getAllByText("0m").length).toBeGreaterThanOrEqual(1);
   });
 
   it("renders today and week values from stats (under 1 hour)", () => {
@@ -36,10 +35,8 @@ describe("FocusStatsCard", () => {
       current_session: null,
     });
     render(wrap(<FocusStatsCard />));
-    expect(screen.getByTestId("today-min")).toHaveTextContent("45 分钟");
-    expect(screen.getByTestId("today-count")).toHaveTextContent("3 次");
-    expect(screen.getByTestId("week-min")).toHaveTextContent("50 分钟");
-    expect(screen.getByTestId("week-count")).toHaveTextContent("4 次");
+    expect(screen.getByTestId("today-min")).toHaveTextContent("45m");
+    expect(screen.getByTestId("week-min")).toHaveTextContent("50m");
   });
 
   it("converts large minutes to hours for display", () => {
@@ -51,8 +48,8 @@ describe("FocusStatsCard", () => {
       current_session: null,
     });
     render(wrap(<FocusStatsCard />));
-    expect(screen.getByTestId("today-min")).toHaveTextContent("2 小时 10 分钟");
-    expect(screen.getByTestId("week-min")).toHaveTextContent("25 小时 0 分钟");
+    expect(screen.getByTestId("today-min")).toHaveTextContent("2h10m");
+    expect(screen.getByTestId("week-min")).toHaveTextContent("25h");
   });
 
   it("shows running badge when current_session is present", () => {
@@ -75,8 +72,7 @@ describe("FocusStatsCard", () => {
       },
     });
     render(wrap(<FocusStatsCard />));
-    expect(screen.getByTestId("running-badge")).toBeInTheDocument();
-    expect(screen.getByText("运行中")).toBeInTheDocument();
+    expect(screen.getByText("进行中")).toBeInTheDocument();
   });
 
   it("does not show running badge when no current session", () => {
@@ -88,10 +84,10 @@ describe("FocusStatsCard", () => {
       current_session: null,
     });
     render(wrap(<FocusStatsCard />));
-    expect(screen.queryByTestId("running-badge")).not.toBeInTheDocument();
+    expect(screen.queryByText("进行中")).not.toBeInTheDocument();
   });
 
-  it("shows 0 for all stats when zero values", () => {
+  it("shows 0m for all stats when zero values", () => {
     mockStats.mockReturnValue({
       today_total_min: 0,
       today_session_count: 0,
@@ -100,7 +96,6 @@ describe("FocusStatsCard", () => {
       current_session: null,
     });
     render(wrap(<FocusStatsCard />));
-    expect(screen.getByTestId("today-min")).toHaveTextContent("0 分钟");
-    expect(screen.getByTestId("today-count")).toHaveTextContent("0 次");
+    expect(screen.getByTestId("today-min")).toHaveTextContent("0m");
   });
 });

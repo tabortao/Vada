@@ -14,11 +14,13 @@ import { CalendarView } from "@/components/features/tasks/CalendarView";
 import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
 import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
 import { CompletedTaskSection } from "@/components/features/tasks/CompletedTaskSection";
-import { ListChecks } from "lucide-react";
+import { ListChecks, Timer } from "lucide-react";
 import type { Task, TaskFilter } from "@/types/task";
 import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
 import { filterByExtra, type TaskExtraFilter } from "@/lib/filter";
 import { Empty } from "@/components/features/common/Empty";
+import { cn } from "@/lib/cn";
+import { TASK_STATUS_LABELS } from "@/lib/format";
 import type { TaskViewKey } from "@/stores/feature";
 
 type ViewKey = "all" | "inbox" | "today" | "week" | "doing";
@@ -129,6 +131,10 @@ export function Tasks() {
 
       <ScrollArea className="flex-1">
         <div className="mx-auto max-w-6xl p-6">
+          {/* 状态分布统计条 — 让当前视图 / 筛选结果一目了然 */}
+          {tasks.length > 0 && (
+            <StatusDistribution tasks={sortedTasks} view={view} />
+          )}
           {isLoading ? (
             <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
           ) : tasks.length === 0 ? (
@@ -292,4 +298,65 @@ function groupByProject(tasks: Task[], projects: { id: string; name: string }[])
     return a.projectName.localeCompare(b.projectName);
   });
   return groups;
+}
+
+/**
+ * 状态分布统计条：水平展示当前视图/筛选下各状态任务数量。
+ * 每个 Badge = 状态色点 + 中文 + 数量。
+ */
+function StatusDistribution({
+  tasks,
+  view,
+}: {
+  tasks: Task[];
+  view: TaskViewKey;
+}) {
+  // 按状态累加
+  const counts: Record<string, number> = { todo: 0, doing: 0, done: 0, cancelled: 0 };
+  for (const t of tasks) {
+    if (counts[t.status] !== undefined) counts[t.status]++;
+    else counts[t.status] = 1;
+  }
+  const total = tasks.length;
+
+  // 视图中文
+  const viewLabel: Record<TaskViewKey, string> = {
+    all: "全部",
+    today: "今天",
+    week: "本周",
+    inbox: "收件箱",
+    doing: "进行中",
+  } as Record<TaskViewKey, string>;
+
+  return (
+    <div
+      className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs"
+      data-testid="status-distribution"
+    >
+      <span className="flex items-center gap-1.5 text-muted-foreground">
+        <Timer className="h-3 w-3" />
+        {viewLabel[view] ?? view}
+        <span className="tabular-nums font-medium text-foreground">共 {total}</span>
+      </span>
+      <span className="flex items-center gap-2">
+        {Object.entries(TASK_STATUS_LABELS).map(([k, label]) => {
+          const n = counts[k] ?? 0;
+          if (n === 0 && (k === "cancelled" || k === "done")) return null;
+          const colorMap: Record<string, string> = {
+            todo: "bg-slate-500",
+            doing: "bg-blue-500",
+            done: "bg-emerald-500",
+            cancelled: "bg-red-500",
+          };
+          return (
+            <span key={k} className="flex items-center gap-1 text-muted-foreground">
+              <span className={cn("h-1.5 w-1.5 rounded-full", colorMap[k] ?? "bg-slate-500")} />
+              <span>{label}</span>
+              <span className="tabular-nums font-medium text-foreground">{n}</span>
+            </span>
+          );
+        })}
+      </span>
+    </div>
+  );
 }

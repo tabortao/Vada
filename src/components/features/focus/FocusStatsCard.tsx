@@ -1,34 +1,30 @@
-import { Activity, Clock, Hash, TrendingUp } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Activity, Zap, TrendingUp, CalendarCheck } from "lucide-react";
 import { useFocusStats } from "@/hooks/useFocus";
 import type { FocusStats } from "@/types/focus";
 import { cn } from "@/lib/cn";
 
 interface Props {
-  /** 自定义类名 */
   className?: string;
 }
 
-/**
- * 将分钟数格式化为"X 小时 Y 分钟" / "Y 分钟"形式
- */
-function formatMinutes(min: number): string {
-  if (min <= 0) return "0 分钟";
-  const hours = Math.floor(min / 60);
-  const rest = min % 60;
-  if (hours === 0) return `${rest} 分钟`;
-  return `${hours} 小时 ${rest} 分钟`;
+function fmtShort(min: number): string {
+  if (min <= 0) return "0m";
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (h === 0) return "" + m + "m";
+  if (m === 0) return "" + h + "h";
+  return "" + h + "h" + m + "m";
 }
 
-/**
- * 专注统计卡片
- *
- * 内容：
- * - 今日：累计分钟 / session 数
- * - 本周：累计分钟 / session 数
- * - 当前 session 运行中标识
- */
+function fmtLong(min: number): string {
+  if (min <= 0) return "0 分钟";
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (h === 0) return m + " 分钟";
+  if (m === 0) return h + " 小时";
+  return h + " 小时 " + m + " 分钟";
+}
+
 export function FocusStatsCard({ className }: Props) {
   const { data: stats } = useFocusStats();
   const s: FocusStats = stats ?? {
@@ -40,81 +36,141 @@ export function FocusStatsCard({ className }: Props) {
   };
 
   const hasCurrent = s.current_session !== null;
+  const todayMin = Number(s.today_total_min) || 0;
+  const weekMin = Number(s.week_total_min) || 0;
 
   return (
-    <Card className={cn("overflow-hidden", className)}>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center justify-between text-sm font-medium text-muted-foreground">
-          <span className="flex items-center gap-2">
-            <Activity className="h-4 w-4" />
-            专注统计
+    <div className={cn("rounded-xl border border-border bg-card p-3", className)} data-testid="focus-stats-card">
+      <div className="mb-3 flex items-center justify-between">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <Activity className="h-3.5 w-3.5" />
+          专注统计
+        </span>
+        {hasCurrent && (
+          <span className="flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600">
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            </span>
+            进行中
           </span>
-          {hasCurrent && (
-            <Badge
-              variant="default"
-              data-testid="running-badge"
-              className="bg-primary/15 text-primary"
-            >
-              <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
-              运行中
-            </Badge>
-          )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 pb-4">
-        {/* 今日 */}
-        <div>
-          <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
-            <Clock className="h-3 w-3" />
-            今日
-          </div>
-          <div className="flex items-baseline justify-between">
-            <div
-              className="text-2xl font-semibold tabular-nums"
-              data-testid="today-min"
-            >
-              {formatMinutes(s.today_total_min)}
-            </div>
-            <div
-              className="flex items-center gap-1 text-xs text-muted-foreground"
-              data-testid="today-count"
-            >
-              <Hash className="h-3 w-3" />
-              {s.today_session_count} 次
-            </div>
-          </div>
-        </div>
-
-        {/* 本周 */}
-        <div className="border-t pt-3">
-          <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
-            <TrendingUp className="h-3 w-3" />
-            本周
-          </div>
-          <div className="flex items-baseline justify-between">
-            <div
-              className="text-2xl font-semibold tabular-nums"
-              data-testid="week-min"
-            >
-              {formatMinutes(s.week_total_min)}
-            </div>
-            <div
-              className="flex items-center gap-1 text-xs text-muted-foreground"
-              data-testid="week-count"
-            >
-              <Hash className="h-3 w-3" />
-              {s.week_session_count} 次
-            </div>
-          </div>
-        </div>
-
-        {/* 统计说明：focus_sessions.duration_min 已扣减暂停，等于任务实际花费的净时长 */}
-        {(s.today_total_min > 0 || s.week_total_min > 0) && (
-          <p className="border-t pt-2 text-[10px] leading-relaxed text-muted-foreground">
-            统计数据来源于每次专注的净时长（已扣除暂停），与任务详情中"任务花费时间"累计一致。
-          </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <StatCell
+          icon={<SunIcon className="h-4 w-4" />}
+          value={fmtShort(todayMin)}
+          sub="今日"
+          color="text-amber-600"
+          bg="bg-amber-500/8"
+          dataTestidMin="today-min"
+          dataTestidCount="today-count"
+          count={s.today_session_count}
+        />
+        <StatCell
+          icon={<CalendarCheck className="h-4 w-4" />}
+          value={fmtShort(weekMin)}
+          sub="本周"
+          color="text-sky-600"
+          bg="bg-sky-500/8"
+          dataTestidMin="week-min"
+          dataTestidCount="week-count"
+          count={s.week_session_count}
+        />
+        <StatCell
+          icon={<Zap className="h-4 w-4" />}
+          value={"" + s.today_session_count}
+          sub="今日次数"
+          color="text-violet-600"
+          bg="bg-violet-500/8"
+          dataTestidMin="today-cnt"
+          hideCount
+        />
+        <StatCell
+          icon={<TrendingUp className="h-4 w-4" />}
+          value={"" + s.week_session_count}
+          sub="本周次数"
+          color="text-emerald-600"
+          bg="bg-emerald-500/8"
+          dataTestidMin="week-cnt"
+          hideCount
+        />
+      </div>
+
+      {(todayMin > 0 || weekMin > 0) && (
+        <p className="mt-2 border-t border-border pt-2 text-[10px] leading-relaxed text-muted-foreground">
+          专注的净时长（已扣除暫停）{todayMin > 0 ? "，今日累計 " + fmtLong(todayMin) : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function StatCell({
+  icon,
+  value,
+  sub,
+  color,
+  bg,
+  dataTestidMin,
+  dataTestidCount,
+  count,
+  hideCount,
+}: {
+  icon: React.ReactNode;
+  value: string;
+  sub: string;
+  color: string;
+  bg: string;
+  dataTestidMin?: string;
+  dataTestidCount?: string;
+  count?: number;
+  hideCount?: boolean;
+}) {
+  return (
+    <div className={cn("flex flex-col items-start gap-1 rounded-lg px-2.5 py-2", bg)}>
+      <span className={cn("flex items-center justify-center rounded-md", color)} aria-hidden>
+        {icon}
+      </span>
+      <span className="text-lg font-semibold tabular-nums leading-none text-foreground" data-testid={dataTestidMin}>
+        {value}
+      </span>
+      <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+        {sub}
+        {!hideCount && dataTestidCount && count !== undefined && (
+          <span data-testid={dataTestidCount} className="tabular-nums">
+            {" · " + count + "次"}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function SunIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2" />
+      <path d="M12 20v2" />
+      <path d="m4.93 4.93 1.41 1.41" />
+      <path d="m17.66 17.66 1.41 1.41" />
+      <path d="M2 12h2" />
+      <path d="M20 12h2" />
+      <path d="m6.34 17.66-1.41 1.41" />
+      <path d="m19.07 4.93-1.41 1.41" />
+    </svg>
   );
 }

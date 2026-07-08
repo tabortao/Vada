@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-08（v1.6.1：T-1012 悬浮球拖动 + cmd 窗口消除 + 任务时长记录累计 + 图片灯箱预览）
+> 上次更新：2026-07-09（v1.6.2：T-1013 任务状态清晰化 + 专注统计图标化 + 导航同步 + 月份折叠 + 状态分布统计）
 
 ---
 
@@ -351,6 +351,16 @@ src-tauri/src/
 - **问题**：`FloatingBall` 只靠 emit/listen；emit 早于子窗口 listen 注册时事件丢失导致"等待中"卡住
 - **方案**：推送（`sendFloatingBallState`）保持实时性；子窗口 `invoke("focus_stats")` on mount 主动拉取兜底；`useFocusStats.refetchInterval` 30s → 5s 第三兜底
 - **最长同步延迟**：最差 5s 内必然同步
+
+### D-077：任务状态图标化（标准 lucide 图标 + 状态配色）
+- **日期**：2026-07-09
+- **理由**：用户反映任务状态不清晰（待办/进行中/已取消 视觉上无差别）。每行 TaskItem 加彩色状态 Badge（中文 + lucide 图标），一行内与优先级色条 + 截止日期构成三位一体信息密度
+- **影响**：`TASK_STATUS_LABELS` / `TASK_STATUS_COLORS` / `TASK_STATUS_ICONS` 三套视觉元数据新增到 `lib/format.ts`
+
+### D-078：项目内已完成按 completed_at 月份折叠
+- **日期**：2026-07-09
+- **理由**：项目内任务的传统"全部已完成折叠为一个区"不便于复盘。月份分组让用户看到"什么时候集中完成了任务"
+- **影响**：ProjectDetail 任务 Tab 新增 ProjectTaskList / DoneMonthGroup 子组件
 
 ---
 

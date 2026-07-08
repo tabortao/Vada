@@ -22,6 +22,49 @@
 
 ---
 
+## [1.6.2] - 2026-07-09
+
+### 重大变更（Changed）
+- **任务状态视觉清晰化（v1.6.2）**：`TaskItem` 新增彩色状态 Badge（中文 + 图标）：
+  - 待办：`Circle` 灰色 · 进行中：`LoaderCircle` 蓝色 · 已完成：`CheckCircle2` 绿色 · 已取消：`XCircle` 红色
+  - 每个任务行一眼看清当前状态，不再需要打开详情才能确认
+- **专注统计卡片图标化重设计（v1.6.2）**：`FocusStatsCard` 从纯文字上下排列改为 2×2 图标化网格：
+  - 太阳图标 + 今日时长 · 日历图标 + 本周时长 · 闪电图标 + 今日次数 · 趋势图标 + 本周次数
+  - 当前专注中 → 绿色脉冲动画徽章
+  - 新增 `TASK_STATUS_LABELS` / `TASK_STATUS_COLORS` / `TASK_STATUS_ICONS` 三套视觉元数据
+- **左侧视图导航同步修复（v1.6.2）**：`TasksSecondaryPanel` 改用 URL searchParams 读写视图（与 Tasks.tsx 保持 SSOT），替代之前与 URL 不同步的 Zustand store。修复"点击全部任务/收件箱/今天/本周/进行中无反应"。
+- **状态分布统计条（v1.6.2）**：任务列表顶部新增 `StatusDistribution` 条：显示当前视图下的任务总数 + 待办/进行中/已取消/已完成的数量分布，筛选结果一目了然。
+- **项目内任务展示优化（v1.6.2）**：ProjectDetail 任务 Tab 改为"未完成在上 + 已完成按月份折叠"：
+  - 活跃任务（待办/进行中/已取消）在顶部区域直接显示
+  - 已完成任务按 `completed_at` 派生 `YYYY-MM` 月份分组，从近到远排序
+  - 每个月份独立折叠卡片（默认展开），点击标题可折叠/展开
+
+### 新增（Added）
+- **`src/lib/format.ts` `TASK_STATUS_COLORS` / `TASK_STATUS_ICONS`**：状态配色 + 状态图标元数据
+- **`src/routes/Tasks.tsx` `StatusDistribution` 子组件**：状态分布统计条
+- **`src/routes/ProjectDetail.tsx` `ProjectTaskList` / `DoneMonthGroup` 子组件**：未完成/已完成月份折叠
+- **`FocusStatsCard` 的 `SunIcon`**：自定义太阳 SVG 图标
+
+### 修复（Fixed）
+- Fix: "点击全部任务/收件箱/今天/本周/进行中无反应" — TasksSecondaryPanel 改用 URL searchParams 与 Tasks.tsx 同步
+- Fix: 项目详情页面任务列表中已完成任务无法按月归档 — 新增按 completed_at 月份折叠
+- Fix: 专注统计卡片布局"太难看" — 2x2 图标化网格重设计
+
+### 测试
+- 前端 36 文件 / **308 测试** 全部通过
+- 后端 **111 测试** 全部通过
+- TypeScript 0 错误 / cargo check 0 错误
+
+### 技术决策
+- **D-077**：状态图标化（lucide-react 标准图标 + 状态配色），避免定制 SVG 资源；与 TaskItem 上的优先级色条 + 截止日期构成三位一体的任务行信息密度
+- **D-078**：项目内已完成按 completed_at 月份折叠，而不是传统的"全部已完成折叠为一个区" — 月份分组让用户能看到"什么时候集中完成了任务"，便于复盘
+
+### 已知限制
+- 状态分布条初始加载时因数据未到位可能短暂显示"共 0"，待数据加载后更新
+- 月份折叠状态（展开/折叠）存在组件 state，刷新后重置为默认展开
+
+---
+
 ## [1.6.1] - 2026-07-08
 
 ### 重大变更（Changed）

@@ -21,6 +21,7 @@ import {
   StickyNote,
 } from "lucide-react";
 import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
 import { TaskItem } from "@/components/features/tasks/TaskItem";
@@ -28,6 +29,7 @@ import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
 import { PaymentSection } from "@/components/features/payments/PaymentSection";
 import type { Task } from "@/types/task";
+import type { Project } from "@/types/project";
 
 export function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
@@ -234,24 +236,18 @@ export function ProjectDetail() {
                   还没有任务，在上方输入框回车创建
                 </div>
               ) : (
-                <div className="space-y-1">
-                  {tasks.map((t) => (
-                    <TaskItem
-                      key={t.id}
-                      task={t}
-                      onComplete={() =>
-                        completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                      }
-                      onEdit={() => {
-                        setEditingTask(t);
-                        setTaskDialogOpen(true);
-                      }}
-                      onDelete={() => deleteTask.mutate(t.id)}
-                      onMove={() => {}}
-                      projects={[project]}
-                    />
-                  ))}
-                </div>
+                <ProjectTaskList
+                  tasks={tasks}
+                  onComplete={(t) =>
+                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                  }
+                  onEdit={(t) => {
+                    setEditingTask(t);
+                    setTaskDialogOpen(true);
+                  }}
+                  onDelete={(t) => deleteTask.mutate(t.id)}
+                  project={project}
+                />
               )}
             </TabsContent>
 
@@ -305,6 +301,125 @@ function InfoRow({
         {label}
       </div>
       <div className={mono ? "text-mono text-xs" : ""}>{value}</div>
+    </div>
+  );
+}
+
+/**
+ * 项目内部任务列表：未完成在上，已完成按"YYYY-MM"月份折叠。
+ * 每个月份折叠组默认展开，按月份从近到远排序。
+ */
+function ProjectTaskList({
+  tasks,
+  onComplete,
+  onEdit,
+  onDelete,
+  project,
+}: {
+  tasks: Task[];
+  onComplete: (t: Task) => void;
+  onEdit: (t: Task) => void;
+  onDelete: (t: Task) => void;
+  project: Project;
+}) {
+  // 未完成（待办 / 进行中 / 已取消）
+  const activeTasks = tasks.filter((t) => t.status !== "done");
+  // 已完成按月份分组（按 completed_at）
+  const doneByMonth = new Map<string, Task[]>();
+  for (const t of tasks.filter((t) => t.status === "done")) {
+    const month = t.completed_at ? t.completed_at.slice(0, 7) : "未知时间";
+    if (!doneByMonth.has(month)) doneByMonth.set(month, []);
+    doneByMonth.get(month)!.push(t);
+  }
+  // 月份从近到远
+  const sortedMonths = Array.from(doneByMonth.keys()).sort((a, b) => b.localeCompare(a));
+
+  return (
+    <div className="space-y-3" data-testid="project-task-list">
+      {/* 未完成 */}
+      {activeTasks.length > 0 && (
+        <div className="space-y-1" data-testid="project-active-tasks">
+          {activeTasks.map((t) => (
+            <TaskItem
+              key={t.id}
+              task={t}
+              onComplete={() => onComplete(t)}
+              onEdit={() => onEdit(t)}
+              onDelete={() => onDelete(t)}
+              onMove={() => {}}
+              projects={[project]}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* 已完成按月份折叠 */}
+      {sortedMonths.map((month) => (
+        <DoneMonthGroup
+          key={month}
+          month={month}
+          tasks={doneByMonth.get(month)!}
+          onComplete={onComplete}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          project={project}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** 已完成月份折叠组（默认展开） */
+function DoneMonthGroup({
+  month,
+  tasks,
+  onComplete,
+  onEdit,
+  onDelete,
+  project,
+}: {
+  month: string;
+  tasks: Task[];
+  onComplete: (t: Task) => void;
+  onEdit: (t: Task) => void;
+  onDelete: (t: Task) => void;
+  project: Project;
+}) {
+  const [open, setOpen] = useState(true);
+  // 月份标签：YYYY-MM → YYYY年M月
+  const label = month === "未知时间" ? "未知时间" : (() => {
+    const [y, m] = month.split("-");
+    return `${y}年${Number(m)}月`;
+  })();
+
+  return (
+    <div className="rounded-md border border-border" data-testid="project-done-month">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-secondary/40"
+        aria-expanded={open}
+      >
+        <span className="flex items-center gap-1.5">
+          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          已完成 · {label} ({tasks.length})
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-1 border-t border-border px-1 py-1">
+          {tasks.map((t) => (
+            <TaskItem
+              key={t.id}
+              task={t}
+              onComplete={() => onComplete(t)}
+              onEdit={() => onEdit(t)}
+              onDelete={() => onDelete(t)}
+              onMove={() => {}}
+              projects={[project]}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

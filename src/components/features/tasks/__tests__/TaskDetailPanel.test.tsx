@@ -98,7 +98,8 @@ describe("TaskDetailPanel", () => {
     );
     expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
     expect(screen.getByTestId("task-detail-title")).toHaveTextContent("写周报");
-    expect(screen.getByText("Vada")).toBeInTheDocument();
+    // Header 的项目 Badge 显示 "Vada"（forceMount 后 Details Tab 中也有项目名称，改用 getAllByText）
+    expect(screen.getAllByText("Vada").length).toBeGreaterThan(0);
   });
 
   it("无项目时显示「收件箱」", () => {

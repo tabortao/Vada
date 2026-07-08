@@ -85,6 +85,23 @@ export const TASK_STATUS_LABELS: Record<string, string> = {
   cancelled: "已取消",
 };
 
+/** 状态配色：用于 Badge 的背景 + 文字色 */
+export const TASK_STATUS_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
+  todo: { bg: "bg-slate-100 dark:bg-slate-800", text: "text-slate-700 dark:text-slate-300", dot: "#64748B" },
+  doing: { bg: "bg-blue-100 dark:bg-blue-900/40", text: "text-blue-700 dark:text-blue-300", dot: "#2563EB" },
+  done: { bg: "bg-emerald-100 dark:bg-emerald-900/40", text: "text-emerald-700 dark:text-emerald-300", dot: "#059669" },
+  cancelled: { bg: "bg-red-100 dark:bg-red-900/40", text: "text-red-700 dark:text-red-300", dot: "#DC2626" },
+};
+
+/** 状态图标组件（16×16 内联 svg） */
+import { Circle, LoaderCircle, CheckCircle2, XCircle } from "lucide-react";
+export const TASK_STATUS_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  todo: Circle,
+  doing: LoaderCircle,
+  done: CheckCircle2,
+  cancelled: XCircle,
+};
+
 export const PRIORITY_LABELS: Record<number, string> = {
   0: "P0 紧急",
   1: "P1 高",

@@ -9,12 +9,25 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { MoreHorizontal, Calendar, Flag, FolderInput, Trash2 } from "lucide-react";
+import {
+  MoreHorizontal,
+  Calendar,
+  Flag,
+  FolderInput,
+  Trash2,
+  Circle,
+  LoaderCircle,
+  CheckCircle2,
+  XCircle,
+} from "lucide-react";
 import {
   formatDate,
   isOverdue,
   PRIORITY_COLORS,
   PRIORITY_LABELS,
+  TASK_STATUS_COLORS,
+  TASK_STATUS_ICONS,
+  TASK_STATUS_LABELS,
 } from "@/lib/format";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
@@ -42,11 +55,18 @@ export function TaskItem({
   projects,
 }: Props) {
   const isDone = task.status === "done";
+  const isCancelled = task.status === "cancelled";
+  // 视觉状态：已完成 / 已取消都降低活跃感，但保留状态标签可见
+  const dimmed = isDone || isCancelled;
+  // 当前任务状态元数据
+  const statusColor = TASK_STATUS_COLORS[task.status] ?? TASK_STATUS_COLORS.todo;
+  const StatusIcon = TASK_STATUS_ICONS[task.status] ?? TASK_STATUS_ICONS.todo;
+
   return (
     <div
       className={cn(
         "group flex cursor-pointer items-center gap-3 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
-        isDone && "opacity-60"
+        dimmed && "opacity-70"
       )}
       onClick={() => onOpenDetail?.(task.id)}
       onKeyDown={(e) => {
@@ -75,7 +95,20 @@ export function TaskItem({
         >
           {task.title}
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+          {/* 状态标签 — 彩色图标 + 中文 */}
+          <span
+            className={cn(
+              "inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium",
+              statusColor.bg,
+              statusColor.text
+            )}
+            title={`状态: ${TASK_STATUS_LABELS[task.status] ?? task.status}`}
+            data-testid="task-status-badge"
+          >
+            <StatusIcon className="h-2.5 w-2.5" />
+            {TASK_STATUS_LABELS[task.status] ?? task.status}
+          </span>
           {projectName && (
             <span className="flex items-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-primary" />
@@ -86,7 +119,7 @@ export function TaskItem({
             <span
               className={cn(
                 "flex items-center gap-1",
-                isOverdue(task.due_date) && !isDone && "text-destructive"
+                isOverdue(task.due_date) && !dimmed && "text-destructive"
               )}
             >
               <Calendar className="h-3 w-3" />

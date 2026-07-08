@@ -1,6 +1,7 @@
+import { useSearchParams } from "react-router-dom";
 import { Inbox, Calendar as CalendarIcon, CalendarDays, ListTodo, PlayCircle } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { useTasksUIStore, type TaskViewKey } from "@/stores/feature";
+import type { TaskViewKey } from "@/stores/feature";
 
 const items: { key: TaskViewKey; label: string; icon: typeof ListTodo }[] = [
   { key: "all", label: "全部任务", icon: ListTodo },
@@ -10,9 +11,23 @@ const items: { key: TaskViewKey; label: string; icon: typeof ListTodo }[] = [
   { key: "doing", label: "进行中", icon: PlayCircle },
 ];
 
+/**
+ * 任务台左侧视图切换面板。
+ *
+ * 视图状态以 URL searchParams `?view=xxx` 为唯一源（SSOT），
+ * 与 Tasks.tsx 中的 `useSearchParams` 读写同一位置，保证两侧同步。
+ * 之前用 Zustand store 导致两侧状态不一致（点左侧不刷新任务列表）。
+ */
 export function TasksSecondaryPanel() {
-  const view = useTasksUIStore((s) => s.view);
-  const setView = useTasksUIStore((s) => s.setView);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = (searchParams.get("view") ?? "all") as TaskViewKey;
+  const setView = (v: TaskViewKey) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("view", v);
+      return next;
+    });
+  };
 
   return (
     <div className="flex h-full flex-col">
