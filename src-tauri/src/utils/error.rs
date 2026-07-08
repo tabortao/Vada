@@ -46,6 +46,12 @@ impl From<sea_orm::DbErr> for AppError {
     }
 }
 
+impl From<zip::result::ZipError> for AppError {
+    fn from(e: zip::result::ZipError) -> Self {
+        AppError::Other(format!("ZIP 错误: {e}"))
+    }
+}
+
 /// Tauri 命令返回类型
 pub type CmdResult<T> = Result<T, AppError>;
 

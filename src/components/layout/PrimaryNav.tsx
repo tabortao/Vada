@@ -10,6 +10,7 @@ import {
   Bot,
   Settings,
   User,
+  Search,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useUIStore } from "@/stores/ui";
@@ -33,9 +34,10 @@ const items = [
  * - 颜色完全由 `sidebar` / `sidebar-foreground` / `sidebar-accent` / `sidebar-border` CSS 变量驱动
  *   亮 / 暗主题自动切换：亮主题 → 白底深字；暗主题 → 深底浅字
  * - 激活项使用 `bg-primary/15 text-primary`，两个主题下都保持蓝紫色高亮
+ * - 底部「搜索」按钮（Search 图标）触发全局搜索（Cmd/Ctrl+K）
  */
 export function PrimaryNav() {
-  const { aiPanelOpen, toggleAiPanel } = useUIStore();
+  const { aiPanelOpen, toggleAiPanel, openGlobalSearch } = useUIStore();
 
   return (
     <aside
@@ -97,11 +99,25 @@ export function PrimaryNav() {
       </nav>
 
       {/* 头像 */}
-      <div
-        className="mt-2 flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary"
-        title="个人"
-      >
-        <User className="h-4 w-4" />
+      <div className="mt-2 flex w-full flex-col items-center gap-1">
+        <button
+          onClick={openGlobalSearch}
+          title="搜索 (Ctrl+K)"
+          aria-label="全局搜索"
+          data-testid="nav-search"
+          className={cn(
+            "flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors",
+            "hover:bg-sidebar-accent hover:text-sidebar-foreground",
+          )}
+        >
+          <Search className="h-4 w-4" />
+        </button>
+        <div
+          className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary"
+          title="个人"
+        >
+          <User className="h-4 w-4" />
+        </div>
       </div>
     </aside>
   );

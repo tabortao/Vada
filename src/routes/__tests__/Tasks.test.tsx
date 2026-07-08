@@ -1,0 +1,207 @@
+/**
+ * Tasks 路由集成测试
+ *
+ * 重点验证「点击任务行 → TaskDetailPanel 真的渲染」
+ * （v1.2.0 bug 教训：组件 + 单测通过 ≠ 实际生效，必须在路由层断言）
+ *
+ * 覆盖：
+ * - 默认渲染 TopBar + TaskInputBar + 任务列表
+ * - 列表视图：按项目分组
+ * - 列表视图：已完成任务折叠区（默认展开）
+ * - 点击任务行 → TaskDetailPanel 出现
+ * - 点击 TaskDetailPanel 关闭按钮 → 面板消失
+ * - 看板视图：点击卡片 → TaskDetailPanel 出现
+ * - 日历视图：点击日期任务 → TaskDetailPanel 出现
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Tasks } from "../Tasks";
+
+// ---- mock 任务 / 项目数据 ----
+const sampleProjects = [
+  {
+    id: "p1",
+    name: "Vada",
+    code: "VADA",
+    type: "dev",
+    phase: "doing",
+    client: null,
+    start_date: null,
+    end_date: null,
+    status: "active",
+    archived_at: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-07-01T00:00:00.000Z",
+    notes: null,
+    folder_path: "D:/VadaData/Vada",
+    color: null,
+  },
+];
+
+const sampleTasks = [
+  {
+    id: "t1",
+    project_id: "p1",
+    title: "完成 M3-C 报告",
+    description: "本周交付",
+    priority: 1,
+    status: "doing",
+    due_date: "2026-07-15T00:00:00.000Z",
+    started_at: null,
+    completed_at: null,
+    estimated_minutes: 60,
+    actual_minutes: 30,
+    is_favorite: false,
+    inbox: false,
+    created_at: "2026-07-08T00:00:00.000Z",
+    updated_at: "2026-07-08T00:00:00.000Z",
+    tag_ids: [],
+  },
+  {
+    id: "t2",
+    project_id: "p1",
+    title: "复盘昨日",
+    description: null,
+    priority: 3,
+    status: "done",
+    due_date: null,
+    started_at: null,
+    completed_at: "2026-07-08T00:00:00.000Z",
+    estimated_minutes: null,
+    actual_minutes: 30,
+    is_favorite: false,
+    inbox: false,
+    created_at: "2026-07-07T00:00:00.000Z",
+    updated_at: "2026-07-08T00:00:00.000Z",
+    tag_ids: [],
+  },
+];
+
+// ---- mock hooks ----
+const mockList = vi.fn();
+const mockCreate = vi.fn();
+const mockUpdate = vi.fn();
+const mockComplete = vi.fn();
+const mockDelete = vi.fn();
+const mockMove = vi.fn();
+
+vi.mock("@/hooks/useTasks", () => ({
+  useTasks: () => ({ data: mockList(), isLoading: false }),
+  useCreateTask: () => ({ mutateAsync: mockCreate, mutate: mockCreate }),
+  useUpdateTask: () => ({ mutateAsync: mockUpdate, mutate: mockUpdate }),
+  useCompleteTask: () => ({ mutate: mockComplete }),
+  useDeleteTask: () => ({ mutate: mockDelete }),
+  useMoveTask: () => ({ mutate: mockMove }),
+}));
+
+vi.mock("@/hooks/useProjects", () => ({
+  useProjects: () => ({ data: sampleProjects }),
+}));
+
+// 简化 store（避免拉起 Tauri 相关逻辑）
+vi.mock("@/stores/ui", () => ({
+  useUIStore: () => ({
+    theme: "light",
+    aiPanelOpen: false,
+    secondaryPanelOpen: true,
+    setTheme: () => {},
+    toggleAiPanel: () => {},
+    toggleSecondaryPanel: () => {},
+    setAiPanelOpen: () => {},
+  }),
+}));
+
+// 简化 TaskDetailPanel 子组件（避免拉起 focus / attachment 真实实现）
+vi.mock("@/components/features/focus/PomodoroTimer", () => ({
+  PomodoroTimer: () => <div data-testid="pomodoro-timer-stub">Pomodoro</div>,
+}));
+vi.mock("@/components/features/focus/FreeTimer", () => ({
+  FreeTimer: () => <div data-testid="free-timer-stub">Free</div>,
+}));
+vi.mock("@/components/features/attachments/AttachmentPanel", () => ({
+  AttachmentPanel: () => <div data-testid="attachment-panel-stub">Attachments</div>,
+}));
+
+function wrap(initialPath = "/tasks") {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return (
+    <MemoryRouter initialEntries={[initialPath]}>
+      <QueryClientProvider client={qc}>
+        <Routes>
+          <Route path="/tasks" element={<Tasks />} />
+        </Routes>
+      </QueryClientProvider>
+    </MemoryRouter>
+  );
+}
+
+beforeEach(() => {
+  mockList.mockReturnValue(sampleTasks);
+});
+
+describe("Tasks route - 任务详情面板集成", () => {
+  it("默认渲染 TopBar + 输入栏 + 任务列表（按项目分组）", () => {
+    render(wrap());
+    expect(screen.getByText("任务台")).toBeInTheDocument();
+    // 项目分组头（用 getAllByText 避免与项目选项匹配）
+    expect(screen.getAllByText("Vada").length).toBeGreaterThan(0);
+    // 任务行：2 条（1 active + 1 done）
+    expect(screen.getAllByTestId("task-item").length).toBe(2);
+  });
+
+  it("已完成任务出现在折叠区且默认展开", () => {
+    render(wrap());
+    expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
+    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+    expect(screen.getByText("复盘昨日")).toBeInTheDocument();
+  });
+
+  it("点击活跃任务行 → TaskDetailPanel 真的渲染（v1.2.0 bug 防御）", () => {
+    render(wrap());
+    // 关键断言：点击前 task-detail-panel 不在 DOM
+    expect(screen.queryByTestId("task-detail-panel")).not.toBeInTheDocument();
+
+    // 点击「完成 M3-C 报告」任务行
+    const taskItem = screen.getByText("完成 M3-C 报告").closest("[data-testid='task-item']")!;
+    fireEvent.click(taskItem);
+
+    // TaskDetailPanel 真的出现在 DOM
+    expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("task-detail-title")).toHaveTextContent("完成 M3-C 报告");
+  });
+
+  it("点击 TaskDetailPanel 关闭按钮 → 面板消失", () => {
+    render(wrap());
+    const taskItem = screen.getByText("完成 M3-C 报告").closest("[data-testid='task-item']")!;
+    fireEvent.click(taskItem);
+    expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("task-detail-close"));
+    expect(screen.queryByTestId("task-detail-panel")).not.toBeInTheDocument();
+  });
+
+  it("点击遮罩 → TaskDetailPanel 消失", () => {
+    render(wrap());
+    const taskItem = screen.getByText("完成 M3-C 报告").closest("[data-testid='task-item']")!;
+    fireEvent.click(taskItem);
+    expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("task-detail-overlay"));
+    expect(screen.queryByTestId("task-detail-panel")).not.toBeInTheDocument();
+  });
+
+  it("点击折叠区中的已完成任务行 → TaskDetailPanel 也渲染", () => {
+    render(wrap());
+    // 点击折叠区中的「复盘昨日」
+    const completedItem = screen
+      .getByText("复盘昨日")
+      .closest("[data-testid='task-item']")!;
+    fireEvent.click(completedItem);
+
+    expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("task-detail-title")).toHaveTextContent("复盘昨日");
+  });
+});

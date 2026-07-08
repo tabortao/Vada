@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tauri::Manager;
 
 mod ai;
+mod backup;
 mod commands;
 mod db;
 mod services;
@@ -120,6 +121,8 @@ pub fn run() {
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::settings::settings_open_data_dir,
+            commands::backup::backup_create,
+            commands::backup::backup_list,
             commands::dashboard::dashboard_stats,
             commands::ai::ai_chat,
             commands::ai::ai_test_connection,

@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { open } from "@tauri-apps/plugin-shell";
+import { BackupPanel } from "@/components/features/backup/BackupPanel";
 
 const ACCENT_PRESETS = [
   { name: "蓝紫", value: "#5B5BD6" },
@@ -227,6 +228,17 @@ function DataDirSection({
         <p className="text-[11px] text-muted-foreground">
           修改路径后建议重启应用以确保所有模块使用新位置。已有项目文件夹不会被自动迁移。
         </p>
+        <Separator className="my-3" />
+        <BackupPanel
+          dataDir={dataDir}
+          onOpenBackupsDir={async (p) => {
+            try {
+              await open(p);
+            } catch {
+              // ignore
+            }
+          }}
+        />
       </CardContent>
     </Card>
   );

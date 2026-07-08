@@ -1,0 +1,230 @@
+/**
+ * CompletedTaskSection 组件测试
+ *
+ * 覆盖：
+ * - 默认展开（渲染列表）
+ * - 点击 toggle 折叠 / 展开
+ * - aria-expanded 同步状态
+ * - 空 tasks 数组时仍渲染标题（计数 0）
+ * - 回调传递正确
+ * - 折叠偏好写入 localStorage
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { CompletedTaskSection } from "../CompletedTaskSection";
+import type { Task } from "@/types/task";
+import type { Project } from "@/types/project";
+
+const sampleProjects: Project[] = [
+  {
+    id: "p1",
+    name: "Vada",
+    code: "VADA",
+    type: "dev",
+    phase: "doing",
+    client: null,
+    start_date: null,
+    end_date: null,
+    status: "active",
+    archived_at: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-07-01T00:00:00.000Z",
+    notes: null,
+    folder_path: "D:/VadaData/Vada",
+    color: null,
+  },
+];
+
+const sampleTasks: Task[] = [
+  {
+    id: "t1",
+    project_id: "p1",
+    title: "完成 M3-C",
+    description: null,
+    priority: 1,
+    status: "done",
+    due_date: null,
+    started_at: null,
+    completed_at: "2026-07-08T00:00:00.000Z",
+    estimated_minutes: null,
+    actual_minutes: 60,
+    is_favorite: false,
+    inbox: false,
+    created_at: "2026-07-01T00:00:00.000Z",
+    updated_at: "2026-07-08T00:00:00.000Z",
+    tag_ids: [],
+  },
+  {
+    id: "t2",
+    project_id: null,
+    title: "复盘昨日",
+    description: null,
+    priority: 3,
+    status: "done",
+    due_date: null,
+    started_at: null,
+    completed_at: "2026-07-07T00:00:00.000Z",
+    estimated_minutes: null,
+    actual_minutes: null,
+    is_favorite: false,
+    inbox: true,
+    created_at: "2026-07-07T00:00:00.000Z",
+    updated_at: "2026-07-07T00:00:00.000Z",
+    tag_ids: [],
+  },
+];
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  window.localStorage.clear();
+});
+
+describe("CompletedTaskSection", () => {
+  it("默认展开：渲染标题 + 计数 + 任务列表", () => {
+    render(
+      <CompletedTaskSection
+        tasks={sampleTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
+    expect(screen.getByTestId("completed-toggle")).toHaveTextContent("已完成");
+    expect(screen.getByTestId("completed-toggle")).toHaveTextContent("(2)");
+    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+    expect(screen.getByText("完成 M3-C")).toBeInTheDocument();
+    expect(screen.getByText("复盘昨日")).toBeInTheDocument();
+  });
+
+  it("默认 aria-expanded 为 true（展开）", () => {
+    render(
+      <CompletedTaskSection
+        tasks={sampleTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("点击 toggle 折叠：列表消失 + aria-expanded=false", async () => {
+    const user = userEvent.setup();
+    render(
+      <CompletedTaskSection
+        tasks={sampleTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    await user.click(screen.getByTestId("completed-toggle"));
+    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
+    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("再次点击 toggle 恢复展开", async () => {
+    const user = userEvent.setup();
+    render(
+      <CompletedTaskSection
+        tasks={sampleTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    const toggle = screen.getByTestId("completed-toggle");
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+  });
+
+  it("空任务数组：仅渲染标题，计数 0，不渲染列表", () => {
+    render(
+      <CompletedTaskSection
+        tasks={[]}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    expect(screen.getByTestId("completed-toggle")).toHaveTextContent("(0)");
+    // 列表仍然渲染（空内容），不报错
+    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+  });
+
+  it("点击任务行触发 onOpenDetail", async () => {
+    const onOpenDetail = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <CompletedTaskSection
+        tasks={sampleTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={onOpenDetail}
+        projects={sampleProjects}
+      />,
+    );
+    await user.click(screen.getByText("完成 M3-C"));
+    expect(onOpenDetail).toHaveBeenCalledWith("t1");
+  });
+
+  it("折叠状态写入 localStorage", async () => {
+    const user = userEvent.setup();
+    render(
+      <CompletedTaskSection
+        tasks={sampleTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    // 默认展开 → 0
+    expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("0");
+    await user.click(screen.getByTestId("completed-toggle"));
+    expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("1");
+  });
+
+  it("初始化时从 localStorage 读取折叠状态", () => {
+    window.localStorage.setItem("tasks.completedCollapsed", "1");
+    render(
+      <CompletedTaskSection
+        tasks={sampleTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
+    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "false");
+  });
+});

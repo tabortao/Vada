@@ -8,10 +8,14 @@ interface UIState {
   aiPanelOpen: boolean;
   /** 二级面板是否展开 */
   secondaryPanelOpen: boolean;
+  /** 全局搜索模态是否打开（Cmd+K） */
+  globalSearchOpen: boolean;
   setTheme: (t: "light" | "dark" | "system") => void;
   toggleAiPanel: () => void;
   toggleSecondaryPanel: () => void;
   setAiPanelOpen: (v: boolean) => void;
+  openGlobalSearch: () => void;
+  closeGlobalSearch: () => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -20,6 +24,7 @@ export const useUIStore = create<UIState>()(
       theme: "dark",
       aiPanelOpen: true,
       secondaryPanelOpen: true,
+      globalSearchOpen: false,
       setTheme: (theme) => {
         set({ theme });
         applyThemeClass(theme);
@@ -28,6 +33,8 @@ export const useUIStore = create<UIState>()(
       toggleSecondaryPanel: () =>
         set((s) => ({ secondaryPanelOpen: !s.secondaryPanelOpen })),
       setAiPanelOpen: (v) => set({ aiPanelOpen: v }),
+      openGlobalSearch: () => set({ globalSearchOpen: true }),
+      closeGlobalSearch: () => set({ globalSearchOpen: false }),
     }),
     {
       name: "vada-ui-store",

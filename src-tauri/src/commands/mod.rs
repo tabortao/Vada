@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod attachment;
+pub mod backup;
 pub mod dashboard;
 pub mod energy;
 pub mod focus;

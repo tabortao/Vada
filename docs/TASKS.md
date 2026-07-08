@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v1.2.0：AI 上下文 + 任务详情面板 + 窄导航栏主题适配）
+> 上次更新：2026-07-08（v1.3.0：M4-B 一键备份 T-1004）
 
 ---
 
@@ -69,7 +69,24 @@
 │    └─ T-702 报告模板编辑 + AI 润色前端
 
 └─ 阶段 8：M3-D 资料库
-     └─ T-801 全局搜索 + 资料库重组
+     └─ T-801 全局搜索 + 资料库重组 ✅
+
+├─ 阶段 9：M4 AI 深度集成 / 备份 / 通知
+│   ├─ T-1001 风险扫描：逾期 / 即将到期 / 高优先级无进展
+│   ├─ T-1002 自然语言查询："海绵城市项目本周完成了哪些任务？"
+│   ├─ T-1003 AI 周报自动生成（基于已完成 + 模板 + 润色）
+│   ├─ T-1004 自动备份：ZIP 打包数据库 + 项目根目录
+│   ├─ T-1005 备份恢复：从 ZIP 还原
+│   ├─ T-1006 备份调度：每日 / 每周定时
+│   └─ T-1007 桌面通知：任务到期 / 逾期 / 复盘提醒
+│
+└─ 阶段 10：M5 打包优化 / Bug 修复 / 文档收尾
+    ├─ T-1101 性能优化：LTO + opt-level 3 + strip
+    ├─ T-1102 体积优化：移除未使用依赖 / tree-shaking
+    ├─ T-1103 启动性能：数据库预热 / 字体预加载
+    ├─ T-1104 Bug 修复（M5 期间累积）
+    ├─ T-1105 用户手册 / 文档收尾
+    └─ T-1106 安装包图标优化
 ```
 
 ---
@@ -730,6 +747,105 @@
   - `pnpm tsc -b` 0 错误
   - 浅色 / 深色主题下窄导航栏颜色都正确
 
+### T-905：修复任务详情面板 + 已完成任务折叠区 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.2.1）
+- **工时**：~35 min
+- **前置依赖**：T-902（TaskDetailPanel 组件）
+- **问题描述**：
+  - T-902 引入的 `TaskDetailPanel` 组件 + 测试均通过（11 测试），但 `src/routes/Tasks.tsx` 漏掉导入和渲染
+  - 点击任务行 / 看板卡片 / 日历事件时，`detailTaskId` state 被设置但 UI 无任何反应
+  - 文档（ChangeLog / TASKS）误标「已完成」但实际未生效 → 经验教训：T-XX 完成前必须启动 `pnpm tauri dev` 实际验证
+- **产出**：
+  - `src/routes/Tasks.tsx`：
+    - 补全 `import { TaskDetailPanel }` + 渲染 `<TaskDetailPanel task={detailTask} projectName={detailProjectName} onClose={...} onEdit={...} />`
+    - 新增 `splitDoneTasks(tasks)` 工具函数：分离 `done` 状态与活跃任务
+    - 列表视图渲染：活跃任务按项目分组（不变）+ 已完成任务折叠区
+  - `src/components/features/tasks/CompletedTaskSection.tsx`（新增）：
+    - 标题：`已完成 (N)` + CheckCircle2 + chevron 切换
+    - 默认 `aria-expanded="true"`（展开）
+    - 折叠偏好持久化到 `localStorage["tasks.completedCollapsed"]`
+    - 复用 `TaskItem`，支持完整任务操作（勾选 / 编辑 / 删除 / 移动 / 详情）
+  - `src/components/features/tasks/__tests__/CompletedTaskSection.test.tsx`（8 个新增测试）
+- **关键设计**：
+  - **D-039**：详情面板的「编辑」回调先关闭详情面板再打开编辑对话框，避免两个遮罩叠加
+  - **D-040**：折叠偏好用 localStorage 而非 Zustand（KISS，避免新增 store slice）
+  - **D-041**：折叠区复用 `TaskItem` 而非定制只读版本，保持交互一致性
+- **测试覆盖**（8 个新增）：
+  - 默认展开 + 计数 / aria-expanded / 折叠 / 恢复展开 / 空数组 / 点击行触发 onOpenDetail / localStorage 写入 / 初始化读取
+- **验证**：
+  - `pnpm test:run` → 30 文件 / 251 测试全部通过（+8）
+  - `cargo test --lib` → 95 测试通过
+  - `pnpm tsc -b` 0 错误
+
+### T-906：M3-D 全局搜索 + Tasks 路由集成测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.2.2）
+- **工时**：~30 min
+- **前置依赖**：T-905（TaskDetailPanel 路由层接入）
+- **产出**：
+  - **M3-D 全局搜索组件骨架**（`src/components/features/search/GlobalSearch.tsx` + `src/lib/search.ts`）
+    - 内存检索 projects / tasks / attachments（不查 DB）
+    - 大小写不敏感子串匹配，标题命中优先
+    - Cmd/Ctrl+K 打开，Esc 关闭
+    - 上下方向键 + Enter 键盘导航，结果按项目 / 任务 / 附件分组
+  - **PrimaryNav 集成**（`src/components/layout/PrimaryNav.tsx`）：
+    - 底部加搜索图标按钮（`data-testid="nav-search"`）
+  - **AppShell 集成**（`src/components/layout/AppShell.tsx`）：
+    - 加载 projects / tasks / attachments 数据供搜索
+    - 监听 Cmd/Ctrl+K 快捷键
+  - **Zustand store 扩展**（`src/stores/ui.ts`）：
+    - 新增 `globalSearchOpen` 状态 + `openGlobalSearch` / `closeGlobalSearch` actions
+  - **Tasks 路由集成测试**（`src/routes/__tests__/Tasks.test.tsx`，6 用例）：
+    - 默认渲染 / 已完成折叠区 / 列表视图点击行触发 / 关闭按钮 / 遮罩点击 / 折叠区中的已完成任务点击
+    - **关键断言**：点击任务行前 `queryByTestId("task-detail-panel")` 为 `null`，点击后必须出现
+- **关键设计**：
+  - **D-042**：Tasks 路由必须有集成测试断言 TaskDetailPanel 真的渲染——单元测试 + 静态类型检查无法证明「组件被使用」（T-902 / T-905 教训升级）
+  - **D-043**：`GlobalSearch` 的 `ResultGroup` items 用 `SearchResult[]`（不带 `flatIndex`），`flat` 数组仅用于键盘导航 `findIndex` 反查
+  - 内存检索而非 SQL：当前数据量下（< 1000 条）够用，省去 IPC
+  - Cmd/Ctrl+K 走全局 window 监听，避免焦点不在主区域时失效
+- **修复**：
+  - 修复 `GlobalSearch.tsx` 3 个 TS2322 错误（ResultGroup items 类型不匹配）
+  - 修复 5 个未用 type import（ProjectSearchResult / TaskSearchResult / AttachmentSearchResult）
+- **测试覆盖**（6 个新增路由集成测试）：
+  - 默认渲染 TopBar / TaskInputBar / 任务列表（按项目分组）
+  - 已完成任务出现在「已完成」折叠区
+  - **点击活跃任务行 → TaskDetailPanel 出现**（v1.2.0 bug 防御）
+  - 点击 TaskDetailPanel 关闭按钮 → 面板消失
+  - 点击遮罩 → 面板消失
+  - 点击折叠区中的已完成任务 → TaskDetailPanel 也渲染
+- **验证**：
+  - `pnpm test:run` → 33 文件 / 278 测试全部通过（+6）
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功（5.37s）
+  - `cargo test --lib` → 95 测试通过
+
+### T-1004：一键备份（数据 + 项目根目录打包 ZIP）✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.3.0）
+- **工时**：~60 min
+- **前置依赖**：无
+- **产出**：
+  - `Cargo.toml` 添加 `zip = "2"`（`deflate` feature）
+  - `src-tauri/src/backup/mod.rs` + `zipper.rs`：`create_backup` / `list_backups` / `backup_file_name` / `BackupResult` / `BackupInfo`
+  - `src-tauri/src/commands/backup.rs`：`backup_create` / `backup_list` 2 个 IPC 命令
+  - `src/types/backup.ts` + `src/hooks/useBackup.ts`：`useCreateBackup` / `useBackupList`
+  - `src/components/features/backup/BackupPanel.tsx`：备份面板（按钮 / 路径条 / 反馈 / 列表 / 打开目录）
+  - Settings 页面数据目录卡片嵌入 `<BackupPanel>`，传递 `onOpenBackupsDir`（用 `shell.open` 打开）
+- **关键设计**：
+  - ZIP 文件名 `vada-backup-YYYYMMDD-HHmmss.zip`（UTC 时间）
+  - 项目文件夹 ZIP 内路径前缀 `projects/<项目名>/<子路径>` 避免冲突
+  - 跳过 `.DS_Store` / `Thumbs.db` 等系统隐藏文件
+  - `BackupResult` 含路径 + 文件数 + 字节数 + 耗时，前端展示「已生成 xxx.zip（5 个文件 · 1.2 MB · 12 ms）」
+- **测试**：
+  - 后端 8 个集成测试：备份文件名格式 / 空目录 / 含 db+项目 / 缺失文件夹跳过 / 隐藏文件跳过 / 目标自动创建 / 列表为空 / 列表过滤 + 排序
+  - 前端 9 个组件测试：禁用 / 路径拼接 / 末尾斜杠去重 / mutateAsync 调用 / 空态 / 列表渲染字节数 / loading / 打开按钮回调 / 未传时不渲染
+- **验证**：
+  - `cargo test --lib` → 103 测试全过（+8）
+  - `pnpm test:run` → 287 测试全过（+9）
+  - `pnpm tsc -b` 0 错误
+  - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
+
 ---
 
 ## 完成度统计
@@ -745,13 +861,34 @@
 | M3-A  | 3   | 3    | 100% |
 | M3-B  | 4   | 4    | 100% |
 | M3-C  | 2   | 2    | 100% |
-| M3-D  | 1   | 0    | 0%   |
-| M4-Enhance  | 4   | 4    | 100% | （AI 上下文 / 任务详情 / 工作台去二级面板 / 窄导航主题）
-| **合计** | 44  | 43   | 98%  |
+| M3-D  | 1   | 1    | 100% |
+| M4-Enhance  | 6   | 6    | 100% | （AI 上下文 / 任务详情 / 任务详情修复 + 已完成折叠 / 工作台去二级面板 / 窄导航主题 / M3-D 全局搜索 + Tasks 集成测试）
+| M4-B  | 1   | 1    | 100% | （T-1004 一键备份）
+| **合计** | 47  | 47   | 100% |
 
 **测试统计**：
-- 前端 vitest：29 个测试文件，**243 个测试** ✅ 全部通过
-- 后端 cargo test：13 个测试模块，**95 个测试** ✅ 全部通过
+- 前端 vitest：34 个测试文件，**287 个测试** ✅ 全部通过
+- 后端 cargo test：14 个测试模块，**103 个测试** ✅ 全部通过
+
+---
+
+## 经验教训（Lessons Learned）
+
+> 记录在任务执行过程中踩过的坑，避免重蹈覆辙
+
+- **T-902 / T-905 / T-906**：组件 + 单测通过 ≠ 实际生效。务必在 `pnpm tauri dev` 中实际点击验证；路由文件的 import 与 JSX 渲染不能漏。`pnpm tsc -b` 与 `pnpm test:run` 通过不代表功能正常，只能证明类型 / 单元逻辑无误
+- **未使用的 import 不报错**：`Tasks.tsx` 之前 `detailTaskId` state 存在但 `TaskDetailPanel` 组件未导入，未使用的导入才会报错，**未使用的 JSX 渲染不会报错**——这是 TS 静态分析的盲区
+- **必须跑构建验证**：所有任务结束前，必须 `pnpm tauri build` 跑完整构建（`tsc` + `vite` + `tauri`）才能发现路由 / 静态资源问题
+- **T-906 升级**：Tasks 路由必须有集成测试断言「点击任务行 → `task-detail-panel` 真的出现在 DOM」——`pnpm tsc -b` 与 `pnpm test:run` 全部绿，但漏渲染某个组件时不会报错
+  - jsdom 集成测试：用 `fireEvent.click(taskItem)` + `expect(screen.getByTestId("task-detail-panel"))` 即可在 < 1s 内验证整个点击链路
+  - 不要再依赖「dev 模式肉眼点一次」作为最终验收
+- **T-906 dev HMR 假象**：v1.2.1 修复已经在文件里（`import` + `<TaskDetailPanel>`），但 dev 模式点击仍可能无反应——**Vite HMR 会让某些状态（包括 Radix Dialog 内部状态）卡住，重启 `pnpm tauri dev` 即可恢复**。集成测试通过后用户报告的"点击无反应"几乎都是 HMR 问题
+- **类型 union 在 props 反复扩缩容要避免**：`ResultGroup` 的 `items` 类型与 `SearchResult[]` 不匹配，导致 3 个 TS2322。教训：组件 props 类型应当**与实际数据源类型一致**，而不是「带附加字段的派生类型」——后者会让 `flatIndex` 这样的临时字段污染公共 API
+- **T-1004 time crate 0.3 限制**：
+  - `time::OffsetDateTime::now_local()` 需要 `local-offset` feature，默认不开；改用 `now_utc()` 兜底
+  - `format_description!` macro 不支持 `repr:full` / `repr:2` 等数字宽度 modifier（仅 `sign` / `padding`）；复杂格式需要 `format!` 手动拼接 `{:04}` / `{:02}`
+  - `time::OffsetDateTime::from(SystemTime)` 是 infallible（直接返回 OffsetDateTime，不是 Result）——不要套 `match Result`
+- **T-1004 字节字面量限制**：Rust 中 `b"..."` 字节字面量必须是 ASCII，含中文要 `"...".as_bytes()`（或 `"...".into_bytes()`）
 
 ---
 

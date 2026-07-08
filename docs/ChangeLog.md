@@ -10,9 +10,140 @@
 ## [Unreleased]
 
 ### 计划中
-- M3-D：资料库 / 全局搜索
-- M4：AI 深度集成 / 自动备份 / 通知与调度
-- M5：打包优化 / Bug 修复 / 文档收尾
+- M4：AI 深度集成 / 自动备份 / 通知与调度（T-1001 风险扫描 / T-1002 NL 查询 / T-1003 AI 周报 / T-1005 备份恢复 / T-1006 备份调度 / T-1007 桌面通知）
+- M5：打包优化 / Bug 修复 / 文档收尾（T-1101 ~ T-1106）
+
+---
+
+## [1.3.0] - 2026-07-08
+
+### 重大变更（Changed）
+- **M4-B「自动备份」T-1004 一键备份完成**：
+  - 后端：把 `vada.db` + 所有项目文件夹打成带时间戳的 ZIP（`vada-backup-YYYYMMDD-HHmmss.zip`）
+  - 跳过系统隐藏文件（`.DS_Store` / `Thumbs.db`）
+  - 前端：Settings 数据目录卡片嵌入 `BackupPanel`（按钮 + 路径条 + 反馈 + 历史列表 + 打开目录）
+  - 备份目标目录默认 `{dataDir}/backups/`，可一键打开
+
+### 新增（Added）
+- **`src-tauri/src/backup/mod.rs` + `zipper.rs`**：备份打包核心
+  - `create_backup(data_dir, project_folders, target_dir, now)` 写入 ZIP
+  - `list_backups(target_dir)` 按 mtime 倒序列出
+  - `backup_file_name(now)` 生成 `vada-backup-YYYYMMDD-HHmmss.zip` 格式
+  - `BackupResult { zip_path, total_files, total_bytes, duration_ms }`
+  - `BackupInfo { path, file_name, size_bytes, created_at }`
+  - 8 个集成测试（创建 / 空目录 / 多项目 / 缺失文件夹 / 隐藏文件 / 嵌套子目录 / 目标自动创建 / 列表过滤 + 排序）
+- **`src-tauri/src/commands/backup.rs`**：2 个 IPC 命令
+  - `backup_create(target_dir)` → 收集所有项目 folder_path → 调用 `create_backup`
+  - `backup_list(target_dir)` → 列出 ZIP 历史
+- **`src/types/backup.ts`**：`BackupResult` / `BackupInfo` 类型定义
+- **`src/hooks/useBackup.ts`**：2 个 hooks（`useCreateBackup` / `useBackupList`）
+- **`src/components/features/backup/BackupPanel.tsx`**：备份面板
+  - 标题 + 描述 + 「立即备份」按钮（带 loading 旋转）
+  - 路径条 + 「打开」按钮（调用 `shell.open`）
+  - 备份成功绿色提示条 / 失败红色错误条
+  - 历史列表（文件名 + 字节数 + 创建时间，最新在前）
+  - 空态 / 加载中占位
+- **`src/components/features/backup/__tests__/BackupPanel.test.tsx`**：9 个组件测试
+  - 未传 dataDir 禁用 / 路径条拼接 / 末尾斜杠去重 / 点击调用 mutateAsync / 空态 / 列表渲染字节数 / loading / 打开按钮回调 / 未传时不渲染
+
+### 修复（Fixed）
+- 修复 `BackupPanel` 早期版本 `<div>` 容器错位（header 缺少 wrapper）
+- 修复 `time::OffsetDateTime::now_local()` 在未启用 `local-offset` feature 时不存在 → 改用 `now_utc()`
+- 修复 `time` 0.3 的 `format_description!` macro 不支持 `repr:full` 等 modifier → 改用 `format!` 手动拼接
+
+### 测试
+- **前端**：`pnpm test:run` → 34 文件 / **287 个测试** 全部通过（+9）
+- **后端**：`cargo test --lib` → **103 个测试** 全部通过（+8）
+- **TS**：`pnpm tsc -b` 0 错误
+- **Rust**：`cargo check` 0 错误
+- **构建**：`pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### 技术决策
+- **D-044**：备份默认输出到 `{dataDir}/backups/`（KISS，避免引入目录选择 UI 复杂度；T-1006 调度时可配置）
+- **D-045**：备份 ZIP 文件名用 UTC 时间（避免 `now_local` 需要 `local-offset` feature）；列表展示 ISO-8601 + 时区偏移
+- **D-046**：V1.0 简化版直接复制 `vada.db` 文件（要求应用无活跃写入）；T-1006 调度时升级为 `VACUUM INTO` 防止锁冲突
+- **D-047**：跳过 `.DS_Store` / `Thumbs.db` 等系统隐藏文件，避免备份体积膨胀
+- **D-048**：项目文件夹用 `projects/<项目名>/<相对路径>` 作为 ZIP 内路径前缀，避免不同项目文件名冲突
+
+### 已知限制
+- 备份过程不锁数据库，应用高频写入时可能拿到不一致的 SQLite 文件（升级方案：T-1006 调度时引入 `VACUUM INTO`）
+- 备份仅输出到单一目标目录，不支持多目的地 / 云端同步（B4 同步盘方案 V2.0 评估）
+- 旧版（v1.2.x）的 vada.db 可被新版本直接打包，但恢复路径（T-1005）尚未实现
+
+---
+
+## [1.2.2] - 2026-07-08
+
+### 重大变更（Changed）
+- **任务详情面板集成测试覆盖**：v1.2.1 的修复（导入 + 渲染 `<TaskDetailPanel>`）在静态代码层是接好的，但缺少路由层集成测试——如果将来 `Tasks.tsx` 又漏渲染，`pnpm tsc -b` 与 `pnpm test:run` 都不会报错（v1.2.0 bug 的核心教训）。本次新增 6 个集成测试
+  - **关键断言**：点击任务行前 `queryByTestId("task-detail-panel")` 为 `null`，点击后必须出现
+  - 覆盖：默认渲染 / 已完成折叠区 / 列表视图点击行触发 / 关闭按钮 / 遮罩点击 / 折叠区中的已完成任务点击
+- **M3-D 全局搜索 TS 错误修复**：`ResultGroup` 组件的 `items` prop 类型原为 `FlatResult[]`（带 `flatIndex`），但实际传入的 `results.projects / tasks / attachments` 是 `SearchResult[]`（无 `flatIndex`），导致 3 个 TS2322 错误
+  - 修复：`items: SearchResult[]` + `onSelect: (r: SearchResult) => void` + `handleSelect` 也改为接收 `SearchResult`（不再需要 `flatIndex`）
+  - 清理未用 import：`ProjectSearchResult` / `TaskSearchResult` / `AttachmentSearchResult`
+
+### 新增（Added）
+- **`src/routes/__tests__/Tasks.test.tsx`**：Tasks 路由集成测试（6 用例）
+  - 默认渲染 TopBar / TaskInputBar / 任务列表（按项目分组）
+  - 已完成任务出现在「已完成」折叠区
+  - **点击活跃任务行 → TaskDetailPanel 出现**（v1.2.0 bug 防御）
+  - **点击 TaskDetailPanel 关闭按钮 → 面板消失**
+  - **点击遮罩 → 面板消失**
+  - **点击折叠区中的已完成任务 → TaskDetailPanel 也渲染**
+
+### 修复（Fixed）
+- 修复 `GlobalSearch.tsx` 的 3 个 `TS2322` 错误（`ResultGroup items` 类型与 `SearchResult[]` 不匹配）
+- 修复 `GlobalSearch.tsx` 5 个未使用的 type import（移除 `ProjectSearchResult` / `TaskSearchResult` / `AttachmentSearchResult`）
+
+### 测试
+- **前端**：`pnpm test:run` → **278 个测试全部通过**（33 个测试文件，含 6 个新增 Tasks 集成）
+- **TS**：`pnpm tsc -b` 0 错误
+- **构建**：`pnpm build` → 成功（5.37s）
+- **后端**：`cargo test --lib` → **95 个测试全部通过**（无新增）
+
+### 技术决策
+- D-042：Tasks 路由必须有集成测试断言 TaskDetailPanel 真的渲染——单元测试 + 静态类型检查无法证明「组件被使用」，只能证明「组件存在且类型对」（T-902 / T-905 教训升级）
+- D-043：M3-D 的 `GlobalSearch` 的 `ResultGroup` items 类型用 `SearchResult[]`（不带 `flatIndex`），`flat` 数组仅用于键盘导航的 `findIndex` 反查，避免 union 类型在组件 props 上反复扩缩容
+
+### 已知限制
+- v1.2.1 修复的 TaskDetailPanel 点击无反应若在 dev 模式仍出现，最可能原因是 Vite HMR 状态卡住——重启 `pnpm tauri dev` 即可（v1.2.2 已通过集成测试在 jsdom 中验证点击链路完整）
+- M3-D 全局搜索仅做内存检索（不查 DB），数据量大时（>1000 条）会有卡顿
+- 附件项点击目前仅关闭搜索框，未触发预览（M4 接入文件查看器时补全）
+
+---
+
+## [1.2.1] - 2026-07-08
+
+### 重大变更（Changed）
+- **修复任务详情面板点击无反应 Bug**：v1.2.0 引入的 `TaskDetailPanel` 组件虽然存在（11 个单测通过），但 `src/routes/Tasks.tsx` 漏掉导入与渲染，导致点击任务行 / 看板卡片 / 日历事件时仅修改了 `detailTaskId` state，UI 无任何反应
+  - 修复：补全 `import { TaskDetailPanel }` + 在 `TaskFormDialog` 之后渲染 `<TaskDetailPanel task={detailTask} ... onEdit={...} />`
+  - `onEdit` 回调先关闭详情面板再打开编辑对话框，避免遮罩冲突
+- **列表视图分离已完成任务**：活跃任务按项目分组展示；`status === "done"` 任务折叠到「已完成」区域，不再与待办 / 进行中混杂
+  - 「已完成」区域默认展开，可在标题栏点击 chevron 折叠 / 展开
+  - 折叠偏好写入 `localStorage["tasks.completedCollapsed"]`，跨刷新保持
+  - 折叠区内的任务仍支持勾选（重新打开）/ 编辑 / 删除 / 移动 / 详情，行为与活跃任务一致
+
+### 新增（Added）
+- **`src/components/features/tasks/CompletedTaskSection.tsx`**：已完成任务折叠区
+  - 标题：`已完成 (N)` + CheckCircle2 绿色图标 + chevron
+  - 默认 `aria-expanded="true"`，渲染任务列表
+  - 内部 state 同步到 localStorage（key: `tasks.completedCollapsed`）
+- **`src/components/features/tasks/__tests__/CompletedTaskSection.test.tsx`**：8 个测试
+  - 默认展开 + 计数 / aria-expanded / 折叠 / 恢复展开 / 空数组 / 点击行触发 onOpenDetail / localStorage 写入 / 初始化读取
+
+### 修复（Fixed）
+- 修复 `Tasks.tsx` 缺 `TaskDetailPanel` 导入和渲染（v1.2.0 漏掉，导致面板从未显示）
+- 修复 `Project` 测试夹具中 `folder_path: null` 类型错误（应为 `string`，与 `Project.folder_path: string` 对齐）
+
+### 测试
+- **后端**：`cargo test --lib` → **95 个测试全部通过**（无新增）
+- **前端**：`pnpm test:run` → **251 个测试全部通过**（30 个测试文件，含 8 个新增 CompletedTaskSection）
+- **TS**：`pnpm tsc -b` 0 错误
+
+### 技术决策
+- D-039：任务详情面板的「编辑」入口从详情面板的 ✏️ 按钮进入时，先关闭详情面板再打开编辑对话框（避免两个遮罩叠加）
+- D-040：列表视图的「已完成」折叠区采用 localStorage 持久化偏好；不引入 Zustand，避免新增 store slice（KISS）
+- D-041：折叠区内部复用 `TaskItem`，不在折叠区定制「只读」或简化版，保持交互一致性
 
 ---
 
@@ -639,6 +770,8 @@
 ---
 
 [Unreleased]: #计划中
+[1.2.2]: #122---2026-07-08
+[1.2.1]: #121---2026-07-08
 [1.2.0]: #120---2026-07-08
 [1.1.0]: #110---2026-07-08
 [1.0.0]: #100---2026-07-08

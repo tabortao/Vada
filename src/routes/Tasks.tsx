@@ -12,6 +12,8 @@ import { FilterSelector } from "@/components/features/tasks/FilterSelector";
 import { KanbanView } from "@/components/features/tasks/KanbanView";
 import { CalendarView } from "@/components/features/tasks/CalendarView";
 import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
+import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
+import { CompletedTaskSection } from "@/components/features/tasks/CompletedTaskSection";
 import { ListChecks } from "lucide-react";
 import type { Task, TaskFilter } from "@/types/task";
 import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
@@ -58,7 +60,10 @@ export function Tasks() {
   const projectName = (id: string | null) =>
     id ? projectMap.get(id)?.name : "收件箱";
 
-  const groups = groupByProject(sortedTasks, projects);
+  // 分离活跃任务（待办 / 进行中 / 已取消）与已完成任务
+  // 列表视图下，已完成任务折叠到「已完成」区域
+  const { active: activeSorted, done: completedSorted } = splitDoneTasks(sortedTasks);
+  const groups = groupByProject(activeSorted, projects);
 
   const handleEdit = (taskId: string) => {
     const t = tasks.find((x) => x.id === taskId);
@@ -173,6 +178,24 @@ export function Tasks() {
                   </div>
                 </div>
               ))}
+
+              {/* 已完成任务折叠区：默认展开 */}
+              {completedSorted.length > 0 && (
+                <CompletedTaskSection
+                  tasks={completedSorted}
+                  onComplete={(t) =>
+                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                  }
+                  onEdit={(t) => {
+                    setEditingTask(t);
+                    setDialogOpen(true);
+                  }}
+                  onDelete={(t) => deleteTask.mutate(t.id)}
+                  onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
+                  onOpenDetail={handleOpenDetail}
+                  projects={projects}
+                />
+              )}
             </div>
           )}
         </div>
@@ -194,8 +217,36 @@ export function Tasks() {
           }
         }}
       />
+
+      {/* 任务详情侧栏：点击任务行触发，Esc 键 / 遮罩点击关闭 */}
+      <TaskDetailPanel
+        task={detailTask}
+        projectName={detailProjectName}
+        onClose={() => setDetailTaskId(null)}
+        onEdit={(t) => {
+          setDetailTaskId(null);
+          setEditingTask(t);
+          setDialogOpen(true);
+        }}
+      />
     </>
   );
+}
+
+/**
+ * 分离已完成与活跃任务
+ *
+ * 列表视图下，已完成任务折叠到「已完成」区域，避免与待办 / 进行中混杂
+ * 已取消（cancelled）任务仍归入活跃分组，与原 groupByProject 行为一致
+ */
+function splitDoneTasks(tasks: Task[]): { active: Task[]; done: Task[] } {
+  const active: Task[] = [];
+  const done: Task[] = [];
+  for (const t of tasks) {
+    if (t.status === "done") done.push(t);
+    else active.push(t);
+  }
+  return { active, done };
 }
 
 function buildFilter(view: TaskViewKey, status: string | null): TaskFilter {
