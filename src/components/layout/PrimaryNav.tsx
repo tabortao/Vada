@@ -6,6 +6,7 @@ import {
   Calendar,
   Library,
   Brain,
+  FileText,
   Bot,
   Settings,
   User,
@@ -20,6 +21,7 @@ const items = [
   { to: "/calendar", icon: Calendar, label: "日历" },
   { to: "/library", icon: Library, label: "资料库" },
   { to: "/review", icon: Brain, label: "复盘" },
+  { to: "/reports", icon: FileText, label: "报告" },
   { to: "/ai", icon: Bot, label: "AI 助理" },
   { to: "/settings", icon: Settings, label: "设置" },
 ];

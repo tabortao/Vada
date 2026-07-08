@@ -7,6 +7,7 @@ import { ProjectDetail } from "@/routes/ProjectDetail";
 import { CalendarPage } from "@/routes/Calendar";
 import { Library } from "@/routes/Library";
 import { Review } from "@/routes/Review";
+import { Reports } from "@/routes/Reports";
 import { Settings } from "@/routes/Settings";
 import { AIAssistantPanelContent } from "@/components/features/ai/AIAssistantPanelContent";
 import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryPanel";

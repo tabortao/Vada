@@ -1,0 +1,245 @@
+import { useEffect, useState } from "react";
+import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon } from "lucide-react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  useAttachmentList,
+  useDeleteAttachment,
+  useUploadAttachment,
+} from "@/hooks/useAttachments";
+import { ATTACHMENT_CATEGORIES, formatFileSize } from "@/types/attachment";
+import { formatDateTime } from "@/lib/format";
+import { cn } from "@/lib/cn";
+
+interface Props {
+  /** 项目 ID（必填） */
+  projectId: string;
+  /** 任务 ID（可选，用于 task 分类自动推断） */
+  taskId?: string | null;
+  /** 自定义类名 */
+  className?: string;
+  /** 标题 */
+  title?: string;
+}
+
+/**
+ * 附件列表面板
+ *
+ * 提供：
+ * - 上传按钮（调用 Tauri 文件选择器）
+ * - 拖拽上传（Tauri 原生 drag-drop 事件，接收文件路径）
+ * - 分类选择（reference / task / weekly / monthly / other）
+ * - 附件列表（文件名 / 大小 / 分类 / 时间 / 删除）
+ */
+export function AttachmentPanel({
+  projectId,
+  taskId,
+  className,
+  title = "项目附件",
+}: Props) {
+  const { data: attachments = [], isLoading } = useAttachmentList({ project_id: projectId });
+  const uploadMutation = useUploadAttachment();
+  const deleteMutation = useDeleteAttachment();
+
+  const [category, setCategory] = useState<string>("reference");
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+
+  /** 上传一组文件路径 */
+  const uploadPaths = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    setUploading(true);
+    try {
+      for (const sourcePath of paths) {
+        await uploadMutation.mutateAsync({
+          project_id: projectId,
+          task_id: taskId ?? null,
+          source_path: sourcePath,
+          category,
+        });
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  /** 文件选择器上传 */
+  const handlePick = async () => {
+    const selected = await open({ multiple: true, directory: false });
+    if (!selected) return;
+    const paths = Array.isArray(selected) ? selected : [selected];
+    await uploadPaths(paths);
+  };
+
+  /** 监听 Tauri 原生拖拽事件 */
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (cancelled) return;
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDragOver(true);
+        } else if (payload.type === "leave") {
+          setDragOver(false);
+        } else if (payload.type === "drop") {
+          setDragOver(false);
+          // payload.paths 是字符串数组
+          const paths = (payload as { paths: string[] }).paths;
+          if (Array.isArray(paths) && paths.length > 0) {
+            void uploadPaths(paths);
+          }
+        }
+      })
+      .then((u) => {
+        if (cancelled) {
+          u();
+        } else {
+          unlisten = u;
+        }
+      })
+      .catch(() => {
+        // 非 Tauri 环境（测试）下忽略
+      });
+
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+    // uploadPaths / category 变化不应重启监听
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, taskId, category]);
+
+  return (
+    <Card
+      className={cn(
+        "relative overflow-hidden transition-colors",
+        dragOver && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+        className
+      )}
+      data-testid="attachment-panel"
+    >
+      {/* 拖拽提示遮罩 */}
+      {dragOver && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-primary/10"
+          data-testid="attachment-drag-overlay"
+        >
+          <div className="rounded-md bg-background/95 px-4 py-2 text-sm font-medium text-foreground shadow-md">
+            松开以上传到「{title}」
+          </div>
+        </div>
+      )}
+
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+          <FolderOpen className="h-4 w-4" />
+          {title}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 pb-4">
+        {/* 上传栏 */}
+        <div className="flex items-center gap-2">
+          <Select value={category} onValueChange={setCategory}>
+            <SelectTrigger className="h-8 w-32 text-xs" data-testid="attachment-category">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ATTACHMENT_CATEGORIES.map((c) => (
+                <SelectItem key={c.value} value={c.value}>
+                  {c.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            size="sm"
+            onClick={handlePick}
+            disabled={uploading || uploadMutation.isPending}
+            data-testid="attachment-upload"
+            className="flex-1"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            {uploading ? "上传中…" : "选择文件上传"}
+          </Button>
+        </div>
+
+        {/* 拖拽提示（小字） */}
+        <p className="text-[10px] text-muted-foreground">
+          提示：可拖拽文件到面板快速上传
+        </p>
+
+        {/* 列表 */}
+        {isLoading ? (
+          <div className="py-4 text-center text-xs text-muted-foreground">加载中…</div>
+        ) : attachments.length === 0 ? (
+          <div
+            className="py-6 text-center text-xs text-muted-foreground"
+            data-testid="attachment-empty"
+          >
+            暂无附件
+          </div>
+        ) : (
+          <div className="space-y-1" data-testid="attachment-list">
+            {attachments.map((a) => {
+              const isImage = a.mime_type?.startsWith("image/") ?? false;
+              return (
+                <div
+                  key={a.id}
+                  className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/40"
+                  data-testid="attachment-item"
+                >
+                  {isImage ? (
+                    <ImageIcon className="h-4 w-4 text-muted-foreground" />
+                  ) : (
+                    <FileText className="h-4 w-4 text-muted-foreground" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="truncate text-xs font-medium">{a.file_name}</div>
+                    <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                      <span>{formatFileSize(a.file_size)}</span>
+                      <span>·</span>
+                      <span>{formatDateTime(a.added_at)}</span>
+                      {a.category && (
+                        <>
+                          <span>·</span>
+                          <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                            {ATTACHMENT_CATEGORIES.find((c) => c.value === a.category)?.label ??
+                              a.category}
+                          </Badge>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 opacity-0 group-hover:opacity-100"
+                    onClick={() => deleteMutation.mutate(a.id)}
+                    disabled={deleteMutation.isPending}
+                    data-testid="attachment-delete"
+                    title="删除"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

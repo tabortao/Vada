@@ -1,0 +1,85 @@
+//! `attachments` 表 DTO
+//!
+//! 与 `entities/attachment.rs` 字段保持一致；用于 IPC 边界。
+
+use serde::{Deserialize, Serialize};
+
+/// 附件分类
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentCategory {
+    /// 资料（项目资料）
+    Reference,
+    /// 任务附件
+    Task,
+    /// 周报
+    Weekly,
+    /// 月报
+    Monthly,
+    /// 其他
+    Other,
+}
+
+impl AttachmentCategory {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AttachmentCategory::Reference => "reference",
+            AttachmentCategory::Task => "task",
+            AttachmentCategory::Weekly => "weekly",
+            AttachmentCategory::Monthly => "monthly",
+            AttachmentCategory::Other => "other",
+        }
+    }
+
+    /// 分类 → 项目子目录名（中文）
+    pub fn subdir(&self) -> &'static str {
+        match self {
+            AttachmentCategory::Reference => "资料",
+            AttachmentCategory::Task => "任务附件",
+            AttachmentCategory::Weekly => "周报",
+            AttachmentCategory::Monthly => "月报",
+            AttachmentCategory::Other => "其他",
+        }
+    }
+}
+
+/// 附件 DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub project_id: String,
+    pub file_name: String,
+    pub relative_path: String,
+    pub absolute_path: String,
+    pub file_size: i64,
+    pub mime_type: Option<String>,
+    pub category: Option<String>,
+    pub added_at: String,
+    pub added_by: Option<String>,
+}
+
+/// 附件上传输入（前端用）
+///
+/// `source_path` 是用户选择的源文件绝对路径，服务端会读取并复制到
+/// 项目子目录（按 category 分类）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentUploadInput {
+    pub project_id: String,
+    pub task_id: Option<String>,
+    pub source_path: String,
+    /// 分类（reference / task / weekly / monthly / other）
+    #[serde(default)]
+    pub category: Option<String>,
+}
+
+/// 附件过滤
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AttachmentFilter {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+}

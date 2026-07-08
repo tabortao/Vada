@@ -5,6 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { FocusStatsCard } from "@/components/features/focus/FocusStatsCard";
+import { EnergyPanel } from "@/components/features/energy/EnergyPanel";
+import { OverduePaymentsCard } from "@/components/features/payments/OverduePaymentsCard";
 import { formatDate, formatRelativeTime, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS, PRIORITY_LABELS, PRIORITY_COLORS, isOverdue } from "@/lib/format";
 import { Link } from "react-router-dom";
 import {
@@ -60,6 +63,14 @@ export function Dashboard() {
               sub="尚未生成（M4 即将上线）"
               accent="text-muted-foreground"
             />
+          </div>
+
+          {/* 专注 + 能量 */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <FocusStatsCard />
+            <div className="lg:col-span-2">
+              <EnergyPanel />
+            </div>
           </div>
 
           {/* 项目总览 + 今日待办 */}

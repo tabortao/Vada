@@ -5,6 +5,7 @@
 //! 本模块当前只做 entity 定义与字段映射的单元测试。
 
 pub mod attachment;
+pub mod energy_record;
 pub mod focus_session;
 pub mod payment_node;
 pub mod project;

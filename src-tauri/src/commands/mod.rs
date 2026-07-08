@@ -1,8 +1,14 @@
 //! Tauri IPC 命令
 
 pub mod ai;
+pub mod attachment;
 pub mod dashboard;
+pub mod energy;
+pub mod focus;
+pub mod payment;
 pub mod project;
+pub mod report;
+pub mod review;
 pub mod settings;
 pub mod tag;
 pub mod task;

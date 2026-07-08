@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v0.6.0：T-009c/d 全部完成 + 编译 / 测试 / 构建全通过）
+> 上次更新：2026-07-08（v1.1.0：M3-C「报告生成」完成）
 
 ---
 
@@ -36,21 +36,40 @@
 │   └─ T-105 视图切换器 UI
 │
 ├─ 阶段 2：M2-B 专注计时
-│   ├─ T-201 focus_sessions IPC 命令
-│   ├─ T-202 番茄钟组件
-│   ├─ T-203 自由计时组件
-│   └─ T-204 专注统计卡片
+│   ├─ T-201 focus_sessions IPC 命令 ✅
+│   ├─ T-202 番茄钟组件 ✅
+│   ├─ T-203 自由计时组件 ✅
+│   └─ T-204 专注统计卡片 ✅
 │
 ├─ 阶段 3：M2-C 能量记录
-│   ├─ T-301 能量自评滑块组件
-│   ├─ T-302 能量曲线图
-│   └─ T-303 与任务完成率关联
+│   ├─ T-301 能量自评滑块组件 ✅
+│   ├─ T-302 能量曲线图 ✅
+│   └─ T-303 与任务完成率关联 ✅
 │
 └─ 阶段 4：M2-D 附件管理
-    ├─ T-401 attachments IPC 命令
-    ├─ T-402 拖拽上传
-    ├─ T-403 附件列表/预览
-    └─ T-404 删除附件
+    ├─ T-401 attachments IPC 命令 ✅
+    ├─ T-402 拖拽上传 ✅
+    ├─ T-403 附件列表/预览 ✅
+    └─ T-404 删除附件 ✅
+
+├─ 阶段 5：M3-A 合同与收款
+│    ├─ T-501 payment_nodes 模型 + service + IPC 命令 ✅
+│    ├─ T-502 ContractSection/PaymentNodeList React 组件 + 测试 ✅
+│    ├─ T-503 项目详情 Tab 集成合同与收款 + Dashboard 收款提醒 ✅
+│    └─ T-504 合同/收款分类筛选与排序（V1.1 规划）
+
+├─ 阶段 6：M3-B 复盘中心
+│    ├─ T-601 reviews 模型 + service + IPC 命令
+│    ├─ T-602 日复盘面板 React 组件 + 测试
+│    ├─ T-603 周/月/年复盘页面 + 复盘编辑器 + 测试
+│    └─ T-604 AI 复盘总结生成集成
+
+├─ 阶段 7：M3-C 报告生成
+│    ├─ T-701 reports 模型 + service + IPC 命令
+│    └─ T-702 报告模板编辑 + AI 润色前端
+
+└─ 阶段 8：M3-D 资料库
+     └─ T-801 全局搜索 + 资料库重组
 ```
 
 ---
@@ -272,6 +291,355 @@
   - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
 - **结论**：SeaORM 迁移到此告一段落，M2-B / M2-D / M3 启动时按需迁移对应表（focus_sessions / attachments / reports / reviews）
 
+### T-201：focus_sessions IPC 命令 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-009a（focus_sessions entity 骨架已存在）
+- **产出**：
+  - `db/models/focus_session.rs`：FocusSession / FocusStartInput / FocusStopInput / FocusFilter / FocusStats / FocusMode
+  - `services/focus_service.rs`：SeaORM async，含 `start` / `stop` / `get` / `list` / `stats` 5 个方法
+  - `commands/focus.rs`：4 个 IPC 命令 `focus_start` / `focus_stop` / `focus_list` / `focus_stats`
+  - `services/mod.rs` / `commands/mod.rs` / `db/models/mod.rs` 注册新模块
+  - `lib.rs` `invoke_handler` 注册 4 个新命令
+- **关键设计**：
+  - `start` 校验任务必须已关联项目（不允许收件箱专注）
+  - `stop` 自动计算 `duration_min`（向上取整分钟）+ 写入 interrupted / reason / note
+  - `list` 支持 task / project / active / since / until / limit 6 维过滤
+  - `stats` 用 `scalar_count` + `scalar_sum` 写自定义 SQL 聚合（今日 / 本周 + 当前运行中）
+- **测试**（9 个新增用例）：start 创建 / start 拒绝 missing / start 拒绝 inbox / stop 计算时长 / stop interrupted 标记 / stop 重复报 Invalid / list task+active 过滤 / stats 今日+本周 / compute_minutes 边界
+- **验证**：`cargo test --lib` → 50 个测试全通过
+
+### T-202：番茄钟 React 组件 + 测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-201（已完成）
+- **产出**：
+  - 新增 `src/components/features/focus/PomodoroTimer.tsx`（25 分钟倒计时 + 进度条 + 任务上下文）
+  - 新增 `src/components/features/focus/__tests__/PomodoroTimer.test.tsx`（7 用例）
+  - 基于服务端 `started_at` 计算初始已用秒数（支持刷新后正确恢复）
+  - 仅匹配 `mode=pomodoro` 当前 session（与 FreeTimer 互不干扰）
+- **测试**：`pnpm test:run` 11 个测试文件 / **108 个测试** 全部通过
+
+### T-203：自由计时 React 组件 + 测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-201（已完成）
+- **产出**：
+  - 新增 `src/components/features/focus/FreeTimer.tsx`（正计时 hh:mm:ss + note 输入框 + 任务上下文）
+  - 新增 `src/components/features/focus/__tests__/FreeTimer.test.tsx`（9 用例）
+- **关键设计**：
+  - 正向累计显示（mm:ss / hh:mm:ss 自动切换，> 1 小时时切到 hh:mm:ss）
+  - 运行时显示 note 输入框（本次专注小结，可选）
+  - 仅匹配 `mode=free` 当前 session（与 PomodoroTimer 互不干扰）
+  - 停止时 `note` 为空字符串则传 `null`，避免无意义空白入库
+- **测试覆盖**（9 用例）：默认 00:00 / 无任务禁用 / 有任务启用 / 点击 start 调用 free 模式 / stop 按钮 / 跨 task 不匹配 / 跨 mode 不匹配 / stop 传 note / stop 不传 note（空）
+- **验证**：`pnpm test:run` 12 个测试文件 / **114 个测试** 全部通过
+
+### T-204：专注统计卡片 + 测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-201（已完成）
+- **产出**：
+  - 新增 `src/components/features/focus/FocusStatsCard.tsx`（今日/本周双卡片 + 运行中徽章）
+  - 新增 `src/components/features/focus/__tests__/FocusStatsCard.test.tsx`（6 用例）
+- **关键设计**：
+  - 今日 / 本周两块：累计分钟（大字 + tabular-nums 等宽数字）+ session 数
+  - 分钟数自动格式化为 "X 分钟" / "X 小时 Y 分钟"（> 60 切换）
+  - 当前 session 存在时显示「运行中」徽章（带 animate-pulse 圆点）
+  - 兜底空数据：`stats=undefined` 时显示 0 / 0 / 0 / 0，不报错
+- **测试覆盖**（6 用例）：undefined 兜底 / 今日本周数值（< 1h）/ 大分钟数自动转小时 / 有运行中显示徽章 / 无运行中不显示 / 0 值兜底
+- **验证**：`pnpm test:run` 12 个测试文件 / **114 个测试** 全部通过
+- **集成**：`Dashboard` 加入 FocusStatsCard + EnergyPanel 二级面板（lg:grid-cols-3）
+
+### T-301：能量自评滑块组件 + 测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：无（前端组件先行）
+- **产出**：
+  - 新增 `src/components/features/energy/EnergySlider.tsx`（1-10 颜色按钮网格 + 备注 + 提交）
+  - 新增 `src/components/features/energy/__tests__/EnergySlider.test.tsx`（6 用例）
+- **关键设计**：
+  - 1-10 颜色按钮网格（每档不同颜色：灰 1-2 / 黄 3-5 / 绿 6-8 / 紫 9-10）
+  - 选中后高亮 + 颜色填充 + scale-105 动效
+  - 当前值大字展示（带 1-10 中文标签：极低 / 偏低 / 中等 / 良好 / 很高 / 巅峰）
+  - 可选备注 textarea + 可选提交按钮
+- **测试覆盖**（6 用例）：10 按钮渲染 / 当前值显示 / 点击触发 onChange / 备注显示 / 提交按钮 / 提交 disabled
+- **验证**：`pnpm test:run` 14 个测试文件 / **123 个测试** 全部通过
+
+### T-302：能量曲线图组件 + 测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-301（已完成）
+- **产出**：
+  - 新增 `src/components/features/energy/EnergyChart.tsx`（14 天柱状条 + 颜色渐变 + 智能日期标签）
+  - 新增 `src/components/features/energy/__tests__/EnergyChart.test.tsx`（3 用例）
+- **关键设计**：
+  - 14 天横向柱状图，柱高按 energy/10 归一化
+  - 颜色按档位渐变（与 EnergySlider 一致）
+  - 智能日期标签：仅显示每月 1 日、每周一、最后一天（避免拥挤）
+  - 无数据时显示占位灰条
+- **测试覆盖**（3 用例）：空数据显示提示 / 3 条数据 3 个柱 / null 显示 0 高度
+- **验证**：`pnpm test:run` 14 个测试文件 / **123 个测试** 全部通过
+
+### T-303：与任务完成率关联（EnergyPanel 集成）✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-301 / T-302（已完成）
+- **产出**：
+  - 新增 `src/components/features/energy/EnergyPanel.tsx`（整合能量自评 + 概览 + 趋势 + 最近记录）
+  - 新增 `src/types/energy.ts`（EnergyRecord / EnergyRecordInput / EnergyFilter / EnergyStats + 常量）
+  - 新增 `src/hooks/useEnergy.ts`（useCreateEnergy / useDeleteEnergy / useEnergyList / useEnergyStats）
+  - `src/routes/Dashboard.tsx` 集成 FocusStatsCard + EnergyPanel
+- **后端基础设施**：
+  - `src-tauri/migrations/0002_energy.sql`（energy_records 表 + 索引）
+  - `src-tauri/src/db/entities/energy_record.rs`（SeaORM entity + 2 测试）
+  - `src-tauri/src/db/models/energy_record.rs`（DTO）
+  - `src-tauri/src/services/energy_service.rs`（create / get / delete / list / stats + 7 集成测试）
+  - `src-tauri/src/commands/energy.rs`（4 个 IPC 命令）
+  - `lib.rs` 注册 4 个新命令
+- **关键设计**：
+  - energy 校验 1-10（不合法返回 Invalid）
+  - 趋势图：14 天序列，每天取最后一次记录，无数据为 null
+  - 最近记录：最多 30 条，按时间倒序，hover 显示删除按钮
+  - 统计：今日 / 本周 平均 + 计数（保留 1 位小数）
+- **测试**（新增 9 个 Rust + 9 个前端）：
+  - Rust：entity 字段映射（2）+ service 集成（7：create / 边界校验 / delete / list 过滤 / stats 空 / stats 多）
+  - 前端：EnergySlider（6）+ EnergyChart（3）
+- **验证**：`cargo test --lib` → **59 测试通过**（含 9 个 energy_service）；`pnpm test:run` → **123 测试通过**
+
+### T-401：attachments IPC 命令 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-009a（attachment entity 骨架已存在）
+- **产出**：
+  - `db/models/attachment.rs`：Attachment / AttachmentUploadInput / AttachmentFilter / AttachmentCategory
+  - `services/attachment_service.rs`：SeaORM async（upload / get / list / delete + 4 集成测试）
+  - `commands/attachment.rs`：3 个 IPC 命令 `attachment_upload` / `attachment_list` / `attachment_delete`
+  - 注册到 `lib.rs` invoke_handler
+- **关键设计**：
+  - `upload`：校验项目存在 + 源文件存在 + 物理复制到 `<project>/<category.subdir>/<timestamp>_<name>` + 元数据收集（size / mime / category / time）
+  - `delete`：先读 row 拿到 `absolute_path`，再 `fs::remove_file`，最后删 row（防孤儿文件）
+  - `list`：按 project_id / task_id / category 过滤
+- **测试**（4 个新增用例）：upload 拒缺失源文件 / upload 复制+入库 / delete 删 row+文件 / list 按 project+category 过滤
+- **验证**：`cargo test --lib` → **63 测试通过**（含 4 个 attachment_service）
+
+### T-402：拖拽上传 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-401（已完成）
+- **产出**：
+  - `src/components/features/attachments/AttachmentPanel.tsx` 集成 Tauri 2.x `getCurrentWebview().onDragDropEvent`
+  - 拖入时显示遮罩提示「松开以上传到「{title}」」
+  - 拖出自动隐藏遮罩
+  - drop 事件接收 `payload.paths` 字符串数组，调用 upload 逻辑
+  - 提取 `uploadPaths(paths)` 复用函数（按钮 + 拖拽共用）
+- **关键设计**：
+  - 用 Tauri 原生 drag-drop 而非 HTML5 dragover：因为 HTML5 dragover 在 Tauri 中拿不到文件绝对路径
+  - useEffect 内通过 `cancelled` 标志 + 返回 unlisten 函数避免快速卸载时的事件竞态
+  - `getCurrentWebview().onDragDropEvent` 返回 Promise，用 `.then()` 处理 unlisten 注册；`cancelled` 在卸载时立即设为 true
+- **测试**（4 个新增用例）：enter 显示遮罩 / leave 隐藏遮罩 / drop 触发上传（多文件）/ drop 空数组不上传
+- **验证**：`pnpm test:run` → **132 测试通过**（含 9 个 AttachmentPanel）
+
+### T-403：附件列表 / 预览 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-401（已完成）
+- **产出**：
+  - `src/components/features/attachments/AttachmentPanel.tsx` 列表渲染
+  - 图片附件用 `Image` 图标（mime_type 起始为 `image/`），其它用 `FileText` 图标
+  - 文件名 + 大小（`formatFileSize`）+ 时间（`formatDateTime`）+ 分类徽章
+  - `src/types/attachment.ts` `formatFileSize` 自动 B / KB / MB / GB 切换
+  - 列表空态：居中显示「暂无附件」
+- **验收**：列表按 `added_at DESC` 排序（由 service 端保证），图片有专属图标
+
+### T-404：删除附件 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-403（已完成）
+- **产出**：
+  - `src/components/features/attachments/AttachmentPanel.tsx` 删除按钮（hover 出现）
+  - `commands/attachment.rs::attachment_delete` IPC 命令
+  - `services/attachment_service.rs::delete`：先查 row 拿 absolute_path → 删物理文件 → 删 row
+- **关键设计**：
+  - 删除按钮默认 opacity-0，hover group 时 opacity-100，避免视觉噪音
+  - 物理文件删除失败不阻塞 row 删除（避免文件被外部占用时无法清理 DB 记录）
+- **测试**：T-401 的 `delete_removes_row_and_file` 集成测试 + 前端点击触发 mock delete
+- **验证**：`cargo test --lib` → 63 测试通过
+
+### T-501：payment_nodes 模型 + service + IPC 命令 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：payment_node entity 骨架（T-009a）已存在
+- **产出**：
+  - `db/models/payment_node.rs`：PaymentNode / PaymentNodeInput / PaymentFilter / PaymentReceiveInput / PaymentSummary / OverduePayments + PaymentStatus enum
+  - `services/payment_service.rs`：SeaORM async，含 `create` / `get` / `list` / `update` / `delete` / `mark_received` / `summary` / `overdue` 8 个方法 + 10 个集成测试
+  - `commands/payment.rs`：7 个 IPC 命令 `payment_create` / `payment_update` / `payment_mark_received` / `payment_delete` / `payment_list` / `payment_summary` / `payment_overdue`
+  - `services/mod.rs` / `commands/mod.rs` / `db/models/mod.rs` 注册新模块
+  - `lib.rs` `invoke_handler` 注册 7 个新命令
+- **关键设计**：
+  - `create` / `update` 校验 node_name 非空 + amount ≥ 0
+  - `mark_received` 写入 actual_date + actual_amount + status=received
+  - `summary` 按 project 聚合：total / received / remaining / received_rate + 节点统计
+  - `overdue` 跨项目聚合：expected_date < today 且非 received 的节点，按 expected_date ASC 排序，可选 limit
+  - 状态自动派生：`actual_date` 有值 → received；`expected_date` < today → overdue；否则 pending
+- **测试**（10 个新增用例）：
+  - `create_and_get_round_trip`
+  - `create_rejects_empty_name`
+  - `create_rejects_negative_amount`
+  - `create_with_actual_date_marks_received`
+  - `list_filters_by_project`
+  - `mark_received_updates_status`
+  - `delete_removes_node`
+  - `summary_aggregates_totals`
+  - `update_changes_fields`
+  - `overdue_aggregates_across_projects`
+- **验证**：`cargo test --lib` → **73 测试通过**（含 10 个 payment_service）
+
+### T-502：PaymentSection + PaymentNodeDialog React 组件 + 测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-501（已完成）
+- **产出**：
+  - 新增 `src/types/payment.ts`（PaymentNode / PaymentNodeInput / PaymentFilter / PaymentReceiveInput / PaymentSummary / OverduePayments + 状态标签/颜色映射）
+  - 新增 `src/hooks/usePayments.ts`（6 个 hook：useCreatePayment / useUpdatePayment / useDeletePayment / useMarkReceived / usePaymentList / usePaymentSummary / useOverduePayments）
+  - 新增 `src/hooks/useDialogState.ts`（通用对话框开关 hook）
+  - 新增 `src/components/features/payments/PaymentSection.tsx`（汇总 + 列表 + 操作）
+  - 新增 `src/components/features/payments/PaymentNodeDialog.tsx`（新建/编辑对话框）
+  - 新增 `src/components/features/payments/OverduePaymentsCard.tsx`（Dashboard 跨项目逾期提醒）
+  - 新增 `__tests__/PaymentSection.test.tsx`（5 用例）+ `__tests__/OverduePaymentsCard.test.tsx`（4 用例）
+- **关键设计**：
+  - 汇总区：4 块卡（应收 / 实收 / 剩余 / 收款率进度条），剩余金额 + 收款率在有逾期时标红
+  - 列表：每行显示节点名 + 状态 Badge + 应收金额 + 应收/实收日期
+  - 操作：标记已收 / 编辑 / 删除，hover 才显示
+  - 创建/编辑对话框：节点名 / 应收金额 / 应收日期 / 实收金额 / 实收日期 / 备注
+  - OverduePaymentsCard：逾期合计金额 + 最多 5 条节点列表，点击跳项目详情
+- **测试**（9 个新增用例）：
+  - PaymentSection：5（渲染/空态/逾期警告/标记已收/已收节点不显示 mark 按钮）
+  - OverduePaymentsCard：4（空态/有数据/链接跳转/null 兜底）
+- **验证**：`pnpm test:run` → **141 测试通过**（17 个测试文件，含 9 个新增）
+
+### T-601：reviews 模型 + service + IPC 命令 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.0.0）
+- **工时**：~35 min
+- **前置依赖**：review entity 骨架（T-009a）已存在
+- **产出**：
+  - `db/models/review.rs`：`Review` / `ReviewInput` / `ReviewFilter` / `ReviewStats` + `ReviewType` enum
+  - `services/review_service.rs`：SeaORM async（`create` / `get` / `get_by_period` / `list` / `update` / `delete` / `upsert_by_period` / `aggregate`，11 个集成测试）
+  - `commands/review.rs`：8 个 IPC 命令 `review_upsert` / `review_create` / `review_get` / `review_get_by_period` / `review_list` / `review_update` / `review_delete` / `review_aggregate`
+  - 周期键格式：daily `YYYY-MM-DD` / weekly `YYYY-Www`（ISO 周）/ monthly `YYYY-MM` / yearly `YYYY`
+  - `upsert_by_period`：按 (review_type, period_key) 幂等写入
+  - `aggregate`：从 tasks / focus_sessions / energy_records 自动统计
+- **验证**：`cargo test --lib` → 84 测试通过（含 11 个 review_service 集成测试）
+
+### T-602：DailyReviewSection 通用复盘面板 + 测试 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.0.0）
+- **前置依赖**：T-601
+- **产出**：
+  - `src/types/review.ts`：Review / ReviewInput / ReviewFilter / ReviewStats / `MOOD_OPTIONS`（5 种心情标签）
+  - `src/lib/review.ts`：`isoWeekKey` / `dailyKey` / `monthlyKey` / `yearlyKey` / `isoWeekRange` / `monthRange` / `yearRange` / `periodKeyFor` / `periodRangeFor`（纯函数 + 14 个单测）
+  - `src/hooks/useReviews.ts`：7 个 hook
+  - `src/components/features/review/DailyReviewSection.tsx`：通用复盘面板（复盘笔记 / 心情选择 / 自动统计 / AI 总结 + 7 个测试）
+- **验证**：`pnpm test:run` → 167 测试通过（含 14 个 lib/review + 7 个 DailyReviewSection）
+
+### T-603：Review 页面启用并集成四档切换 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.0.0）
+- **前置依赖**：T-602
+- **产出**：
+  - `src/routes/Review.tsx`：替换占位页 → 真实可用的复盘中心
+  - Tabs 切换：日 / 周 / 月 / 年
+  - 左侧（2/3）：当前周期的复盘编辑器
+  - 右侧（1/3）：历史复盘列表（最多 20 条）
+  - 5 个集成测试（tabs 切换 / 列表渲染 / 当前周期高亮 / 空态 / 历史条目）
+- **验证**：`pnpm test:run` → 167 测试通过
+
+### T-604：AI 复盘总结生成集成 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.0.0）
+- **前置依赖**：T-603
+- **产出**：
+  - DailyReviewSection 加入「AI 润色」按钮，调用 `ai_chat` 注入 prompt
+  - 错误处理：AI 调用失败时显示红框错误条
+  - 加载态：`Loader2` 旋转图标 + 禁用按钮
+- **决策**：D-026 复盘 AI 润色直接复用现有 `ai_chat` 命令（不引入新 IPC），prompt 模板在前端拼接
+- **验证**：`pnpm test:run` → 167 测试通过
+
+### T-503：项目详情 Tab 集成 + Dashboard 收款提醒 ✅
+
+- **状态**：✅ 已完成（2026-07-08）
+- **前置依赖**：T-502（已完成）
+- **产出**：
+  - `src/routes/ProjectDetail.tsx`：合同与收款 Tab 启用（移除 disabled），引入 `PaymentSection` 替换占位
+  - `src/routes/Dashboard.tsx`：在 4 个数据卡片下方、专注统计上方插入 `OverduePaymentsCard`
+- **关键设计**：
+  - 项目详情 Tab 顺序：基本信息 / 任务 / **合同与收款** / 复盘（disabled） / 备注（disabled）
+  - Dashboard 逾期卡片：仅在 `data.overdue_count > 0` 时显示，左侧加 `border-destructive/30` 视觉强化
+  - 60s 自动刷新（`useOverduePayments` refetchInterval）
+- **验证**：
+  - `pnpm tsc -b` → 0 错误
+  - `pnpm test:run` → 141 测试通过
+  - `cargo test --lib` → 73 测试通过
+  - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### T-701：reports 模型 + service + IPC 命令 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.1.0）
+- **工时**：~35 min
+- **前置依赖**：report entity 骨架（T-009a）已存在
+- **产出**：
+  - `db/models/report.rs`：`Report` / `ReportInput` / `ReportFilter` / `ReportStats` + `ReportType` enum（weekly / monthly / yearly / risk / adhoc）+ `ReportStatus` enum（draft / final / archived）
+  - `services/report_service.rs`：SeaORM async（`create` / `get` / `list` / `update` / `delete` / `render` / `mark_polished` / `stats`，8 个集成测试）
+  - `commands/report.rs`：7 个 IPC 命令 `report_create` / `report_update` / `report_delete` / `report_get` / `report_list` / `report_render` / `report_mark_polished` / `report_stats`
+  - 周期键：周 `YYYY-Www`（ISO 周）/ 月 `YYYY-MM` / 年 `YYYY` / 临时「最近 7 天」
+  - `render` 按 (project_id, report_type, period_start, period_end) 幂等 upsert
+  - 占位符渲染：复用 `placeholders::render`（与 AI 报告生成共用模板系统）
+  - 校验：template 非空 + period 范围合法（start <= end）+ report_type 在 enum 中
+- **测试**（8 个新增用例）：
+  - `create_and_get_round_trip` / `create_rejects_empty_report_type` / `create_rejects_invalid_period_range`
+  - `list_filters_by_type` / `list_since_until_filters`
+  - `update_changes_content` / `delete_removes_report`
+  - `render_creates_new_report` / `render_is_idempotent_on_same_period` / `mark_polished_sets_flag` / `stats_aggregates_by_type`
+- **验证**：`cargo test --lib` → 95 测试通过
+
+### T-702：报告模板编辑 + AI 润色前端 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.1.0）
+- **工时**：~50 min
+- **前置依赖**：T-701（已完成）
+- **产出**：
+  - `src/types/report.ts`：`Report` / `ReportInput` / `ReportFilter` / `ReportStats` / `ReportType` / `ReportStatus` + 中文标签 / 状态颜色映射
+  - `src/lib/report.ts`：`renderTemplate` / `extractPlaceholderKeys` / `weeklyPeriodKey` / `monthlyPeriodKey` / `yearlyPeriodKey` / `reportPeriodRange`（17 个单测）
+  - `src/hooks/useReports.ts`：8 个 hook
+  - `src/components/features/reports/PlaceholderPicker.tsx`：分类占位符面板 + 搜索过滤 + 插入回调（6 测试）
+  - `src/components/features/reports/ReportPreview.tsx`：实时渲染预览（4 测试）
+  - `src/components/features/reports/ReportEditor.tsx`：报告编辑器（左占位符 + 中模板 + 右预览，5 测试）
+  - `src/components/features/reports/ReportList.tsx`：历史报告列表 + 操作（5 测试）
+  - `src/routes/Reports.tsx`：报告中心页面（四档 Tabs + 历史列表 + 预览 Modal，6 测试）
+- **关键设计**：
+  - 模板编辑：左 1/3 占位符面板 + 中 1/3 模板 Textarea + 右 1/3 实时预览（lg:grid-cols-3 响应式）
+  - 顶部工具栏：隐藏预览 / AI 润色 / 保存 三个按钮
+  - AI 润色：复用 `ai_chat` 注入 prompt（注入 title + rendered 内容），结果直接覆盖 content_md
+  - 周期范围：周报 ISO 周（Mon-Sun），月报自然月，年报自然年，临时最近 7 天
+  - 4 套预置模板：每周 / 每月 / 每年 / 临时（首次访问即有内容）
+  - 状态：草稿 / 已定稿 / 已归档，状态颜色区分（amber / emerald / slate）
+- **修复**：
+  - 修复 `Reports.tsx` 误用 `TopBar` 的 `actions` prop（实际是 `right`），导致统计徽章不显示
+  - 修复 `ReportEditor` 的 `values` 类型不匹配（`undefined` vs `null`）
+  - 修复 `REPORT_TYPE_LABELS` / `REPORT_STATUS_LABELS` / `REPORT_STATUS_COLORS` 类型问题（改为 `Record<string, string>` 兼容后端未知类型）
+- **测试**（26 个新增用例）：
+  - `lib/report.test.ts`（17）：renderTemplate / extractPlaceholderKeys / periodRange / periodKey
+  - `PlaceholderPicker.test.tsx`（6）：渲染 / 搜索 / 分类分组 / 插入回调
+  - `ReportPreview.test.tsx`（4）：渲染 / 空态 / 标题
+  - `ReportEditor.test.tsx`（5）：标题 / 默认模板 / 预览 / 保存 / 插入占位符 / 隐藏预览
+  - `ReportList.test.tsx`（5）：渲染 / 空态 / 删除 / 定稿
+  - `Reports.test.tsx`（6）：TopBar / tabs / stats / 编辑器 / 历史列表 / 预览 Modal
+- **验证**：
+  - `pnpm test:run` → **213 测试通过**（含 43 个新增）
+  - `pnpm tsc -b` → 0 错误
+  - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
+
 ---
 
 ## 完成度统计
@@ -280,15 +648,19 @@
 | ----- | --- | ---- | --- |
 | 基础设施  | 8   | 8    | 100% |
 | M2-A  | 5   | 5    | 100% |
-| ORM 迁移 | 5   | 2    | 40%  |
-| M2-B  | 4   | 0    | 0%  |
-| M2-C  | 3   | 0    | 0%  |
-| M2-D  | 4   | 0    | 0%  |
-| **合计** | 29  | 15   | 52%  |
+| ORM 迁移 | 5   | 5    | 100% |
+| M2-B  | 4   | 4    | 100% |
+| M2-C  | 3   | 3    | 100% |
+| M2-D  | 4   | 4    | 100% |
+| M3-A  | 3   | 3    | 100% |
+| M3-B  | 4   | 4    | 100% |
+| M3-C  | 2   | 2    | 100% |
+| M3-D  | 1   | 0    | 0%   |
+| **合计** | 41  | 38   | 93%  |
 
 **测试统计**：
-- 前端 vitest：9 个测试文件，**92 个测试** ✅ 全部通过
-- 后端 cargo test：5 个测试模块，**23 个测试** ✅ 全部通过（含 10 个项目 service 集成测试）
+- 前端 vitest：26 个测试文件，**213 个测试** ✅ 全部通过
+- 后端 cargo test：13 个测试模块，**95 个测试** ✅ 全部通过（含 8 个 report_service + 11 个 review_service + 10 个 payment_service + 9 个 energy_service + 9 个 focus_service + 10 个 project_service + 7 个 task_service + 4 个 tag_service + 3 个 settings_service + 2 个 dashboard_service + 10 个 entity + 2 个 energy_record + 6 个 ai placeholder）
 
 ---
 

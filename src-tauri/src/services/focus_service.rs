@@ -1,0 +1,580 @@
+//! 专注会话服务（SeaORM 异步版本）
+//!
+//! M2-B 专注计时功能：
+//! - `start`：创建一条 ended_at = NULL 的 session
+//! - `stop`：根据 ended_at - started_at 计算 duration_min
+//! - `list`：按 task / project / 日期范围过滤
+//! - `stats`：今日 / 本周累计 + 当前运行中的 session
+
+use std::sync::Arc;
+
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+};
+use time::OffsetDateTime;
+
+use crate::db::entities::focus_session::{
+    ActiveModel as FocusActive, Column as FocusCol, Entity as FocusEntity, Model as FocusModel,
+};
+use crate::db::entities::task::{Column as TaskCol, Entity as TaskEntity};
+use crate::db::models::focus_session::{
+    FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput,
+};
+use crate::utils::error::{AppError, CmdResult};
+use crate::utils::id::{new_uuid, now_iso};
+
+/// 专注会话服务
+#[derive(Clone)]
+pub struct FocusService {
+    db: Arc<DatabaseConnection>,
+}
+
+impl FocusService {
+    pub fn new(db: Arc<DatabaseConnection>) -> Self {
+        Self { db }
+    }
+
+    /// 开始专注
+    pub async fn start(&self, input: FocusStartInput) -> CmdResult<FocusSession> {
+        // 校验任务存在
+        let task = TaskEntity::find_by_id(input.task_id.clone())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("任务不存在: {}", input.task_id)))?;
+        let project_id = task
+            .project_id
+            .ok_or_else(|| AppError::Invalid("只能为已关联项目的任务开启专注".into()))?;
+
+        let now = now_iso();
+        let id = new_uuid();
+        let active = FocusActive {
+            id: Set(id.clone()),
+            task_id: Set(input.task_id),
+            project_id: Set(project_id),
+            started_at: Set(now),
+            ended_at: Set(None),
+            duration_min: Set(0),
+            mode: Set(input.mode),
+            interrupted: Set(0),
+            interrupt_reason: Set(None),
+            note: Set(None),
+        };
+        active.insert(self.db.as_ref()).await?;
+        self.get(&id).await
+    }
+
+    /// 结束专注
+    pub async fn stop(&self, input: FocusStopInput) -> CmdResult<FocusSession> {
+        let m = FocusEntity::find_by_id(input.id.clone())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("专注记录不存在: {}", input.id)))?;
+        if m.ended_at.is_some() {
+            return Err(AppError::Invalid("该专注已结束".into()));
+        }
+
+        let now = now_iso();
+        let duration_min = compute_minutes(&m.started_at, &now);
+        let mut active: FocusActive = FocusActive {
+            id: Set(m.id.clone()),
+            task_id: Set(m.task_id),
+            project_id: Set(m.project_id),
+            started_at: Set(m.started_at),
+            ended_at: Set(Some(now)),
+            duration_min: Set(duration_min),
+            mode: Set(m.mode),
+            interrupted: Set(if input.interrupted { 1 } else { 0 }),
+            interrupt_reason: Set(input.interrupt_reason),
+            note: Set(input.note),
+        };
+        active.update(self.db.as_ref()).await?;
+        self.get(&input.id).await
+    }
+
+    /// 按 ID 查询
+    pub async fn get(&self, id: &str) -> CmdResult<FocusSession> {
+        let m = FocusEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("专注记录不存在: {id}")))?;
+        Ok(model_to_dto(m))
+    }
+
+    /// 列出专注记录
+    pub async fn list(&self, filter: FocusFilter) -> CmdResult<Vec<FocusSession>> {
+        let mut q = FocusEntity::find();
+
+        if let Some(t) = &filter.task_id {
+            q = q.filter(FocusCol::TaskId.eq(t.clone()));
+        }
+        if let Some(p) = &filter.project_id {
+            q = q.filter(FocusCol::ProjectId.eq(p.clone()));
+        }
+        if filter.active.unwrap_or(false) {
+            q = q.filter(FocusCol::EndedAt.is_null());
+        }
+        if let Some(s) = &filter.since {
+            // YYYY-MM-DD 截断比较：started_at >= since
+            q = q.filter(FocusCol::StartedAt.gte(s.clone()));
+        }
+        if let Some(u) = &filter.until {
+            // ended_at < until+1d 或 started_at < until+1d（取宽口径）
+            q = q.filter(FocusCol::StartedAt.lt(format!("{u}T23:59:59Z")));
+        }
+
+        let rows: Vec<FocusModel> = q
+            .order_by_desc(FocusCol::StartedAt)
+            .all(self.db.as_ref())
+            .await?;
+
+        let limit = filter.limit.unwrap_or(0).max(0) as usize;
+        let mut out: Vec<FocusSession> = rows.into_iter().map(model_to_dto).collect();
+        if limit > 0 && out.len() > limit {
+            out.truncate(limit);
+        }
+        Ok(out)
+    }
+
+    /// 统计：今日 / 本周累计 + 当前运行中
+    pub async fn stats(&self) -> CmdResult<FocusStats> {
+        let today_prefix = today_date_prefix();
+        let week_prefix = week_start_date_prefix();
+
+        let today_count = scalar_count(
+            &self.db,
+            &format!(
+                "SELECT COUNT(*) FROM focus_sessions \
+                 WHERE started_at >= '{today}T00:00:00Z' AND started_at < '{today}T23:59:59Z'",
+                today = today_prefix
+            ),
+        )
+        .await?;
+        let week_count = scalar_count(
+            &self.db,
+            &format!(
+                "SELECT COUNT(*) FROM focus_sessions \
+                 WHERE started_at >= '{week}T00:00:00Z'",
+                week = week_prefix
+            ),
+        )
+        .await?;
+
+        // duration_min SUM：因不规则时间需要 SQL 聚合
+        let today_total = scalar_sum(
+            &self.db,
+            &format!(
+                "SELECT COALESCE(SUM(duration_min), 0) FROM focus_sessions \
+                 WHERE started_at >= '{today}T00:00:00Z' AND started_at < '{today}T23:59:59Z'",
+                today = today_prefix
+            ),
+        )
+        .await?;
+        let week_total = scalar_sum(
+            &self.db,
+            &format!(
+                "SELECT COALESCE(SUM(duration_min), 0) FROM focus_sessions \
+                 WHERE started_at >= '{week}T00:00:00Z'",
+                week = week_prefix
+            ),
+        )
+        .await?;
+
+        // 当前运行中的 session
+        let current = FocusEntity::find()
+            .filter(FocusCol::EndedAt.is_null())
+            .order_by_desc(FocusCol::StartedAt)
+            .one(self.db.as_ref())
+            .await?
+            .map(model_to_dto);
+
+        Ok(FocusStats {
+            today_total_min: today_total,
+            today_session_count: today_count,
+            week_total_min: week_total,
+            week_session_count: week_count,
+            current_session: current,
+        })
+    }
+}
+
+fn model_to_dto(m: FocusModel) -> FocusSession {
+    FocusSession {
+        id: m.id,
+        task_id: m.task_id,
+        project_id: m.project_id,
+        started_at: m.started_at,
+        ended_at: m.ended_at,
+        duration_min: m.duration_min,
+        mode: m.mode,
+        interrupted: m.interrupted != 0,
+        interrupt_reason: m.interrupt_reason,
+        note: m.note,
+    }
+}
+
+/// 计算 started_at 到 ended_at 之间的分钟数
+fn compute_minutes(start: &str, end: &str) -> i32 {
+    let parse = |s: &str| OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok();
+    let (Some(s), Some(e)) = (parse(start), parse(end)) else {
+        return 0;
+    };
+    let secs = (e - s).whole_seconds().max(0);
+    ((secs + 30) / 60) as i32
+}
+
+/// 当前日期（YYYY-MM-DD，UTC）
+fn today_date_prefix() -> String {
+    OffsetDateTime::now_utc()
+        .date()
+        .format(&time::format_description::well_known::Iso8601::DATE)
+        .unwrap_or_else(|_| "1970-01-01".to_string())
+}
+
+/// 本周起始日期（周一，YYYY-MM-DD，UTC）
+fn week_start_date_prefix() -> String {
+    use time::Weekday;
+    let now = OffsetDateTime::now_utc().date();
+    let days_from_monday = now.weekday().number_days_from_monday() as i64;
+    let week_start = now - time::Duration::days(days_from_monday);
+    week_start
+        .format(&time::format_description::well_known::Iso8601::DATE)
+        .unwrap_or_else(|_| "1970-01-01".to_string())
+}
+
+async fn scalar_count(db: &DatabaseConnection, sql: &str) -> CmdResult<i64> {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let stmt = Statement::from_string(DbBackend::Sqlite, sql.to_string());
+    let row = db
+        .query_one(stmt)
+        .await?
+        .ok_or_else(|| AppError::Other("scalar count: no row".into()))?;
+    Ok(row
+        .try_get_by::<Option<i64>, _>(0)
+        .ok()
+        .flatten()
+        .unwrap_or(0))
+}
+
+async fn scalar_sum(
+    db: &DatabaseConnection,
+    sql: &str,
+) -> CmdResult<i64> {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let stmt = Statement::from_string(DbBackend::Sqlite, sql.to_string());
+    let row = db
+        .query_one(stmt)
+        .await?
+        .ok_or_else(|| AppError::Other("scalar sum: no row".into()))?;
+    Ok(row
+        .try_get_by::<Option<i64>, _>(0)
+        .ok()
+        .flatten()
+        .unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::{DbBackend, Schema, Set};
+    use sea_orm::ConnectionTrait;
+
+    use crate::db::entities::{focus_session, project, task};
+
+    async fn build_test_db() -> Arc<DatabaseConnection> {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = DbBackend::Sqlite;
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(project::Entity),
+            schema.create_table_from_entity(task::Entity),
+            schema.create_table_from_entity(focus_session::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        Arc::new(db)
+    }
+
+    async fn seed_task(db: &DatabaseConnection) -> (String, String) {
+        let pid = new_uuid();
+        let tid = new_uuid();
+        let now = now_iso();
+        project::ActiveModel {
+            id: Set(pid.clone()),
+            name: Set("P".to_string()),
+            code: Set(None),
+            project_type: Set("sponge".to_string()),
+            phase: Set("scheme".to_string()),
+            client: Set(None),
+            start_date: Set(None),
+            end_date: Set(None),
+            status: Set("active".to_string()),
+            archived_at: Set(None),
+            created_at: Set(now.clone()),
+            updated_at: Set(now.clone()),
+            notes: Set(None),
+            folder_path: Set(std::env::temp_dir().to_string_lossy().to_string()),
+            color: Set(None),
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        task::ActiveModel {
+            id: Set(tid.clone()),
+            project_id: Set(Some(pid.clone())),
+            title: Set("T".to_string()),
+            description: Set(None),
+            priority: Set(2),
+            status: Set("todo".to_string()),
+            due_date: Set(None),
+            started_at: Set(None),
+            completed_at: Set(None),
+            estimated_minutes: Set(None),
+            actual_minutes: Set(0),
+            is_favorite: Set(0),
+            inbox: Set(0),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        (pid, tid)
+    }
+
+    #[tokio::test]
+    async fn start_creates_running_session() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid.clone(),
+                mode: Some("pomodoro".to_string()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(s.task_id, tid);
+        assert_eq!(s.mode.as_deref(), Some("pomodoro"));
+        assert!(s.ended_at.is_none());
+        assert_eq!(s.duration_min, 0);
+        assert!(!s.interrupted);
+    }
+
+    #[tokio::test]
+    async fn start_rejects_missing_task() {
+        let db = build_test_db().await;
+        let svc = FocusService::new(db);
+        let r = svc
+            .start(FocusStartInput {
+                task_id: "missing".to_string(),
+                mode: None,
+            })
+            .await;
+        assert!(matches!(r, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn start_rejects_inbox_task() {
+        let db = build_test_db().await;
+        let now = now_iso();
+        // inbox task (no project)
+        let tid = new_uuid();
+        task::ActiveModel {
+            id: Set(tid.clone()),
+            project_id: Set(None),
+            title: Set("inbox".to_string()),
+            description: Set(None),
+            priority: Set(2),
+            status: Set("todo".to_string()),
+            due_date: Set(None),
+            started_at: Set(None),
+            completed_at: Set(None),
+            estimated_minutes: Set(None),
+            actual_minutes: Set(0),
+            is_favorite: Set(0),
+            inbox: Set(1),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+
+        let svc = FocusService::new(db);
+        let r = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: None,
+            })
+            .await;
+        assert!(matches!(r, Err(AppError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn stop_calculates_duration() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: None,
+            })
+            .await
+            .unwrap();
+        // 立即 stop：duration 至少 0 分钟
+        let stopped = svc
+            .stop(FocusStopInput {
+                id: s.id.clone(),
+                interrupted: false,
+                interrupt_reason: None,
+                note: Some("ok".to_string()),
+            })
+            .await
+            .unwrap();
+        assert!(stopped.ended_at.is_some());
+        assert!(stopped.duration_min >= 0);
+        assert!(!stopped.interrupted);
+        assert_eq!(stopped.note.as_deref(), Some("ok"));
+    }
+
+    #[tokio::test]
+    async fn stop_marks_interrupted() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: None,
+            })
+            .await
+            .unwrap();
+        let stopped = svc
+            .stop(FocusStopInput {
+                id: s.id,
+                interrupted: true,
+                interrupt_reason: Some("meeting".to_string()),
+                note: None,
+            })
+            .await
+            .unwrap();
+        assert!(stopped.interrupted);
+        assert_eq!(stopped.interrupt_reason.as_deref(), Some("meeting"));
+    }
+
+    #[tokio::test]
+    async fn stop_twice_returns_validation_error() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: None,
+            })
+            .await
+            .unwrap();
+        svc.stop(FocusStopInput {
+            id: s.id.clone(),
+            interrupted: false,
+            interrupt_reason: None,
+            note: None,
+        })
+        .await
+        .unwrap();
+        let r = svc
+            .stop(FocusStopInput {
+                id: s.id,
+                interrupted: false,
+                interrupt_reason: None,
+                note: None,
+            })
+            .await;
+        assert!(matches!(r, Err(AppError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn list_filters_by_task_and_active() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s1 = svc
+            .start(FocusStartInput {
+                task_id: tid.clone(),
+                mode: None,
+            })
+            .await
+            .unwrap();
+        let s2 = svc
+            .start(FocusStartInput {
+                task_id: tid.clone(),
+                mode: None,
+            })
+            .await
+            .unwrap();
+        svc.stop(FocusStopInput {
+            id: s2.id,
+            interrupted: false,
+            interrupt_reason: None,
+            note: None,
+        })
+        .await
+        .unwrap();
+
+        let all = svc
+            .list(FocusFilter {
+                task_id: Some(tid.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 2);
+
+        let active = svc
+            .list(FocusFilter {
+                task_id: Some(tid.clone()),
+                active: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, s1.id);
+    }
+
+    #[tokio::test]
+    async fn stats_reports_today_and_week() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db.clone());
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: Some("pomodoro".to_string()),
+            })
+            .await
+            .unwrap();
+        // 立即 stop（duration_min >= 0）
+        svc.stop(FocusStopInput {
+            id: s.id.clone(),
+            interrupted: false,
+            interrupt_reason: None,
+            note: None,
+        })
+        .await
+        .unwrap();
+
+        let stats = svc.stats().await.unwrap();
+        assert!(stats.current_session.is_none());
+        assert_eq!(stats.today_session_count, 1);
+        assert!(stats.today_total_min >= 0);
+        assert!(stats.week_total_min >= 0);
+        assert!(stats.week_session_count >= 1);
+    }
+
+    #[test]
+    fn compute_minutes_handles_invalid_strings() {
+        assert_eq!(compute_minutes("not-a-time", "also-bad"), 0);
+    }
+}

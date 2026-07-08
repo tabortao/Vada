@@ -26,6 +26,7 @@ import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDia
 import { TaskItem } from "@/components/features/tasks/TaskItem";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
+import { PaymentSection } from "@/components/features/payments/PaymentSection";
 import type { Task } from "@/types/task";
 
 export function ProjectDetail() {
@@ -188,7 +189,7 @@ export function ProjectDetail() {
                 <ListChecks className="mr-1 h-3.5 w-3.5" />
                 任务 ({tasks.length})
               </TabsTrigger>
-              <TabsTrigger value="contract" disabled>
+              <TabsTrigger value="contract">
                 <Receipt className="mr-1 h-3.5 w-3.5" />
                 合同与收款
               </TabsTrigger>
@@ -252,6 +253,10 @@ export function ProjectDetail() {
                   ))}
                 </div>
               )}
+            </TabsContent>
+
+            <TabsContent value="contract" className="mt-4">
+              <PaymentSection projectId={project.id} />
             </TabsContent>
           </Tabs>
         </div>
