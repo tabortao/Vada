@@ -11,6 +11,10 @@ export interface FocusSession {
   interrupted: boolean;
   interrupt_reason: string | null;
   note: string | null;
+  /** 当前段暂停时间戳（v1.5.0，null = 未暂停） */
+  paused_at?: string | null;
+  /** 累计已经历的暂停时长（秒，v1.5.0） */
+  paused_total_seconds?: number;
 }
 
 export interface FocusStartInput {

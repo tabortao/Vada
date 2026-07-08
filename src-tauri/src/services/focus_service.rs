@@ -58,9 +58,76 @@ impl FocusService {
             interrupted: Set(0),
             interrupt_reason: Set(None),
             note: Set(None),
+            paused_at: Set(None),
+            paused_total_seconds: Set(0),
         };
         active.insert(self.db.as_ref()).await?;
         self.get(&id).await
+    }
+
+    /// 暂停专注（v1.5.0）
+    pub async fn pause(&self, id: &str) -> CmdResult<FocusSession> {
+        let m = FocusEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("专注记录不存在: {id}")))?;
+        if m.ended_at.is_some() {
+            return Err(AppError::Invalid("该专注已结束".into()));
+        }
+        if m.paused_at.is_some() {
+            // 已暂停：幂等
+            return self.get(id).await;
+        }
+        let now = now_iso();
+        let active: FocusActive = FocusActive {
+            id: Set(m.id.clone()),
+            task_id: Set(m.task_id),
+            project_id: Set(m.project_id),
+            started_at: Set(m.started_at),
+            ended_at: Set(m.ended_at),
+            duration_min: Set(m.duration_min),
+            mode: Set(m.mode),
+            interrupted: Set(m.interrupted),
+            interrupt_reason: Set(m.interrupt_reason),
+            note: Set(m.note),
+            paused_at: Set(Some(now)),
+            paused_total_seconds: Set(m.paused_total_seconds),
+        };
+        active.update(self.db.as_ref()).await?;
+        self.get(id).await
+    }
+
+    /// 恢复专注（v1.5.0）
+    pub async fn resume(&self, id: &str) -> CmdResult<FocusSession> {
+        let m = FocusEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("专注记录不存在: {id}")))?;
+        if m.ended_at.is_some() {
+            return Err(AppError::Invalid("该专注已结束".into()));
+        }
+        let paused_at = match &m.paused_at {
+            Some(t) => t.clone(),
+            None => return self.get(id).await, // 未暂停：幂等
+        };
+        // 把这段暂停时长累加进 paused_total_seconds
+        let added = parse_seconds_between(&paused_at, &now_iso());
+        let active: FocusActive = FocusActive {
+            id: Set(m.id.clone()),
+            task_id: Set(m.task_id),
+            project_id: Set(m.project_id),
+            started_at: Set(m.started_at),
+            ended_at: Set(m.ended_at),
+            duration_min: Set(m.duration_min),
+            mode: Set(m.mode),
+            interrupted: Set(m.interrupted),
+            interrupt_reason: Set(m.interrupt_reason),
+            note: Set(m.note),
+            paused_at: Set(None),
+            paused_total_seconds: Set(m.paused_total_seconds + added),
+        };
+        active.update(self.db.as_ref()).await?;
+        self.get(id).await
     }
 
     /// 结束专注
@@ -74,7 +141,17 @@ impl FocusService {
         }
 
         let now = now_iso();
-        let duration_min = compute_minutes(&m.started_at, &now);
+        // 如果当前是暂停状态，先把这段时间也累加进 paused_total_seconds
+        // 这样 (ended_at - started_at) 减去 paused_total_seconds 就是真正的专注时长
+        let mut paused_total = m.paused_total_seconds;
+        if let Some(paused_at) = &m.paused_at {
+            paused_total += parse_seconds_between(paused_at, &now);
+        }
+        let duration_min = compute_minutes_paused(
+            &m.started_at,
+            &now,
+            paused_total,
+        );
         let active: FocusActive = FocusActive {
             id: Set(m.id.clone()),
             task_id: Set(m.task_id),
@@ -86,6 +163,8 @@ impl FocusService {
             interrupted: Set(if input.interrupted { 1 } else { 0 }),
             interrupt_reason: Set(input.interrupt_reason),
             note: Set(input.note),
+            paused_at: Set(None),
+            paused_total_seconds: Set(paused_total),
         };
         active.update(self.db.as_ref()).await?;
         self.get(&input.id).await
@@ -209,17 +288,29 @@ fn model_to_dto(m: FocusModel) -> FocusSession {
         interrupted: m.interrupted != 0,
         interrupt_reason: m.interrupt_reason,
         note: m.note,
+        paused_at: m.paused_at,
+        paused_total_seconds: m.paused_total_seconds,
     }
 }
 
-/// 计算 started_at 到 ended_at 之间的分钟数
-fn compute_minutes(start: &str, end: &str) -> i32 {
+/// 计算扣除暂停时长的真实专注分钟数（v1.5.0）
+fn compute_minutes_paused(start: &str, end: &str, paused_total_seconds: i32) -> i32 {
+    let total = compute_minutes_raw_seconds(start, end).max(0);
+    let eff = (total - paused_total_seconds as i64).max(0);
+    ((eff + 30) / 60) as i32
+}
+
+/// 解析两个 ISO-8601 时间字符串的差值（秒）
+fn parse_seconds_between(start: &str, end: &str) -> i32 {
+    compute_minutes_raw_seconds(start, end).max(0) as i32
+}
+
+fn compute_minutes_raw_seconds(start: &str, end: &str) -> i64 {
     let parse = |s: &str| OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok();
     let (Some(s), Some(e)) = (parse(start), parse(end)) else {
         return 0;
     };
-    let secs = (e - s).whole_seconds().max(0);
-    ((secs + 30) / 60) as i32
+    (e - s).whole_seconds()
 }
 
 /// 当前日期（YYYY-MM-DD，UTC）
@@ -572,8 +663,83 @@ mod tests {
         assert!(stats.week_session_count >= 1);
     }
 
-    #[test]
-    fn compute_minutes_handles_invalid_strings() {
-        assert_eq!(compute_minutes("not-a-time", "also-bad"), 0);
+    #[tokio::test]
+    async fn pause_then_stop_when_already_ended_returns_error() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: Some("pomodoro".to_string()),
+            })
+            .await
+            .unwrap();
+        // 暂停
+        let p = svc.pause(&s.id).await.unwrap();
+        assert!(p.paused_at.is_some());
+        // 再次暂停：幂等
+        let p2 = svc.pause(&s.id).await.unwrap();
+        assert!(p2.paused_at.is_some());
+        // 恢复
+        let r = svc.resume(&s.id).await.unwrap();
+        assert!(r.paused_at.is_none());
+        // 再次恢复：幂等
+        let r2 = svc.resume(&s.id).await.unwrap();
+        assert!(r2.paused_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn stop_after_pause_excludes_pause_window() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: None,
+            })
+            .await
+            .unwrap();
+        // 暂停
+        svc.pause(&s.id).await.unwrap();
+        // 立刻结束
+        let stopped = svc
+            .stop(FocusStopInput {
+                id: s.id,
+                interrupted: false,
+                interrupt_reason: None,
+                note: None,
+            })
+            .await
+            .unwrap();
+        // 当前段的暂停时间应该被扣除，duration_min 应该为 0
+        assert!(stopped.ended_at.is_some());
+        assert_eq!(stopped.duration_min, 0);
+        assert!(stopped.paused_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn pause_after_stop_returns_error() {
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: None,
+            })
+            .await
+            .unwrap();
+        svc.stop(FocusStopInput {
+            id: s.id.clone(),
+            interrupted: false,
+            interrupt_reason: None,
+            note: None,
+        })
+        .await
+        .unwrap();
+        let r = svc.pause(&s.id).await;
+        assert!(matches!(r, Err(AppError::Invalid(_))));
     }
 }

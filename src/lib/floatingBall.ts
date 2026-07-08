@@ -23,8 +23,12 @@ export interface FloatingBallState {
   seconds: number;
   /** 番茄钟总秒数（free 模式传 0） */
   total_seconds: number;
-  /** 是否在运行 */
+  /** 是否在运行（含暂停时为 false，v1.5.0） */
   running: boolean;
+  /** 是否暂停（v1.5.0：单击会切换此状态） */
+  paused?: boolean;
+  /** 当前 session id（用于暂停/恢复 IPC） */
+  session_id?: string;
 }
 
 /** 弹出悬浮球窗口（已在则前置显示） */

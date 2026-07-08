@@ -6,6 +6,7 @@ use crate::db::DbPool;
 const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init", include_str!("../../migrations/0001_init.sql")),
     ("0002_energy", include_str!("../../migrations/0002_energy.sql")),
+    ("0003_focus_pause", include_str!("../../migrations/0003_focus_pause.sql")),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

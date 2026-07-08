@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Paperclip } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +18,8 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
+import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
+import { Empty } from "@/components/features/common/Empty";
 import type { Project } from "@/types/project";
 import type { Task, TaskInput } from "@/types/task";
 
@@ -64,14 +67,17 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
     onOpenChange(false);
   };
 
+  const isEditing = !!task;
+  const hasProject = !!projectId;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{task ? "编辑任务" : "新建任务"}</DialogTitle>
+          <DialogTitle>{isEditing ? "编辑任务" : "新建任务"}</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
           <div>
             <Label className="mb-1.5 block">标题</Label>
             <Input
@@ -136,6 +142,29 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
               onChange={(e) => setDueDate(e.target.value)}
             />
           </div>
+
+          {/* 任务附件（v1.5.0：编辑模式下可上传 / 查看） */}
+          {isEditing && task && (
+            <div className="space-y-1.5">
+              <p className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                <Paperclip className="h-3 w-3" />
+                任务附件
+              </p>
+              {hasProject ? (
+                <AttachmentPanel
+                  projectId={projectId}
+                  taskId={task.id}
+                  title={`任务附件：${task.title}`}
+                />
+              ) : (
+                <Empty
+                  icon={<Paperclip className="h-6 w-6" />}
+                  title="需先关联项目"
+                  desc="将任务关联到项目后，可上传和管理附件"
+                />
+              )}
+            </div>
+          )}
         </div>
 
         <DialogFooter>
@@ -143,7 +172,7 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
             取消
           </Button>
           <Button onClick={submit} disabled={!title.trim()}>
-            {task ? "保存" : "创建"}
+            {isEditing ? "保存" : "创建"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -40,3 +40,25 @@ export function useStopFocus() {
     },
   });
 }
+
+/** 暂停专注（v1.5.0：悬浮球单击触发） */
+export function usePauseFocus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => call<FocusSession>("focus_pause", { id }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["focus"] });
+    },
+  });
+}
+
+/** 恢复专注（v1.5.0：悬浮球单击后再次单击触发） */
+export function useResumeFocus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => call<FocusSession>("focus_resume", { id }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["focus"] });
+    },
+  });
+}

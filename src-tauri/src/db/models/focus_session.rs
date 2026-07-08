@@ -38,6 +38,12 @@ pub struct FocusSession {
     pub interrupted: bool,
     pub interrupt_reason: Option<String>,
     pub note: Option<String>,
+    /// 当前段暂停时间戳（NULL = 未暂停）
+    #[serde(default)]
+    pub paused_at: Option<String>,
+    /// 累计已经历的暂停时长（秒）
+    #[serde(default)]
+    pub paused_total_seconds: i32,
 }
 
 /// 开始专注输入

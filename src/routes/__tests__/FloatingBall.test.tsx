@@ -80,25 +80,59 @@ describe("FloatingBall", () => {
     expect(screen.getByText("写代码")).toBeInTheDocument();
   });
 
-  it("clicking stop button calls focus_stop IPC", async () => {
+  it("双击整体触发 focus_stop IPC（v1.5.0：停止按钮已移除，改为双击结束）", async () => {
     render(<FloatingBall />);
     await waitFor(() => expect(listenHandler).not.toBeNull());
     await act(async () => {
       listenHandler!({
         payload: {
+          session_id: "s1",
           mode: "pomodoro",
           task_title: "Task",
           seconds: 1000,
           total_seconds: 1500,
           running: true,
+          paused: false,
         },
       });
     });
-    expect(screen.getByTestId("floating-ball-stop")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("floating-ball-stop"));
+    expect(screen.getByTestId("floating-ball")).toBeInTheDocument();
+    // 第一次 click：会启动 250ms 延迟定时器
+    fireEvent.click(screen.getByTestId("floating-ball"));
+    // 250ms 内的第二次 click：判定为双击
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("floating-ball"));
+    });
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("focus_stop", expect.anything());
     });
+    expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
+  });
+
+  it("单击整体触发 focus_pause IPC（v1.5.0：单击暂停 / 恢复）", async () => {
+    render(<FloatingBall />);
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+    await act(async () => {
+      listenHandler!({
+        payload: {
+          session_id: "s1",
+          mode: "pomodoro",
+          task_title: "Task",
+          seconds: 1000,
+          total_seconds: 1500,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+    fireEvent.click(screen.getByTestId("floating-ball"));
+    // 等过 250ms 延迟
+    await waitFor(
+      () => {
+        expect(mockCall).toHaveBeenCalledWith("focus_pause", expect.anything());
+      },
+      { timeout: 500 }
+    );
   });
 
   it("clicking close button calls floating_ball_hide", async () => {

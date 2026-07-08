@@ -33,6 +33,21 @@ vi.mock("@/hooks/useFocus", () => ({
   useFocusStats: () => ({ data: { current_session: null } }),
   useStartFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
   useStopFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  usePauseFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useResumeFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+}));
+
+vi.mock("@/hooks/useProjects", () => ({
+  useProject: (id: string | undefined) => ({
+    data: id
+      ? {
+          id: "p1",
+          name: "Vada",
+          notes: "项目描述测试",
+          folder_path: "D:/VadaData/Vada",
+        }
+      : undefined,
+  }),
 }));
 
 vi.mock("@/hooks/useSettings", () => ({

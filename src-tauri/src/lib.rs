@@ -85,6 +85,8 @@ pub fn run() {
             commands::tag::tag_delete,
             commands::focus::focus_start,
             commands::focus::focus_stop,
+            commands::focus::focus_pause,
+            commands::focus::focus_resume,
             commands::focus::focus_list,
             commands::focus::focus_stats,
             commands::energy::energy_create,

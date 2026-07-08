@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-08（v1.4.0：T-1008 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开）
+> 上次更新：2026-07-08（v1.5.0：T-1009 详情面板悬浮球接管 + 附件重命名 + identifier 修复）
 
 ---
 
@@ -904,6 +904,66 @@
 
 ---
 
+### T-1009：详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复 ✅
+
+- **状态**：✅ 已完成（2026-07-08，v1.5.0）
+- **工时**：~50 min
+- **前置依赖**：T-1008（悬浮球）+ T-009a（focus_sessions entity）
+- **问题描述**：
+  - 任务详情面板的「专注区」原本还有「停止」按钮（v1.4.0），但悬浮球也支持停止 → 控制分散、有竞态风险
+  - 桌面悬浮球只能「手动关」不能「暂停 / 结束」— 任务专注场景下频繁需要暂停
+  - 附件上传用 Unix 秒级时间戳，**同一秒多文件会冲名**
+  - 任务附件上传入口在两个地方（详情面板 + 编辑对话框），UX 不一致
+  - 任务详情面板未显示所属项目的描述、任务优先级色点 + 标签、截止时间
+  - Tauri 编译警告 bundle identifier ends with `.app`
+  - 设置页数据目录的「打开数据目录」按钮藏在「修改」模式下，不直观
+- **产出**：
+  - **后端（focus pause/resume + 附件重命名）**
+    - `src-tauri/src/db/migrations/0003_focus_pause.sql`：新增 `paused_at` / `paused_total_seconds` 两列
+    - `src-tauri/src/utils/id.rs::attachment_stamp()`：分钟级时间戳 + 3 位纳秒随机数
+    - `src-tauri/src/services/focus_service.rs`：新增 `pause` / `resume` 方法 + 修正 `stop` 扣除暂停时间
+    - `src-tauri/src/commands/focus.rs`：新增 `focus_pause` / `focus_resume` 2 个 IPC 命令
+  - **前端（详情面板 + 悬浮球 + 编辑对话框）**
+    - `src/components/features/tasks/TaskDetailPanel.tsx`：
+      - 第 1 个 Tab「工作区」专注区**移除停止按钮**，只保留两个图标（番茄钟 / 自由计时）
+      - 第 2 个 Tab「详情」新增展示：所属项目（名称 + 项目描述） + 任务优先级色点 + 标签 + 截止时间（含逾期 / 今日截止视觉）
+      - 工作区 Tab 顶部展示「项目附件」只读模式
+    - `src/routes/FloatingBall.tsx`：
+      - 改为浅蓝色（`bg-sky-500/95`）
+      - **单击** 触发 `focus_pause` / `focus_resume`（toggle）
+      - **双击** 触发 `focus_stop` + `floating_ball_hide`
+      - 250ms 延迟定时器区分单 / 双击
+    - `src/components/features/tasks/TaskFormDialog.tsx`：
+      - 编辑任务时新增「任务附件」区域
+      - 有项目：渲染 `<AttachmentPanel projectId={...} taskId={task.id} />`（可上传 / 删除）
+      - 无项目（收件箱）：显示「需先关联项目」空态
+    - `src/components/features/attachments/AttachmentPanel.tsx`：
+      - 新增 `readonly` prop（true 时隐藏上传 / 拖拽 / 分类 / 删除）
+    - `src/hooks/useFocus.ts`：新增 `usePauseFocus` / `useResumeFocus` hooks
+    - `src/types/focus.ts`：新增 `paused_at` / `paused_total_seconds` 字段
+  - **基础设施**
+    - `src-tauri/tauri.conf.json`：`identifier: com.vada.app` → `com.vada.studio`
+    - `src/routes/Settings.tsx`：数据目录输入框右侧始终显示「打开数据目录」图标按钮（v1.4.0 只在编辑模式显示）
+- **关键设计**：
+  - **D-058**：详情面板的「专注区」只保留图标入口，所有控制权交给悬浮球——避免「主窗口 + 悬浮球」两处都能控制同一 session 引起的竞态
+  - **D-059**：悬浮球单击 / 双击判定用 250ms 延迟定时器——双击时间窗内合并为一次双击事件，否则降级为单击
+  - **D-060**：暂停时间统计拆为 `paused_at`（瞬时标记）+ `paused_total_seconds`（累计秒数）两个字段
+  - **D-061**：附件重命名时间部分用 UTC 而非本地时间——与 `now_iso` 全局约定一致
+  - **D-062**：附件重命名随机部分用 `SystemTime::subsec_nanos() % 1000`（0–999）——不引入新依赖
+  - **D-063**：附件上传入口统一到 `TaskFormDialog` 编辑模式——避免"两个入口" UX 不一致
+  - **D-064**：Tauri bundle identifier 改用 `com.vada.studio`——避免与 macOS application bundle extension 冲突
+- **测试**：
+  - 后端 5 个新增：focus `pause_then_resume_idempotent` / `stop_after_pause_excludes_pause_window` / `pause_after_stop_returns_error` + `attachment_stamp_from` 2 个
+  - 前端 1 个新增：FloatingBall `双击整体触发 focus_stop`（替代 v1.4.0 的"点击停止按钮"测试）
+  - 修复 3 个失败：TaskDetailPanel 缺 `useProject` mock + Tasks 路由缺 `useProject` mock + FloatingBall 单 / 双击新交互
+- **验证**：
+  - `cargo test --lib` → 111 测试全过（+5）
+  - `pnpm test:run` → 36 文件 / **300 测试** 全过（+1）
+  - `pnpm tsc -b` 0 错误
+  - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`（4m 52s）
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -921,11 +981,12 @@
 | M4-Enhance  | 6   | 6    | 100% | （AI 上下文 / 任务详情 / 任务详情修复 + 已完成折叠 / 工作台去二级面板 / 窄导航主题 / M3-D 全局搜索 + Tasks 集成测试）
 | M4-B  | 1   | 1    | 100% | （T-1004 一键备份）
 | T-1008 | 1   | 1    | 100% | （v1.4.0 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开）
-| **合计** | 48  | 48   | 100% |
+| T-1009 | 1   | 1    | 100% | （v1.5.0 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复）
+| **合计** | 49  | 49   | 100% |
 
 **测试统计**：
-- 前端 vitest：36 个测试文件，**299 个测试** ✅ 全部通过
-- 后端 cargo test：14 个测试模块，**106 个测试** ✅ 全部通过
+- 前端 vitest：36 个测试文件，**300 个测试** ✅ 全部通过
+- 后端 cargo test：14 个测试模块，**111 个测试** ✅ 全部通过
 
 ---
 
@@ -951,6 +1012,10 @@
 - **T-1008 设置持久化的最小改动**：番茄钟时长从硬编码 25 → `settings.pomodoro_default_minutes` 仅需 3 处：Rust model 加字段、Settings UI 加控件、PomodoroTimer 读字段。无需新增 store / IPC / hook（复用现有 `useSettings`）
 - **T-1008 `plugin-shell.open` vs `process.start`**：附件双击打开优先用 Tauri 2.x `plugin-shell.open(path)`，它在 macOS / Windows / Linux 上分别调起系统默认应用；`process.start` 在 Windows 上无法调起 .pdf / .docx 的关联程序（会弹「无应用关联」错误）
 - **T-1008 `convertFileSrc` 必填**：图片缩略图用 `convertFileSrc(absolutePath)` 把本地路径转成 webview 可加载的 URL；直接用 `file://` 会被 webview CSP 拦截（开发模式也可能 OK，但生产 build 必失败）
+- **T-1009 不要两处同时控制 session**：详情面板的「专注区」去掉停止按钮——悬浮球接管后唯一控制入口，避免「主窗口点停止 + 悬浮球继续跑」的状态竞态
+- **T-1009 单 / 双击判定用延迟定时器**：浏览器原生 `dblclick` 事件在 Tauri webview 中可能不可靠，**手动用 250ms 延迟定时器 + 时间戳差值**判定更稳定（React `useRef` 存 lastClickTs / clickTimer 避免 stale closure）
+- **T-1009 `useState` 注入 mock 的小技巧**：`useProject: (id) => ({ data: id ? { ... } : undefined })` 让 mock 根据参数返回不同结果——单测无项目时显示「收件箱」不再需要写多套 mock
+- **T-1009 测试改名要同步所有引用**：原本 `pause_then_stop_when_already_ended_returns_error` 测试名复用了 v1.4.0 的 `pause_then_resume_idempotent` 风格但语义不同（前者测已结束再 pause 报错，后者测重复 pause 幂等），最终用语义更清晰的 `pause_after_stop_returns_error` 命名
 
 ---
 

@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { X, Timer, Paperclip, Info, Edit, Hourglass, Square } from "lucide-react";
+import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { Empty } from "@/components/features/common/Empty";
 import { useFocusStats, useStartFocus, useStopFocus } from "@/hooks/useFocus";
+import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
-import { openFloatingBall, closeFloatingBall, sendFloatingBallState } from "@/lib/floatingBall";
+import { openFloatingBall, sendFloatingBallState } from "@/lib/floatingBall";
 import {
   PRIORITY_LABELS,
   PRIORITY_COLORS,
@@ -21,7 +22,7 @@ import type { Task } from "@/types/task";
 interface Props {
   /** 当前展开的任务（null 则面板不显示） */
   task: Task | null;
-  /** 项目名称（用于显示） */
+  /** 项目名称（用于显示，fallback 来自 useProject） */
   projectName?: string;
   /** 关闭面板 */
   onClose: () => void;
@@ -30,20 +31,28 @@ interface Props {
 }
 
 /**
- * 任务详情面板
+ * 任务详情面板（v1.5.0 重构）
  *
  * - 右侧滑入（width 420px）
- * - 第 1 个 Tab（工作区）：上方显示附件，最下方显示专注（番茄钟 + 自由计时 两个图标入口）
- * - 第 2 个 Tab：任务详情
- * - 启动专注后弹出桌面悬浮球
+ * - 第 1 个 Tab（工作区）：上方显示项目附件（只读） + 下方专注启动器（仅两个图标入口，无停止按钮）
+ * - 第 2 个 Tab（详情）：任务 + 项目的关键信息
+ *   - 所属项目（名称 / 类型 / 阶段）
+ *   - 项目描述
+ *   - 任务优先级 / 截止时间 / 状态 / 预估 & 实际时长
+ *   - 任务描述
+ * - 启动专注后弹出桌面悬浮球，专注控制全部由悬浮球接管（单击暂停 / 双击结束）
  */
 export function TaskDetailPanel({ task, projectName, onClose, onEdit }: Props) {
   const [tab, setTab] = useState<"workspace" | "details">("workspace");
+
+  // 项目信息（用于显示项目名称 / 描述等）
+  const { data: project } = useProject(task?.project_id ?? undefined);
 
   if (!task) return null;
 
   const isDone = task.status === "done";
   const hasProject = !!task.project_id;
+  const displayProjectName = projectName ?? project?.name ?? "收件箱";
 
   return (
     <>
@@ -69,7 +78,7 @@ export function TaskDetailPanel({ task, projectName, onClose, onEdit }: Props) {
                 title={PRIORITY_LABELS[task.priority]}
               />
               <Badge variant="outline" className="text-[10px]">
-                {projectName ?? "收件箱"}
+                {displayProjectName}
               </Badge>
               {isDone && (
                 <Badge variant="secondary" className="text-[10px]">
@@ -99,7 +108,7 @@ export function TaskDetailPanel({ task, projectName, onClose, onEdit }: Props) {
                 size="icon"
                 className="h-7 w-7"
                 onClick={() => onEdit(task)}
-                title="编辑任务"
+                title="编辑任务（可上传附件）"
                 data-testid="task-detail-edit"
               >
                 <Edit className="h-3.5 w-3.5" />
@@ -137,67 +146,98 @@ export function TaskDetailPanel({ task, projectName, onClose, onEdit }: Props) {
 
           <div className="flex-1 overflow-y-auto px-3 py-3">
             <TabsContent value="workspace" className="mt-0 flex h-full flex-col gap-3">
-              {/* 上方：附件 */}
+              {/* 上方：项目附件（只读） */}
               {hasProject ? (
                 <AttachmentPanel
                   projectId={task.project_id!}
                   taskId={task.id}
-                  title={`任务附件：${task.title}`}
+                  title={`项目附件：${displayProjectName}`}
+                  readonly
                 />
               ) : (
                 <Empty
                   icon={<Paperclip className="h-6 w-6" />}
                   title="需先关联项目"
-                  desc="将任务移动到项目后，可上传和管理附件"
+                  desc="将任务移动到项目后，可查看项目附件"
                 />
               )}
 
-              {/* 下方：专注（两图标入口） */}
+              {/* 下方：专注启动器（仅两图标，无停止按钮） */}
               <FocusLauncher taskId={task.id} taskTitle={task.title} />
             </TabsContent>
 
-            <TabsContent value="details" className="mt-0 space-y-3">
-              <div className="space-y-2 text-xs">
-                <FieldRow label="优先级">
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ background: PRIORITY_COLORS[task.priority] }}
-                    />
-                    {PRIORITY_LABELS[task.priority]}
-                  </span>
-                </FieldRow>
-                <FieldRow label="截止日期">
-                  {task.due_date ? (
-                    <span className={isOverdue(task.due_date) && !isDone ? "text-destructive" : ""}>
-                      {formatDate(task.due_date)}
+            <TabsContent value="details" className="mt-0 space-y-4">
+              {/* 所属项目 */}
+              {hasProject && project && (
+                <div className="space-y-1.5" data-testid="task-detail-project">
+                  <p className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <Folder className="h-3 w-3" />
+                    所属项目
+                  </p>
+                  <div className="rounded-md border border-border bg-muted/30 p-2 text-xs">
+                    <div className="font-medium">{project.name}</div>
+                    {project.notes && (
+                      <p
+                        className="mt-1 whitespace-pre-wrap break-words text-[11px] text-muted-foreground"
+                        data-testid="task-detail-project-notes"
+                      >
+                        {project.notes}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 任务关键信息 */}
+              <div className="space-y-1" data-testid="task-detail-meta">
+                <p className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <Flag className="h-3 w-3" />
+                  任务信息
+                </p>
+                <div className="space-y-1 text-xs">
+                  <FieldRow label="优先级">
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ background: PRIORITY_COLORS[task.priority] }}
+                      />
+                      {PRIORITY_LABELS[task.priority]}
                     </span>
-                  ) : (
-                    <span className="text-muted-foreground">未设置</span>
-                  )}
-                </FieldRow>
-                <FieldRow label="状态">
-                  <span>{task.status}</span>
-                </FieldRow>
-                <FieldRow label="预估时长">
-                  {task.estimated_minutes ? (
-                    <span>{task.estimated_minutes} 分钟</span>
-                  ) : (
-                    <span className="text-muted-foreground">未设置</span>
-                  )}
-                </FieldRow>
-                <FieldRow label="实际时长">
-                  {task.actual_minutes ? (
-                    <span>{task.actual_minutes} 分钟</span>
-                  ) : (
-                    <span className="text-muted-foreground">未设置</span>
-                  )}
-                </FieldRow>
+                  </FieldRow>
+                  <FieldRow label="截止日期">
+                    {task.due_date ? (
+                      <span className={isOverdue(task.due_date) && !isDone ? "text-destructive" : ""}>
+                        <Calendar className="mr-1 inline h-3 w-3" />
+                        {formatDate(task.due_date)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">未设置</span>
+                    )}
+                  </FieldRow>
+                  <FieldRow label="状态">
+                    <span>{task.status}</span>
+                  </FieldRow>
+                  <FieldRow label="预估时长">
+                    {task.estimated_minutes ? (
+                      <span>{task.estimated_minutes} 分钟</span>
+                    ) : (
+                      <span className="text-muted-foreground">未设置</span>
+                    )}
+                  </FieldRow>
+                  <FieldRow label="实际时长">
+                    {task.actual_minutes ? (
+                      <span>{task.actual_minutes} 分钟</span>
+                    ) : (
+                      <span className="text-muted-foreground">未设置</span>
+                    )}
+                  </FieldRow>
+                </div>
               </div>
 
+              {/* 任务描述 */}
               <div className="space-y-1">
                 <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  描述
+                  任务描述
                 </p>
                 {task.description ? (
                   <p
@@ -230,11 +270,12 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 }
 
 /**
- * 任务详情面板底部：专注启动器
+ * 任务详情面板底部：专注启动器（v1.5.0：仅两图标入口）
  *
  * - 番茄钟 + 自由计时 各一个图标按钮
  * - 点击图标 → 启动对应模式专注 session + 弹出桌面悬浮球
- * - 当前任务正在专注时，切换为倒计时 / 累计显示 + 停止按钮
+ * - 不显示停止按钮（专注控制全部由悬浮球接管：单击暂停 / 双击结束）
+ * - 若当前任务已有运行中的 session，按钮显示「运行中」标记但仍可点击（启动新 session）
  */
 function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: string }) {
   const { data: stats } = useFocusStats();
@@ -252,27 +293,34 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
     settings?.pomodoro_default_minutes ?? POMODORO_MINUTES
   );
 
-  // 计算显示时间
+  // 计算显示时间（用于推送到悬浮球）
   const startedAt = current?.started_at ? new Date(current.started_at).getTime() : 0;
+  const pausedTotal = current?.paused_total_seconds ?? 0;
+  // 暂停时，时间冻结在 paused_at
+  const isPaused = !!current?.paused_at;
+  const frozenAt = isPaused && current?.paused_at
+    ? new Date(current.paused_at).getTime()
+    : Date.now();
   const elapsedSec = isThisTask && startedAt
-    ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
+    ? Math.max(0, Math.floor((frozenAt - startedAt) / 1000) - pausedTotal)
     : 0;
   const displaySec =
     mode === "pomodoro"
       ? Math.max(0, totalMin * 60 - elapsedSec)
       : elapsedSec;
 
-  const mm = String(Math.floor(displaySec / 60)).padStart(2, "0");
-  const ss = String(displaySec % 60).padStart(2, "0");
-  const progress =
-    mode === "pomodoro"
-      ? (elapsedSec / (totalMin * 60)) * 100
-      : 100;
-
   // 启动专注
   const handleStart = async (m: "pomodoro" | "free") => {
     if (!taskId) return;
     try {
+      // 如果当前有别的 session 在跑，先停掉它
+      if (current && current.task_id !== taskId) {
+        await stopMutation.mutateAsync({
+          id: current.id,
+          interrupted: true,
+          interrupt_reason: "switch_task",
+        });
+      }
       await startMutation.mutateAsync({ task_id: taskId, mode: m });
       // 弹出桌面悬浮球
       await openFloatingBall();
@@ -281,29 +329,16 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
     }
   };
 
-  // 停止专注
-  const handleStop = async () => {
-    if (!current) return;
-    try {
-      await stopMutation.mutateAsync({
-        id: current.id,
-        interrupted: mode === "pomodoro" ? displaySec > 0 : false,
-        interrupt_reason: mode === "pomodoro" && displaySec > 0 ? "user_stop" : null,
-      });
-      await closeFloatingBall();
-    } catch (e) {
-      // ignore
-    }
-  };
-
-  // 同步时间到悬浮球
+  // 同步时间到悬浮球（仅当本任务有 session 时）
   if (isThisTask) {
     void sendFloatingBallState({
       mode: mode as "pomodoro" | "free",
       task_title: taskTitle,
       seconds: displaySec,
       total_seconds: mode === "pomodoro" ? totalMin * 60 : 0,
-      running: true,
+      running: !isPaused,
+      paused: isPaused,
+      session_id: current.id,
     });
   }
 
@@ -315,79 +350,49 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
       <div className="mb-2 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
         <Timer className="h-3 w-3" />
         专注
+        {isThisTask && (
+          <span
+            className="ml-auto rounded-full bg-primary/20 px-1.5 py-0.5 text-[9px] font-medium text-primary"
+            data-testid="focus-launcher-running-badge"
+          >
+            {isPaused ? "已暂停" : "运行中"}
+          </span>
+        )}
       </div>
 
-      {isThisTask ? (
-        // 运行中：倒计时 / 累计时间 + 停止按钮
-        <div className="flex flex-col items-center gap-2" data-testid="focus-launcher-running">
-          <div
-            className={cn(
-              "tabular-nums text-3xl font-semibold",
-              "text-primary"
-            )}
-            data-testid="focus-launcher-timer"
-          >
-            {mm}:{ss}
-          </div>
-          {mode === "pomodoro" && (
-            <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
-              <div
-                className="h-full bg-primary transition-all duration-1000"
-                style={{ width: `${Math.min(100, progress)}%` }}
-              />
-            </div>
+      {/* 仅两图标入口（控制全部移到悬浮球） */}
+      <div className="grid grid-cols-2 gap-2" data-testid="focus-launcher-icons">
+        <button
+          onClick={() => handleStart("pomodoro")}
+          disabled={!taskId || startMutation.isPending}
+          data-testid="focus-launcher-pomodoro"
+          className={cn(
+            "flex flex-col items-center gap-1 rounded-md border border-border bg-secondary/30 px-3 py-4 text-xs transition-colors",
+            "hover:border-primary/50 hover:bg-primary/10 hover:text-primary",
+            "disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-secondary/30 disabled:hover:text-current"
           )}
-          <div className="text-center text-[10px] text-muted-foreground">
-            {mode === "pomodoro" ? "番茄钟倒计时" : "自由计时"} ·{" "}
-            <span className="text-foreground">{taskTitle}</span>
-          </div>
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={handleStop}
-            disabled={stopMutation.isPending}
-            data-testid="focus-launcher-stop"
-            className="w-full"
-          >
-            <Square className="h-3.5 w-3.5" />
-            停止
-          </Button>
-        </div>
-      ) : (
-        // 未运行：两个图标入口
-        <div className="grid grid-cols-2 gap-2" data-testid="focus-launcher-icons">
-          <button
-            onClick={() => handleStart("pomodoro")}
-            disabled={!taskId || startMutation.isPending}
-            data-testid="focus-launcher-pomodoro"
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-md border border-border bg-secondary/30 px-3 py-4 text-xs transition-colors",
-              "hover:border-primary/50 hover:bg-primary/10 hover:text-primary",
-              "disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-secondary/30 disabled:hover:text-current"
-            )}
-            title="启动番茄钟（倒计时）"
-          >
-            <Timer className="h-6 w-6" />
-            <span className="font-medium">番茄钟</span>
-            <span className="text-[10px] text-muted-foreground">{totalMin} 分钟</span>
-          </button>
-          <button
-            onClick={() => handleStart("free")}
-            disabled={!taskId || startMutation.isPending}
-            data-testid="focus-launcher-free"
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-md border border-border bg-secondary/30 px-3 py-4 text-xs transition-colors",
-              "hover:border-primary/50 hover:bg-primary/10 hover:text-primary",
-              "disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-secondary/30 disabled:hover:text-current"
-            )}
-            title="启动自由计时（正计时）"
-          >
-            <Hourglass className="h-6 w-6" />
-            <span className="font-medium">自由计时</span>
-            <span className="text-[10px] text-muted-foreground">正计时</span>
-          </button>
-        </div>
-      )}
+          title="启动番茄钟（倒计时）"
+        >
+          <Timer className="h-6 w-6" />
+          <span className="font-medium">番茄钟</span>
+          <span className="text-[10px] text-muted-foreground">{totalMin} 分钟</span>
+        </button>
+        <button
+          onClick={() => handleStart("free")}
+          disabled={!taskId || startMutation.isPending}
+          data-testid="focus-launcher-free"
+          className={cn(
+            "flex flex-col items-center gap-1 rounded-md border border-border bg-secondary/30 px-3 py-4 text-xs transition-colors",
+            "hover:border-primary/50 hover:bg-primary/10 hover:text-primary",
+            "disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-secondary/30 disabled:hover:text-current"
+          )}
+          title="启动自由计时（正计时）"
+        >
+          <Hourglass className="h-6 w-6" />
+          <span className="font-medium">自由计时</span>
+          <span className="text-[10px] text-muted-foreground">正计时</span>
+        </button>
+      </div>
     </div>
   );
 }

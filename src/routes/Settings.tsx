@@ -187,6 +187,24 @@ function DataDirSection({
             readOnly={!editing}
             className="text-mono text-xs"
           />
+          {/* 打开数据目录文件夹（始终可用） */}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={async () => {
+              try {
+                if (dataDir) {
+                  await open(dataDir);
+                }
+              } catch {
+                // ignore
+              }
+            }}
+            title="在文件管理器中打开数据目录"
+            data-testid="settings-data-dir-open"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+          </Button>
           {editing ? (
             <>
               <Button
@@ -211,27 +229,15 @@ function DataDirSection({
               </Button>
             </>
           ) : (
-            <>
-              <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-                修改
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={async () => {
-                  try {
-                    if (dataDir) {
-                      await open(dataDir);
-                    }
-                  } catch {
-                    // ignore
-                  }
-                }}
-                title="在文件管理器中打开"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-              </Button>
-            </>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setEditing(true)}
+              data-testid="settings-data-dir-edit"
+            >
+              <RefreshCw className="mr-1 h-3.5 w-3.5" />
+              修改
+            </Button>
           )}
         </div>
         <p className="text-[11px] text-muted-foreground">

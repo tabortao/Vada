@@ -21,7 +21,7 @@ use crate::db::models::attachment::{
     Attachment, AttachmentCategory, AttachmentFilter, AttachmentUploadInput,
 };
 use crate::utils::error::{AppError, CmdResult};
-use crate::utils::id::{new_uuid, now_iso};
+use crate::utils::id::{attachment_stamp, new_uuid, now_iso};
 
 /// 附件服务
 #[derive(Clone)]
@@ -63,12 +63,12 @@ impl AttachmentService {
         let subdir = folder_path.join(category.subdir());
         std::fs::create_dir_all(&subdir)?;
 
-        // 5. 目标文件名：<timestamp>_<original_name>（避免重名）
+        // 5. 目标文件名：<YYYYMMDD_HH_MM_NNN>_<original_name>（v1.5.0：时间戳+3位随机数）
         let file_name = source
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or_else(|| AppError::Invalid("无法解析源文件名".into()))?;
-        let stamped = format!("{}_{}", now_iso().replace([':', '.'], "-"), file_name);
+        let stamped = format!("{}_{}", attachment_stamp(), file_name);
         let dest = subdir.join(&stamped);
 
         // 6. 复制文件
@@ -417,6 +417,70 @@ mod tests {
         let path = svc.open_path(&att.id).await.unwrap();
         assert_eq!(path, att.absolute_path);
         assert!(PathBuf::from(&path).is_file());
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn stamped_filename_uses_new_format() {
+        use std::time::SystemTime;
+        use time::Month;
+        let now = time::OffsetDateTime::new_in_offset(
+            time::Date::from_calendar_date(2026, Month::July, 8).unwrap(),
+            time::Time::from_hms(16, 47, 23).unwrap(),
+            time::UtcOffset::from_whole_seconds(8 * 3600).unwrap(),
+        );
+        let nanos = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() % 1000)
+            .unwrap_or(0);
+        let stamped = crate::utils::id::attachment_stamp_from(now, nanos);
+        assert_eq!(stamped, format!("20260708_16_47_{:03}", nanos));
+    }
+
+    #[test]
+    fn attachment_stamp_format_matches_user_spec() {
+        // 验证 stamp 至少含 4 段：YYYYMMDD_HH_MM_NNN
+        let s = crate::utils::id::attachment_stamp();
+        let parts: Vec<&str> = s.split('_').collect();
+        assert_eq!(parts.len(), 4, "expected 4 parts, got: {s}");
+        // 第一段：8 位日期
+        assert_eq!(parts[0].len(), 8);
+        // 第二段：2 位小时
+        assert_eq!(parts[1].len(), 2);
+        // 第三段：2 位分钟
+        assert_eq!(parts[2].len(), 2);
+        // 第四段：3 位随机数
+        assert_eq!(parts[3].len(), 3);
+    }
+
+    #[tokio::test]
+    async fn upload_uses_stamped_filename() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let src = data_dir.join("photo.png");
+        std::fs::write(&src, b"fake png").unwrap();
+
+        let svc = AttachmentService::new(db);
+        let att = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid,
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("reference".to_string()),
+            })
+            .await
+            .unwrap();
+
+        // 物理文件名应该以 <stamp>_photo.png 形式
+        let abs = PathBuf::from(&att.absolute_path);
+        let stamped_name = abs.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            stamped_name.ends_with("_photo.png"),
+            "expected _photo.png suffix, got: {stamped_name}"
+        );
+        assert!(stamped_name.starts_with("2026") || stamped_name.starts_with("2025"));
+
+        // 物理清理
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 

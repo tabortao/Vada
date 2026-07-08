@@ -99,6 +99,7 @@ vi.mock("@/hooks/useTasks", () => ({
 
 vi.mock("@/hooks/useProjects", () => ({
   useProjects: () => ({ data: sampleProjects }),
+  useProject: () => ({ data: sampleProjects[0] }),
 }));
 
 // 简化 store（避免拉起 Tauri 相关逻辑）

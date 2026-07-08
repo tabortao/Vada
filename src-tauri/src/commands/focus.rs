@@ -25,6 +25,24 @@ pub async fn focus_stop(
     FocusService::new(state.sea.clone()).stop(input).await
 }
 
+/// 暂停专注（v1.5.0）
+#[tauri::command]
+pub async fn focus_pause(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<FocusSession> {
+    FocusService::new(state.sea.clone()).pause(&id).await
+}
+
+/// 恢复专注（v1.5.0）
+#[tauri::command]
+pub async fn focus_resume(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<FocusSession> {
+    FocusService::new(state.sea.clone()).resume(&id).await
+}
+
 /// 列出专注记录
 #[tauri::command]
 pub async fn focus_list(

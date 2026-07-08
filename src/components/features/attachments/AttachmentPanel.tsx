@@ -33,22 +33,29 @@ interface Props {
   className?: string;
   /** 标题 */
   title?: string;
+  /**
+   * 是否只读（隐藏上传 / 删除按钮 + 拖拽监听）
+   * v1.5.0：任务详情面板使用只读模式，编辑/上传入口改到 TaskFormDialog
+   */
+  readonly?: boolean;
 }
 
 /**
  * 附件列表面板
  *
  * 提供：
- * - 上传按钮（调用 Tauri 文件选择器）
- * - 拖拽上传（Tauri 原生 drag-drop 事件，接收文件路径）
- * - 分类选择（reference / task / weekly / monthly / other）
- * - 附件列表（文件名 / 大小 / 分类 / 时间 / 删除）
+ * - 上传按钮（调用 Tauri 文件选择器）—— readonly 模式下隐藏
+ * - 拖拽上传（Tauri 原生 drag-drop 事件，接收文件路径）—— readonly 模式下隐藏
+ * - 分类选择（reference / task / weekly / monthly / other）—— readonly 模式下隐藏
+ * - 附件列表（文件名 / 大小 / 分类 / 时间 / 删除）—— readonly 模式下隐藏删除
+ * - 双击用系统默认工具打开（图片查看器 / Word / PDF）
  */
 export function AttachmentPanel({
   projectId,
   taskId,
   className,
   title = "项目附件",
+  readonly = false,
 }: Props) {
   const { data: attachments = [], isLoading } = useAttachmentList({ project_id: projectId });
   const uploadMutation = useUploadAttachment();
@@ -100,8 +107,9 @@ export function AttachmentPanel({
     }
   };
 
-  /** 监听 Tauri 原生拖拽事件 */
+  /** 监听 Tauri 原生拖拽事件（只读模式跳过） */
   useEffect(() => {
+    if (readonly) return;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
 
@@ -139,7 +147,7 @@ export function AttachmentPanel({
     };
     // uploadPaths / category 变化不应重启监听
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, taskId, category]);
+  }, [projectId, taskId, category, readonly]);
 
   return (
     <Card
@@ -169,36 +177,39 @@ export function AttachmentPanel({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 pb-4">
-        {/* 上传栏 */}
-        <div className="flex items-center gap-2">
-          <Select value={category} onValueChange={setCategory}>
-            <SelectTrigger className="h-8 w-32 text-xs" data-testid="attachment-category">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ATTACHMENT_CATEGORIES.map((c) => (
-                <SelectItem key={c.value} value={c.value}>
-                  {c.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            size="sm"
-            onClick={handlePick}
-            disabled={uploading || uploadMutation.isPending}
-            data-testid="attachment-upload"
-            className="flex-1"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            {uploading ? "上传中…" : "选择文件上传"}
-          </Button>
-        </div>
+        {/* 上传栏（只读模式隐藏） */}
+        {!readonly && (
+          <>
+            <div className="flex items-center gap-2">
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger className="h-8 w-32 text-xs" data-testid="attachment-category">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ATTACHMENT_CATEGORIES.map((c) => (
+                    <SelectItem key={c.value} value={c.value}>
+                      {c.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="sm"
+                onClick={handlePick}
+                disabled={uploading || uploadMutation.isPending}
+                data-testid="attachment-upload"
+                className="flex-1"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {uploading ? "上传中…" : "选择文件上传"}
+              </Button>
+            </div>
 
-        {/* 拖拽提示（小字） */}
-        <p className="text-[10px] text-muted-foreground">
-          提示：可拖拽文件到面板快速上传
-        </p>
+            <p className="text-[10px] text-muted-foreground">
+              提示：可拖拽文件到面板快速上传
+            </p>
+          </>
+        )}
 
         {/* 列表 */}
         {isLoading ? (
@@ -253,20 +264,22 @@ export function AttachmentPanel({
                       )}
                     </div>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-6 w-6 opacity-0 group-hover:opacity-100"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteMutation.mutate(a.id);
-                    }}
-                    disabled={deleteMutation.isPending}
-                    data-testid="attachment-delete"
-                    title="删除"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </Button>
+                  {!readonly && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 opacity-0 group-hover:opacity-100"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteMutation.mutate(a.id);
+                      }}
+                      disabled={deleteMutation.isPending}
+                      data-testid="attachment-delete"
+                      title="删除"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  )}
                 </div>
               );
             })}

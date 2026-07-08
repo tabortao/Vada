@@ -10,9 +10,79 @@
 ## [Unreleased]
 
 ### 计划中
-- M4：AI 深度集成 / 通知与调度（T-1001 风险扫描 / T-1002 NL 查询 / T-1003 AI 周报 / T-1007 桌面通知）
+- M4-A：AI 风险扫描 / NL 查询 / AI 周报自动生成（T-1001 / T-1002 / T-1003）
+- M4-C：桌面通知（T-1007）
 - M4-B：备份恢复 / 调度（T-1005 / T-1006）
 - M5：打包优化 / Bug 修复 / 文档收尾（T-1101 ~ T-1106）
+
+---
+
+## [1.5.0] - 2026-07-08
+
+### 重大变更（Changed）
+- **任务详情面板布局重构（v1.5.0）**：第 1 个 Tab「工作区」专注区不再显示停止按钮（v1.4.0 还在任务详情面板里），改为只保留两个图标入口——专注控制**全部由桌面悬浮球接管**（单击暂停 / 双击结束）
+  - 「详情」Tab 新增展示：**所属项目**（名称 + 项目描述） + **任务优先级色点 + 标签** + **截止时间**（含逾期 / 今日截止视觉）
+  - 工作区 Tab 顶部展示「项目附件」（只读模式，列表展示当前项目所有附件；上传 / 删除入口已移至编辑任务对话框）
+- **桌面悬浮球交互重设计**：
+  - 颜色：浅蓝色（`bg-sky-500/95`）— 区别于 v1.4.0 的深色顶栏
+  - **单击悬浮球 = 暂停 / 恢复**（toggle）
+  - **双击悬浮球 = 结束专注**（`focus_stop`） + 自动关闭悬浮球
+  - 右上角 × 仍只关闭悬浮球（不结束 session）
+  - 用 250ms 延迟定时器区分单击 / 双击
+- **附件上传重命名规则升级（v1.5.0）**：v1.4.0 用「`<unix_timestamp>_<name>`」（秒级 + 多文件易冲），改为「`<YYYYMMDD_HH_MM_NNN>_<name>`」格式
+  - 时间戳基于 UTC（与 `now_iso` 一致）
+  - `NNN` 是 3 位纳秒级随机数（避免同一分钟内多次上传重名）
+  - 示例：`20260708_16_47_001_合同草案.docx`
+- **设置页数据目录改造**：数据目录输入框右侧始终可点击「打开数据目录」图标按钮（v1.4.0 按钮藏在「修改」模式下）
+- **Tauri bundle identifier 修复**：将 `com.vada.app` 改为 `com.vada.studio`
+  - 原因：v1.4.0 Tauri 编译警告「bundle identifier ends with `.app`, conflicts with macOS application bundle extension」
+
+### 新增（Added）
+- **`src-tauri/src/utils/id.rs::attachment_stamp`**：附件时间戳生成器
+  - `attachment_stamp()` → `String`（生产代码用 UTC 当前时间 + 纳秒 mod 1000 随机数）
+  - `attachment_stamp_from(now, nanos)` → `String`（测试辅助，固定输入产出固定输出）
+  - 格式：`{:04}{:02}{:02}_{:02}_{:02}_{:03}`（年 4 位 / 月日时分 2 位 / 随机 3 位）
+- **后端 IPC 命令扩展**：
+  - `focus_pause(id)`：暂停运行中的专注（写 `paused_at` 时间戳，不累加暂停时间）
+  - `focus_resume(id)`：恢复专注（把当前 `paused_at` 到 `now` 的秒数累加进 `paused_total_seconds`）
+  - `focus_stop` 现已识别暂停状态：从 `ended_at - started_at` 中**扣除 `paused_total_seconds`**，再向上取整分钟
+- **数据库迁移 `0003_focus_pause.sql`**：
+  - `ALTER TABLE focus_sessions ADD COLUMN paused_at TEXT`（暂停时间戳，nullable）
+  - `ALTER TABLE focus_sessions ADD COLUMN paused_total_seconds INTEGER NOT NULL DEFAULT 0`（累计暂停秒数）
+- **前端 hooks**：`usePauseFocus` / `useResumeFocus`（TanStack Query mutation 包装）
+- **`src/components/features/attachments/AttachmentPanel.tsx` `readonly` prop**：
+  - `readonly = true` 时隐藏：上传按钮 + 拖拽监听 + 分类选择 + 删除按钮
+  - 任务详情面板传入 `readonly = true`（v1.4.0 在任务详情面板内直接显示上传 / 删除，违反 KISS）
+- **`src/components/features/tasks/TaskFormDialog.tsx` 改造**：
+  - 编辑任务时（`isEditing && task`）新增「任务附件」区域
+  - 有项目：渲染 `<AttachmentPanel projectId={...} taskId={task.id} ... />`（可上传 / 删除）
+  - 无项目（收件箱任务）：显示「需先关联项目」空态
+
+### 修复（Fixed）
+- 修复 Tauri 编译警告「bundle identifier ends with `.app`」→ 改为 `com.vada.studio`
+- 修复 `attachment_service::upload` 旧版用 Unix 秒级时间戳，多文件易冲名 → 升级为分钟 + 3 位随机
+- 修复 `focus_service::stop` 未扣除暂停时间导致 `duration_min` 虚高 → 从 `paused_total_seconds` 累加中扣除
+
+### 测试
+- **前端**：`pnpm test:run` → 36 文件 / **300 个测试** 全部通过（+1：FloatingBall 双击结束测试改为新交互）
+- **后端**：`cargo test --lib` → **111 个测试** 全部通过（+5：focus pause/resume + attachment_stamp + stop 扣除暂停时间）
+- **TS**：`pnpm tsc -b` 0 错误
+- **Rust**：`cargo check` 0 错误
+- **构建**：`pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`（4m 52s）
+
+### 技术决策
+- **D-058**：任务详情面板的「专注区」只保留图标入口，所有控制权交给悬浮球——避免「主窗口 + 悬浮球」两处都能控制同一 session 引起的竞态
+- **D-059**：悬浮球单击 / 双击判定用 250ms 延迟定时器——双击时间窗内合并为一次双击事件，否则降级为单击（浏览器原生 `dblclick` 事件在 Tauri webview 中存在兼容性差异）
+- **D-060**：暂停时间统计拆为 `paused_at`（瞬时标记）+ `paused_total_seconds`（累计秒数）两个字段——前者用于判断当前是否暂停、后者用于 stop 时扣除历史暂停
+- **D-061**：附件重命名时间部分用 UTC 而非本地时间——与 `now_iso` 全局约定一致，避免跨时区设备备份恢复时产生混乱
+- **D-062**：附件重命名随机部分用 `SystemTime::subsec_nanos() % 1000`（0–999）——不引入新依赖（`rand` crate），纳秒级时间戳本身就是高熵源
+- **D-063**：附件上传入口统一到 `TaskFormDialog` 编辑模式——v1.4.0 在任务详情面板也开放上传，造成"两个入口" UX 不一致（详情面板只读 + 编辑对话框可改）
+- **D-064**：Tauri bundle identifier 改用 `com.vada.studio`——避免与 macOS application bundle extension 冲突；同时 `.studio` 后缀在 macOS 生态中更专业
+
+### 已知限制
+- 悬浮球单击暂停 / 双击结束的 250ms 窗口对鼠标速度较慢的用户可能误判（极少见）
+- 任务附件仅当任务已关联项目时才能上传（收件箱任务显示「需先关联项目」，与 M2-D 设计一致）
+- 番茄钟到点提醒（声音 / 桌面通知）暂未实现（依赖 T-1007 桌面通知）
 
 ---
 
