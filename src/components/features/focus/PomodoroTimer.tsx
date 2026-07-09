@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Play, Square, Timer } from "lucide-react";
+import { sendNotification } from "@tauri-apps/plugin-notification";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useFocusStats, useStartFocus, useStopFocus } from "@/hooks/useFocus";
 import { useSettings } from "@/hooks/useSettings";
 import { POMODORO_MINUTES } from "@/types/focus";
+import { closeFloatingBall } from "@/lib/floatingBall";
 import { cn } from "@/lib/cn";
 
 interface Props {
-  /** 当前选中的任务 ID（必须已关联项目才能开始专注） */
+  /** 当前选中的任务 ID */
   taskId?: string | null;
   /** 任务标题（用于显示） */
   taskTitle?: string | null;
@@ -21,9 +23,9 @@ interface Props {
  *
  * 行为：
  * - 选中任务后点击「开始」→ 调用 `focus_start` (mode=pomodoro)
- * - 倒计时读取设置中的 `pomodoro_default_minutes`（默认 25），归零 / 手动「停止」→ 调用 `focus_stop`
- * - 显示当前运行中 session（来自 `focus_stats`）
- * - 任务为空时按钮 disabled
+ * - 倒计时读取设置中的 `pomodoro_default_minutes`（默认 25）
+ * - **倒计时归零（v2.0.0 需求 7）**：自动 focus_stop + 关闭悬浮球 + 桌面通知
+ * - 手动「停止」→ 调用 `focus_stop`（传 duration_seconds，需求 8）
  */
 export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
   const { data: stats } = useFocusStats();
@@ -31,7 +33,6 @@ export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
   const startMutation = useStartFocus();
   const stopMutation = useStopFocus();
 
-  // 番茄钟时长优先从 settings 读取，fallback 到 25
   const totalMin = Math.max(
     1,
     settings?.pomodoro_default_minutes ?? POMODORO_MINUTES
@@ -42,13 +43,11 @@ export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
   const isRunningPomodoro =
     current !== null && current.mode === "pomodoro" && current.task_id === taskId;
 
-  // 倒计时（秒）
   const [remainingSec, setRemainingSec] = useState(totalSec);
 
   // 当新 session 启动时重置倒计时
   useEffect(() => {
     if (isRunningPomodoro) {
-      // 服务端 started_at 到现在的差值
       const start = new Date(current.started_at).getTime();
       const elapsedSec = Math.max(0, Math.floor((Date.now() - start) / 1000));
       setRemainingSec(Math.max(0, totalSec - elapsedSec));
@@ -66,6 +65,34 @@ export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
     return () => clearInterval(t);
   }, [isRunningPomodoro]);
 
+  // v2.0.0 需求 7：倒计时归零自动停止 + 关闭悬浮球 + 发送通知
+  // 用 ref 防止重复触发（remainingSec === 0 可能持续多秒）
+  const completedRef = useRef(false);
+  useEffect(() => {
+    if (!isRunningPomodoro || !current) {
+      completedRef.current = false;
+      return;
+    }
+    if (remainingSec > 0 || completedRef.current) return;
+    completedRef.current = true;
+    // 自动停止：完整完成，非打断
+    stopMutation.mutate({
+      id: current.id,
+      interrupted: false,
+      interrupt_reason: null,
+      duration_seconds: totalSec,
+    });
+    void closeFloatingBall();
+    try {
+      sendNotification({
+        title: "番茄钟完成",
+        body: taskTitle ? `已完成「${taskTitle}」的番茄钟专注` : "恭喜完成一个番茄钟！",
+      });
+    } catch {
+      // 非 Tauri 环境忽略
+    }
+  }, [isRunningPomodoro, remainingSec, current, totalSec, taskTitle, stopMutation]);
+
   const handleStart = () => {
     if (!taskId) return;
     startMutation.mutate({ task_id: taskId, mode: "pomodoro" });
@@ -73,10 +100,12 @@ export function PomodoroTimer({ taskId, taskTitle, className }: Props) {
 
   const handleStop = () => {
     if (!current) return;
+    // v2.0.0 需求 8：传 duration_seconds = 倒计时总长 - 剩余秒
     stopMutation.mutate({
       id: current.id,
       interrupted: remainingSec > 0,
       interrupt_reason: remainingSec > 0 ? "user_stop" : null,
+      duration_seconds: Math.max(0, totalSec - remainingSec),
     });
   };
 

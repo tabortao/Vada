@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-09（v1.6.2：T-1013 任务状态清晰化 + 专注统计图标化 + 导航同步 + 月份折叠 + 状态分布统计）
+> 上次更新：2026-07-09（v2.0.0：T-1017 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
 
 ---
 
@@ -1224,6 +1224,57 @@
 
 ---
 
+### T-1017：悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复 ✅
+
+- **状态**：✅ 已完成（2026-07-09，v2.0.0）
+- **前置依赖**：T-1012（悬浮球拖动）+ T-1009（focus pause/resume）+ T-1008（专注启动器）
+- **用户需求**：
+  1. 悬浮球需要是半透明的
+  2. 悬浮球取消单击暂停，只保留双击结束
+  3. 悬浮球需要可以按着不放进行挪动，取消其左下角的拖动图标，取消其右上角的关闭图标
+  4. 在悬浮球上右键，可以暂停、关闭
+  5. 收件箱中的任务，点击番茄钟或自由计时，无法启动悬浮球计时
+  6. 某个任务启动番茄钟或自由计时时，项目状态自动修改为进行中
+  7. 番茄钟结束后，悬浮球自动关闭，并发出通知，告知用户
+  8. 番茄钟倒计时结束或中途用户关闭悬浮球，按倒计时时间减去剩余时间为实际消费时间，在任务详情面板-详情，任务花费时间需要记录实际的时间，现在结束后花费时间是 0 分钟
+- **产出**：
+  - **悬浮球交互重构（需求 1-4）**
+    - `routes/FloatingBall.tsx` 完全重写：半透明 `bg-sky-500/60` + `backdrop-blur-md`
+    - 移除单击暂停逻辑（250ms 延迟定时器），改为纯双击判定（300ms 窗口内第二次 pointerUp）
+    - 移除 `floating-ball-drag-handle`（Grip 图标）和 `floating-ball-close`（X 图标）
+    - 整球可拖：`onPointerDown`/`onPointerMove`/`onPointerUp`，移动 > 5px 触发 `getCurrentWindow().startDragging()`
+    - 右键菜单（`onContextMenu`）：暂停/恢复 + 结束并关闭 + 仅隐藏
+    - 拖动与点击区分：pointer events + 5px 移动阈值
+  - **收件箱任务计时支持（需求 5）**
+    - `focus_service.rs` `start()`：移除 `project_id.ok_or_else(...)` 校验，允许无项目任务启动
+    - 迁移 `0005_focus_project_nullable.sql`：focus_sessions.project_id 从 NOT NULL 改为可空（SQLite 表重建）
+    - entity `focus_session.rs` + model DTO：`project_id: Option<String>`
+    - 前端 `types/focus.ts`：`FocusSession.project_id: string | null`
+  - **项目状态自动激活（需求 6）**
+    - `focus_service.rs` `start()`：若任务有 project_id 且项目 status != "active"，自动更新为 active + archived_at = None
+  - **番茄钟完成自动停止 + 通知（需求 7）**
+    - `PomodoroTimer.tsx`：倒计时归零时自动调用 `stopMutation` + `closeFloatingBall()` + `sendNotification`
+    - `completedRef` 防止重复触发
+  - **实际消费时长修复（需求 8）**
+    - 后端 `FocusStopInput` 新增 `duration_seconds: Option<i32>`（`#[serde(default)]`）
+    - `focus_service.rs` `stop()`：优先用 `duration_seconds` 计算 `duration_min`，否则回退墙钟计算
+    - 前端三处传 `duration_seconds`：
+      - `PomodoroTimer.tsx` `handleStop`：`Math.max(0, totalSec - remainingSec)`
+      - `PomodoroTimer.tsx` 自动完成：`duration_seconds: totalSec`
+      - `FreeTimer.tsx` `handleStop`：`duration_seconds: elapsedSec`
+      - `FloatingBall.tsx` `handleStop`：pomodoro = `total - seconds`，free = `seconds`
+- **测试**：
+  - 后端 cargo test --lib **129 个测试**全部通过（+3：start_allows_inbox_task / start_activates_archived_project / stop_uses_duration_seconds_when_provided / stop_duration_seconds_zero_rounds_up_to_one）
+  - 前端 **345 测试**全部通过（+4：FloatingBall 重写测试）
+  - `pnpm tsc -b` 0 错误
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+- **关键设计**：
+  - **D-090**：悬浮球拖动与双击冲突解决 — 用 pointer events + 5px 移动阈值区分拖动和点击；startDragging() 只在移动 > 5px 时调用一次；pointerUp 时若未拖动则累计判定双击
+  - **D-091**：focus_sessions.project_id 可空 — 收件箱任务（无项目）也能启动专注计时，迁移用 SQLite 表重建方式修改约束
+  - **D-092**：actual_minutes 计算优先级 — 前端传 duration_seconds 时优先用（番茄钟 = 倒计时总长 - 剩余秒，自由计时 = 已累计秒），未传时回退墙钟减暂停时长
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -1249,11 +1300,12 @@
 | T-1014 | 1   | 1    | 100% | （v1.7.0 状态下拉 + 看板拖拽 + 开始时间 + 日历兜底 + 视图归属梳理）
 | T-1015 | 1   | 1    | 100% | （v1.8.0 附件原文件名上传 + 重命名 + 看板拖拽修复 + 项目看板布局 + 列表已取消分组）
 | T-1016 | 1   | 1    | 100% | （v1.9.0 项目任务拖拽 + 日历页面 + 项目颜色 + 备注复盘）
-| **合计** | 55  | 55   | 100% |
+| T-1017 | 1   | 1    | 100% | （v2.0.0 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
+| **合计** | 56  | 56   | 100% |
 
 **测试统计**：
-- 前端 vitest：37 个测试文件，**341 个测试** ✅ 全部通过
-- 后端 cargo test：16 个测试模块，**126 个测试** ✅ 全部通过
+- 前端 vitest：38 个测试文件，**345 个测试** ✅ 全部通过
+- 后端 cargo test：16 个测试模块，**129 个测试** ✅ 全部通过
 
 ---
 

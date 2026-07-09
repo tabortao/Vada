@@ -3,7 +3,8 @@
 export interface FocusSession {
   id: string;
   task_id: string;
-  project_id: string;
+  /** 项目 ID（v2.0.0：可空，收件箱任务专注时为 null） */
+  project_id: string | null;
   started_at: string;
   ended_at: string | null;
   duration_min: number;
@@ -27,6 +28,8 @@ export interface FocusStopInput {
   interrupted?: boolean;
   interrupt_reason?: string | null;
   note?: string | null;
+  /** 实际专注秒数（v2.0.0：番茄钟模式 = 倒计时总长 - 剩余秒） */
+  duration_seconds?: number | null;
 }
 
 export interface FocusFilter {

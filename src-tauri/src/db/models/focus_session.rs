@@ -30,7 +30,8 @@ impl FocusMode {
 pub struct FocusSession {
     pub id: String,
     pub task_id: String,
-    pub project_id: String,
+    /// 项目 ID（v2.0.0：可空，收件箱任务专注时为 None）
+    pub project_id: Option<String>,
     pub started_at: String,
     pub ended_at: Option<String>,
     pub duration_min: i32,
@@ -66,6 +67,10 @@ pub struct FocusStopInput {
     pub interrupt_reason: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    /// 实际专注秒数（v2.0.0：番茄钟模式下由前端传"倒计时总长 - 剩余秒"，
+    /// 后端据此计算 duration_min；若为 None 则回退到墙钟计算）
+    #[serde(default)]
+    pub duration_seconds: Option<i32>,
 }
 
 /// 专注记录过滤

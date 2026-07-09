@@ -78,6 +78,8 @@ export function FreeTimer({ taskId, taskTitle, className }: Props) {
       interrupted: false,
       interrupt_reason: null,
       note: trimmed === "" ? null : trimmed,
+      // v2.0.0 需求 8：自由计时传实际已用秒数
+      duration_seconds: elapsedSec,
     });
   };
 

@@ -17,6 +17,27 @@
 
 ---
 
+## [2.0.0] - 2026-07-09
+
+### 重大变更（Changed）
+- **悬浮球半透明 + 交互重构（需求 1-4）**：悬浮球改为半透明样式（`bg-sky-500/60` + `backdrop-blur-md`）。取消单击暂停逻辑，改为纯双击判定结束（300ms 窗口内第二次 pointerUp）。取消左下角拖动图标和右上角关闭图标，整个球可按住拖动移动（pointer events + 5px 移动阈值触发 `startDragging()`）。新增右键菜单：暂停/恢复、结束并关闭、仅隐藏。拖动与点击通过 5px 移动阈值区分，避免冲突。
+- **收件箱任务支持计时（需求 5）**：`focus_service.start()` 移除「任务必须关联项目」校验，收件箱任务（无 project_id）也能启动番茄钟/自由计时。迁移 `0005_focus_project_nullable.sql` 将 focus_sessions.project_id 从 NOT NULL 改为可空（SQLite 表重建）。entity + DTO 同步改为 `Option<String>`。
+- **项目状态自动激活（需求 6）**：启动任务计时时，若任务有关联项目且项目状态非 active（如 archived），自动更新为 active 并清除 archived_at。
+- **番茄钟完成自动停止 + 通知（需求 7）**：番茄钟倒计时归零时自动调用 `focus_stop` + `closeFloatingBall` + 发送系统通知（`sendNotification`），告知用户专注完成。`completedRef` 防止重复触发。
+- **实际消费时长修复（需求 8）**：后端 `FocusStopInput` 新增 `duration_seconds: Option<i32>` 字段，`stop()` 优先用前端传入的实际消费秒数计算 `duration_min`，否则回退墙钟计算。前端三处传 `duration_seconds`：PomodoroTimer（`total - remaining`）、FreeTimer（`elapsed`）、FloatingBall（pomodoro=`total-seconds`，free=`seconds`）。修复番茄钟结束后任务花费时间为 0 分钟的问题。
+
+### 新增（Added）
+- **迁移 `0005_focus_project_nullable.sql`**：focus_sessions.project_id 改为可空（SQLite 表重建方式）。
+- **`FocusStopInput.duration_seconds` 字段**：`#[serde(default)]` 兼容旧 payload。
+- **FloatingBall 右键菜单**：暂停/恢复 + 结束并关闭 + 仅隐藏三个选项。
+- **PomodoroTimer 自动完成逻辑**：倒计时归零自动 stop + closeFloatingBall + sendNotification。
+
+### 修复（Fixed）
+- **收件箱任务无法启动计时**：根因是 `focus_service.start()` 中 `project_id.ok_or_else(...)` 拒绝了无项目的任务。
+- **番茄钟结束后 actual_minutes 为 0**：根因是倒计时归零时前端没有自动调用 `focus_stop`，session 一直 running，duration_min 保持初始 0。需求 7+8 关联解决。
+
+---
+
 ## [1.9.0] - 2026-07-09
 
 ### 重大变更（Changed）

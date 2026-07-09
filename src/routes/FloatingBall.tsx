@@ -1,33 +1,42 @@
 /**
- * 悬浮球窗口（Tauri 子窗口，v1.5.0 球形重构）
+ * 悬浮球窗口（Tauri 子窗口，v2.0.0 重构）
  *
- * 形状：**圆形**（`rounded-full`，等高 = 等宽 = 64px）
- * 颜色：浅蓝色（`bg-sky-500/95`）+ `text-white` 文字
+ * 形状：圆形（`rounded-full`，64x64）
+ * 颜色：半透明浅蓝（`bg-sky-500/60`）+ 白色文字
  *
- * 交互（v1.5.0）：
- * - **单击** = 暂停 / 恢复（toggle），250ms 内没有第二次点击才执行
+ * 交互（v2.0.0）：
  * - **双击** = 结束专注（focus_stop）+ 关闭悬浮球
- * - 中央时间区显示倒计时/正计时（mm:ss / hh:mm:ss）
- * - 暂停时叠加一个 ⏸ 图标覆盖
- * - 右上角 × = 仅关闭悬浮球（不结束 session）
+ * - **按住拖动** = 移动悬浮球位置（整个球可拖，移动距离 > 5px 触发 startDragging）
+ * - **右键菜单** = 暂停/恢复 + 结束专注并关闭
+ * - 单击不再触发暂停（v2.0.0 取消，暂停改由右键菜单控制）
+ * - 中央时间区显示倒计时/正计时
+ * - 暂停时叠加 ⏸ 图标
  *
  * 数据：
  * - 通过 `floating-ball:state` 事件接收主窗口推送的计时状态
- * - 客户端每秒 tick 校准显示（避免每 1s 推送的网络抖动）
+ * - mount 时主动拉取 `focus_stats` 兜底，消除事件丢失竞态
+ * - 客户端每秒 tick 校准显示
  */
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { X, Pause, Grip } from "lucide-react";
+import { Pause } from "lucide-react";
 import type { FloatingBallState } from "@/lib/floatingBall";
 import type { FocusStats } from "@/types/focus";
 import { call } from "@/lib/tauri";
 import { POMODORO_MINUTES } from "@/types/focus";
 
+/** 右键菜单状态 */
+interface ContextMenuState {
+  x: number;
+  y: number;
+}
+
 export function FloatingBall() {
   const [state, setState] = useState<FloatingBallState | null>(null);
   const [tick, setTick] = useState(0);
-  // ref 用于在单 / 双击判定中读取最新值（避免 stale closure）
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  // ref 用于在双击判定中读取最新值（避免 stale closure）
   const stateRef = useRef<FloatingBallState | null>(null);
   stateRef.current = state;
 
@@ -56,10 +65,7 @@ export function FloatingBall() {
     return () => clearInterval(t);
   }, [state?.running]);
 
-  // 【关键修复】mount 时主动拉取当前 state，消除「等待中」竞态：
-  // 主窗口 emit 可能早于子窗口 listen 注册，导致第一条事件丢失；
-  // 通过 invoke("focus_stats") 主动拉取当前运行中 session，确保悬浮球
-  // 即使在事件丢失的情况下也能立刻显示正确状态。
+  // mount 时主动拉取当前 state，消除「等待中」竞态
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -68,7 +74,6 @@ export function FloatingBall() {
         if (cancelled || !stats?.current_session || stateRef.current) return;
         const cur = stats.current_session;
         const isPomodoro = cur.mode === "pomodoro";
-        // 计算已跑秒数（与 FocusLauncher 一致）
         const startedMs = new Date(cur.started_at).getTime();
         const pausedTotal = cur.paused_total_seconds ?? 0;
         const isPaused = !!cur.paused_at;
@@ -96,40 +101,60 @@ export function FloatingBall() {
     return () => {
       cancelled = true;
     };
-    // 仅在 mount 时执行一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 单击 / 双击判定
-  // 用一个 250ms 窗口延迟处理单击：若 250ms 内有第二次 click 触发则视为双击
-  const clickTimer = useRef<number | null>(null);
+  // ---- 拖动 + 双击判定（v2.0.0：整球可拖 + 双击结束）----
+  // 拖动与点击的区分：pointerdown 记录起点，pointermove 移动 > 5px 才 startDragging；
+  // pointerup 时若未拖动则视为点击，累计判定双击。
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const draggedRef = useRef(false);
   const lastClickTs = useRef(0);
 
-  async function handleClick() {
-    const cur = stateRef.current;
-    if (!cur) return;
-    const now = Date.now();
-    // 250ms 内的连续点击合并为双击
-    if (now - lastClickTs.current < 250) {
-      if (clickTimer.current !== null) {
-        window.clearTimeout(clickTimer.current);
-        clickTimer.current = null;
-      }
-      lastClickTs.current = 0;
-      // 双击：结束专注 + 关闭悬浮球
-      void handleStop();
-      return;
-    }
-    lastClickTs.current = now;
-    // 延迟执行单击逻辑，给双击留窗口
-    clickTimer.current = window.setTimeout(() => {
-      clickTimer.current = null;
-      void handleTogglePause();
-    }, 250);
+  function onPointerDown(e: React.PointerEvent) {
+    if (e.button !== 0) return; // 仅响应左键
+    pointerStart.current = { x: e.clientX, y: e.clientY };
+    draggedRef.current = false;
   }
 
-  /** 单击：暂停 / 恢复（toggle） */
+  function onPointerMove(e: React.PointerEvent) {
+    if (!pointerStart.current || draggedRef.current) return;
+    const dx = e.clientX - pointerStart.current.x;
+    const dy = e.clientY - pointerStart.current.y;
+    // 移动超过 5px 才进入原生拖动，避免微抖动误触发
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+      draggedRef.current = true;
+      void getCurrentWindow().startDragging().catch(() => {});
+    }
+  }
+
+  function onPointerUp() {
+    if (!pointerStart.current) return;
+    const dragged = draggedRef.current;
+    pointerStart.current = null;
+    draggedRef.current = false;
+    if (dragged) return; // 拖动了，不触发点击
+
+    // 双击判定（300ms 内第二次点击）
+    const now = Date.now();
+    if (now - lastClickTs.current < 300) {
+      lastClickTs.current = 0;
+      void handleStop(); // 双击：结束专注 + 关闭
+    } else {
+      lastClickTs.current = now;
+      // 单击不做任何事（v2.0.0：取消单击暂停，暂停改由右键菜单控制）
+    }
+  }
+
+  /** 右键菜单：暂停/恢复 + 结束专注并关闭 */
+  function onContextMenu(e: React.MouseEvent) {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY });
+  }
+
+  /** 切换暂停状态（右键菜单触发） */
   async function handleTogglePause() {
+    setMenu(null);
     const cur = stateRef.current;
     if (!cur || !cur.session_id) return;
     try {
@@ -143,16 +168,23 @@ export function FloatingBall() {
     }
   }
 
-  /** 双击：结束专注 + 关闭悬浮球 */
+  /** 双击 / 右键关闭：结束专注 + 关闭悬浮球 */
   async function handleStop() {
     const cur = stateRef.current;
     if (!cur || !cur.session_id) return;
+    // v2.0.0 需求 8：传实际消费秒数，让后端精确记录 actual_minutes
+    // - pomodoro：倒计时总长 - 剩余秒 = 已消费秒
+    // - free：正计时已累计秒 = 已消费秒
+    const durationSeconds = cur.mode === "pomodoro"
+      ? Math.max(0, cur.total_seconds - cur.seconds)
+      : Math.max(0, cur.seconds);
     try {
       await call("focus_stop", {
         input: {
           id: cur.session_id,
           interrupted: cur.mode === "pomodoro" ? true : false,
           interrupt_reason: "user_stop",
+          duration_seconds: durationSeconds,
         },
       });
     } catch {
@@ -165,14 +197,27 @@ export function FloatingBall() {
     }
   }
 
-  /** 仅关闭悬浮球（不结束 session） */
-  async function handleClose() {
+  /** 仅隐藏悬浮球（右键菜单：关闭，不结束 session） */
+  async function handleHideOnly() {
+    setMenu(null);
     try {
       await call("floating_ball_hide");
     } catch {
       // ignore
     }
   }
+
+  // 点击菜单外关闭菜单
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("blur", close);
+    };
+  }, [menu]);
 
   if (!state) {
     return (
@@ -182,7 +227,7 @@ export function FloatingBall() {
       >
         <div
           data-testid="floating-ball-loading"
-          className="m-2 flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/95 text-[10px] font-medium text-white shadow-2xl backdrop-blur"
+          className="m-2 flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/60 text-[10px] font-medium text-white shadow-2xl backdrop-blur"
         >
           等待中
         </div>
@@ -193,7 +238,6 @@ export function FloatingBall() {
   // 计算显示秒数（pomodoro=倒计时剩余，free=正计时累计）
   const baseSec = state.seconds;
   const isPomodoro = state.mode === "pomodoro";
-  // 暂停时不递增 tick
   const displaySec = !state.running
     ? baseSec
     : isPomodoro
@@ -222,15 +266,18 @@ export function FloatingBall() {
       className="flex h-screen w-screen items-end justify-end bg-transparent p-0"
       data-testid="floating-ball-root"
     >
-      {/* 球形悬浮球：64x64 圆 */}
+      {/* 球形悬浮球：64x64 圆，半透明，整球可拖 + 双击结束 + 右键菜单 */}
       <div
         data-testid="floating-ball"
         data-paused={state.paused ? "true" : "false"}
-        onClick={handleClick}
-        className="relative m-2 flex h-16 w-16 select-none cursor-pointer items-center justify-center rounded-full border border-sky-300/50 bg-sky-500/95 text-white shadow-2xl backdrop-blur transition-colors hover:bg-sky-500"
-        title="单击暂停 / 双击结束 / 拖动移动位置"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onContextMenu={onContextMenu}
+        className="relative m-2 flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/60 text-white shadow-2xl backdrop-blur-md transition-colors active:cursor-grabbing"
+        title="双击结束 / 按住拖动移动 / 右键菜单"
       >
-        {/* 进度环（仅 pomodoro 模式）：用 conic-gradient 渲染 */}
+        {/* 进度环（仅 pomodoro 模式） */}
         {isPomodoro && (
           <div
             aria-hidden
@@ -242,12 +289,12 @@ export function FloatingBall() {
           />
         )}
 
-        {/* 内圈遮罩（让中间区域可读） */}
-        <div className="absolute inset-[3px] rounded-full bg-sky-500/95" />
+        {/* 内圈遮罩（让中间区域可读，保持半透明） */}
+        <div className="absolute inset-[3px] rounded-full bg-sky-500/60" />
 
         {/* 时间文本 */}
         <span
-          className="relative z-10 tabular-nums text-[13px] font-semibold tracking-tight text-white"
+          className="relative z-10 tabular-nums text-[13px] font-semibold tracking-tight text-white drop-shadow"
           data-testid="floating-ball-time"
         >
           {fmt}
@@ -263,34 +310,6 @@ export function FloatingBall() {
           </div>
         )}
 
-        {/* 拖动把手：左键长按拖动可移动悬浮球位置（不触发点击暂停） */}
-        <div
-          onMouseDown={(e) => {
-            // 仅响应鼠标左键 且 阻止冒泡到 onClick（避免触发暂停）
-            if (e.button !== 0) return;
-            e.stopPropagation();
-            void getCurrentWindow().startDragging().catch(() => {});
-          }}
-          className="absolute -bottom-1 -left-1 z-30 flex h-5 w-5 cursor-grab items-center justify-center rounded-full border border-sky-300 bg-sky-700 text-white shadow hover:bg-sky-800 active:cursor-grabbing"
-          title="拖动移动悬浮球位置"
-          data-testid="floating-ball-drag-handle"
-        >
-          <Grip className="h-3 w-3" />
-        </div>
-
-        {/* 关闭按钮（球内右上角，绝对定位，不冒泡） */}
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            void handleClose();
-          }}
-          className="absolute -right-1 -top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full border border-sky-300 bg-sky-700 text-white shadow hover:bg-sky-800"
-          title="隐藏悬浮球（不结束专注）"
-          data-testid="floating-ball-close"
-        >
-          <X className="h-3 w-3" />
-        </button>
-
         {/* 隐藏的指示（测试用） */}
         <span data-testid="floating-ball-mode" className="hidden">
           {state.mode}
@@ -299,6 +318,41 @@ export function FloatingBall() {
           {state.paused ? "paused" : state.running ? "running" : "stopped"}
         </span>
       </div>
+
+      {/* 右键菜单（v2.0.0） */}
+      {menu && (
+        <div
+          data-testid="floating-ball-context-menu"
+          className="fixed z-50 min-w-[120px] rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            data-testid="floating-ball-menu-toggle-pause"
+            className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent"
+            onClick={() => void handleTogglePause()}
+          >
+            {state.paused ? "恢复" : "暂停"}
+          </button>
+          <button
+            data-testid="floating-ball-menu-stop"
+            className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent"
+            onClick={() => {
+              setMenu(null);
+              void handleStop();
+            }}
+          >
+            结束并关闭
+          </button>
+          <button
+            data-testid="floating-ball-menu-hide"
+            className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent"
+            onClick={() => void handleHideOnly()}
+          >
+            仅隐藏
+          </button>
+        </div>
+      )}
     </div>
   );
 }

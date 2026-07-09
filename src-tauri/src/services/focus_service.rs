@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 use crate::db::entities::focus_session::{
     ActiveModel as FocusActive, Column as FocusCol, Entity as FocusEntity, Model as FocusModel,
 };
+use crate::db::entities::project::{ActiveModel as ProjectActive, Entity as ProjectEntity};
 use crate::db::entities::task::{ActiveModel as TaskActive, Entity as TaskEntity};
 use crate::db::models::focus_session::{
     FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput,
@@ -36,15 +37,33 @@ impl FocusService {
     }
 
     /// 开始专注
+    ///
+    /// v2.0.0 变更：
+    /// - 需求 5：移除「任务必须关联项目」限制，收件箱任务（project_id=None）也能启动计时
+    /// - 需求 6：若任务有关联项目，且项目状态非 active（如 archived），自动改为 active
     pub async fn start(&self, input: FocusStartInput) -> CmdResult<FocusSession> {
         // 校验任务存在
         let task = TaskEntity::find_by_id(input.task_id.clone())
             .one(self.db.as_ref())
             .await?
             .ok_or_else(|| AppError::NotFound(format!("任务不存在: {}", input.task_id)))?;
-        let project_id = task
-            .project_id
-            .ok_or_else(|| AppError::Invalid("只能为已关联项目的任务开启专注".into()))?;
+        let project_id = task.project_id.clone();
+
+        // 需求 6：若项目存在且状态非 active，自动激活（status → active）
+        if let Some(pid) = &project_id {
+            if let Some(proj) = ProjectEntity::find_by_id(pid.clone())
+                .one(self.db.as_ref())
+                .await?
+            {
+                if proj.status != "active" {
+                    let mut proj_active: ProjectActive = proj.into_active_model();
+                    proj_active.status = Set("active".to_string());
+                    proj_active.archived_at = Set(None);
+                    proj_active.updated_at = Set(now_iso());
+                    proj_active.update(self.db.as_ref()).await?;
+                }
+            }
+        }
 
         let now = now_iso();
         let id = new_uuid();
@@ -148,11 +167,12 @@ impl FocusService {
         if let Some(paused_at) = &m.paused_at {
             paused_total += parse_seconds_between(paused_at, &now);
         }
-        let duration_min = compute_minutes_paused(
-            &m.started_at,
-            &now,
-            paused_total,
-        );
+        // v2.0.0 需求 8：若前端传了 duration_seconds（番茄钟模式 = 倒计时总长 - 剩余秒），
+        // 优先用它计算 duration_min；否则回退到墙钟计算。
+        let duration_min = match input.duration_seconds {
+            Some(secs) if secs >= 0 => ((secs as i64 + 59) / 60).max(0) as i32,
+            _ => compute_minutes_paused(&m.started_at, &now, paused_total),
+        };
         let active: FocusActive = FocusActive {
             id: Set(m.id.clone()),
             task_id: Set(m.task_id.clone()),
@@ -486,10 +506,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_rejects_inbox_task() {
+    async fn start_allows_inbox_task() {
+        // v2.0.0 需求 5：收件箱任务（无 project_id）也能启动专注
         let db = build_test_db().await;
         let now = now_iso();
-        // inbox task (no project)
         let tid = new_uuid();
         task::ActiveModel {
             id: Set(tid.clone()),
@@ -513,13 +533,82 @@ mod tests {
         .unwrap();
 
         let svc = FocusService::new(db);
-        let r = svc
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid.clone(),
+                mode: Some("free".to_string()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(s.task_id, tid);
+        assert!(s.project_id.is_none()); // 收件箱任务 session 的 project_id 为 None
+    }
+
+    #[tokio::test]
+    async fn start_activates_archived_project() {
+        // v2.0.0 需求 6：启动计时时，archived 项目自动改为 active
+        let db = build_test_db().await;
+        let pid = new_uuid();
+        let tid = new_uuid();
+        let now = now_iso();
+        // 创建一个 archived 项目
+        project::ActiveModel {
+            id: Set(pid.clone()),
+            name: Set("Archived".to_string()),
+            code: Set(None),
+            project_type: Set("other".to_string()),
+            phase: Set("scheme".to_string()),
+            client: Set(None),
+            start_date: Set(None),
+            end_date: Set(None),
+            status: Set("archived".to_string()),
+            archived_at: Set(Some(now.clone())),
+            created_at: Set(now.clone()),
+            updated_at: Set(now.clone()),
+            notes: Set(None),
+            folder_path: Set(std::env::temp_dir().to_string_lossy().to_string()),
+            color: Set(None),
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+        task::ActiveModel {
+            id: Set(tid.clone()),
+            project_id: Set(Some(pid.clone())),
+            title: Set("T".to_string()),
+            description: Set(None),
+            priority: Set(2),
+            status: Set("todo".to_string()),
+            due_date: Set(None),
+            started_at: Set(None),
+            completed_at: Set(None),
+            estimated_minutes: Set(None),
+            actual_minutes: Set(0),
+            is_favorite: Set(0),
+            inbox: Set(0),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+
+        let svc = FocusService::new(db.clone());
+        let _ = svc
             .start(FocusStartInput {
                 task_id: tid,
-                mode: None,
+                mode: Some("pomodoro".to_string()),
             })
-            .await;
-        assert!(matches!(r, Err(AppError::Invalid(_))));
+            .await
+            .unwrap();
+        // 验证项目状态已改为 active
+        let proj = ProjectEntity::find_by_id(pid)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(proj.status, "active");
+        assert!(proj.archived_at.is_none());
     }
 
     #[tokio::test]
@@ -541,6 +630,7 @@ mod tests {
                 interrupted: false,
                 interrupt_reason: None,
                 note: Some("ok".to_string()),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -548,6 +638,60 @@ mod tests {
         assert!(stopped.duration_min >= 0);
         assert!(!stopped.interrupted);
         assert_eq!(stopped.note.as_deref(), Some("ok"));
+    }
+
+    #[tokio::test]
+    async fn stop_uses_duration_seconds_when_provided() {
+        // v2.0.0 需求 8：番茄钟模式由前端传 duration_seconds（= 倒计时总长 - 剩余秒）
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: Some("pomodoro".to_string()),
+            })
+            .await
+            .unwrap();
+        // 假设番茄钟 25 分钟（1500 秒），用户跑了 10 分钟（剩余 900 秒）
+        // duration_seconds = 1500 - 900 = 600 秒 → 10 分钟
+        let stopped = svc
+            .stop(FocusStopInput {
+                id: s.id.clone(),
+                interrupted: true,
+                interrupt_reason: Some("user_stop".to_string()),
+                note: None,
+                duration_seconds: Some(600),
+            })
+            .await
+            .unwrap();
+        assert_eq!(stopped.duration_min, 10);
+    }
+
+    #[tokio::test]
+    async fn stop_duration_seconds_zero_rounds_up_to_one() {
+        // v2.0.0 需求 8：即使只专注几秒也应记 1 分钟（向上取整）
+        let db = build_test_db().await;
+        let (_pid, tid) = seed_task(db.as_ref()).await;
+        let svc = FocusService::new(db);
+        let s = svc
+            .start(FocusStartInput {
+                task_id: tid,
+                mode: Some("pomodoro".to_string()),
+            })
+            .await
+            .unwrap();
+        let stopped = svc
+            .stop(FocusStopInput {
+                id: s.id,
+                interrupted: true,
+                interrupt_reason: None,
+                note: None,
+                duration_seconds: Some(5),
+            })
+            .await
+            .unwrap();
+        assert_eq!(stopped.duration_min, 1);
     }
 
     #[tokio::test]
@@ -568,6 +712,7 @@ mod tests {
                 interrupted: true,
                 interrupt_reason: Some("meeting".to_string()),
                 note: None,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -592,6 +737,7 @@ mod tests {
             interrupted: false,
             interrupt_reason: None,
             note: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -601,6 +747,7 @@ mod tests {
                 interrupted: false,
                 interrupt_reason: None,
                 note: None,
+                ..Default::default()
             })
             .await;
         assert!(matches!(r, Err(AppError::Invalid(_))));
@@ -630,6 +777,7 @@ mod tests {
             interrupted: false,
             interrupt_reason: None,
             note: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -673,6 +821,7 @@ mod tests {
             interrupted: false,
             interrupt_reason: None,
             note: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -732,6 +881,7 @@ mod tests {
                 interrupted: false,
                 interrupt_reason: None,
                 note: None,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -758,6 +908,7 @@ mod tests {
             interrupted: false,
             interrupt_reason: None,
             note: None,
+            ..Default::default()
         })
         .await
         .unwrap();

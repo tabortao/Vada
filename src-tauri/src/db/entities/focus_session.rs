@@ -10,7 +10,8 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
     pub task_id: String,
-    pub project_id: String,
+    /// 项目 ID（v2.0.0：可空，支持收件箱任务专注）
+    pub project_id: Option<String>,
     pub started_at: String,
     pub ended_at: Option<String>,
     pub duration_min: i32,

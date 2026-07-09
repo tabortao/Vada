@@ -1,14 +1,15 @@
 /**
- * FloatingBall 组件测试
+ * FloatingBall 组件测试（v2.0.0）
  *
  * 覆盖：
- * - 初始无 state：显示「等待中…」加载态
+ * - 初始无 state：显示「等待中」加载态
  * - 接收 pomodoro 状态：显示倒计时
  * - 接收 free 状态：显示正计时
- * - 点击「停止」调用 focus_stop IPC
- * - 点击「关闭」调用 floating_ball_hide
+ * - 双击触发 focus_stop + floating_ball_hide（v2.0.0：整球 pointer 双击结束）
+ * - 单击不触发任何 IPC（v2.0.0：取消单击暂停）
+ * - 右键菜单：暂停/恢复 + 结束并关闭 + 仅隐藏
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 
 const mockCall = vi.fn();
@@ -27,13 +28,44 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
 }));
 
+const mockStartDragging = vi.fn().mockResolvedValue(undefined);
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    startDragging: (...args: unknown[]) => mockStartDragging(...args),
+  }),
+}));
+
 import { FloatingBall } from "../FloatingBall";
 
 beforeEach(() => {
   mockCall.mockReset();
   mockCall.mockResolvedValue(undefined);
+  mockStartDragging.mockReset();
+  mockStartDragging.mockResolvedValue(undefined);
   listenHandler = null;
 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** 推送一个 pomodoro 运行态，便于后续交互测试 */
+async function pushRunningState(opts?: { paused?: boolean; mode?: "pomodoro" | "free" }) {
+  await waitFor(() => expect(listenHandler).not.toBeNull());
+  await act(async () => {
+    listenHandler!({
+      payload: {
+        session_id: "s1",
+        mode: opts?.mode ?? "pomodoro",
+        task_title: "Task",
+        seconds: 1000,
+        total_seconds: opts?.mode === "free" ? 0 : 1500,
+        running: !opts?.paused,
+        paused: !!opts?.paused,
+      },
+    });
+  });
+}
 
 describe("FloatingBall", () => {
   it("shows loading state when no state received", () => {
@@ -44,9 +76,7 @@ describe("FloatingBall", () => {
 
   it("shows pomodoro countdown when state is received", async () => {
     render(<FloatingBall />);
-    // 等待 listen 注册
     await waitFor(() => expect(listenHandler).not.toBeNull());
-    // 触发状态推送
     await act(async () => {
       listenHandler!({
         payload: {
@@ -58,9 +88,7 @@ describe("FloatingBall", () => {
         },
       });
     });
-    // 等待 re-render
     expect(screen.getByTestId("floating-ball")).toBeInTheDocument();
-    // v1.5.0 球形 UI：时间倒计时显示
     expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("25:00");
   });
 
@@ -78,83 +106,94 @@ describe("FloatingBall", () => {
         },
       });
     });
-    // v1.5.0 球形 UI：时间正计时显示
     expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("10:00");
   });
 
-  it("双击整体触发 focus_stop IPC（v1.5.0：停止按钮已移除，改为双击结束）", async () => {
+  it("双击触发 focus_stop + floating_ball_hide（v2.0.0：整球 pointer 双击结束）", async () => {
     render(<FloatingBall />);
-    await waitFor(() => expect(listenHandler).not.toBeNull());
-    await act(async () => {
-      listenHandler!({
-        payload: {
-          session_id: "s1",
-          mode: "pomodoro",
-          task_title: "Task",
-          seconds: 1000,
-          total_seconds: 1500,
-          running: true,
-          paused: false,
-        },
-      });
-    });
+    await pushRunningState();
     expect(screen.getByTestId("floating-ball")).toBeInTheDocument();
-    // 第一次 click：会启动 250ms 延迟定时器
-    fireEvent.click(screen.getByTestId("floating-ball"));
-    // 250ms 内的第二次 click：判定为双击
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("floating-ball"));
-    });
+
+    const ball = screen.getByTestId("floating-ball");
+    // 第一次点击（pointerDown + pointerUp，无移动 → 算单击）
+    fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(ball);
+    // 同步触发第二次（间隔 < 300ms）→ 双击
+    fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(ball);
+
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("focus_stop", expect.anything());
     });
     expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
   });
 
-  it("单击整体触发 focus_pause IPC（v1.5.0：单击暂停 / 恢复）", async () => {
+  it("单击不触发任何 IPC（v2.0.0：取消单击暂停）", async () => {
     render(<FloatingBall />);
-    await waitFor(() => expect(listenHandler).not.toBeNull());
-    await act(async () => {
-      listenHandler!({
-        payload: {
-          session_id: "s1",
-          mode: "pomodoro",
-          task_title: "Task",
-          seconds: 1000,
-          total_seconds: 1500,
-          running: true,
-          paused: false,
-        },
-      });
-    });
-    fireEvent.click(screen.getByTestId("floating-ball"));
-    // 等过 250ms 延迟
-    await waitFor(
-      () => {
-        expect(mockCall).toHaveBeenCalledWith("focus_pause", expect.anything());
-      },
-      { timeout: 500 }
-    );
+    await pushRunningState();
+    const ball = screen.getByTestId("floating-ball");
+    fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(ball);
+    // 单击不应调用 focus_pause / focus_stop
+    expect(mockCall).not.toHaveBeenCalledWith("focus_pause", expect.anything());
+    expect(mockCall).not.toHaveBeenCalledWith("focus_stop", expect.anything());
   });
 
-  it("clicking close button calls floating_ball_hide", async () => {
+  it("按住移动 > 5px 触发 startDragging（整球可拖）", async () => {
     render(<FloatingBall />);
-    await waitFor(() => expect(listenHandler).not.toBeNull());
-    await act(async () => {
-      listenHandler!({
-        payload: {
-          mode: "free",
-          task_title: "Task",
-          seconds: 60,
-          total_seconds: 0,
-          running: true,
-        },
-      });
+    await pushRunningState();
+    const ball = screen.getByTestId("floating-ball");
+    fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(ball, { clientX: 20, clientY: 0 });
+    expect(mockStartDragging).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(ball);
+    // 拖动后不触发双击/单击
+    expect(mockCall).not.toHaveBeenCalledWith("focus_stop", expect.anything());
+  });
+
+  it("右键菜单显示，点击「暂停」调用 focus_pause", async () => {
+    render(<FloatingBall />);
+    await pushRunningState();
+    const ball = screen.getByTestId("floating-ball");
+    fireEvent.contextMenu(ball, { clientX: 10, clientY: 10 });
+    expect(screen.getByTestId("floating-ball-context-menu")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("focus_pause", { id: "s1" });
     });
-    expect(screen.getByTestId("floating-ball-close")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("floating-ball-close"));
+  });
+
+  it("右键菜单「结束并关闭」调用 focus_stop + floating_ball_hide", async () => {
+    render(<FloatingBall />);
+    await pushRunningState();
+    fireEvent.contextMenu(screen.getByTestId("floating-ball"), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByTestId("floating-ball-menu-stop"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("focus_stop", expect.anything());
+    });
+    expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
+  });
+
+  it("右键菜单「仅隐藏」调用 floating_ball_hide（不结束 session）", async () => {
+    render(<FloatingBall />);
+    await pushRunningState();
+    fireEvent.contextMenu(screen.getByTestId("floating-ball"), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByTestId("floating-ball-menu-hide"));
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
+    });
+    // 不应调用 focus_stop
+    expect(mockCall).not.toHaveBeenCalledWith("focus_stop", expect.anything());
+  });
+
+  it("暂停态右键菜单显示「恢复」，点击调用 focus_resume", async () => {
+    render(<FloatingBall />);
+    await pushRunningState({ paused: true });
+    fireEvent.contextMenu(screen.getByTestId("floating-ball"), { clientX: 10, clientY: 10 });
+    expect(screen.getByTestId("floating-ball-menu-toggle-pause")).toHaveTextContent("恢复");
+    fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("focus_resume", { id: "s1" });
     });
   });
 });
