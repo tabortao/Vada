@@ -45,6 +45,20 @@
     --sidebar-accent: 240 5% 94%;
     --sidebar-border: 240 6% 88%;
 
+    /* v2.1.0 任务台看板四状态主题色（HSL，可被 .dark 覆盖） */
+    --status-todo: 215 16% 47%;          /* slate-500 */
+    --status-todo-bg: 215 20% 96%;        /* slate-50 */
+    --status-todo-border: 215 16% 70%;    /* slate-400 */
+    --status-doing: 217 91% 60%;          /* blue-500 */
+    --status-doing-bg: 214 95% 93%;       /* blue-100 */
+    --status-doing-border: 217 91% 70%;   /* blue-400 */
+    --status-done: 158 64% 40%;           /* emerald-600 */
+    --status-done-bg: 152 76% 90%;        /* emerald-100 */
+    --status-done-border: 158 64% 55%;    /* emerald-500 */
+    --status-cancelled: 0 72% 55%;        /* red-600 */
+    --status-cancelled-bg: 0 86% 95%;     /* red-50 */
+    --status-cancelled-border: 0 72% 70%; /* red-400 */
+
     --radius: 0.5rem;
   }
 
@@ -89,6 +103,20 @@
     --sidebar-foreground: 0 0% 92%;
     --sidebar-accent: 240 4% 18%;
     --sidebar-border: 240 5% 22%;
+
+    /* v2.1.0 任务台看板四状态主题色（深色变体） */
+    --status-todo: 215 16% 65%;
+    --status-todo-bg: 215 25% 18%;
+    --status-todo-border: 215 16% 35%;
+    --status-doing: 217 91% 70%;
+    --status-doing-bg: 217 60% 22%;
+    --status-doing-border: 217 91% 40%;
+    --status-done: 158 64% 50%;
+    --status-done-bg: 158 50% 18%;
+    --status-done-border: 158 64% 35%;
+    --status-cancelled: 0 72% 65%;
+    --status-cancelled-bg: 0 50% 22%;
+    --status-cancelled-border: 0 72% 40%;
   }
 }
 

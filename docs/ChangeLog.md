@@ -17,6 +17,38 @@
 
 ---
 
+## [2.1.0] - 2026-07-09
+
+### 重大变更（Changed）
+- **任务台-列表新增「项目」Tab（v2.1.0）**：在原有「列表 / 看板 / 日历」基础上增加第 4 个 Tab「项目」。点击后按 **年 - 周（第 N 周）- 项目 - 任务** 4 级层级展示，方便用户查看每周各项目的完成情况。
+  - `ViewSwitcher` `ViewMode` 新增 `"project"` 枚举值，渲染 4 个按钮（带 FolderTree 图标）。
+  - 新组件 `ProjectView`（`src/components/features/tasks/ProjectView.tsx`）按层级渲染，每级可折叠（chevron + hover 高亮），折叠状态写入 localStorage（3 个独立 key）。
+  - 新工具 `groupTasksByWeekProject`（`src/lib/groupByWeekProject.ts`）：按任务的「锚定日期」（due_date → started_at → created_at）计算 ISO 年 + ISO 周，递归构建 Year → Week → Project 树；年降序、周降序、同周内项目按任务数降序+名称升序；收件箱任务归入 `"_inbox"` 特殊组。
+  - 跨年周正确归入新年（如 2025-12-29 周一 → 2026 W1，符合 ISO 8601 规则）。
+  - `Tasks.tsx` 在 `viewMode === "project"` 分支挂载 `<ProjectView>`，复用列表/看板/日历 Tab 的同一份 `sortedTasks`（已含 view 过滤、extra 过滤、排序），并接通 complete/edit/delete/move/openDetail 回调。
+
+### 新增（Added）
+- **`src/lib/groupByWeekProject.ts`**：年-周-项目分组工具函数，导出 `groupTasksByWeekProject` / `projectNameMapFromList` / 类型 `YearGroup` / `WeekGroup` / `ProjectGroup` / `WeekProjectTree`。
+- **`src/lib/__tests__/groupByWeekProject.test.ts`**：11 个测试用例（空树、单任务、多年多周、收件箱归并、同周内排序、锚定日期 fallback、周标签格式、跨年周、monday/sunday YYYY-MM-DD 等）。
+- **`src/components/features/tasks/ProjectView.tsx`**：4 级层级视图组件 + YearSection / WeekSection / ProjectSection 三个子组件，各自 localStorage 持久化折叠状态。
+- **`src/components/features/tasks/__tests__/ViewSwitcher.test.tsx`**：更新 4 个 Tab 测试，新增「点击'项目'触发 onChange('project')」用例 + 「所有 ViewMode 枚举值都受支持」扩展为 4 项。
+
+### 修复（Fixed）
+- Fix: "任务台-列表右侧新增一个'项目'Tab，点击按年-周（第N周）-项目-任务 的层级关系展示" — 新增第 4 个 ViewMode + ProjectView 组件 + 4 级层级渲染 + ISO 周算法 + 跨年周规则。
+- Fix: 测试中 `2026-01-05` 实际属于 2026 W2（不是 W1），多任务多周测试改用 `2025-12-29`（属于 2026 W1）作为跨年周用例，更准确。
+
+### 测试
+- 前端 38 文件 / **358 测试**全部通过（+13：groupByWeekProject 11 + ViewSwitcher project tab 2）
+- `pnpm tsc -b` 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### 技术决策
+- **D-090**：项目 Tab 锚定日期优先级与 today/week 视图保持一致（due_date → started_at → created_at）— 复用 `getTaskAnchorDate`，确保无截止日期的任务在多个视图中行为一致（不会因视图不同而出现在不同周/不同月）。
+- **D-091**：周标签格式「第 28 周 (07-06 ~ 07-12)」— ISO 周数 + 括号内显示本周起止月日，方便用户一眼对应到日历。
+- **D-092**：4 级折叠状态各自独立 localStorage key — 年/周/项目的折叠偏好分开存储，避免折叠/展开状态在不同维度上互相干扰；通过 `tasks.projectTab.collapsedYears` / `.collapsedWeeks` / `.collapsedProjects` 三个 key。
+
+---
+
 ## [2.0.0] - 2026-07-09
 
 ### 重大变更（Changed）

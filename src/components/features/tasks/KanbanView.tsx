@@ -7,6 +7,12 @@
  * 拖拽（v1.7.0）：卡片可拖到不同状态列，松手后调用 onMoveStatus 切换状态。
  * - onDragStart：把 task.id 写入 dataTransfer
  * - onDrop：读取 task.id，若目标列状态不同则触发 onMoveStatus
+ *
+ * 主题色（v2.1.0）：每列用对应状态色
+ * - 列头（column header）：状态色实色背景 + 白字
+ * - 列容器边框：状态色边框
+ * - 卡片左边框：状态色 3px 竖条
+ * - 颜色由 CSS 变量 --status-{key}-{bg/border} 驱动，浅色 / 深色自动适配
  */
 import { useState } from "react";
 import { Check, Inbox } from "lucide-react";
@@ -114,6 +120,7 @@ function KanbanColumn({
   isDragOver,
   setDragOverCol,
 }: ColumnProps) {
+  // 列容器边框 / 背景使用 CSS 变量（v2.1.0 主题感知）
   return (
     <div
       data-testid={`kanban-col-${column.key}`}
@@ -138,14 +145,27 @@ function KanbanColumn({
         }
         setDraggingId(null);
       }}
+      style={{
+        // 列边框用对应状态色（v2.1.0）
+        borderColor: `hsl(var(--status-${column.key}-border))`,
+        background: `hsl(var(--status-${column.key}-bg) / 0.35)`,
+      }}
       className={cn(
-        "flex h-full flex-col rounded-lg border border-border bg-card transition-colors",
-        isDragOver && "border-primary bg-primary/5 ring-1 ring-primary/30"
+        "flex h-full flex-col rounded-lg border-2 transition-all",
+        isDragOver && "ring-2 ring-offset-1 ring-offset-background"
       )}
     >
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
+      <div
+        // 列头：状态色实色 + 白字
+        style={{
+          background: `hsl(var(--status-${column.key}))`,
+        }}
+        className="flex items-center justify-between rounded-t-[6px] px-3 py-2 text-white"
+      >
         <span className="text-sm font-semibold">{column.label}</span>
-        <span className="text-xs text-muted-foreground">{tasks.length}</span>
+        <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
+          {tasks.length}
+        </span>
       </div>
       <div className="flex-1 space-y-2 p-2">
         {tasks.length === 0 ? (
@@ -157,6 +177,7 @@ function KanbanColumn({
             <KanbanCard
               key={t.id}
               task={t}
+              columnKey={column.key}
               onComplete={onComplete}
               onEdit={onEdit}
               onOpenDetail={onOpenDetail}
@@ -174,6 +195,7 @@ function KanbanColumn({
 
 interface CardProps {
   task: Task;
+  columnKey: Status;
   onComplete?: (taskId: string) => void;
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
@@ -185,6 +207,7 @@ interface CardProps {
 
 function KanbanCard({
   task,
+  columnKey,
   onComplete,
   onEdit,
   onOpenDetail,
@@ -210,13 +233,21 @@ function KanbanCard({
       }}
       onDragEnd={onDragEnd}
       className={cn(
-        "group cursor-pointer rounded-md border border-border bg-background p-2 shadow-sm transition-colors hover:bg-secondary",
+        "group relative cursor-pointer overflow-hidden rounded-md border border-border bg-card p-2 pl-3 shadow-sm transition-colors hover:bg-secondary",
         isDragging && "opacity-40"
       )}
       onClick={() => onOpenDetail?.(task.id)}
     >
+      {/* 卡片左边框：状态色 3px 竖条（v2.1.0 主题感知） */}
       <div
-        className="text-sm font-medium leading-snug"
+        aria-hidden
+        className="absolute left-0 top-0 h-full w-[3px]"
+        style={{ background: `hsl(var(--status-${columnKey}))` }}
+      />
+
+      <div
+        // v2.1.0 修复：长标题 / URL 截 2 行换行，不再 truncate 截断
+        className="text-sm font-medium leading-snug break-words line-clamp-2"
       >
         {task.title}
       </div>
@@ -225,10 +256,10 @@ function KanbanCard({
           <span
             className={cn(
               "rounded px-1.5 py-0.5 text-[10px] font-medium",
-              task.priority === 0 && "bg-red-100 text-red-700",
-              task.priority === 1 && "bg-amber-100 text-amber-700",
-              task.priority === 2 && "bg-blue-100 text-blue-700",
-              task.priority === 3 && "bg-gray-100 text-gray-700"
+              task.priority === 0 && "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
+              task.priority === 1 && "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+              task.priority === 2 && "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+              task.priority === 3 && "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
             )}
           >
             {PRIORITY_LABELS[task.priority] ?? `P${task.priority}`}

@@ -1,13 +1,15 @@
 /**
- * 悬浮球窗口（Tauri 子窗口，v2.0.0 重构）
+ * 悬浮球窗口（Tauri 子窗口，v2.1.0 重构）
  *
  * 形状：圆形（`rounded-full`，64x64）
  * 颜色：半透明浅蓝（`bg-sky-500/60`）+ 白色文字
  *
- * 交互（v2.0.0）：
+ * 交互（v2.1.0）：
  * - **双击** = 结束专注（focus_stop）+ 关闭悬浮球
  * - **按住拖动** = 移动悬浮球位置（整个球可拖，移动距离 > 5px 触发 startDragging）
- * - **右键菜单** = 暂停/恢复 + 结束专注并关闭
+ * - **右键菜单** = 暂停/恢复 + 结束专注并关闭 + 仅隐藏
+ *   - v2.1.0：菜单固定在球体**左上方**展示，避开窗口右下角边界
+ *   - 菜单不再因 click 触发 close handler（mousedown 时已 stopPropagation）
  * - 单击不再触发暂停（v2.0.0 取消，暂停改由右键菜单控制）
  * - 中央时间区显示倒计时/正计时
  * - 暂停时叠加 ⏸ 图标
@@ -26,16 +28,13 @@ import type { FocusStats } from "@/types/focus";
 import { call } from "@/lib/tauri";
 import { POMODORO_MINUTES } from "@/types/focus";
 
-/** 右键菜单状态 */
-interface ContextMenuState {
-  x: number;
-  y: number;
-}
-
 export function FloatingBall() {
   const [state, setState] = useState<FloatingBallState | null>(null);
   const [tick, setTick] = useState(0);
-  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [menu, setMenu] = useState<{ open: boolean; mounted: boolean }>({
+    open: false,
+    mounted: false,
+  });
   // ref 用于在双击判定中读取最新值（避免 stale closure）
   const stateRef = useRef<FloatingBallState | null>(null);
   stateRef.current = state;
@@ -104,7 +103,7 @@ export function FloatingBall() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ---- 拖动 + 双击判定（v2.0.0：整球可拖 + 双击结束）----
+  // ---- 拖动 + 双击判定（v2.1.0：整球可拖 + 双击结束）----
   // 拖动与点击的区分：pointerdown 记录起点，pointermove 移动 > 5px 才 startDragging；
   // pointerup 时若未拖动则视为点击，累计判定双击。
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
@@ -146,15 +145,26 @@ export function FloatingBall() {
     }
   }
 
-  /** 右键菜单：暂停/恢复 + 结束专注并关闭 */
+  /**
+   * 右键菜单：暂停/恢复 + 结束专注并关闭 + 仅隐藏
+   *
+   * v2.1.0 修复：
+   * - 菜单在球体**左上方**展开（fixed + 距离球体右侧 8px、上方 4px），
+   *   避免 240x240 窗口内右下角的菜单被裁剪
+   * - 使用 mounted 双阶段，避免 exit 动画期间 click 穿透到外层
+   */
   function onContextMenu(e: React.MouseEvent) {
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY });
+    setMenu({ open: true, mounted: true });
+  }
+
+  function closeMenu() {
+    setMenu((m) => (m.open ? { open: false, mounted: m.mounted } : m));
   }
 
   /** 切换暂停状态（右键菜单触发） */
   async function handleTogglePause() {
-    setMenu(null);
+    closeMenu();
     const cur = stateRef.current;
     if (!cur || !cur.session_id) return;
     try {
@@ -170,6 +180,7 @@ export function FloatingBall() {
 
   /** 双击 / 右键关闭：结束专注 + 关闭悬浮球 */
   async function handleStop() {
+    closeMenu();
     const cur = stateRef.current;
     if (!cur || !cur.session_id) return;
     // v2.0.0 需求 8：传实际消费秒数，让后端精确记录 actual_minutes
@@ -199,7 +210,7 @@ export function FloatingBall() {
 
   /** 仅隐藏悬浮球（右键菜单：关闭，不结束 session） */
   async function handleHideOnly() {
-    setMenu(null);
+    closeMenu();
     try {
       await call("floating_ball_hide");
     } catch {
@@ -207,17 +218,43 @@ export function FloatingBall() {
     }
   }
 
-  // 点击菜单外关闭菜单
+  // 菜单关闭后清理 mounted（避免双 mount 累积）
   useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("blur", close);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("blur", close);
+    if (!menu.open && menu.mounted) {
+      const t = setTimeout(() => {
+        setMenu((m) => ({ ...m, mounted: false }));
+      }, 150);
+      return () => clearTimeout(t);
+    }
+  }, [menu.open, menu.mounted]);
+
+  // 点击菜单外关闭菜单（用 mousedown 提前拦截，避免 click 穿透）
+  useEffect(() => {
+    if (!menu.open) return;
+    // 关闭菜单的统一函数（无参：mousedown/blur 共用）
+    const close = () => {
+      closeMenu();
     };
-  }, [menu]);
+    // mousedown：点击菜单外关闭（需要在 click 前拦截）
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest("[data-testid='floating-ball-context-menu']")) {
+        return;
+      }
+      close();
+    };
+    // blur：窗口失焦时关闭（如切换到其它应用）
+    const onBlur: EventListener = () => {
+      close();
+    };
+    window.addEventListener("mousedown", onMouseDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown, true);
+      window.removeEventListener("blur", onBlur);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu.open]);
 
   if (!state) {
     return (
@@ -319,26 +356,41 @@ export function FloatingBall() {
         </span>
       </div>
 
-      {/* 右键菜单（v2.0.0） */}
-      {menu && (
+      {/* 右键菜单（v2.1.0：固定在球体左上方，完全展开） */}
+      {menu.mounted && (
         <div
           data-testid="floating-ball-context-menu"
-          className="fixed z-50 min-w-[120px] rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg"
-          style={{ left: menu.x, top: menu.y }}
+          // 用 onPointerDown 拦截 mousedown 事件，避免菜单内 click 触发外层 close handler
           onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          className={cn(
+            "fixed z-50 min-w-[140px] rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-2xl transition-opacity",
+            menu.open ? "opacity-100" : "pointer-events-none opacity-0"
+          )}
+          style={{
+            // 球体在右下角（m-2 = 8px）→ 菜单固定在球体右上方
+            // 球体实际位置: bottom=8px, right=8px, 64x64
+            // 菜单: bottom = 8(球体底) + 64(球高) + 4(间距) = 76px
+            //       right = 8(球体右) + 64(球宽) + 4(间距) = 76px
+            bottom: 76,
+            right: 76,
+          }}
         >
           <button
             data-testid="floating-ball-menu-toggle-pause"
-            className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent"
-            onClick={() => void handleTogglePause()}
+            className="block w-full rounded px-3 py-1.5 text-left hover:bg-accent"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleTogglePause();
+            }}
           >
             {state.paused ? "恢复" : "暂停"}
           </button>
           <button
             data-testid="floating-ball-menu-stop"
-            className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent"
-            onClick={() => {
-              setMenu(null);
+            className="block w-full rounded px-3 py-1.5 text-left hover:bg-accent"
+            onClick={(e) => {
+              e.stopPropagation();
               void handleStop();
             }}
           >
@@ -346,8 +398,11 @@ export function FloatingBall() {
           </button>
           <button
             data-testid="floating-ball-menu-hide"
-            className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent"
-            onClick={() => void handleHideOnly()}
+            className="block w-full rounded px-3 py-1.5 text-left hover:bg-accent"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleHideOnly();
+            }}
           >
             仅隐藏
           </button>
@@ -355,4 +410,9 @@ export function FloatingBall() {
       )}
     </div>
   );
+}
+
+/** 简易 className 合并（不依赖外部 utils/避免循环 import） */
+function cn(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" ");
 }

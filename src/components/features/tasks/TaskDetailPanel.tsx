@@ -538,6 +538,10 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
       : elapsedSec;
 
   // 启动专注
+  // v2.1.0 修复：收件箱任务（无 project_id）也能正常启动悬浮球
+  // - 之前 sendFloatingBallState 仅在 isThisTask=true 时触发；如果 current_session 还没拉到，
+  //   emit 会因为没有 subscriber 而丢失；主窗口的 useEffect 一直依赖 stats 的 5s refetch
+  // - 现在 handleStart 在 mutation 成功后立即 emit 初始 state，确保子窗口收到
   const handleStart = async (m: "pomodoro" | "free") => {
     if (!taskId) return;
     try {
@@ -551,7 +555,7 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
       }
       // 启动新 session（返回创建的 FocusSession）
       const session = await startMutation.mutateAsync({ task_id: taskId, mode: m });
-      // 弹出桌面悬浮球
+      // 弹出桌面悬浮球（v2.1.0：openFloatingBall 内部不再静默 catch，错误会冒到 console）
       await openFloatingBall();
       // 【关键修复】立刻推送初始状态给悬浮球，不等 isThisTask 渲染环：
       // 子窗口 listen 注册需要时间，先 emit 一个初始 state 让悬浮球立刻
@@ -567,7 +571,9 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
         session_id: session.id,
       });
     } catch (e) {
-      // ignore
+      // v2.1.0：记录启动失败到 console，便于排查
+      // eslint-disable-next-line no-console
+      console.error("[FocusLauncher] handleStart failed:", e);
     }
   };
 

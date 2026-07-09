@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-09（v2.0.0：T-1017 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
+> 上次更新：2026-07-09（v2.1.0：T-1018 任务台-列表新增「项目」Tab（年-周-项目-任务层级））
 
 ---
 
@@ -1273,6 +1273,52 @@
   - **D-091**：focus_sessions.project_id 可空 — 收件箱任务（无项目）也能启动专注计时，迁移用 SQLite 表重建方式修改约束
   - **D-092**：actual_minutes 计算优先级 — 前端传 duration_seconds 时优先用（番茄钟 = 倒计时总长 - 剩余秒，自由计时 = 已累计秒），未传时回退墙钟减暂停时长
 
+### T-1018：任务台-列表新增「项目」Tab（年-周-项目-任务层级）✅
+
+- **状态**：✅ 已完成（2026-07-09，v2.1.0）
+- **前置依赖**：T-1015（列表 Tab）+ T-1017（任务状态清晰化）
+- **用户需求**：任务台-列表右侧新增一个「项目」Tab，点击按年-周（第N周）-项目-任务 的层级关系展示，方便用户查看每周项目完成情况
+- **产出**：
+  - **`src/lib/groupByWeekProject.ts`**（v2.1.0 新工具）
+    - `groupTasksByWeekProject(tasks, projectNameMap?)`：按「锚定日期」（due_date → started_at → created_at）计算 ISO 年 + ISO 周，构建 Year → Week → Project 树
+    - 年降序、周降序、同周内项目按任务数降序 + 项目名升序
+    - 收件箱任务归入 `"_inbox"` 特殊组（id 固定，显示名「收件箱」）
+    - 周标签格式：`第 28 周 (07-06 ~ 07-12)`
+    - 跨年周正确归入新年（2025-12-29 周一 → 2026 W1，符合 ISO 8601）
+    - 类型导出：`YearGroup` / `WeekGroup` / `ProjectGroup` / `WeekProjectTree`
+    - 辅助函数 `projectNameMapFromList(projects)`：从 `Project[]` 构造 id→name Map
+  - **`src/lib/__tests__/groupByWeekProject.test.ts`**（11 个新测试）
+    - 空任务列表、单任务、多年多周、收件箱归并、同周内排序、锚定日期 fallback、周标签格式、跨年周、monday/sunday YYYY-MM-DD 等
+  - **`src/components/features/tasks/ProjectView.tsx`**（v2.1.0 新组件）
+    - 4 级层级渲染：YearSection → WeekSection → ProjectSection → TaskItem 列表
+    - 各级可折叠：chevron 按钮 + hover 高亮
+    - 折叠状态写入 localStorage（3 个独立 key：`tasks.projectTab.collapsedYears` / `.collapsedWeeks` / `.collapsedProjects`）
+    - 年级显示总任务数 + 已完成数；周级显示本周任务数 + 完成数；项目级显示完成进度（`{doneCount}/{total}` + 100% 时显示「已完成」徽章）
+    - 收件箱项目用 Inbox 图标，其他用 Folder/FolderOpen 图标
+    - 任务行复用 `TaskItem`，支持 complete / edit / delete / move / openDetail
+  - **`src/components/features/tasks/ViewSwitcher.tsx`**（升级为 4 Tab）
+    - `ViewMode` 新增 `"project"` 枚举值
+    - OPTIONS 数组新增 `{ key: "project", label: "项目", icon: FolderTree }`
+    - 按钮添加 `data-testid="view-switcher-{key}"` 便于测试
+  - **`src/components/features/tasks/__tests__/ViewSwitcher.test.tsx`**（4 Tab 测试）
+    - 渲染 4 个按钮（列表/看板/日历/项目）
+    - 新增「点击'项目'触发 onChange('project')」用例
+    - 「所有 ViewMode 枚举值都受支持」扩展为 4 项
+  - **`src/routes/Tasks.tsx`** 集成 ProjectView
+    - 导入 `ProjectView` 组件
+    - 在 `viewMode === "project"` 分支挂载 `<ProjectView>`，复用 `sortedTasks` + `projects`
+    - 接通 complete/edit/delete/move/openDetail 回调
+- **关键设计**：
+  - **D-090**：项目 Tab 锚定日期优先级与 today/week 视图保持一致（due_date → started_at → created_at）— 复用 `getTaskAnchorDate`，确保无截止日期的任务在多个视图中行为一致
+  - **D-091**：周标签格式「第 N 周 (MM-DD ~ MM-DD)」— ISO 周数 + 括号内显示本周起止月日，方便用户一眼对应到日历
+  - **D-092**：4 级折叠状态各自独立 localStorage key — 年/周/项目的折叠偏好分开存储，避免折叠/展开状态在不同维度上互相干扰
+- **测试**：
+  - 前端 38 个测试文件 / **358 个测试**全部通过（+13：groupByWeekProject 11 + ViewSwitcher project tab 2）
+  - `pnpm tsc -b` 0 错误
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+- **修复**：
+  - 测试中 `2026-01-05` 实际属于 2026 W2（不是 W1），多任务多周测试改用 `2025-12-29`（属于 2026 W1）作为跨年周用例，更准确
+
 ---
 
 ## 完成度统计
@@ -1301,10 +1347,11 @@
 | T-1015 | 1   | 1    | 100% | （v1.8.0 附件原文件名上传 + 重命名 + 看板拖拽修复 + 项目看板布局 + 列表已取消分组）
 | T-1016 | 1   | 1    | 100% | （v1.9.0 项目任务拖拽 + 日历页面 + 项目颜色 + 备注复盘）
 | T-1017 | 1   | 1    | 100% | （v2.0.0 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
-| **合计** | 56  | 56   | 100% |
+| T-1018 | 1   | 1    | 100% | （v2.1.0 任务台-列表新增「项目」Tab：年-周-项目-任务 4 级层级 + ISO 周算法 + 跨年周规则 + 各级独立折叠持久化）
+| **合计** | 57  | 57   | 100% |
 
 **测试统计**：
-- 前端 vitest：38 个测试文件，**345 个测试** ✅ 全部通过
+- 前端 vitest：38 个测试文件，**358 个测试** ✅ 全部通过
 - 后端 cargo test：16 个测试模块，**129 个测试** ✅ 全部通过
 
 ---

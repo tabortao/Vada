@@ -11,6 +11,7 @@ import { SortSelector } from "@/components/features/tasks/SortSelector";
 import { FilterSelector } from "@/components/features/tasks/FilterSelector";
 import { KanbanView } from "@/components/features/tasks/KanbanView";
 import { CalendarView } from "@/components/features/tasks/CalendarView";
+import { ProjectView } from "@/components/features/tasks/ProjectView";
 import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
 import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
 import { CompletedTaskSection } from "@/components/features/tasks/CompletedTaskSection";
@@ -161,6 +162,21 @@ export function Tasks() {
               tasks={sortedTasks}
               projects={projects}
               onEdit={handleEdit}
+              onOpenDetail={handleOpenDetail}
+            />
+          ) : viewMode === "project" ? (
+            <ProjectView
+              tasks={sortedTasks}
+              projects={projects}
+              onComplete={(t) =>
+                completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+              }
+              onEdit={(t) => {
+                setEditingTask(t);
+                setDialogOpen(true);
+              }}
+              onDelete={(t) => deleteTask.mutate(t.id)}
+              onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
               onOpenDetail={handleOpenDetail}
             />
           ) : (

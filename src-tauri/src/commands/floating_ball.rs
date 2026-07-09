@@ -6,6 +6,11 @@
 //! 窗口 label: `floating-ball`
 //! 入口页面：前端路由 `/floating-ball`（实际通过 `WebviewUrl::App("floating-ball")` 加载）
 //! 状态推送：前端通过 `floating-ball:state` 事件把计时状态从主窗口推到子窗口
+//!
+//! 窗口尺寸（v2.1.0）：
+//! - 球体：64x64，位于窗口右下角（m-2 内边距）
+//! - 窗口：240x240，给右键菜单（≥ 120px 宽、~100px 高）留出展开空间
+//! - 右键菜单会浮在球体左上方，避免被窗口裁剪
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -23,11 +28,14 @@ pub async fn floating_ball_show(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    // 新建：右下角浮窗（v1.5.0 球形：90x90，含 64x64 圆 + 边距）
+    // v2.1.0：窗口 240x240（容纳 64x64 球体 + 120px 右键菜单 + 边距）
+    // - 内边距 8px（m-2 = 8px）
+    // - 球体 64x64 占右下角
+    // - 右键菜单在球体左上方展开，剩余空间足够
     WebviewWindowBuilder::new(&app, BALL_LABEL, WebviewUrl::App(BALL_URL_PATH.into()))
         .title("Vada 悬浮球")
-        .inner_size(96.0, 96.0)
-        .min_inner_size(80.0, 80.0)
+        .inner_size(240.0, 240.0)
+        .min_inner_size(120.0, 120.0)
         .resizable(false)
         .decorations(false)
         .transparent(true)
