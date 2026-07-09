@@ -306,8 +306,13 @@ function InfoRow({
 }
 
 /**
- * 项目内部任务列表：未完成在上，已完成按"YYYY-MM"月份折叠。
- * 每个月份折叠组默认展开，按月份从近到远排序。
+ * 项目内部任务看板：2 行 2 列布局。
+ *
+ * - 第 1 行：待办 + 进行中（grid-cols-2，始终展开）
+ * - 第 2 行：已完成 + 已取消（grid-cols-2，可折叠，默认折叠）
+ *
+ * 与任务台 KanbanView 不同：项目内任务更聚焦于"看每个状态有哪些"，
+ * 已完成 / 已取消的任务数量通常较多，默认折叠腾出空间给活跃任务。
  */
 function ProjectTaskList({
   tasks,
@@ -322,104 +327,131 @@ function ProjectTaskList({
   onDelete: (t: Task) => void;
   project: Project;
 }) {
-  // 未完成（待办 / 进行中 / 已取消）
-  const activeTasks = tasks.filter((t) => t.status !== "done");
-  // 已完成按月份分组（按 completed_at）
-  const doneByMonth = new Map<string, Task[]>();
-  for (const t of tasks.filter((t) => t.status === "done")) {
-    const month = t.completed_at ? t.completed_at.slice(0, 7) : "未知时间";
-    if (!doneByMonth.has(month)) doneByMonth.set(month, []);
-    doneByMonth.get(month)!.push(t);
-  }
-  // 月份从近到远
-  const sortedMonths = Array.from(doneByMonth.keys()).sort((a, b) => b.localeCompare(a));
+  const todoTasks = tasks.filter((t) => t.status === "todo");
+  const doingTasks = tasks.filter((t) => t.status === "doing");
+  const doneTasks = tasks.filter((t) => t.status === "done");
+  const cancelledTasks = tasks.filter((t) => t.status === "cancelled");
 
   return (
     <div className="space-y-3" data-testid="project-task-list">
-      {/* 未完成 */}
-      {activeTasks.length > 0 && (
-        <div className="space-y-1" data-testid="project-active-tasks">
-          {activeTasks.map((t) => (
-            <TaskItem
-              key={t.id}
-              task={t}
-              onComplete={() => onComplete(t)}
-              onEdit={() => onEdit(t)}
-              onDelete={() => onDelete(t)}
-              onMove={() => {}}
-              projects={[project]}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* 已完成按月份折叠 */}
-      {sortedMonths.map((month) => (
-        <DoneMonthGroup
-          key={month}
-          month={month}
-          tasks={doneByMonth.get(month)!}
+      {/* 第 1 行：待办 + 进行中 */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <ProjectTaskColumn
+          title="待办"
+          tasks={todoTasks}
           onComplete={onComplete}
           onEdit={onEdit}
           onDelete={onDelete}
           project={project}
+          testId="project-col-todo"
         />
-      ))}
+        <ProjectTaskColumn
+          title="进行中"
+          tasks={doingTasks}
+          onComplete={onComplete}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          project={project}
+          testId="project-col-doing"
+        />
+      </div>
+
+      {/* 第 2 行：已完成 + 已取消（默认折叠） */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <ProjectTaskColumn
+          title="已完成"
+          tasks={doneTasks}
+          onComplete={onComplete}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          project={project}
+          defaultCollapsed
+          testId="project-col-done"
+        />
+        <ProjectTaskColumn
+          title="已取消"
+          tasks={cancelledTasks}
+          onComplete={onComplete}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          project={project}
+          defaultCollapsed
+          testId="project-col-cancelled"
+        />
+      </div>
     </div>
   );
 }
 
-/** 已完成月份折叠组（默认展开） */
-function DoneMonthGroup({
-  month,
+/**
+ * 项目任务看板单列：标题 + 计数 + 可折叠。
+ * - defaultCollapsed=true 的列（已完成 / 已取消）默认收起，点击标题展开
+ * - 待办 / 进行中列始终展开
+ */
+function ProjectTaskColumn({
+  title,
   tasks,
   onComplete,
   onEdit,
   onDelete,
   project,
+  defaultCollapsed = false,
+  testId,
 }: {
-  month: string;
+  title: string;
   tasks: Task[];
   onComplete: (t: Task) => void;
   onEdit: (t: Task) => void;
   onDelete: (t: Task) => void;
   project: Project;
+  defaultCollapsed?: boolean;
+  testId: string;
 }) {
-  const [open, setOpen] = useState(true);
-  // 月份标签：YYYY-MM → YYYY年M月
-  const label = month === "未知时间" ? "未知时间" : (() => {
-    const [y, m] = month.split("-");
-    return `${y}年${Number(m)}月`;
-  })();
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
 
   return (
-    <div className="rounded-md border border-border" data-testid="project-done-month">
+    <div
+      className="flex flex-col rounded-lg border border-border bg-card"
+      data-testid={testId}
+    >
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-secondary/40"
-        aria-expanded={open}
+        onClick={() => setCollapsed((v) => !v)}
+        className="flex items-center justify-between border-b border-border px-3 py-2 text-left text-xs font-medium hover:bg-secondary/40"
+        aria-expanded={!collapsed}
       >
         <span className="flex items-center gap-1.5">
-          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          已完成 · {label} ({tasks.length})
+          {collapsed ? (
+            <ChevronRight className="h-3 w-3" />
+          ) : (
+            <ChevronDown className="h-3 w-3" />
+          )}
+          {title}
         </span>
+        <span className="text-[10px] tabular-nums text-muted-foreground">{tasks.length}</span>
       </button>
-      {open && (
-        <div className="space-y-1 border-t border-border px-1 py-1">
-          {tasks.map((t) => (
-            <TaskItem
-              key={t.id}
-              task={t}
-              onComplete={() => onComplete(t)}
-              onEdit={() => onEdit(t)}
-              onDelete={() => onDelete(t)}
-              onMove={() => {}}
-              projects={[project]}
-            />
-          ))}
+      {!collapsed && (
+        <div className="space-y-1 p-2">
+          {tasks.length === 0 ? (
+            <div className="rounded border border-dashed border-border py-4 text-center text-[10px] text-muted-foreground">
+              暂无
+            </div>
+          ) : (
+            tasks.map((t) => (
+              <TaskItem
+                key={t.id}
+                task={t}
+                onComplete={() => onComplete(t)}
+                onEdit={() => onEdit(t)}
+                onDelete={() => onDelete(t)}
+                onMove={() => {}}
+                projects={[project]}
+              />
+            ))
+          )}
         </div>
       )}
     </div>
   );
 }
+

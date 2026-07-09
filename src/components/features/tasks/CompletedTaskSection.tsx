@@ -1,18 +1,21 @@
 /**
- * 已完成任务折叠区
+ * 任务折叠区（已完成 / 已取消）
  *
  * - 渲染在「活跃任务分组」之后，列表视图底部
- * - 标题显示「已完成 (N)」+ 折叠 chevron
- * - 默认展开（state 初值 false）
- * - 折叠状态写入 localStorage（key: tasks.completedCollapsed），跨刷新保持
+ * - 标题显示「{label} (N)」+ 折叠 chevron
+ * - 折叠状态写入 localStorage（key 因 variant 而异），跨刷新保持
+ * - 已完成（done）：默认展开
+ * - 已取消（cancelled）：默认折叠（v1.8.0）
  * - 每条任务复用 TaskItem：勾选 = 重新打开（reopen），仍支持编辑 / 删除 / 移动 / 详情
  */
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, CheckCircle2 } from "lucide-react";
+import { ChevronDown, ChevronRight, CheckCircle2, XCircle } from "lucide-react";
 import { TaskItem } from "./TaskItem";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
+
+type Variant = "done" | "cancelled";
 
 interface Props {
   tasks: Task[];
@@ -22,25 +25,42 @@ interface Props {
   onMove: (task: Task, projectId: string | null) => void;
   onOpenDetail: (taskId: string) => void;
   projects: Project[];
+  /** 折叠区类型：done=已完成 / cancelled=已取消。默认 done */
+  variant?: Variant;
 }
 
-const STORAGE_KEY = "tasks.completedCollapsed";
+const STORAGE_KEYS: Record<Variant, string> = {
+  done: "tasks.completedCollapsed",
+  cancelled: "tasks.cancelledCollapsed",
+};
 
-/** 读取折叠偏好（SSR / 测试环境无 localStorage 时返回 false = 默认展开） */
-function readCollapsed(): boolean {
-  if (typeof window === "undefined") return false;
+const LABELS: Record<Variant, string> = {
+  done: "已完成",
+  cancelled: "已取消",
+};
+
+/** 默认折叠：done 不折叠（false），cancelled 折叠（true） */
+const DEFAULT_COLLAPSED: Record<Variant, boolean> = {
+  done: false,
+  cancelled: true,
+};
+
+/** 读取折叠偏好（SSR / 测试环境无 localStorage 时返回默认值） */
+function readCollapsed(variant: Variant): boolean {
+  if (typeof window === "undefined") return DEFAULT_COLLAPSED[variant];
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "1";
+    const v = window.localStorage.getItem(STORAGE_KEYS[variant]);
+    return v === null ? DEFAULT_COLLAPSED[variant] : v === "1";
   } catch {
-    return false;
+    return DEFAULT_COLLAPSED[variant];
   }
 }
 
 /** 写入折叠偏好（异常吞掉，避免隐私模式 / 配额满时炸） */
-function writeCollapsed(collapsed: boolean) {
+function writeCollapsed(variant: Variant, collapsed: boolean) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, collapsed ? "1" : "0");
+    window.localStorage.setItem(STORAGE_KEYS[variant], collapsed ? "1" : "0");
   } catch {
     // ignore
   }
@@ -54,45 +74,54 @@ export function CompletedTaskSection({
   onMove,
   onOpenDetail,
   projects,
+  variant = "done",
 }: Props) {
-  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
+  const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed(variant));
+  const label = LABELS[variant];
+  const testId = variant === "cancelled" ? "cancelled-task-section" : "completed-task-section";
+  const toggleTestId = variant === "cancelled" ? "cancelled-toggle" : "completed-toggle";
+  const listTestId = variant === "cancelled" ? "cancelled-task-list" : "completed-task-list";
 
   // 同步到 localStorage
   useEffect(() => {
-    writeCollapsed(collapsed);
-  }, [collapsed]);
+    writeCollapsed(variant, collapsed);
+  }, [variant, collapsed]);
 
   return (
     <section
       className="mt-2 border-t border-border pt-3"
-      data-testid="completed-task-section"
+      data-testid={testId}
     >
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
         aria-expanded={!collapsed}
-        aria-controls="completed-task-list"
+        aria-controls={listTestId}
         className={cn(
           "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-muted-foreground transition-colors",
           "hover:bg-secondary/40 hover:text-foreground",
         )}
-        data-testid="completed-toggle"
+        data-testid={toggleTestId}
       >
         {collapsed ? (
           <ChevronRight className="h-3.5 w-3.5" />
         ) : (
           <ChevronDown className="h-3.5 w-3.5" />
         )}
-        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-        <span>已完成</span>
+        {variant === "done" ? (
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+        ) : (
+          <XCircle className="h-3.5 w-3.5 text-red-500" />
+        )}
+        <span>{label}</span>
         <span className="text-[10px] tabular-nums">({tasks.length})</span>
       </button>
 
       {!collapsed && (
         <div
-          id="completed-task-list"
+          id={listTestId}
           className="mt-1.5 space-y-1"
-          data-testid="completed-task-list"
+          data-testid={listTestId}
         >
           {tasks.map((t) => (
             <TaskItem

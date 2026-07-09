@@ -228,3 +228,117 @@ describe("CompletedTaskSection", () => {
     expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "false");
   });
 });
+
+describe("CompletedTaskSection - cancelled variant（v1.8.0）", () => {
+  const cancelledTasks: Task[] = [
+    {
+      ...sampleTasks[0],
+      id: "c1",
+      status: "cancelled",
+      title: "废弃的功能",
+      completed_at: null,
+    },
+  ];
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("cancelled variant 默认折叠：列表不渲染 + aria-expanded=false", () => {
+    render(
+      <CompletedTaskSection
+        variant="cancelled"
+        tasks={cancelledTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    expect(screen.getByTestId("cancelled-task-section")).toBeInTheDocument();
+    expect(screen.getByTestId("cancelled-toggle")).toHaveTextContent("已取消");
+    expect(screen.getByTestId("cancelled-toggle")).toHaveTextContent("(1)");
+    expect(screen.queryByTestId("cancelled-task-list")).not.toBeInTheDocument();
+    expect(screen.getByTestId("cancelled-toggle")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("cancelled variant 点击展开后渲染任务", async () => {
+    const user = userEvent.setup();
+    render(
+      <CompletedTaskSection
+        variant="cancelled"
+        tasks={cancelledTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    await user.click(screen.getByTestId("cancelled-toggle"));
+    expect(screen.getByTestId("cancelled-task-list")).toBeInTheDocument();
+    expect(screen.getByText("废弃的功能")).toBeInTheDocument();
+  });
+
+  it("cancelled variant 折叠状态写入 tasks.cancelledCollapsed", async () => {
+    const user = userEvent.setup();
+    render(
+      <CompletedTaskSection
+        variant="cancelled"
+        tasks={cancelledTasks}
+        onComplete={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onOpenDetail={vi.fn()}
+        projects={sampleProjects}
+      />,
+    );
+    // 默认折叠 → 1
+    expect(window.localStorage.getItem("tasks.cancelledCollapsed")).toBe("1");
+    // 点击展开 → 0
+    await user.click(screen.getByTestId("cancelled-toggle"));
+    expect(window.localStorage.getItem("tasks.cancelledCollapsed")).toBe("0");
+  });
+
+  it("cancelled variant 与 done variant 共存不冲突", () => {
+    // 同时渲染两个折叠区，localStorage 各自独立
+    render(
+      <div>
+        <CompletedTaskSection
+          variant="done"
+          tasks={sampleTasks}
+          onComplete={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onMove={vi.fn()}
+          onOpenDetail={vi.fn()}
+          projects={sampleProjects}
+        />
+        <CompletedTaskSection
+          variant="cancelled"
+          tasks={cancelledTasks}
+          onComplete={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onMove={vi.fn()}
+          onOpenDetail={vi.fn()}
+          projects={sampleProjects}
+        />
+      </div>,
+    );
+    // 两个折叠区都存在
+    expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
+    expect(screen.getByTestId("cancelled-task-section")).toBeInTheDocument();
+    // 各自 localStorage 独立
+    expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("0");
+    expect(window.localStorage.getItem("tasks.cancelledCollapsed")).toBe("1");
+  });
+});

@@ -1128,6 +1128,47 @@
   - **D-080**：状态机维护 `completed_at` 在 service 层而非前端，避免每个调用方都要重复写维护逻辑；cancelled 保留 `completed_at` 便于恢复时还原
   - **D-081**：看板拖拽用原生 HTML5 drag-and-drop API（不引入 react-dnd 等重型库），KISS 原则；onMoveStatus 可选 prop 让组件复用性更好
 
+### T-1015：附件原文件名上传 + 重命名 + 看板拖拽修复 + 项目看板布局 + 列表已取消分组 ✅
+
+- **状态**：✅ 已完成（2026-07-09，v1.8.0）
+- **工时**：~70 min
+- **前置依赖**：T-1014（看板拖拽 + 状态机）+ T-401（附件管理）+ T-905（CompletedTaskSection）
+- **用户需求**：
+  1. 任务附件不需要重命名了，按附件原本的名称上传；但需要支持附件的重命名功能
+  2. 任务台看板 Tab 中的任务无法拖拽进行分类（进行中、已完成等）
+  3. 项目-任务 Tab 中任务需要看板方式展示，进行中和待办占一行两列，已完成和已取消占一行两列。已完成已取消可以折叠，默认折叠状态
+  4. 任务台列表 Tab 中需要显示已取消分组，默认折叠
+- **产出**：
+  - **后端附件上传不重命名 + 重命名功能**
+    - `attachment_service.rs::upload`：移除时间戳前缀，使用原文件名；新增 `resolve_unique_dest(dir, file_name)` 辅助函数处理同名冲突（已存在则附加 `_<YYYYMMDD_HH_MM_NNN>` 后缀）
+    - `attachment_service.rs::rename(id, new_name)`：校验新名称非空且不含路径分隔符；`std::fs::rename` 移动物理文件；DB 同步更新 file_name / relative_path / absolute_path / mime_type
+    - `commands/attachment.rs::attachment_rename`：新 IPC 命令，已注册到 lib.rs invoke_handler
+  - **任务台看板拖拽修复**
+    - `tauri.conf.json` 主窗口配置添加 `"dragDropEnabled": false`，让 HTML5 drag-and-drop 事件在 Tauri webview 中正常工作（Tauri 默认 `dragDropEnabled=true` 拦截 HTML5 拖拽转成原生文件拖放事件）
+    - AttachmentPanel 移除 `getCurrentWebview().onDragDropEvent` 监听（dragDropEnabled=false 后失效），改为仅支持"选择文件上传"按钮交互
+  - **项目-任务 Tab 看板布局重构**
+    - `ProjectDetail.tsx`：删除旧的 `DoneMonthGroup`，重写 `ProjectTaskList` 为 2 行 2 列 grid 布局
+      - 第 1 行：待办 + 进行中（grid-cols-2，始终展开）
+      - 第 2 行：已完成 + 已取消（grid-cols-2，默认折叠，点击标题展开）
+    - 新增 `ProjectTaskColumn` 子组件：标题 + 计数 + 可折叠
+  - **任务台列表 Tab 显示已取消分组**
+    - `CompletedTaskSection.tsx`：扩展 `variant: "done" | "cancelled"` prop；新增 `STORAGE_KEYS` / `LABELS` / `DEFAULT_COLLAPSED` 三个 Record<Variant, T> 常量映射；cancelled variant 使用 XCircle 红色图标，默认折叠；testid 因 variant 而异
+    - `Tasks.tsx`：`splitDoneTasks` → `splitTasks`（三分组：active / done / cancelled）；列表视图渲染新增 cancelled 折叠区（在 completed 折叠区之后）
+- **测试**：
+  - 后端 `attachment_service` 7 个测试通过（新增 3 个：`upload_uses_original_filename` / `upload_appends_stamp_when_duplicate` / `rename_updates_filename_and_physical_file` / `rename_rejects_empty_and_path_separator`；改名 1 个：`upload_uses_stamped_filename` → `upload_uses_original_filename`）
+  - 后端 cargo test --lib **116 个测试**全部通过（+3）
+  - 前端 AttachmentPanel.test.tsx 重写：移除 4 个 drag-drop 测试（已废弃），新增 5 个重命名测试
+  - 前端 CompletedTaskSection.test.tsx 新增 4 个 cancelled variant 测试
+  - 前端 **325 测试**全部通过（+5：4 cancelled + 5 rename - 4 drag-drop = +5）
+  - `pnpm tsc -b` 0 错误 / `cargo check` 0 错误
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+- **关键设计**：
+  - **D-082**：附件上传使用原文件名而非时间戳前缀 — 用户更关心文件名可读性；DB.file_name 始终存原文件名，物理文件名可能因冲突附加后缀；通过 `resolve_unique_dest` 辅助函数统一处理冲突逻辑
+  - **D-083**：附件重命名通过 inline UI 而非弹窗 — 编辑模式直接在附件项位置渲染 input + 确认/取消按钮，避免遮挡列表；Enter / Esc 键盘快捷键提升输入效率
+  - **D-084**：禁用 Tauri webview `dragDropEnabled` 让 HTML5 拖拽工作 — Tauri 原生拖放与 HTML5 drag-and-drop 互斥；任务台看板拖拽是高频操作，附件拖拽上传改为按钮交互是合理取舍（后续若需恢复拖拽上传，需用 HTML5 File API + 临时文件方案）
+  - **D-085**：项目内任务看板 2×2 布局而非月份分组 — 月份分组在任务多时难以快速查看各状态分布；2×2 看板让用户一眼看清待办/进行中/已完成/已取消的数量与内容，已完成/已取消默认折叠腾出空间给活跃任务
+  - **D-086**：CompletedTaskSection 扩展为 generic variant 组件而非新建 CancelledTaskSection — 复用 95% 代码（折叠逻辑、localStorage、TaskItem 渲染）；通过 variant prop 区分 done/cancelled 的视觉差异（图标、颜色、默认折叠状态、localStorage key）
+
 ---
 
 ## 完成度统计
@@ -1153,11 +1194,12 @@
 | T-1012 | 1   | 1    | 100% | （v1.6.1 悬浮球拖动 + cmd 窗口消除 + 任务时长累计 + 图片灯箱）
 | T-1013 | 1   | 1    | 100% | （v1.6.2 任务状态清晰化 + 专注统计图标化 + 导航同步 + 月份折叠 + 状态分布统计）
 | T-1014 | 1   | 1    | 100% | （v1.7.0 状态下拉 + 看板拖拽 + 开始时间 + 日历兜底 + 视图归属梳理）
-| **合计** | 54  | 54   | 100% |
+| T-1015 | 1   | 1    | 100% | （v1.8.0 附件原文件名上传 + 重命名 + 看板拖拽修复 + 项目看板布局 + 列表已取消分组）
+| **合计** | 55  | 55   | 100% |
 
 **测试统计**：
-- 前端 vitest：36 个测试文件，**320 个测试** ✅ 全部通过
-- 后端 cargo test：14 个测试模块，**113 个测试** ✅ 全部通过
+- 前端 vitest：36 个测试文件，**325 个测试** ✅ 全部通过
+- 后端 cargo test：14 个测试模块，**116 个测试** ✅ 全部通过
 
 ---
 

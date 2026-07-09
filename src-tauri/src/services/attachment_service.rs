@@ -35,6 +35,9 @@ impl AttachmentService {
     }
 
     /// 上传附件：复制 source_path → 项目子目录，写入元数据
+    ///
+    /// v1.8.0：物理文件名使用原文件名（不再加时间戳前缀）。
+    /// 若目标路径已存在同名文件，则附加 `_<YYYYMMDD_HH_MM_NNN>` 后缀避免冲突。
     pub async fn upload(&self, input: AttachmentUploadInput) -> CmdResult<Attachment> {
         // 1. 校验项目存在 + 取 folder_path
         let project = ProjEntity::find_by_id(input.project_id.clone())
@@ -63,13 +66,12 @@ impl AttachmentService {
         let subdir = folder_path.join(category.subdir());
         std::fs::create_dir_all(&subdir)?;
 
-        // 5. 目标文件名：<YYYYMMDD_HH_MM_NNN>_<original_name>（v1.5.0：时间戳+3位随机数）
+        // 5. 目标文件名：v1.8.0 起使用原文件名；若已存在同名则附加时间戳后缀避免冲突
         let file_name = source
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or_else(|| AppError::Invalid("无法解析源文件名".into()))?;
-        let stamped = format!("{}_{}", attachment_stamp(), file_name);
-        let dest = subdir.join(&stamped);
+        let (stored_name, dest) = resolve_unique_dest(&subdir, file_name);
 
         // 6. 复制文件
         std::fs::copy(&source, &dest)?;
@@ -79,7 +81,7 @@ impl AttachmentService {
         let mime_type = guess_mime(file_name);
         let added_at = now_iso();
         let id = new_uuid();
-        let relative_path = format!("{}/{}", category.subdir(), stamped);
+        let relative_path = format!("{}/{}", category.subdir(), stored_name);
 
         // 8. 写入 DB
         let active = AttActive {
@@ -97,6 +99,79 @@ impl AttachmentService {
         };
         active.insert(self.db.as_ref()).await?;
         self.get(&id).await
+    }
+
+    /// 重命名附件：更新 DB.file_name + 物理文件名（保留扩展名规则由调用方决定）
+    ///
+    /// 行为：
+    /// - 新名称若与原物理文件同名 → 直接返回（无操作）
+    /// - 新名称在目标目录中已冲突 → 附加短随机后缀
+    /// - 物理文件被移动到新名；DB 同步更新 file_name / relative_path / absolute_path
+    /// - mime_type 不重新推断（按新扩展名重新猜测一次，保证一致性）
+    pub async fn rename(&self, id: &str, new_name: &str) -> CmdResult<Attachment> {
+        let m = AttEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("附件不存在: {id}")))?;
+
+        // 校验新名称非空且不含路径分隔符
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::Invalid("新文件名不能为空".into()));
+        }
+        if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+            return Err(AppError::Invalid("新文件名不能包含路径分隔符".into()));
+        }
+
+        // 原 DB.file_name 可能与物理文件名不同（v1.7.0 之前是 stamped 前缀），物理文件名取 absolute_path
+        let old_path = PathBuf::from(&m.absolute_path);
+        let parent = old_path
+            .parent()
+            .ok_or_else(|| AppError::Invalid("无法解析附件所在目录".into()))?;
+        // 物理文件原名（带 stamp）
+        let old_stored = old_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| AppError::Invalid("无法解析原物理文件名".into()))?;
+        if old_stored == trimmed {
+            // 物理文件名与新名相同：仅更新 DB.file_name（若与新名不同）
+            if m.file_name == trimmed {
+                return self.get(id).await;
+            }
+            let mut active: AttActive = m.into();
+            active.file_name = Set(trimmed.to_string());
+            let _ = active.update(self.db.as_ref()).await?;
+            return self.get(id).await;
+        }
+
+        // 计算新物理文件名（去冲突）
+        let (new_stored, new_path) = resolve_unique_dest(parent, trimmed);
+
+        // 物理重命名
+        std::fs::rename(&old_path, &new_path)?;
+
+        // 重新推断 mime_type（按新扩展名）
+        let new_mime = guess_mime(trimmed);
+
+        // 更新 DB
+        let mut active: AttActive = AttEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("附件不存在: {id}")))?
+            .into();
+        active.file_name = Set(trimmed.to_string());
+        // relative_path = <category>/<stored_name>，从旧值替换最后一段
+        let new_relative = match m.relative_path.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{new_stored}"),
+            None => new_stored.to_string(),
+        };
+        active.relative_path = Set(new_relative);
+        active.absolute_path = Set(new_path.to_string_lossy().to_string());
+        if new_mime.is_some() || m.mime_type.is_some() {
+            active.mime_type = Set(new_mime);
+        }
+        let _ = active.update(self.db.as_ref()).await?;
+        self.get(id).await
     }
 
     /// 按 ID 查询
@@ -189,6 +264,29 @@ fn parse_category(s: &str) -> Option<AttachmentCategory> {
         "other" => Some(AttachmentCategory::Other),
         _ => None,
     }
+}
+
+/// 解析目标文件名 → (实际存储名, 完整路径)
+///
+/// v1.8.0：默认使用原文件名。若目标路径已存在同名文件，则在文件名（去扩展名）后追加
+/// `_<YYYYMMDD_HH_MM_NNN>` 时间戳后缀避免冲突。
+///
+/// 例：`photo.png` 已存在 → `photo_20260709_15_30_001.png`
+fn resolve_unique_dest(dir: &Path, file_name: &str) -> (String, PathBuf) {
+    let direct = dir.join(file_name);
+    if !direct.exists() {
+        return (file_name.to_string(), direct);
+    }
+    // 已存在同名 → 加时间戳后缀
+    let path = Path::new(file_name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(file_name);
+    let ext = path.extension().and_then(|s| s.to_str());
+    let stamp = attachment_stamp();
+    let new_name = match ext {
+        Some(ext) => format!("{stem}_{stamp}.{ext}"),
+        None => format!("{stem}_{stamp}"),
+    };
+    (new_name.clone(), dir.join(&new_name))
 }
 
 /// 简易 MIME 推断（按扩展名）
@@ -454,7 +552,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_uses_stamped_filename() {
+    async fn upload_uses_original_filename() {
+        // v1.8.0：上传时使用原文件名（不再加时间戳前缀）
         let db = build_test_db().await;
         let (pid, data_dir) = seed_project(db.as_ref()).await;
         let src = data_dir.join("photo.png");
@@ -471,16 +570,120 @@ mod tests {
             .await
             .unwrap();
 
-        // 物理文件名应该以 <stamp>_photo.png 形式
+        // 物理文件名应等于原文件名
         let abs = PathBuf::from(&att.absolute_path);
-        let stamped_name = abs.file_name().unwrap().to_string_lossy().to_string();
-        assert!(
-            stamped_name.ends_with("_photo.png"),
-            "expected _photo.png suffix, got: {stamped_name}"
-        );
-        assert!(stamped_name.starts_with("2026") || stamped_name.starts_with("2025"));
+        let stored_name = abs.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(stored_name, "photo.png");
+        assert_eq!(att.file_name, "photo.png");
 
         // 物理清理
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn upload_appends_stamp_when_duplicate() {
+        // 同名文件已存在时附加时间戳后缀避免冲突
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let src = data_dir.join("dup.png");
+        std::fs::write(&src, b"first").unwrap();
+
+        let svc = AttachmentService::new(db.clone());
+        let att1 = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid.clone(),
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("reference".to_string()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(att1.file_name, "dup.png");
+
+        // 第二次上传同名文件 → 应加时间戳后缀
+        std::fs::write(&src, b"second").unwrap();
+        let att2 = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid,
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("reference".to_string()),
+            })
+            .await
+            .unwrap();
+        // DB.file_name 仍是原文件名（用户看到的是 dup.png）
+        assert_eq!(att2.file_name, "dup.png");
+        // 但物理文件名应有时间戳后缀
+        let abs2 = PathBuf::from(&att2.absolute_path);
+        let stored = abs2.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            stored.starts_with("dup_") && stored.ends_with(".png"),
+            "expected dup_<stamp>.png, got: {stored}"
+        );
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn rename_updates_filename_and_physical_file() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let src = data_dir.join("old_name.txt");
+        std::fs::write(&src, b"hello").unwrap();
+
+        let svc = AttachmentService::new(db);
+        let att = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid,
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("reference".to_string()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(att.file_name, "old_name.txt");
+
+        // 重命名
+        let renamed = svc.rename(&att.id, "new_name.txt").await.unwrap();
+        assert_eq!(renamed.file_name, "new_name.txt");
+        // 物理文件应该已被改名
+        let new_abs = PathBuf::from(&renamed.absolute_path);
+        let stored = new_abs.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(stored, "new_name.txt");
+        assert!(new_abs.is_file(), "renamed file should exist");
+
+        // 老文件路径应该不存在
+        let old_abs = PathBuf::from(&att.absolute_path);
+        assert!(!old_abs.exists(), "old file should be removed");
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn rename_rejects_empty_and_path_separator() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let src = data_dir.join("rename_me.txt");
+        std::fs::write(&src, b"x").unwrap();
+        let svc = AttachmentService::new(db);
+        let att = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid,
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("reference".to_string()),
+            })
+            .await
+            .unwrap();
+
+        // 空名
+        let err = svc.rename(&att.id, "   ").await.unwrap_err();
+        assert!(err.to_string().contains("不能为空"));
+
+        // 含路径分隔符
+        let err = svc.rename(&att.id, "a/b.txt").await.unwrap_err();
+        assert!(err.to_string().contains("路径分隔符"));
+
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 

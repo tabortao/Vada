@@ -22,6 +22,57 @@
 
 ---
 
+## [1.8.0] - 2026-07-09
+
+### 重大变更（Changed）
+- **附件上传使用原文件名 + 支持重命名（v1.8.0）**：附件上传不再加时间戳前缀，使用原文件名直接保存；若目标目录已存在同名文件则附加 `_<YYYYMMDD_HH_MM_NNN>` 时间戳后缀避免冲突。附件项新增 inline 重命名功能（点击 Pencil 按钮 → 输入新名 → Enter 提交 / Esc 取消）。
+  - 后端 `attachment_service::upload` 默认使用原文件名；新增 `resolve_unique_dest` 辅助函数处理同名冲突。
+  - 后端 `attachment_service::rename` 同步更新 DB.file_name + 物理文件名 + relative_path + absolute_path + mime_type。
+  - 后端 `attachment_rename` IPC 命令已注册到 lib.rs invoke_handler。
+  - 前端 `AttachmentPanel` 移除 `getCurrentWebview().onDragDropEvent` Tauri 原生拖拽监听（v1.8.0 禁用 dragDropEnabled 后失效），仅保留"选择文件上传"按钮交互。
+- **任务台看板 Tab 拖拽修复（v1.8.0）**：根因是 Tauri 2.x webview 默认 `dragDropEnabled=true` 会拦截 HTML5 drag-and-drop 事件并转成原生文件拖放事件，导致 `KanbanView` 的 `onDragStart`/`onDrop` 失效。修复方案：在 `tauri.conf.json` 主窗口配置添加 `"dragDropEnabled": false`，让 HTML5 drag-and-drop 工作。
+- **项目-任务 Tab 看板布局重构（v1.8.0）**：项目详情任务 Tab 从「按月份折叠」改为 2 行 2 列看板布局：
+  - 第 1 行：待办 + 进行中（grid-cols-2，始终展开）
+  - 第 2 行：已完成 + 已取消（grid-cols-2，默认折叠，点击标题展开）
+  - 删除旧的 `DoneMonthGroup` 组件，新增 `ProjectTaskList` + `ProjectTaskColumn` 子组件
+- **任务台列表 Tab 显示已取消分组（v1.8.0）**：扩展 `CompletedTaskSection` 为通用组件，通过 `variant: "done" | "cancelled"` prop 区分；`Tasks.tsx::splitDoneTasks` → `splitTasks`（三分组：active / done / cancelled），列表视图在已完成折叠区下方新增已取消折叠区（默认折叠）。两个折叠区各自 localStorage key 独立（`tasks.completedCollapsed` / `tasks.cancelledCollapsed`）。
+
+### 新增（Added）
+- **`src-tauri/src/services/attachment_service.rs::rename`**：附件重命名方法，校验新名称非空且不含路径分隔符
+- **`src-tauri/src/services/attachment_service.rs::resolve_unique_dest`**：辅助函数，处理同名文件冲突（默认原文件名，冲突时附加时间戳后缀）
+- **`src-tauri/src/commands/attachment.rs::attachment_rename`**：IPC 命令，已注册到 lib.rs invoke_handler
+- **`src/hooks/useAttachments.ts::useRenameAttachment`**：调用 `attachment_rename` 的 mutation hook
+- **`src/components/features/attachments/AttachmentPanel.tsx` inline 重命名 UI**：`attachment-rename` / `attachment-rename-input` / `attachment-rename-confirm` / `attachment-rename-cancel` testids
+- **`src/components/features/tasks/CompletedTaskSection.tsx` `variant` prop**：支持 `done` / `cancelled` 两种变体，各自 STORAGE_KEYS / LABELS / DEFAULT_COLLAPSED 常量映射
+- **`src/routes/ProjectDetail.tsx` `ProjectTaskList` / `ProjectTaskColumn`**：项目内任务 2×2 看板布局子组件
+- **`src-tauri/tauri.conf.json::app.windows[0].dragDropEnabled: false`**：禁用 Tauri 原生拖放以让 HTML5 drag-and-drop 工作
+
+### 修复（Fixed）
+- Fix: "任务附件不需要进行重命名了，按附件原本的名称进行上传就可以" — attachment_service::upload 不再加时间戳前缀，使用原文件名；新增 resolve_unique_dest 处理同名冲突
+- Fix: "任务台，看板 Tab 中的任务，无法拖拽进行分类" — tauri.conf.json 添加 `"dragDropEnabled": false`，让 HTML5 drag-and-drop 事件在 Tauri webview 中正常工作
+- Fix: "项目，任务 Tab 中，任务需要看板方式展示，进行中和待办占一行两列，已完成和已取消占一行两列。已完成已取消可以折叠，默认折叠状态" — ProjectDetail 重写 ProjectTaskList 为 2×2 grid 布局，已完成 / 已取消默认折叠
+- Fix: "任务台，列表 Tab 中，需要显示已取消分组，默认折叠" — CompletedTaskSection 扩展 variant prop，Tasks.tsx splitTasks 三分组，列表新增 cancelled 折叠区
+
+### 测试
+- 前端 36 文件 / **325 测试**全部通过（+5：CompletedTaskSection cancelled variant 4 个 + AttachmentPanel 重命名 5 个 - 移除 4 个 drag-drop 测试）
+- 后端 **116 测试**全部通过（+3：`upload_uses_original_filename` / `upload_appends_stamp_when_duplicate` / `rename_updates_filename_and_physical_file` / `rename_rejects_empty_and_path_separator`；将 `upload_uses_stamped_filename` 改为 `upload_uses_original_filename`）
+- TypeScript 0 错误 / cargo check 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### 技术决策
+- **D-082**：附件上传使用原文件名而非时间戳前缀 — 用户更关心文件名可读性；DB.file_name 始终存原文件名，物理文件名可能因冲突附加后缀；通过 `resolve_unique_dest` 辅助函数统一处理冲突逻辑
+- **D-083**：附件重命名通过 inline UI 而非弹窗 — 编辑模式直接在附件项位置渲染 input + 确认/取消按钮，避免遮挡列表；Enter / Esc 键盘快捷键提升输入效率
+- **D-084**：禁用 Tauri webview `dragDropEnabled` 让 HTML5 拖拽工作 — Tauri 原生拖放与 HTML5 drag-and-drop 互斥；任务台看板拖拽是高频操作，附件拖拽上传改为按钮交互是合理取舍（后续若需恢复拖拽上传，需用 HTML5 File API + 临时文件方案）
+- **D-085**：项目内任务看板 2×2 布局而非月份分组 — 月份分组在任务多时难以快速查看各状态分布；2×2 看板让用户一眼看清待办/进行中/已完成/已取消的数量与内容，已完成/已取消默认折叠腾出空间给活跃任务
+- **D-086**：CompletedTaskSection 扩展为 generic variant 组件而非新建 CancelledTaskSection — 复用 95% 代码（折叠逻辑、localStorage、TaskItem 渲染）；通过 variant prop 区分 done/cancelled 的视觉差异（图标、颜色、默认折叠状态、localStorage key）
+
+### 已知限制
+- 附件上传不再支持拖拽（v1.8.0 牺牲），仅支持"选择文件上传"按钮；若需恢复拖拽上传，需用 HTML5 File API + 临时文件方案（D-084）
+- 附件重命名不支持批量重命名（仅 inline 单个重命名）
+- 项目看板 2×2 布局在窄屏（< 768px）会降级为单列堆叠（md:grid-cols-2 响应式）
+
+---
+
 ## [1.7.0] - 2026-07-09
 
 ### 重大变更（Changed）
@@ -1161,6 +1212,15 @@
 ---
 
 [Unreleased]: #计划中
+[1.8.0]: #180---2026-07-09
+[1.7.0]: #170---2026-07-09
+[1.6.2]: #162---2026-07-09
+[1.6.1]: #161---2026-07-08
+[1.6.0]: #160---2026-07-08
+[1.5.1]: #151---2026-07-08
+[1.5.0]: #150---2026-07-08
+[1.4.0]: #140---2026-07-08
+[1.3.0]: #130---2026-07-08
 [1.2.2]: #122---2026-07-08
 [1.2.1]: #121---2026-07-08
 [1.2.0]: #120---2026-07-08

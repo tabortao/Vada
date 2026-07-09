@@ -1,5 +1,22 @@
+/**
+ * AttachmentPanel 组件测试
+ *
+ * v1.8.0 改动：
+ * - 移除 Tauri 原生拖拽上传（dragDropEnabled=false 后失效），相关测试删除
+ * - 新增 inline 重命名功能，新增对应测试
+ *
+ * 覆盖：
+ * - 空附件渲染占位
+ * - 附件项渲染（文件名 / 缩略图）
+ * - 点击上传按钮触发文件选择器
+ * - 删除按钮触发 mutation
+ * - 传入 taskId 时透传给 upload
+ * - 进入重命名模式 + 输入新名 + Enter 提交触发 mutation
+ * - 重命名按 Esc 取消
+ * - 重命名按确认按钮提交
+ */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AttachmentPanel } from "../AttachmentPanel";
 
@@ -7,11 +24,10 @@ const mockList = vi.fn();
 const mockUpload = vi.fn();
 const mockDelete = vi.fn();
 const mockOpenAttachment = vi.fn();
+const mockRename = vi.fn();
 const mockOpenDialog = vi.fn();
 const mockOpenExternal = vi.fn();
 const mockConvertFileSrc = vi.fn((p: string) => `asset://${p}`);
-/** 由测试主动调用的 drag-drop 触发器（模拟 getCurrentWebview().onDragDropEvent 的回调） */
-const dragDropHandler: { current: ((event: { payload: unknown }) => void) | null } = { current: null };
 
 vi.mock("@/hooks/useAttachments", () => ({
   useAttachmentList: (filter: { project_id?: string }) => ({
@@ -30,29 +46,22 @@ vi.mock("@/hooks/useAttachments", () => ({
     mutateAsync: mockOpenAttachment,
     isPending: false,
   }),
+  useRenameAttachment: () => ({
+    mutateAsync: mockRename,
+    isPending: false,
+  }),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (...args: unknown[]) => mockOpenDialog(...args),
 }));
 
-vi.mock("@tauri-apps/plugin-shell", () => ({
-  open: (...args: unknown[]) => mockOpenExternal(...args),
+vi.mock("@/lib/system", () => ({
+  utilOpen: (...args: unknown[]) => mockOpenExternal(...args),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => mockConvertFileSrc(p),
-}));
-
-vi.mock("@tauri-apps/api/webview", () => ({
-  getCurrentWebview: () => ({
-    onDragDropEvent: (handler: (event: { payload: unknown }) => void) => {
-      dragDropHandler.current = handler;
-      return Promise.resolve(() => {
-        dragDropHandler.current = null;
-      });
-    },
-  }),
 }));
 
 function wrap(ui: React.ReactNode) {
@@ -60,15 +69,29 @@ function wrap(ui: React.ReactNode) {
   return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
 }
 
+const sampleAttachment = {
+  id: "a1",
+  task_id: null,
+  project_id: "p1",
+  file_name: "report.pdf",
+  relative_path: "资料/report.pdf",
+  absolute_path: "C:/data/report.pdf",
+  file_size: 102400,
+  mime_type: "application/pdf",
+  category: "reference",
+  added_at: "2026-07-08T10:00:00Z",
+  added_by: null,
+};
+
 beforeEach(() => {
   mockList.mockReset();
   mockUpload.mockReset();
   mockDelete.mockReset();
   mockOpenAttachment.mockReset();
+  mockRename.mockReset();
   mockOpenDialog.mockReset();
   mockOpenExternal.mockReset();
   mockConvertFileSrc.mockClear();
-  dragDropHandler.current = null;
 });
 
 describe("AttachmentPanel", () => {
@@ -80,21 +103,7 @@ describe("AttachmentPanel", () => {
   });
 
   it("renders attachment items", () => {
-    mockList.mockReturnValue([
-      {
-        id: "a1",
-        task_id: null,
-        project_id: "p1",
-        file_name: "report.pdf",
-        relative_path: "资料/report.pdf",
-        absolute_path: "C:/data/report.pdf",
-        file_size: 102400,
-        mime_type: "application/pdf",
-        category: "reference",
-        added_at: "2026-07-08T10:00:00Z",
-        added_by: null,
-      },
-    ]);
+    mockList.mockReturnValue([sampleAttachment]);
     render(wrap(<AttachmentPanel projectId="p1" />));
     expect(screen.getByTestId("attachment-item")).toBeInTheDocument();
     expect(screen.getByText("report.pdf")).toBeInTheDocument();
@@ -118,21 +127,7 @@ describe("AttachmentPanel", () => {
   });
 
   it("clicking delete triggers mutation", () => {
-    mockList.mockReturnValue([
-      {
-        id: "a1",
-        task_id: null,
-        project_id: "p1",
-        file_name: "report.pdf",
-        relative_path: "资料/report.pdf",
-        absolute_path: "C:/data/report.pdf",
-        file_size: 102400,
-        mime_type: "application/pdf",
-        category: "reference",
-        added_at: "2026-07-08T10:00:00Z",
-        added_by: null,
-      },
-    ]);
+    mockList.mockReturnValue([sampleAttachment]);
     render(wrap(<AttachmentPanel projectId="p1" />));
     fireEvent.click(screen.getByTestId("attachment-delete"));
     expect(mockDelete).toHaveBeenCalledWith("a1");
@@ -150,70 +145,69 @@ describe("AttachmentPanel", () => {
       );
     });
   });
+});
 
-  it("shows drag-over overlay on enter", async () => {
-    mockList.mockReturnValue([]);
+describe("AttachmentPanel - rename (v1.8.0)", () => {
+  it("点击重命名按钮进入编辑模式并填充当前文件名", () => {
+    mockList.mockReturnValue([sampleAttachment]);
     render(wrap(<AttachmentPanel projectId="p1" />));
-    // 等待 onDragDropEvent 注册完成
-    await waitFor(() => expect(dragDropHandler.current).not.toBeNull());
-    act(() => {
-      dragDropHandler.current!({ payload: { type: "enter", paths: [], position: null } });
-    });
-    expect(screen.getByTestId("attachment-drag-overlay")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("attachment-rename"));
+    const input = screen.getByTestId("attachment-rename-input") as HTMLInputElement;
+    expect(input).toBeInTheDocument();
+    expect(input.value).toBe("report.pdf");
+    // 确认 / 取消按钮可见
+    expect(screen.getByTestId("attachment-rename-confirm")).toBeInTheDocument();
+    expect(screen.getByTestId("attachment-rename-cancel")).toBeInTheDocument();
   });
 
-  it("hides drag-over overlay on leave", async () => {
-    mockList.mockReturnValue([]);
+  it("Enter 提交重命名触发 mutation", async () => {
+    mockList.mockReturnValue([sampleAttachment]);
+    mockRename.mockResolvedValue({});
     render(wrap(<AttachmentPanel projectId="p1" />));
-    await waitFor(() => expect(dragDropHandler.current).not.toBeNull());
-    act(() => {
-      dragDropHandler.current!({ payload: { type: "enter", paths: [], position: null } });
-    });
-    expect(screen.getByTestId("attachment-drag-overlay")).toBeInTheDocument();
-    act(() => {
-      dragDropHandler.current!({ payload: { type: "leave" } });
-    });
-    expect(screen.queryByTestId("attachment-drag-overlay")).not.toBeInTheDocument();
-  });
-
-  it("drop event uploads all paths", async () => {
-    mockList.mockReturnValue([]);
-    mockUpload.mockResolvedValue({});
-    render(wrap(<AttachmentPanel projectId="p1" taskId="t1" />));
-    await waitFor(() => expect(dragDropHandler.current).not.toBeNull());
-    act(() => {
-      dragDropHandler.current!({
-        payload: {
-          type: "drop",
-          paths: ["C:/a.pdf", "C:/b.docx"],
-          position: null,
-        },
-      });
-    });
+    fireEvent.click(screen.getByTestId("attachment-rename"));
+    const input = screen.getByTestId("attachment-rename-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "renamed.pdf" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
-      expect(mockUpload).toHaveBeenCalledTimes(2);
-      expect(mockUpload).toHaveBeenNthCalledWith(1, {
-        project_id: "p1",
-        task_id: "t1",
-        source_path: "C:/a.pdf",
-        category: "reference",
-      });
-      expect(mockUpload).toHaveBeenNthCalledWith(2, {
-        project_id: "p1",
-        task_id: "t1",
-        source_path: "C:/b.docx",
-        category: "reference",
-      });
+      expect(mockRename).toHaveBeenCalledWith({ id: "a1", newName: "renamed.pdf" });
+    });
+    // 成功后退出编辑模式
+    await waitFor(() => {
+      expect(screen.queryByTestId("attachment-rename-input")).not.toBeInTheDocument();
     });
   });
 
-  it("drop event with empty paths does nothing", async () => {
-    mockList.mockReturnValue([]);
+  it("Esc 取消重命名不触发 mutation", () => {
+    mockList.mockReturnValue([sampleAttachment]);
     render(wrap(<AttachmentPanel projectId="p1" />));
-    await waitFor(() => expect(dragDropHandler.current).not.toBeNull());
-    act(() => {
-      dragDropHandler.current!({ payload: { type: "drop", paths: [], position: null } });
+    fireEvent.click(screen.getByTestId("attachment-rename"));
+    const input = screen.getByTestId("attachment-rename-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "renamed.pdf" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(mockRename).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("attachment-rename-input")).not.toBeInTheDocument();
+  });
+
+  it("确认按钮提交重命名", async () => {
+    mockList.mockReturnValue([sampleAttachment]);
+    mockRename.mockResolvedValue({});
+    render(wrap(<AttachmentPanel projectId="p1" />));
+    fireEvent.click(screen.getByTestId("attachment-rename"));
+    const input = screen.getByTestId("attachment-rename-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "renamed.pdf" } });
+    fireEvent.click(screen.getByTestId("attachment-rename-confirm"));
+    await waitFor(() => {
+      expect(mockRename).toHaveBeenCalledWith({ id: "a1", newName: "renamed.pdf" });
     });
-    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it("空名称时确认按钮禁用", () => {
+    mockList.mockReturnValue([sampleAttachment]);
+    render(wrap(<AttachmentPanel projectId="p1" />));
+    fireEvent.click(screen.getByTestId("attachment-rename"));
+    const input = screen.getByTestId("attachment-rename-input") as HTMLInputElement;
+    // 清空输入
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.getByTestId("attachment-rename-confirm")).toBeDisabled();
   });
 });

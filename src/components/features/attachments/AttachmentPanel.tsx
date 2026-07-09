@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon, X } from "lucide-react";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon, X, Pencil, Check } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { utilOpen } from "@/lib/system";
 import { Button } from "@/components/ui/button";
@@ -18,6 +17,7 @@ import {
   useAttachmentList,
   useDeleteAttachment,
   useOpenAttachment,
+  useRenameAttachment,
   useUploadAttachment,
 } from "@/hooks/useAttachments";
 import { ATTACHMENT_CATEGORIES, formatFileSize } from "@/types/attachment";
@@ -111,12 +111,42 @@ export function AttachmentPanel({
   const uploadMutation = useUploadAttachment();
   const deleteMutation = useDeleteAttachment();
   const openMutation = useOpenAttachment();
+  const renameMutation = useRenameAttachment();
 
   const [category, setCategory] = useState<string>("reference");
   const [uploading, setUploading] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
   // 灯箱预览：当前展示的本地图片绝对路径（null = 未打开）
   const [lightboxPath, setLightboxPath] = useState<string | null>(null);
+  // v1.8.0：重命名状态。renamingId 非 null 时该项进入 inline 编辑模式
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  /** 进入重命名模式：填充输入框初值为现 file_name */
+  const startRename = (id: string, currentName: string) => {
+    setRenamingId(id);
+    setRenameValue(currentName);
+  };
+
+  /** 提交重命名：调用 mutation，成功后退出编辑模式 */
+  const submitRename = async () => {
+    if (!renamingId) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    try {
+      await renameMutation.mutateAsync({ id: renamingId, newName: trimmed });
+      setRenamingId(null);
+      setRenameValue("");
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("重命名失败:", e);
+    }
+  };
+
+  /** 取消重命名 */
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRenameValue("");
+  };
 
   // Esc 键关闭灯箱
   useEffect(() => {
@@ -170,70 +200,24 @@ export function AttachmentPanel({
     }
   };
 
-  /** 监听 Tauri 原生拖拽事件（只读模式跳过） */
-  useEffect(() => {
-    if (readonly) return;
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-
-    getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (cancelled) return;
-        const payload = event.payload;
-        if (payload.type === "enter" || payload.type === "over") {
-          setDragOver(true);
-        } else if (payload.type === "leave") {
-          setDragOver(false);
-        } else if (payload.type === "drop") {
-          setDragOver(false);
-          // payload.paths 是字符串数组
-          const paths = (payload as { paths: string[] }).paths;
-          if (Array.isArray(paths) && paths.length > 0) {
-            void uploadPaths(paths);
-          }
-        }
-      })
-      .then((u) => {
-        if (cancelled) {
-          u();
-        } else {
-          unlisten = u;
-        }
-      })
-      .catch(() => {
-        // 非 Tauri 环境（测试）下忽略
-      });
-
-    return () => {
-      cancelled = true;
-      if (unlisten) unlisten();
-    };
-    // uploadPaths / category 变化不应重启监听
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, taskId, category, readonly]);
+  /** 监听 Tauri 原生拖拽事件（v1.8.0 已移除）
+   *
+   * v1.7.0 之前用 `getCurrentWebview().onDragDropEvent` 监听原生文件拖放，
+   * 但 Tauri webview 默认 `dragDropEnabled=true` 会拦截 HTML5 drag-and-drop 事件，
+   * 导致 KanbanView 看板拖拽失效。v1.8.0 在主窗口禁用了 `dragDropEnabled`，
+   * 让 HTML5 拖拽工作；AttachmentPanel 改回"选择文件上传"按钮交互。
+   * 后续若需恢复拖拽上传，需用 HTML5 File API + 临时文件方案。
+   */
 
   return (
     <>
     <Card
       className={cn(
         "relative overflow-hidden transition-colors",
-        dragOver && "ring-2 ring-primary ring-offset-2 ring-offset-background",
         className
       )}
       data-testid="attachment-panel"
     >
-      {/* 拖拽提示遮罩 */}
-      {dragOver && (
-        <div
-          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-primary/10"
-          data-testid="attachment-drag-overlay"
-        >
-          <div className="rounded-md bg-background/95 px-4 py-2 text-sm font-medium text-foreground shadow-md">
-            松开以上传到「{title}」
-          </div>
-        </div>
-      )}
-
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
           <FolderOpen className="h-4 w-4" />
@@ -270,7 +254,7 @@ export function AttachmentPanel({
             </div>
 
             <p className="text-[10px] text-muted-foreground">
-              提示：可拖拽文件到面板快速上传
+              提示：点击「选择文件上传」可多选
             </p>
           </>
         )}
@@ -295,22 +279,46 @@ export function AttachmentPanel({
               const openLightbox = isImage
                 ? () => setLightboxPath(a.absolute_path)
                 : undefined;
+              const isRenaming = renamingId === a.id;
               return (
                 <div
                   key={a.id}
                   className="group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/40"
                   data-testid="attachment-item"
-                  onDoubleClick={() => handleOpen(a.id)}
-                  title="单击放大预览 / 双击用系统默认工具打开"
+                  onDoubleClick={() => !isRenaming && handleOpen(a.id)}
+                  title={isRenaming ? undefined : "单击放大预览 / 双击用系统默认工具打开"}
                 >
                   <AttachmentThumbnail
                     isImage={isImage}
                     thumbSrc={thumbSrc}
                     fileName={a.file_name}
-                    onClick={openLightbox}
+                    onClick={isRenaming ? undefined : openLightbox}
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="truncate text-xs font-medium">{a.file_name}</div>
+                    {isRenaming ? (
+                      // v1.8.0 inline 重命名输入框：Enter 提交 / Esc 取消
+                      <input
+                        type="text"
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void submitRename();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelRename();
+                          }
+                        }}
+                        // 自动聚焦 + 选中文本便于直接覆盖输入
+                        autoFocus
+                        onFocus={(e) => e.target.select()}
+                        className="w-full rounded border border-primary bg-background px-1.5 py-0.5 text-xs font-medium outline-none focus:ring-1 focus:ring-primary"
+                        data-testid="attachment-rename-input"
+                      />
+                    ) : (
+                      <div className="truncate text-xs font-medium">{a.file_name}</div>
+                    )}
                     <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
                       <span>{formatFileSize(a.file_size)}</span>
                       <span>·</span>
@@ -327,20 +335,70 @@ export function AttachmentPanel({
                     </div>
                   </div>
                   {!readonly && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 opacity-0 group-hover:opacity-100"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteMutation.mutate(a.id);
-                      }}
-                      disabled={deleteMutation.isPending}
-                      data-testid="attachment-delete"
-                      title="删除"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
+                    <div className="flex items-center">
+                      {isRenaming ? (
+                        // 编辑模式：确认 + 取消
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void submitRename();
+                            }}
+                            disabled={renameMutation.isPending || !renameValue.trim()}
+                            data-testid="attachment-rename-confirm"
+                            title="确认（Enter）"
+                          >
+                            <Check className="h-3 w-3 text-emerald-600" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              cancelRename();
+                            }}
+                            data-testid="attachment-rename-cancel"
+                            title="取消（Esc）"
+                          >
+                            <X className="h-3 w-3" />
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 opacity-0 group-hover:opacity-100"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startRename(a.id, a.file_name);
+                            }}
+                            data-testid="attachment-rename"
+                            title="重命名"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 opacity-0 group-hover:opacity-100"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteMutation.mutate(a.id);
+                            }}
+                            disabled={deleteMutation.isPending}
+                            data-testid="attachment-delete"
+                            title="删除"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
               );

@@ -40,3 +40,17 @@ pub async fn attachment_delete(state: State<'_, AppState>, id: String) -> CmdRes
 pub async fn attachment_open(state: State<'_, AppState>, id: String) -> CmdResult<String> {
     AttachmentService::new(state.sea.clone()).open_path(&id).await
 }
+
+/// 重命名附件（v1.8.0）
+///
+/// 更新 DB.file_name + 物理文件名。新名称不能包含路径分隔符。
+#[tauri::command]
+pub async fn attachment_rename(
+    state: State<'_, AppState>,
+    id: String,
+    new_name: String,
+) -> CmdResult<Attachment> {
+    AttachmentService::new(state.sea.clone())
+        .rename(&id, &new_name)
+        .await
+}

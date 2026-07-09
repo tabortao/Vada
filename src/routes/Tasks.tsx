@@ -66,9 +66,8 @@ export function Tasks() {
   const projectName = (id: string | null) =>
     id ? projectMap.get(id)?.name : "收件箱";
 
-  // 分离活跃任务（待办 / 进行中 / 已取消）与已完成任务
-  // 列表视图下，已完成任务折叠到「已完成」区域
-  const { active: activeSorted, done: completedSorted } = splitDoneTasks(sortedTasks);
+  // 分离活跃 / 已完成 / 已取消三组任务（v1.8.0：已取消单独折叠区，默认折叠）
+  const { active: activeSorted, done: completedSorted, cancelled: cancelledSorted } = splitTasks(sortedTasks);
   const groups = groupByProject(activeSorted, projects);
 
   const handleEdit = (taskId: string) => {
@@ -207,6 +206,25 @@ export function Tasks() {
                   projects={projects}
                 />
               )}
+
+              {/* 已取消任务折叠区：默认折叠（v1.8.0） */}
+              {cancelledSorted.length > 0 && (
+                <CompletedTaskSection
+                  variant="cancelled"
+                  tasks={cancelledSorted}
+                  onComplete={(t) =>
+                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                  }
+                  onEdit={(t) => {
+                    setEditingTask(t);
+                    setDialogOpen(true);
+                  }}
+                  onDelete={(t) => deleteTask.mutate(t.id)}
+                  onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
+                  onOpenDetail={handleOpenDetail}
+                  projects={projects}
+                />
+              )}
             </div>
           )}
         </div>
@@ -245,19 +263,23 @@ export function Tasks() {
 }
 
 /**
- * 分离已完成与活跃任务
+ * 分离活跃 / 已完成 / 已取消三组任务
  *
- * 列表视图下，已完成任务折叠到「已完成」区域，避免与待办 / 进行中混杂
- * 已取消（cancelled）任务仍归入活跃分组，与原 groupByProject 行为一致
+ * 列表视图下：
+ * - active（todo / doing）→ 项目分组展示
+ * - done → 已完成折叠区（默认展开）
+ * - cancelled → 已取消折叠区（默认折叠，v1.8.0）
  */
-function splitDoneTasks(tasks: Task[]): { active: Task[]; done: Task[] } {
+function splitTasks(tasks: Task[]): { active: Task[]; done: Task[]; cancelled: Task[] } {
   const active: Task[] = [];
   const done: Task[] = [];
+  const cancelled: Task[] = [];
   for (const t of tasks) {
     if (t.status === "done") done.push(t);
+    else if (t.status === "cancelled") cancelled.push(t);
     else active.push(t);
   }
-  return { active, done };
+  return { active, done, cancelled };
 }
 
 /**

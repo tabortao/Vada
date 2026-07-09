@@ -43,3 +43,15 @@ export function useOpenAttachment() {
     mutationFn: (id: string) => call<string>("attachment_open", { id }),
   });
 }
+
+/** 重命名附件（v1.8.0）：更新 DB.file_name + 物理文件名 */
+export function useRenameAttachment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, newName }: { id: string; newName: string }) =>
+      call<Attachment>("attachment_rename", { id, newName }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["attachments"] });
+    },
+  });
+}
