@@ -37,6 +37,22 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import { FloatingBall } from "../FloatingBall";
 
+// jsdom 不支持 setPointerCapture / releasePointerCapture，需要 mock
+beforeAll(() => {
+  if (!HTMLElement.prototype.setPointerCapture) {
+    Object.defineProperty(HTMLElement.prototype, "setPointerCapture", {
+      value: vi.fn(),
+      writable: true,
+    });
+  }
+  if (!HTMLElement.prototype.releasePointerCapture) {
+    Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
+      value: vi.fn(),
+      writable: true,
+    });
+  }
+});
+
 beforeEach(() => {
   mockCall.mockReset();
   mockCall.mockResolvedValue(undefined);

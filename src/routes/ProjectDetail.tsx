@@ -22,12 +22,13 @@ import {
 } from "lucide-react";
 import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { cn } from "@/lib/cn";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
 import { TaskItem } from "@/components/features/tasks/TaskItem";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
+import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
 import { PaymentSection } from "@/components/features/payments/PaymentSection";
 import { ProjectNotesPanel } from "@/components/features/projects/ProjectNotesPanel";
 import { ProjectReviewsPanel } from "@/components/features/projects/ProjectReviewsPanel";
@@ -51,6 +52,20 @@ export function ProjectDetail() {
   const [editOpen, setEditOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+
+  // 详情面板任务对象
+  const detailTask = detailTaskId ? tasks.find((x) => x.id === detailTaskId) ?? null : null;
+
+  // Esc 键关闭详情面板
+  useEffect(() => {
+    if (!detailTaskId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailTaskId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailTaskId]);
 
   if (isLoading) {
     return (
@@ -253,6 +268,7 @@ export function ProjectDetail() {
                   onMoveStatus={(taskId, status) =>
                     setTaskStatus.mutate({ id: taskId, status })
                   }
+                  onOpenDetail={(taskId) => setDetailTaskId(taskId)}
                   project={project}
                 />
               )}
@@ -292,6 +308,18 @@ export function ProjectDetail() {
           // editingTask 已经在 TaskItem 触发，这里仅刷新
           if (!editingTask) return;
           await updateTask.mutateAsync({ id: editingTask.id, input });
+        }}
+      />
+
+      {/* 任务详情面板：点击项目任务打开，与任务台保持一致 */}
+      <TaskDetailPanel
+        task={detailTask}
+        projectName={project.name}
+        onClose={() => setDetailTaskId(null)}
+        onEdit={(t) => {
+          setDetailTaskId(null);
+          setEditingTask(t);
+          setTaskDialogOpen(true);
         }}
       />
     </>
@@ -347,6 +375,7 @@ function ProjectTaskList({
   onEdit,
   onDelete,
   onMoveStatus,
+  onOpenDetail,
   project,
 }: {
   tasks: Task[];
@@ -354,6 +383,7 @@ function ProjectTaskList({
   onEdit: (t: Task) => void;
   onDelete: (t: Task) => void;
   onMoveStatus?: (taskId: string, status: ProjectTaskStatus) => void;
+  onOpenDetail?: (taskId: string) => void;
   project: Project;
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -380,6 +410,7 @@ function ProjectTaskList({
       onEdit={onEdit}
       onDelete={onDelete}
       onMoveStatus={onMoveStatus}
+      onOpenDetail={onOpenDetail}
       project={project}
       defaultCollapsed={c.defaultCollapsed}
       testId={c.testId}
@@ -415,6 +446,7 @@ function ProjectTaskColumn({
   onEdit,
   onDelete,
   onMoveStatus,
+  onOpenDetail,
   project,
   defaultCollapsed = false,
   testId,
@@ -430,6 +462,7 @@ function ProjectTaskColumn({
   onEdit: (t: Task) => void;
   onDelete: (t: Task) => void;
   onMoveStatus?: (taskId: string, status: ProjectTaskStatus) => void;
+  onOpenDetail?: (taskId: string) => void;
   project: Project;
   defaultCollapsed?: boolean;
   testId: string;
@@ -508,6 +541,7 @@ function ProjectTaskColumn({
                   onEdit={() => onEdit(t)}
                   onDelete={() => onDelete(t)}
                   onMove={() => {}}
+                  onOpenDetail={onOpenDetail}
                   projects={[project]}
                 />
               </div>

@@ -103,8 +103,9 @@ export function FloatingBall() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ---- 拖动 + 双击判定（v2.1.0：整球可拖 + 双击结束）----
-  // 拖动与点击的区分：pointerdown 记录起点，pointermove 移动 > 5px 才 startDragging；
+  // ---- 拖动 + 双击判定（v2.2.0：修复拖动）----
+  // 拖动与点击的区分：pointerdown 记录起点 + setPointerCapture 确保持续接收事件，
+  // pointermove 移动 > 5px 才 startDragging；
   // pointerup 时若未拖动则视为点击，累计判定双击。
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const draggedRef = useRef(false);
@@ -114,6 +115,12 @@ export function FloatingBall() {
     if (e.button !== 0) return; // 仅响应左键
     pointerStart.current = { x: e.clientX, y: e.clientY };
     draggedRef.current = false;
+    // 捕获指针，确保拖动过程中持续收到 pointermove/pointerup 事件
+    // v2.2.0：安全守卫 — jsdom 测试环境不支持 setPointerCapture
+    const target = e.target as HTMLElement;
+    if (typeof target.setPointerCapture === "function") {
+      target.setPointerCapture(e.pointerId);
+    }
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -127,8 +134,13 @@ export function FloatingBall() {
     }
   }
 
-  function onPointerUp() {
+  function onPointerUp(e: React.PointerEvent) {
     if (!pointerStart.current) return;
+    // 释放指针捕获（v2.2.0：安全守卫 — jsdom 测试环境不支持）
+    const target = e.target as HTMLElement;
+    if (typeof target.releasePointerCapture === "function") {
+      target.releasePointerCapture(e.pointerId);
+    }
     const dragged = draggedRef.current;
     pointerStart.current = null;
     draggedRef.current = false;
@@ -356,55 +368,46 @@ export function FloatingBall() {
         </span>
       </div>
 
-      {/* 右键菜单（v2.1.0：固定在球体左上方，完全展开） */}
+      {/* 右键菜单（v2.2.0：绝对定位在球体上方，完全展开，不被裁剪） */}
       {menu.mounted && (
         <div
           data-testid="floating-ball-context-menu"
-          // 用 onPointerDown 拦截 mousedown 事件，避免菜单内 click 触发外层 close handler
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           className={cn(
-            "fixed z-50 min-w-[140px] rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-2xl transition-opacity",
+            "absolute bottom-full right-0 z-50 mb-2 min-w-[120px] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl transition-opacity",
             menu.open ? "opacity-100" : "pointer-events-none opacity-0"
           )}
-          style={{
-            // 球体在右下角（m-2 = 8px）→ 菜单固定在球体右上方
-            // 球体实际位置: bottom=8px, right=8px, 64x64
-            // 菜单: bottom = 8(球体底) + 64(球高) + 4(间距) = 76px
-            //       right = 8(球体右) + 64(球宽) + 4(间距) = 76px
-            bottom: 76,
-            right: 76,
-          }}
         >
           <button
             data-testid="floating-ball-menu-toggle-pause"
-            className="block w-full rounded px-3 py-1.5 text-left hover:bg-accent"
+            className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap"
             onClick={(e) => {
               e.stopPropagation();
               void handleTogglePause();
             }}
           >
-            {state.paused ? "恢复" : "暂停"}
+            {state.paused ? "▶ 恢复计时" : "⏸ 暂停计时"}
           </button>
           <button
             data-testid="floating-ball-menu-stop"
-            className="block w-full rounded px-3 py-1.5 text-left hover:bg-accent"
+            className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap text-destructive"
             onClick={(e) => {
               e.stopPropagation();
               void handleStop();
             }}
           >
-            结束并关闭
+            ⏹ 结束专注
           </button>
           <button
             data-testid="floating-ball-menu-hide"
-            className="block w-full rounded px-3 py-1.5 text-left hover:bg-accent"
+            className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap"
             onClick={(e) => {
               e.stopPropagation();
               void handleHideOnly();
             }}
           >
-            仅隐藏
+            👁 仅隐藏
           </button>
         </div>
       )}

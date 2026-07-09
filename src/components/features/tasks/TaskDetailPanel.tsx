@@ -538,10 +538,9 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
       : elapsedSec;
 
   // 启动专注
-  // v2.1.0 修复：收件箱任务（无 project_id）也能正常启动悬浮球
-  // - 之前 sendFloatingBallState 仅在 isThisTask=true 时触发；如果 current_session 还没拉到，
-  //   emit 会因为没有 subscriber 而丢失；主窗口的 useEffect 一直依赖 stats 的 5s refetch
-  // - 现在 handleStart 在 mutation 成功后立即 emit 初始 state，确保子窗口收到
+  // v2.2.0 修复：收件箱任务（无 project_id）也能正常启动悬浮球
+  // - 先创建 session，再弹出悬浮球并推送状态
+  // - 如果 session 创建失败，提示用户并返回
   const handleStart = async (m: "pomodoro" | "free") => {
     if (!taskId) return;
     try {
@@ -555,23 +554,22 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
       }
       // 启动新 session（返回创建的 FocusSession）
       const session = await startMutation.mutateAsync({ task_id: taskId, mode: m });
-      // 弹出桌面悬浮球（v2.1.0：openFloatingBall 内部不再静默 catch，错误会冒到 console）
+      // 弹出桌面悬浮球
       await openFloatingBall();
-      // 【关键修复】立刻推送初始状态给悬浮球，不等 isThisTask 渲染环：
-      // 子窗口 listen 注册需要时间，先 emit 一个初始 state 让悬浮球立刻
-      // 显示倒计时/正计时而不是「等待中」；即便该事件被子窗口错过，
-      // 子窗口 mount 时也会 invoke("focus_stats") 主动拉取兜底。
-      void sendFloatingBallState({
-        mode: m,
-        task_title: taskTitle,
-        seconds: m === "pomodoro" ? totalMin * 60 : 0,
-        total_seconds: m === "pomodoro" ? totalMin * 60 : 0,
-        running: true,
-        paused: false,
-        session_id: session.id,
-      });
+      // 推送初始状态给悬浮球（延迟 200ms 确保子窗口 listen 已注册）
+      const totalSec = m === "pomodoro" ? totalMin * 60 : 0;
+      setTimeout(() => {
+        void sendFloatingBallState({
+          mode: m,
+          task_title: taskTitle,
+          seconds: totalSec,
+          total_seconds: totalSec,
+          running: true,
+          paused: false,
+          session_id: session.id,
+        });
+      }, 200);
     } catch (e) {
-      // v2.1.0：记录启动失败到 console，便于排查
       // eslint-disable-next-line no-console
       console.error("[FocusLauncher] handleStart failed:", e);
     }

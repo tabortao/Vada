@@ -17,6 +17,25 @@
 
 ---
 
+## [2.2.0] - 2026-07-09
+
+### 修复（Fixed）
+- **收件箱任务计时弹出悬浮球修复**：`TaskDetailPanel.tsx` 中 `FocusLauncher.handleStart` 先创建 session 再弹悬浮球并推送状态（延迟 200ms 确保子窗口 listen 已注册），收件箱任务（无 project_id）也能正常启动番茄钟/自由计时。
+- **悬浮球拖动修复**：`FloatingBall.tsx` 使用 `setPointerCapture`/`releasePointerCapture` 确保拖动过程中持续接收 pointer 事件；移动 > 5px 触发 `startDragging()` 原生拖动。添加 jsdom 安全守卫（`typeof target.setPointerCapture === "function"`）兼容测试环境。
+- **悬浮球右键菜单修复**：菜单改为绝对定位（`bottom-full right-0`），在球体上方展开，避免被窗口边界裁剪；暂停/结束按钮完整显示。
+- **悬浮球右键暂停修复**：`handleTogglePause` 根据 `state.paused` 正确调用 `focus_pause` / `focus_resume` IPC。
+- **看板列主题色（25% 透明度）**：`globals.css` 新增 `--status-{todo|doing|done|cancelled}` 及 `--status-*-bg` / `--status-*-border` CSS 变量，浅色/深色各一套。`KanbanView.tsx` 列背景用 `hsl(var(--status-*-bg) / 0.25)` 实现 25% 透明度商务风格。
+- **项目-任务点击展开详情面板**：`ProjectDetail.tsx` 新增 `detailTaskId` state + `TaskDetailPanel` 组件，`ProjectTaskList` → `ProjectTaskColumn` → `TaskItem` 层层传递 `onOpenDetail` 回调，点击任务卡片展开与任务台一致的详情面板（Esc 关闭）。
+
+### 测试
+- 前端 358 测试全部通过（修复 jsdom `setPointerCapture`/`releasePointerCapture` 兼容问题：组件加安全守卫 + 测试 `beforeAll` mock）
+- `pnpm tsc -b` 0 错误
+- `cargo check` 0 错误
+- `cargo test` 129 passed
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
 ## [2.1.0] - 2026-07-09
 
 ### 重大变更（Changed）

@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-09（v2.1.0：T-1018 任务台-列表新增「项目」Tab（年-周-项目-任务层级））
+> 上次更新：2026-07-09（v2.2.0：T-1019 修复悬浮球/看板/项目详情 4 项问题）
 
 ---
 
@@ -1321,6 +1321,31 @@
 
 ---
 
+### T-1019：修复悬浮球/看板/项目详情 4 项问题 ✅
+
+- **状态**：✅ 已完成（2026-07-09）
+- **版本**：v2.2.0
+- **需求**：
+  1. 收件箱任务点击番茄钟/自由计时弹出悬浮球
+  2. 悬浮球拖动、右键菜单暂停/结束按钮修复
+  3. 看板列四状态主题色（25% 透明度，商务风格）
+  4. 项目-任务点击展开任务详情面板
+- **实际产出**：
+  - `TaskDetailPanel.tsx`：`FocusLauncher.handleStart` 先创建 session 再弹悬浮球并推送状态（延迟 200ms）
+  - `FloatingBall.tsx`：`setPointerCapture`/`releasePointerCapture` 修复拖动 + jsdom 安全守卫兼容测试；菜单 `bottom-full right-0` 绝对定位
+  - `globals.css`：`--status-{todo|doing|done|cancelled}` 四套 CSS 变量（浅色+深色）+ `--status-*-bg`/`--status-*-border`
+  - `KanbanView.tsx`：列背景 `hsl(var(--status-*-bg) / 0.25)` 实现 25% 透明度
+  - `ProjectDetail.tsx`：新增 `detailTaskId` state + `TaskDetailPanel` 组件 + `onOpenDetail` 回调链
+  - `FloatingBall.test.tsx`：`beforeAll` mock `setPointerCapture`/`releasePointerCapture`
+- **验证**：
+  - 前端 358 测试全部通过
+  - `pnpm tsc -b` 0 错误
+  - `cargo check` 0 错误
+  - `cargo test` 129 passed
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -1348,7 +1373,8 @@
 | T-1016 | 1   | 1    | 100% | （v1.9.0 项目任务拖拽 + 日历页面 + 项目颜色 + 备注复盘）
 | T-1017 | 1   | 1    | 100% | （v2.0.0 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
 | T-1018 | 1   | 1    | 100% | （v2.1.0 任务台-列表新增「项目」Tab：年-周-项目-任务 4 级层级 + ISO 周算法 + 跨年周规则 + 各级独立折叠持久化）
-| **合计** | 57  | 57   | 100% |
+| T-1019 | 1   | 1    | 100% | （v2.2.0 修复悬浮球/看板/项目详情 4 项问题）
+| **合计** | 58  | 58   | 100% |
 
 **测试统计**：
 - 前端 vitest：38 个测试文件，**358 个测试** ✅ 全部通过
