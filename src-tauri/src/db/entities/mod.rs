@@ -9,6 +9,8 @@ pub mod energy_record;
 pub mod focus_session;
 pub mod payment_node;
 pub mod project;
+pub mod project_note;
+pub mod project_review;
 pub mod report;
 pub mod review;
 pub mod settings;

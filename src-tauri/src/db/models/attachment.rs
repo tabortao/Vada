@@ -16,6 +16,10 @@ pub enum AttachmentCategory {
     Weekly,
     /// 月报
     Monthly,
+    /// 项目备注图片（v1.9.0）
+    Note,
+    /// 项目复盘图片（v1.9.0）
+    Review,
     /// 其他
     Other,
 }
@@ -27,6 +31,8 @@ impl AttachmentCategory {
             AttachmentCategory::Task => "task",
             AttachmentCategory::Weekly => "weekly",
             AttachmentCategory::Monthly => "monthly",
+            AttachmentCategory::Note => "note",
+            AttachmentCategory::Review => "review",
             AttachmentCategory::Other => "other",
         }
     }
@@ -38,6 +44,8 @@ impl AttachmentCategory {
             AttachmentCategory::Task => "任务附件",
             AttachmentCategory::Weekly => "周报",
             AttachmentCategory::Monthly => "月报",
+            AttachmentCategory::Note => "备注",
+            AttachmentCategory::Review => "复盘",
             AttachmentCategory::Other => "其他",
         }
     }

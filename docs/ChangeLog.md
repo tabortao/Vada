@@ -15,10 +15,41 @@
 - M4-B：备份恢复 / 调度（T-1005 / T-1006）
 - M5：打包优化 / Bug 修复 / 文档收尾（T-1101 ~ T-1106）
 
-### 修复（Fixed）
-- **修复任务详情面板点击不展开 Bug（v1.6.1 热修复）**：v1.6.1 引入 `useTaskTimeline(task.id)` hook 放在 `TaskDetailPanel` 顶层，当 task 从 null 变为非 null 时，`useQuery` 的 `enabled` 从 false 变为 true，导致 TanStack Query 内部 hook 数量变化 → "Rendered more hooks than during the previous render" 错误 → 任务行点击后面板不渲染。
-  - 修复方案：将 task 非 null 时的所有 hook（含 useTaskTimeline）下沉到内层组件 `TaskDetailPanelInner`，并通过 `key={task.id}` 保证每次任务切换时内层组件完全重挂载。外层 `TaskDetailPanel` 在 `if (!task) return null` 时不挂载内层组件，hook 数量恒定。
-  - 新增回归测试确认：点击任务行 → `task-detail-panel` 真实出现在 DOM。
+---
+
+## [1.9.0] - 2026-07-09
+
+### 重大变更（Changed）
+- **项目-任务 Tab 拖拽分类（v1.9.0）**：项目详情任务 Tab 的 2×2 看板布局新增 HTML5 drag-and-drop 支持，任务卡片可拖到不同状态列（待办/进行中/已完成/已取消）切换状态。`ProjectTaskColumn` 成为 drop 目标，`TaskItem` 外层包裹 `draggable` div，`onDragStart` 写入 task.id，`onDrop` 调用 `useSetTaskStatus` mutation。拖拽悬停时列高亮 `border-primary` + `ring-1`。
+- **日历页面重写（v1.9.0）**：侧边栏-日历页面从占位组件改为完整月历视图。拉取所有任务 + 所有项目，按项目颜色渲染任务标签左边框（与任务台-日历 Tab 颜色一致）。点击任务标签打开编辑对话框。
+- **任务台-日历 Tab 项目颜色同步（v1.9.0）**：`Tasks.tsx` 中 `CalendarView` 调用处传入 `projects` prop，使任务台-日历 Tab 的任务颜色与日历页面一致。
+- **项目复盘/备注 Tab 启用（v1.9.0）**：`ProjectDetail.tsx` 中 review / notes 两个 Tab 从 `disabled` 改为启用，分别挂载 `ProjectReviewsPanel` 和 `ProjectNotesPanel`。
+
+### 新增（Added）
+- **项目颜色调色板 `src/lib/projectColors.ts`**：10 色预设调色板 + hex 自定义 + 项目 ID 哈希兜底（`colorFromProjectId`）。导出 `DEFAULT_PROJECT_COLOR` / `PROJECT_COLOR_PALETTE` / `resolveProjectColor` / `colorFromProjectId` / `getProjectDisplayColor`。
+- **`ProjectFormDialog` 颜色选择器**：编辑/新建项目时可选颜色（10 个 swatch 按钮 + 自定义 `input[type=color]` + 清除按钮）。
+- **`CalendarView` 项目颜色支持**：新增 `projects?: Project[]` prop，`CalendarCell` 按项目颜色渲染任务标签 `borderLeft: 3px solid {color}`。
+- **`ProjectNotesPanel` 备注面板**：朋友圈样式，按年月分组（YYYY 年 MM 月），支持文字 + 多张图片，图片网格（3 列 / 单图大图），点击放大灯箱预览，上传到项目"备注"文件夹（category="note"）。
+- **`ProjectReviewsPanel` 复盘面板**：标题 + 内容 + 心情标签（5 种心情：极佳/良好/平稳/疲惫/低迷）+ 可选图片，按时间倒序展示。
+- **`src/lib/noteContent.ts`**：备注/复盘 content 字段 JSON 解析/序列化工具函数（`parseNoteContent` / `serializeNoteContent`），兼容旧纯文本格式。
+- **后端 `project_notes` / `project_reviews` 表**（迁移 `0004_project_notes_reviews.sql`）：项目级备注和复盘独立表（与全局 reviews 表分离），含 project_id 外键 + created_at 索引。
+- **后端 `project_note_service` / `project_review_service`**：CRUD 服务（list 按 created_at 倒序 / get / create / update / delete），各含 5 个测试用例。
+- **后端 `project_note_*` / `project_review_*` IPC 命令**：10 个命令已注册到 `lib.rs` invoke_handler。
+- **后端 `AttachmentCategory` 扩展**：新增 `Note`（"note"，子目录"备注"）和 `Review`（"review"，子目录"复盘"）两个分类。
+- **后端 `project_service` 初始化子目录**：项目创建时新建"备注"和"复盘"两个子目录。
+- **前端 hooks `useProjectNotes` / `useProjectReviews`**：各 5 个 hooks（list / get / create / update / delete）。
+- **前端类型 `types/projectNote.ts` / `types/projectReview.ts`**：DTO 定义 + `REVIEW_MOOD_OPTIONS` / `REVIEW_MOOD_LABELS`。
+
+### 测试
+- 后端 cargo test --lib **126 个测试**全部通过（含 project_note 5 + project_review 5）
+- 前端 **341 测试**全部通过（+16：noteContent 11 + ProjectNotesPanel 5）
+- `pnpm tsc -b` 0 错误 / `cargo check` 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### 关键设计
+- **D-087**：项目复盘独立表而非复用全局 reviews 表 — 全局 reviews 按 review_type + period_key 维度（日/周/月/年复盘），项目复盘是项目级自由记录，两者语义不同。
+- **D-088**：备注/复盘图片关联存储在 content JSON 中而非加 note_id 字段 — 备注的 content 字段存储 `{"text":"文字","images":["att_id1"]}` JSON，避免给 attachments 表加 note_id 字段。兼容旧纯文本（解析失败回退为 text）。
+- **D-089**：项目颜色兜底策略 — 项目未设置 color 时，按 project_id 哈希到 10 色调色板中的稳定颜色（`hash = (hash * 31 + charCode) >>> 0`），保证日历视觉一致。
 
 ---
 

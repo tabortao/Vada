@@ -261,6 +261,8 @@ fn parse_category(s: &str) -> Option<AttachmentCategory> {
         "task" => Some(AttachmentCategory::Task),
         "weekly" => Some(AttachmentCategory::Weekly),
         "monthly" => Some(AttachmentCategory::Monthly),
+        "note" => Some(AttachmentCategory::Note),
+        "review" => Some(AttachmentCategory::Review),
         "other" => Some(AttachmentCategory::Other),
         _ => None,
     }

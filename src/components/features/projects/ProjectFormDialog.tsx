@@ -19,6 +19,8 @@ import {
 } from "@/components/ui/select";
 import type { Project, ProjectInput } from "@/types/project";
 import { PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
+import { PROJECT_COLOR_PALETTE, resolveProjectColor } from "@/lib/projectColors";
+import { cn } from "@/lib/cn";
 
 interface Props {
   open: boolean;
@@ -36,6 +38,7 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [color, setColor] = useState<string | null>(null);
 
   useEffect(() => {
     if (project) {
@@ -47,6 +50,7 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
       setStartDate(project.start_date ?? "");
       setEndDate(project.end_date ?? "");
       setNotes(project.notes ?? "");
+      setColor(project.color ?? null);
     } else {
       setName("");
       setCode("");
@@ -56,6 +60,7 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
       setStartDate(new Date().toISOString().slice(0, 10));
       setEndDate("");
       setNotes("");
+      setColor(PROJECT_COLOR_PALETTE[0]);
     }
   }, [project, open]);
 
@@ -70,6 +75,7 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
       start_date: startDate || null,
       end_date: endDate || null,
       notes: notes || null,
+      color: color || null,
     });
     onOpenChange(false);
   };
@@ -139,6 +145,53 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
             <div>
               <Label className="mb-1.5 block">截止日期</Label>
               <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            </div>
+          </div>
+
+          <div>
+            <Label className="mb-1.5 block">项目颜色（用于日历区分）</Label>
+            <div className="flex flex-wrap items-center gap-2" data-testid="project-color-picker">
+              {PROJECT_COLOR_PALETTE.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setColor(c)}
+                  title={c}
+                  aria-label={`选择颜色 ${c}`}
+                  data-testid={`project-color-swatch-${c.replace("#", "")}`}
+                  className={cn(
+                    "h-7 w-7 rounded-full border-2 transition-all hover:scale-110",
+                    resolveProjectColor(color) === c
+                      ? "border-foreground ring-2 ring-primary ring-offset-1"
+                      : "border-transparent"
+                  )}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+              {/* 自定义颜色输入 */}
+              <input
+                type="color"
+                value={resolveProjectColor(color)}
+                onChange={(e) => setColor(e.target.value)}
+                title="自定义颜色"
+                aria-label="自定义颜色"
+                data-testid="project-color-custom"
+                className="h-7 w-7 cursor-pointer rounded-full border-2 border-border bg-transparent p-0"
+              />
+              {/* 清除颜色 */}
+              <button
+                type="button"
+                onClick={() => setColor(null)}
+                title="不设置颜色"
+                aria-label="不设置颜色"
+                data-testid="project-color-clear"
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-full border-2 text-[10px] text-muted-foreground hover:scale-110",
+                  color === null ? "border-foreground" : "border-border"
+                )}
+              >
+                ×
+              </button>
             </div>
           </div>
 

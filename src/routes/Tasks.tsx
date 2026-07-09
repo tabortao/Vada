@@ -157,7 +157,12 @@ export function Tasks() {
               onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
             />
           ) : viewMode === "calendar" ? (
-            <CalendarView tasks={sortedTasks} onEdit={handleEdit} onOpenDetail={handleOpenDetail} />
+            <CalendarView
+              tasks={sortedTasks}
+              projects={projects}
+              onEdit={handleEdit}
+              onOpenDetail={handleOpenDetail}
+            />
           ) : (
             <div className="space-y-4">
               {groups.map((g) => (

@@ -69,7 +69,7 @@ impl ProjectService {
         let folder_path = data_dir.join(&folder_name);
         std::fs::create_dir_all(&folder_path).ok();
 
-        for sub in ["资料", "任务附件", "周报", "月报"] {
+        for sub in ["资料", "任务附件", "周报", "月报", "备注", "复盘"] {
             let _ = std::fs::create_dir_all(folder_path.join(sub));
         }
 

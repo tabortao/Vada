@@ -7,6 +7,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init", include_str!("../../migrations/0001_init.sql")),
     ("0002_energy", include_str!("../../migrations/0002_energy.sql")),
     ("0003_focus_pause", include_str!("../../migrations/0003_focus_pause.sql")),
+    ("0004_project_notes_reviews", include_str!("../../migrations/0004_project_notes_reviews.sql")),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

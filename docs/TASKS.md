@@ -1169,6 +1169,59 @@
   - **D-085**：项目内任务看板 2×2 布局而非月份分组 — 月份分组在任务多时难以快速查看各状态分布；2×2 看板让用户一眼看清待办/进行中/已完成/已取消的数量与内容，已完成/已取消默认折叠腾出空间给活跃任务
   - **D-086**：CompletedTaskSection 扩展为 generic variant 组件而非新建 CancelledTaskSection — 复用 95% 代码（折叠逻辑、localStorage、TaskItem 渲染）；通过 variant prop 区分 done/cancelled 的视觉差异（图标、颜色、默认折叠状态、localStorage key）
 
+### T-1016：项目任务拖拽 + 日历页面 + 项目颜色 + 备注复盘 ✅
+
+- **状态**：✅ 已完成（2026-07-09，v1.9.0）
+- **前置依赖**：T-1015（项目看板布局）+ T-401（附件管理）+ T-1014（状态机）
+- **用户需求**：
+  1. 项目，任务 Tab 中，需要实现拖拽进行分类（进行中、已完成等）
+  2. 请完成侧边栏-日历页面功能，需要支持不同项目任务不同颜色显示。任务台-日历 Tab 中任务显示颜色需要与日历页的一致
+  3. 项目的复盘、备注功能需要开发好，目前不可以，需要支持多个备注和复盘，备注需要支持上传照片，展示效果类似朋友圈，以年、月进行分类，上传附件到项目的备注文件夹
+- **产出**：
+  - **项目-任务 Tab 拖拽分类**
+    - `ProjectDetail.tsx`：`ProjectTaskColumn` 新增 HTML5 drag-and-drop 支持
+    - `ProjectTaskList` 提升 `draggingId` / `dragOverCol` state，`renderCol` 统一渲染 4 列
+    - `ProjectTaskColumn` 新增 `onDragOver` / `onDragLeave` / `onDrop` 处理；`TaskItem` 外层包裹 `draggable` div，`onDragStart` 写入 task.id
+    - 拖拽悬停时列高亮 `border-primary` + `ring-1 ring-primary/30`
+    - 调用 `useSetTaskStatus` mutation 切换任务状态
+  - **日历页面重写**
+    - `routes/Calendar.tsx`：从占位组件重写为完整月历视图
+    - 拉取所有任务 + 所有项目，传给 `CalendarView`
+    - 点击任务标签打开 `TaskFormDialog` 编辑
+  - **任务台-日历 Tab 项目颜色同步**
+    - `Tasks.tsx`：`CalendarView` 调用处传入 `projects` prop
+    - `CalendarView.tsx`：新增 `projects?: Project[]` prop，`projectColorMap` useMemo，`CalendarCell` 按项目颜色渲染 `borderLeft: 3px solid {color}`
+  - **项目颜色调色板**
+    - `lib/projectColors.ts`：10 色预设 + hex 自定义 + 项目 ID 哈希兜底
+    - `ProjectFormDialog.tsx`：颜色选择器 UI（10 个 swatch + 自定义 + 清除）
+  - **项目备注面板 `ProjectNotesPanel`**
+    - 朋友圈样式：按年月分组（YYYY 年 MM 月），倒序
+    - 添加区域：textarea + 图片选择 + 发布按钮
+    - 备注卡片：文字 + 图片网格（3 列 / 单图大图）+ 时间 + 删除
+    - 图片灯箱：点击放大，Esc 关闭
+    - 图片上传到项目"备注"文件夹（category="note"）
+  - **项目复盘面板 `ProjectReviewsPanel`**
+    - 添加区域：标题 + 内容 + 心情选择（5 种）+ 图片选择 + 发布
+    - 复盘卡片：标题 + 心情标签 + 内容 + 图片网格 + 时间 + 删除
+    - 图片上传到项目"复盘"文件夹（category="review"）
+  - **后端：project_notes / project_reviews 表 + 服务 + 命令**
+    - 迁移 `0004_project_notes_reviews.sql`：两张表 + 索引
+    - entity / model / service / command 各一套
+    - 10 个 IPC 命令注册到 lib.rs
+    - `AttachmentCategory` 扩展 Note / Review
+    - `project_service` 创建时初始化"备注"/"复盘"子目录
+  - **`lib/noteContent.ts`**：content JSON 解析/序列化（兼容旧纯文本）
+  - **前端 hooks / 类型**：useProjectNotes / useProjectReviews + projectNote.ts / projectReview.ts
+- **测试**：
+  - 后端 cargo test --lib **126 个测试**全部通过（含 project_note 5 + project_review 5）
+  - 前端 **341 测试**全部通过（+16：noteContent 11 + ProjectNotesPanel 5）
+  - `pnpm tsc -b` 0 错误 / `cargo check` 0 错误
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+- **关键设计**：
+  - **D-087**：项目复盘独立表而非复用全局 reviews 表 — 全局 reviews 按 review_type + period_key 维度，项目复盘是项目级自由记录，语义不同
+  - **D-088**：备注/复盘图片关联存储在 content JSON 中而非加 note_id 字段 — content 存储 `{"text":"文字","images":["att_id1"]}`，兼容旧纯文本
+  - **D-089**：项目颜色兜底策略 — 未设置 color 时按 project_id 哈希到 10 色调色板，保证日历视觉一致
+
 ---
 
 ## 完成度统计
@@ -1195,11 +1248,12 @@
 | T-1013 | 1   | 1    | 100% | （v1.6.2 任务状态清晰化 + 专注统计图标化 + 导航同步 + 月份折叠 + 状态分布统计）
 | T-1014 | 1   | 1    | 100% | （v1.7.0 状态下拉 + 看板拖拽 + 开始时间 + 日历兜底 + 视图归属梳理）
 | T-1015 | 1   | 1    | 100% | （v1.8.0 附件原文件名上传 + 重命名 + 看板拖拽修复 + 项目看板布局 + 列表已取消分组）
+| T-1016 | 1   | 1    | 100% | （v1.9.0 项目任务拖拽 + 日历页面 + 项目颜色 + 备注复盘）
 | **合计** | 55  | 55   | 100% |
 
 **测试统计**：
-- 前端 vitest：36 个测试文件，**325 个测试** ✅ 全部通过
-- 后端 cargo test：14 个测试模块，**116 个测试** ✅ 全部通过
+- 前端 vitest：37 个测试文件，**341 个测试** ✅ 全部通过
+- 后端 cargo test：16 个测试模块，**126 个测试** ✅ 全部通过
 
 ---
 

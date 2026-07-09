@@ -1,6 +1,6 @@
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useProject, useProjectProgress, useArchiveProject, useDeleteProject } from "@/hooks/useProjects";
-import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask } from "@/hooks/useTasks";
+import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
@@ -23,11 +23,14 @@ import {
 import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
+import { cn } from "@/lib/cn";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
 import { TaskItem } from "@/components/features/tasks/TaskItem";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
 import { PaymentSection } from "@/components/features/payments/PaymentSection";
+import { ProjectNotesPanel } from "@/components/features/projects/ProjectNotesPanel";
+import { ProjectReviewsPanel } from "@/components/features/projects/ProjectReviewsPanel";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 
@@ -43,6 +46,7 @@ export function ProjectDetail() {
   const updateTask = useUpdateTask();
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
+  const setTaskStatus = useSetTaskStatus();
 
   const [editOpen, setEditOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -195,11 +199,11 @@ export function ProjectDetail() {
                 <Receipt className="mr-1 h-3.5 w-3.5" />
                 合同与收款
               </TabsTrigger>
-              <TabsTrigger value="review" disabled>
+              <TabsTrigger value="review">
                 <FileText className="mr-1 h-3.5 w-3.5" />
                 复盘
               </TabsTrigger>
-              <TabsTrigger value="notes" disabled>
+              <TabsTrigger value="notes">
                 <StickyNote className="mr-1 h-3.5 w-3.5" />
                 备注
               </TabsTrigger>
@@ -246,6 +250,9 @@ export function ProjectDetail() {
                     setTaskDialogOpen(true);
                   }}
                   onDelete={(t) => deleteTask.mutate(t.id)}
+                  onMoveStatus={(taskId, status) =>
+                    setTaskStatus.mutate({ id: taskId, status })
+                  }
                   project={project}
                 />
               )}
@@ -253,6 +260,14 @@ export function ProjectDetail() {
 
             <TabsContent value="contract" className="mt-4">
               <PaymentSection projectId={project.id} />
+            </TabsContent>
+
+            <TabsContent value="review" className="mt-4">
+              <ProjectReviewsPanel projectId={project.id} />
+            </TabsContent>
+
+            <TabsContent value="notes" className="mt-4">
+              <ProjectNotesPanel projectId={project.id} />
             </TabsContent>
           </Tabs>
         </div>
@@ -306,113 +321,148 @@ function InfoRow({
 }
 
 /**
- * 项目内部任务看板：2 行 2 列布局。
+ * 项目内部任务看板：2 行 2 列布局，支持拖拽切换任务状态。
  *
- * - 第 1 行：待办 + 进行中（grid-cols-2，始终展开）
- * - 第 2 行：已完成 + 已取消（grid-cols-2，可折叠，默认折叠）
- *
- * 与任务台 KanbanView 不同：项目内任务更聚焦于"看每个状态有哪些"，
- * 已完成 / 已取消的任务数量通常较多，默认折叠腾出空间给活跃任务。
+ * - 第 1 行：待办 + 进行中（始终展开）
+ * - 第 2 行：已完成 + 已取消（可折叠，默认折叠）
+ * - 拖拽（v1.9.0）：任务卡片可拖到不同状态列，松手调用 onMoveStatus 切换状态
  */
+type ProjectTaskStatus = "todo" | "doing" | "done" | "cancelled";
+
+const PROJECT_KANBAN_COLS: {
+  key: ProjectTaskStatus;
+  title: string;
+  defaultCollapsed?: boolean;
+  testId: string;
+}[] = [
+  { key: "todo", title: "待办", testId: "project-col-todo" },
+  { key: "doing", title: "进行中", testId: "project-col-doing" },
+  { key: "done", title: "已完成", defaultCollapsed: true, testId: "project-col-done" },
+  { key: "cancelled", title: "已取消", defaultCollapsed: true, testId: "project-col-cancelled" },
+];
+
 function ProjectTaskList({
   tasks,
   onComplete,
   onEdit,
   onDelete,
+  onMoveStatus,
   project,
 }: {
   tasks: Task[];
   onComplete: (t: Task) => void;
   onEdit: (t: Task) => void;
   onDelete: (t: Task) => void;
+  onMoveStatus?: (taskId: string, status: ProjectTaskStatus) => void;
   project: Project;
 }) {
-  const todoTasks = tasks.filter((t) => t.status === "todo");
-  const doingTasks = tasks.filter((t) => t.status === "doing");
-  const doneTasks = tasks.filter((t) => t.status === "done");
-  const cancelledTasks = tasks.filter((t) => t.status === "cancelled");
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<ProjectTaskStatus | null>(null);
+
+  const buckets: Record<ProjectTaskStatus, Task[]> = {
+    todo: [],
+    doing: [],
+    done: [],
+    cancelled: [],
+  };
+  for (const t of tasks) {
+    const k = t.status as ProjectTaskStatus;
+    if (buckets[k]) buckets[k].push(t);
+  }
+
+  const renderCol = (c: (typeof PROJECT_KANBAN_COLS)[number]) => (
+    <ProjectTaskColumn
+      key={c.key}
+      statusKey={c.key}
+      title={c.title}
+      tasks={buckets[c.key]}
+      onComplete={onComplete}
+      onEdit={onEdit}
+      onDelete={onDelete}
+      onMoveStatus={onMoveStatus}
+      project={project}
+      defaultCollapsed={c.defaultCollapsed}
+      testId={c.testId}
+      draggingId={draggingId}
+      setDraggingId={setDraggingId}
+      isDragOver={dragOverCol === c.key}
+      setDragOverCol={setDragOverCol}
+    />
+  );
 
   return (
     <div className="space-y-3" data-testid="project-task-list">
-      {/* 第 1 行：待办 + 进行中 */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <ProjectTaskColumn
-          title="待办"
-          tasks={todoTasks}
-          onComplete={onComplete}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          project={project}
-          testId="project-col-todo"
-        />
-        <ProjectTaskColumn
-          title="进行中"
-          tasks={doingTasks}
-          onComplete={onComplete}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          project={project}
-          testId="project-col-doing"
-        />
+        {PROJECT_KANBAN_COLS.slice(0, 2).map(renderCol)}
       </div>
-
-      {/* 第 2 行：已完成 + 已取消（默认折叠） */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <ProjectTaskColumn
-          title="已完成"
-          tasks={doneTasks}
-          onComplete={onComplete}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          project={project}
-          defaultCollapsed
-          testId="project-col-done"
-        />
-        <ProjectTaskColumn
-          title="已取消"
-          tasks={cancelledTasks}
-          onComplete={onComplete}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          project={project}
-          defaultCollapsed
-          testId="project-col-cancelled"
-        />
+        {PROJECT_KANBAN_COLS.slice(2).map(renderCol)}
       </div>
     </div>
   );
 }
 
 /**
- * 项目任务看板单列：标题 + 计数 + 可折叠。
+ * 项目任务看板单列：标题 + 计数 + 可折叠 + 拖拽放置目标。
  * - defaultCollapsed=true 的列（已完成 / 已取消）默认收起，点击标题展开
- * - 待办 / 进行中列始终展开
+ * - onMoveStatus 存在时，列容器成为 drop 目标，TaskItem 外层 draggable
  */
 function ProjectTaskColumn({
+  statusKey,
   title,
   tasks,
   onComplete,
   onEdit,
   onDelete,
+  onMoveStatus,
   project,
   defaultCollapsed = false,
   testId,
+  draggingId,
+  setDraggingId,
+  isDragOver,
+  setDragOverCol,
 }: {
+  statusKey: ProjectTaskStatus;
   title: string;
   tasks: Task[];
   onComplete: (t: Task) => void;
   onEdit: (t: Task) => void;
   onDelete: (t: Task) => void;
+  onMoveStatus?: (taskId: string, status: ProjectTaskStatus) => void;
   project: Project;
   defaultCollapsed?: boolean;
   testId: string;
+  draggingId: string | null;
+  setDraggingId: (id: string | null) => void;
+  isDragOver: boolean;
+  setDragOverCol: (col: ProjectTaskStatus | null) => void;
 }) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
 
   return (
     <div
-      className="flex flex-col rounded-lg border border-border bg-card"
       data-testid={testId}
+      onDragOver={(e) => {
+        if (!onMoveStatus) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        setDragOverCol(statusKey);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOverCol(null);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOverCol(null);
+        const tid = e.dataTransfer?.getData("text/plain") ?? "";
+        if (tid && onMoveStatus) onMoveStatus(tid, statusKey);
+        setDraggingId(null);
+      }}
+      className={cn(
+        "flex flex-col rounded-lg border border-border bg-card transition-colors",
+        isDragOver && "border-primary bg-primary/5 ring-1 ring-primary/30"
+      )}
     >
       <button
         type="button"
@@ -438,15 +488,29 @@ function ProjectTaskColumn({
             </div>
           ) : (
             tasks.map((t) => (
-              <TaskItem
+              <div
                 key={t.id}
-                task={t}
-                onComplete={() => onComplete(t)}
-                onEdit={() => onEdit(t)}
-                onDelete={() => onDelete(t)}
-                onMove={() => {}}
-                projects={[project]}
-              />
+                draggable={!!onMoveStatus}
+                onDragStart={(e) => {
+                  if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", t.id);
+                  }
+                  setDraggingId(t.id);
+                }}
+                onDragEnd={() => setDraggingId(null)}
+                className={cn(draggingId === t.id && "opacity-40")}
+                data-testid={`project-task-draggable-${t.id}`}
+              >
+                <TaskItem
+                  task={t}
+                  onComplete={() => onComplete(t)}
+                  onEdit={() => onEdit(t)}
+                  onDelete={() => onDelete(t)}
+                  onMove={() => {}}
+                  projects={[project]}
+                />
+              </div>
             ))
           )}
         </div>

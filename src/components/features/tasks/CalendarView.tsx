@@ -6,15 +6,21 @@
  * 即没有设置截止日期的任务会显示在创建日期当天，便于在日历上看到所有任务。
  * 每格最多展示 3 个任务标题，更多以 "+N" 提示。
  * 提供上一月 / 下一月按钮切换月份。
+ *
+ * v1.9.0：新增 projects prop，按项目颜色渲染任务标签左边框（区分不同项目）。
  */
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Task } from "@/types/task";
+import type { Project } from "@/types/project";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
+import { getProjectDisplayColor } from "@/lib/projectColors";
 
 interface Props {
   tasks: Task[];
+  /** 项目列表（v1.9.0：用于按项目颜色渲染任务标签） */
+  projects?: Project[];
   initialDate?: Date;
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
@@ -102,7 +108,7 @@ function buildMonthGrid(year: number, monthIdx: number, tasks: Task[]): Cell[] {
   return cells;
 }
 
-export function CalendarView({ tasks, initialDate, onEdit, onOpenDetail }: Props) {
+export function CalendarView({ tasks, projects, initialDate, onEdit, onOpenDetail }: Props) {
   const [cursor, setCursor] = useState<Date>(
     initialDate ?? new Date()
   );
@@ -110,6 +116,17 @@ export function CalendarView({ tasks, initialDate, onEdit, onOpenDetail }: Props
     () => buildMonthGrid(cursor.getFullYear(), cursor.getMonth(), tasks),
     [cursor, tasks]
   );
+
+  // v1.9.0：项目 ID → 颜色映射（含未设置颜色时的兜底哈希色）
+  const projectColorMap = useMemo(() => {
+    const m = new Map<string, string>();
+    if (projects) {
+      for (const p of projects) {
+        m.set(p.id, getProjectDisplayColor(p));
+      }
+    }
+    return m;
+  }, [projects]);
 
   const monthLabel = `${cursor.getFullYear()} 年 ${cursor.getMonth() + 1} 月`;
 
@@ -158,7 +175,13 @@ export function CalendarView({ tasks, initialDate, onEdit, onOpenDetail }: Props
 
       <div className="grid flex-1 grid-cols-7 grid-rows-6 gap-px overflow-hidden rounded border border-border bg-border">
         {cells.map((c) => (
-          <CalendarCell key={c.key} cell={c} onEdit={onEdit} onOpenDetail={onOpenDetail} />
+          <CalendarCell
+            key={c.key}
+            cell={c}
+            onEdit={onEdit}
+            onOpenDetail={onOpenDetail}
+            projectColorMap={projectColorMap}
+          />
         ))}
       </div>
     </div>
@@ -169,9 +192,11 @@ interface CellProps {
   cell: Cell;
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
+  /** v1.9.0：项目 ID → 颜色 hex 映射 */
+  projectColorMap: Map<string, string>;
 }
 
-function CalendarCell({ cell, onEdit, onOpenDetail }: CellProps) {
+function CalendarCell({ cell, onEdit, onOpenDetail, projectColorMap }: CellProps) {
   const shown = cell.tasks.slice(0, MAX_TASKS_PER_CELL);
   const more = cell.tasks.length - shown.length;
   return (
@@ -186,19 +211,24 @@ function CalendarCell({ cell, onEdit, onOpenDetail }: CellProps) {
         {cell.date.getDate()}
       </div>
       <div className="flex flex-col gap-0.5 overflow-hidden">
-        {shown.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
-            className={cn(
-              "cursor-pointer truncate rounded px-1 text-left text-[11px] hover:bg-secondary",
-              t.status === "done" && "line-through text-muted-foreground"
-            )}
-            title={t.title}
-          >
-            {t.title}
-          </button>
-        ))}
+        {shown.map((t) => {
+          const color = t.project_id ? projectColorMap.get(t.project_id) : undefined;
+          return (
+            <button
+              key={t.id}
+              onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
+              className={cn(
+                "cursor-pointer truncate rounded px-1 text-left text-[11px] hover:bg-secondary",
+                t.status === "done" && "line-through text-muted-foreground"
+              )}
+              style={color ? { borderLeft: `3px solid ${color}`, paddingLeft: "4px" } : undefined}
+              title={`${t.title}${t.project_id ? ` · ${projectColorMap.has(t.project_id) ? "" : ""}` : ""}`}
+              data-testid={`cal-task-${t.id}`}
+            >
+              {t.title}
+            </button>
+          );
+        })}
         {more > 0 && (
           <div className="text-[10px] text-muted-foreground">+{more}</div>
         )}
