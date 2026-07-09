@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask } from "@/hooks/useTasks";
+import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -17,7 +17,7 @@ import { CompletedTaskSection } from "@/components/features/tasks/CompletedTaskS
 import { ListChecks, Timer } from "lucide-react";
 import type { Task, TaskFilter } from "@/types/task";
 import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
-import { filterByExtra, type TaskExtraFilter } from "@/lib/filter";
+import { filterByExtra, filterByView, type TaskExtraFilter } from "@/lib/filter";
 import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
 import { TASK_STATUS_LABELS } from "@/lib/format";
@@ -49,14 +49,18 @@ export function Tasks() {
 
   const filter = buildFilter(view, extra.status ?? null);
   const { data: tasks = [], isLoading } = useTasks(filter);
+  // 视图过滤：today/week 在客户端按 due_date ?? started_at ?? created_at 兜底分类
+  // （后端不再用 due_after/due_before，否则会排除无 due_date 的任务）
+  const viewFiltered = filterByView(tasks, view);
   // 二次过滤：priority / overdueOnly / favoriteOnly 在后端 filter 之外
-  const filteredTasks = filterByExtra(tasks, extra);
+  const filteredTasks = filterByExtra(viewFiltered, extra);
   const sortedTasks = sortTasks(filteredTasks, sortKey, sortOrder);
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const moveTask = useMoveTask();
+  const setTaskStatus = useSetTaskStatus();
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const projectName = (id: string | null) =>
@@ -151,6 +155,7 @@ export function Tasks() {
               }
               onEdit={handleEdit}
               onOpenDetail={handleOpenDetail}
+              onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
             />
           ) : viewMode === "calendar" ? (
             <CalendarView tasks={sortedTasks} onEdit={handleEdit} onOpenDetail={handleOpenDetail} />
@@ -255,25 +260,22 @@ function splitDoneTasks(tasks: Task[]): { active: Task[]; done: Task[] } {
   return { active, done };
 }
 
+/**
+ * 构建后端 TaskFilter
+ *
+ * 视图过滤策略（v1.7.0 梳理）：
+ * - inbox：后端 filter `inbox: true`（精确收件箱）
+ * - doing：后端 filter `status: "doing"`（精确进行中）
+ * - today / week / all：不加后端过滤，全部拉取，前端 filterByView 客户端过滤
+ *   原因：today/week 视图需要支持无 due_date 的任务按 created_at 兜底归入，
+ *         如果用 due_after/due_before 后端过滤会把它们排除掉，导致新建任务进不了视图。
+ */
 function buildFilter(view: TaskViewKey, status: string | null): TaskFilter {
   const f: TaskFilter = {};
   if (status) f.status = status;
   if (view === "inbox") f.inbox = true;
   else if (view === "doing") f.status = "doing";
-  else if (view === "today") {
-    const today = new Date();
-    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-    f.due_after = start.toISOString();
-    f.due_before = end.toISOString();
-  } else if (view === "week") {
-    const now = new Date();
-    const day = now.getDay() || 7;
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (day - 1));
-    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
-    f.due_after = start.toISOString();
-    f.due_before = end.toISOString();
-  }
+  // today / week / all：不传后端 filter，前端 filterByView 处理
   return f;
 }
 

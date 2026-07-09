@@ -78,6 +78,7 @@ pub fn run() {
             commands::task::task_update,
             commands::task::task_complete,
             commands::task::task_reopen,
+            commands::task::task_set_status,
             commands::task::task_delete,
             commands::task::task_move,
             commands::tag::tag_list,

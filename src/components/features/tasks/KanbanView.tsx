@@ -3,7 +3,12 @@
  *
  * 任务看板视图：4 列（待办 / 进行中 / 已完成 / 已取消）。
  * 每列内任务卡片紧凑显示（标题 + 优先级徽章 + 截止日期）。
+ *
+ * 拖拽（v1.7.0）：卡片可拖到不同状态列，松手后调用 onMoveStatus 切换状态。
+ * - onDragStart：把 task.id 写入 dataTransfer
+ * - onDrop：读取 task.id，若目标列状态不同则触发 onMoveStatus
  */
+import { useState } from "react";
 import { Check, Inbox } from "lucide-react";
 import type { Task } from "@/types/task";
 import { PRIORITY_LABELS, formatDate } from "@/lib/format";
@@ -20,6 +25,8 @@ interface Props {
   onEdit?: (taskId: string) => void;
   onDelete?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
+  /** 拖拽切换状态：参数为 (taskId, newStatus) */
+  onMoveStatus?: (taskId: string, status: Status) => void;
 }
 
 interface Column {
@@ -49,7 +56,12 @@ function bucketize(tasks: Task[]): Record<Status, Task[]> {
   return out;
 }
 
-export function KanbanView({ tasks, onComplete, onEdit, onOpenDetail }: Props) {
+export function KanbanView({ tasks, onComplete, onEdit, onOpenDetail, onMoveStatus }: Props) {
+  // 当前拖拽中的任务 id（用于高亮可放置列）
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  // 当前拖拽悬停的列 key（用于高亮）
+  const [dragOverCol, setDragOverCol] = useState<Status | null>(null);
+
   if (tasks.length === 0) {
     return <Empty title="没有任务" desc="在列表视图下创建新任务" icon={<Inbox className="h-8 w-8" />} />;
   }
@@ -66,6 +78,11 @@ export function KanbanView({ tasks, onComplete, onEdit, onOpenDetail }: Props) {
           onComplete={onComplete}
           onEdit={onEdit}
           onOpenDetail={onOpenDetail}
+          onMoveStatus={onMoveStatus}
+          draggingId={draggingId}
+          setDraggingId={setDraggingId}
+          isDragOver={dragOverCol === col.key}
+          setDragOverCol={setDragOverCol}
         />
       ))}
     </div>
@@ -78,13 +95,53 @@ interface ColumnProps {
   onComplete?: (taskId: string) => void;
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
+  onMoveStatus?: (taskId: string, status: Status) => void;
+  draggingId: string | null;
+  setDraggingId: (id: string | null) => void;
+  isDragOver: boolean;
+  setDragOverCol: (col: Status | null) => void;
 }
 
-function KanbanColumn({ column, tasks, onComplete, onEdit, onOpenDetail }: ColumnProps) {
+function KanbanColumn({
+  column,
+  tasks,
+  onComplete,
+  onEdit,
+  onOpenDetail,
+  onMoveStatus,
+  draggingId,
+  setDraggingId,
+  isDragOver,
+  setDragOverCol,
+}: ColumnProps) {
   return (
     <div
       data-testid={`kanban-col-${column.key}`}
-      className="flex h-full flex-col rounded-lg border border-border bg-card"
+      // 放置目标：整列都可接收 drop
+      onDragOver={(e) => {
+        if (!onMoveStatus) return;
+        // 必须 preventDefault 才会触发 drop
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        setDragOverCol(column.key);
+      }}
+      onDragLeave={(e) => {
+        // 仅当离开列容器本身时清空（避免子元素冒泡误清）
+        if (e.currentTarget === e.target) setDragOverCol(null);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOverCol(null);
+        const tid = e.dataTransfer?.getData("text/plain") ?? "";
+        if (tid && onMoveStatus) {
+          onMoveStatus(tid, column.key);
+        }
+        setDraggingId(null);
+      }}
+      className={cn(
+        "flex h-full flex-col rounded-lg border border-border bg-card transition-colors",
+        isDragOver && "border-primary bg-primary/5 ring-1 ring-primary/30"
+      )}
     >
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-sm font-semibold">{column.label}</span>
@@ -103,6 +160,10 @@ function KanbanColumn({ column, tasks, onComplete, onEdit, onOpenDetail }: Colum
               onComplete={onComplete}
               onEdit={onEdit}
               onOpenDetail={onOpenDetail}
+              draggable={!!onMoveStatus}
+              isDragging={draggingId === t.id}
+              onDragStart={() => setDraggingId(t.id)}
+              onDragEnd={() => setDraggingId(null)}
             />
           ))
         )}
@@ -116,15 +177,42 @@ interface CardProps {
   onComplete?: (taskId: string) => void;
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
+  draggable: boolean;
+  isDragging: boolean;
+  onDragStart: () => void;
+  onDragEnd: () => void;
 }
 
-function KanbanCard({ task, onComplete, onEdit, onOpenDetail }: CardProps) {
+function KanbanCard({
+  task,
+  onComplete,
+  onEdit,
+  onOpenDetail,
+  draggable,
+  isDragging,
+  onDragStart,
+  onDragEnd,
+}: CardProps) {
   const overdue = task.status !== "done" && task.status !== "cancelled" && isOverdue(task.due_date);
   const today = isToday(task.due_date);
   return (
     <div
       data-testid={`kanban-card-${task.id}`}
-      className="group cursor-pointer rounded-md border border-border bg-background p-2 shadow-sm transition-colors hover:bg-secondary"
+      data-task-id={task.id}
+      draggable={draggable}
+      onDragStart={(e) => {
+        // 把 task.id 写入 dataTransfer，供 drop 时读取
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", task.id);
+        }
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+      className={cn(
+        "group cursor-pointer rounded-md border border-border bg-background p-2 shadow-sm transition-colors hover:bg-secondary",
+        isDragging && "opacity-40"
+      )}
       onClick={() => onOpenDetail?.(task.id)}
     >
       <div

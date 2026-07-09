@@ -87,6 +87,7 @@ const mockUpdate = vi.fn();
 const mockComplete = vi.fn();
 const mockDelete = vi.fn();
 const mockMove = vi.fn();
+const mockSetTaskStatus = vi.fn();
 
 vi.mock("@/hooks/useTasks", () => ({
   useTasks: () => ({ data: mockList(), isLoading: false }),
@@ -95,6 +96,7 @@ vi.mock("@/hooks/useTasks", () => ({
   useCompleteTask: () => ({ mutate: mockComplete }),
   useDeleteTask: () => ({ mutate: mockDelete }),
   useMoveTask: () => ({ mutate: mockMove }),
+  useSetTaskStatus: () => ({ mutate: mockSetTaskStatus }),
 }));
 
 vi.mock("@/hooks/useProjects", () => ({

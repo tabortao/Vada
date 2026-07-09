@@ -9,6 +9,7 @@ import {
   filterByView,
   filterByExtra,
   searchTasks,
+  getTaskAnchorDate,
 } from "@/lib/filter";
 import type { TaskViewKey } from "@/stores/feature";
 
@@ -121,9 +122,97 @@ describe("filterByView", () => {
     expect(result.map((t) => t.id).sort()).toEqual(["overdue", "today-due"]);
   });
 
+  it("'today' 包含无 due_date 但 created_at 是今天的任务", () => {
+    // 用本地时间构造「今天」的 ISO
+    const todayIso = new Date(2026, 6, 7, 9, 0, 0).toISOString();
+    const t = makeTask({
+      id: "created-today",
+      due_date: null,
+      created_at: todayIso,
+    });
+    const result = filterByView([t], "today" as TaskViewKey);
+    expect(result.map((x) => x.id)).toEqual(["created-today"]);
+  });
+
+  it("'today' 无 due_date 时优先用 started_at 而非 created_at", () => {
+    // started_at 是今天，created_at 是昨天 → 应被 today 视图收入
+    const todayIso = new Date(2026, 6, 7, 9, 0, 0).toISOString();
+    const yesterdayIso = new Date(2026, 6, 6, 9, 0, 0).toISOString();
+    const t = makeTask({
+      id: "started-today",
+      due_date: null,
+      started_at: todayIso,
+      created_at: yesterdayIso,
+    });
+    const result = filterByView([t], "today" as TaskViewKey);
+    expect(result.map((x) => x.id)).toEqual(["started-today"]);
+  });
+
+  it("'today' 排除无 due_date 且 created_at 不是今天的任务", () => {
+    // created_at 在一周前，无 due_date → 不应进入 today
+    const oldIso = new Date(2026, 5, 30, 9, 0, 0).toISOString();
+    const t = makeTask({
+      id: "old-task",
+      due_date: null,
+      created_at: oldIso,
+    });
+    const result = filterByView([t], "today" as TaskViewKey);
+    expect(result).toEqual([]);
+  });
+
+  it("'week' 包含无 due_date 但 created_at 在本周的任务", () => {
+    // 2026-07-08 是周三（本周内）
+    const weekIso = new Date(2026, 6, 8, 9, 0, 0).toISOString();
+    const t = makeTask({
+      id: "created-this-week",
+      due_date: null,
+      created_at: weekIso,
+    });
+    const result = filterByView([t], "week" as TaskViewKey);
+    expect(result.map((x) => x.id)).toEqual(["created-this-week"]);
+  });
+
   it("'doing' returns only doing tasks", () => {
     const result = filterByView(tasks, "doing" as TaskViewKey);
     expect(result.map((t) => t.id)).toEqual(["doing"]);
+  });
+});
+
+describe("getTaskAnchorDate", () => {
+  it("优先返回 due_date", () => {
+    const t = makeTask({
+      due_date: "2026-08-01T00:00:00Z",
+      started_at: "2026-07-15T00:00:00Z",
+      created_at: "2026-07-01T00:00:00Z",
+    });
+    expect(getTaskAnchorDate(t)).toBe("2026-08-01T00:00:00Z");
+  });
+
+  it("无 due_date 时返回 started_at", () => {
+    const t = makeTask({
+      due_date: null,
+      started_at: "2026-07-15T00:00:00Z",
+      created_at: "2026-07-01T00:00:00Z",
+    });
+    expect(getTaskAnchorDate(t)).toBe("2026-07-15T00:00:00Z");
+  });
+
+  it("无 due_date 且无 started_at 时返回 created_at", () => {
+    const t = makeTask({
+      due_date: null,
+      started_at: null,
+      created_at: "2026-07-01T00:00:00Z",
+    });
+    expect(getTaskAnchorDate(t)).toBe("2026-07-01T00:00:00Z");
+  });
+
+  it("全部为 null 时返回 null", () => {
+    const t = makeTask({
+      due_date: null,
+      started_at: null,
+      created_at: null as unknown as string,
+    });
+    expect(getTaskAnchorDate(t)).toBeNull();
   });
 });
 

@@ -22,6 +22,43 @@
 
 ---
 
+## [1.7.0] - 2026-07-09
+
+### 重大变更（Changed）
+- **任务状态下拉选择（v1.7.0）**：详情 Tab 的"状态"行从静态文案改为 shadcn Select 下拉组件，支持 todo / doing / done / cancelled 4 种状态切换；状态机维护 `completed_at`（→done 写入 `now_iso`；→其它清空；→cancelled 保留以便恢复）。后端新增 `task_set_status` IPC 命令与 `task_service::set_status` 状态机方法，前端新增 `useSetTaskStatus` hook。
+- **看板视图支持拖拽（v1.7.0）**：`KanbanView` 用 HTML5 drag-and-drop API（不引入新依赖），卡片 `draggable` + `dataTransfer.setData("text/plain", task.id)`；拖拽悬停时整列高亮 `border-primary bg-primary/5 ring-1 ring-primary/30`；onMoveStatus 可选 prop 让组件复用性更好。Tasks 路由接入 `setTaskStatus.mutate`。
+- **任务详情面板布局调整（v1.7.0）**：工作区 Tab 顶部新增任务描述区块（`workspace-description-text` testid），便于边看描述边操作；详情 Tab 取消描述区块（描述归工作区，详情 Tab 聚焦元数据）。
+- **任务开始时间字段（v1.7.0）**：`TaskInput` / `TaskUpdate` 新增 `started_at: Option<String>`；`task_service::create` 默认用 `now_iso`；`TaskFormDialog` 新增 datetime-local 输入框（与截止时间并排，留空则用创建时间）；详情 Tab 新增"开始时间"显示行。
+- **日历视图兜底显示无截止日期任务（v1.7.0）**：`CalendarView::taskDayKey` 从「仅 due_date」改为 `due_date ?? created_at`，无截止日期的任务也会显示在创建日期当天，日历不再有"看不到每日事项"的问题。
+- **视图归属规则梳理（v1.7.0，D-079）**：`filter.ts::getTaskAnchorDate(t) = due_date ?? started_at ?? created_at`；`filterByView` 的 today/week 视图使用 anchor 兜底（无 due_date 的任务按 started_at → created_at 归入对应日期）；`Tasks.tsx::buildFilter` 不再用后端 `due_after`/`due_before`（会排除无 due_date 任务），改为客户端 `filterByView` 过滤。彻底解决"创建的任务进不了今天/本周视图"的问题。
+
+### 新增（Added）
+- **`src-tauri/src/services/task_service.rs::set_status`**：状态机方法，自动维护 `completed_at`
+- **`src-tauri/src/commands/task.rs::task_set_status`**：IPC 命令，已注册到 lib.rs invoke_handler
+- **`src/types/task.ts::TaskStatus` / `TASK_STATUS_VALUES`**：前端状态类型与常量
+- **`src/hooks/useTasks.ts::useSetTaskStatus`**：调用 `task_set_status` 的 mutation hook
+- **`src/lib/filter.ts::getTaskAnchorDate`**：任务锚定日期（due_date → started_at → created_at）
+- **`src/components/features/tasks/TaskDetailPanel.tsx::StatusSelect`**：详情 Tab 状态下拉子组件
+- **`src/components/features/tasks/KanbanView.tsx::onMoveStatus` prop**：可选拖拽回调
+
+### 修复（Fixed）
+- Fix: "任务台日历视图中看不到每日的事项" — CalendarView taskDayKey 改为 `due_date ?? created_at` 兜底
+- Fix: "创建的任务什么时候才能进入今天/本周/进行中现在的关系有点乱" — filter.ts 用 getTaskAnchorDate 兜底，Tasks.tsx 不再后端过滤 today/week，前端 filterByView 处理
+- Fix: "工作区 Tab 项目附件上方显示任务描述，详情 Tab 中取消任务描述显示" — 工作区 Tab 顶部加 `workspace-description` 区块，详情 Tab 移除描述区块
+
+### 测试
+- 前端 36 文件 / **320 测试**全部通过（+12：CalendarView 2 / KanbanView 2 / TaskDetailPanel 1 / filter 7）
+- 后端 **113 测试**全部通过（+2：`set_status_transitions_and_completed_at` / `update_started_at_field`）
+- TypeScript 0 错误 / cargo check 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### 技术决策
+- **D-079**：任务锚定日期 = `due_date ?? started_at ?? created_at`。无截止日期的任务按 started_at → created_at 兜底归入 today/week 视图与日历，确保用户新建任务能立即出现在「今天 / 本周」视图中。原有的"后端 due_after/due_before 过滤"会直接排除无 due_date 任务，必须改为前端客户端过滤
+- **D-080**：状态机维护 `completed_at` 在 service 层而非前端，避免每个调用方（看板拖拽 / 详情下拉 / 编辑对话框）都要重复写维护逻辑；cancelled 状态保留 `completed_at` 便于未来恢复时还原
+- **D-081**：看板拖拽用原生 HTML5 drag-and-drop API（不引入 react-dnd / @dnd-kit 等重型库），KISS 原则；onMoveStatus 可选 prop 让组件在没有拖拽需求时（如只读看板）不可拖拽
+
+---
+
 ## [1.6.2] - 2026-07-09
 
 ### 重大变更（Changed）

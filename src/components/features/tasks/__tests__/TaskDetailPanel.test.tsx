@@ -55,6 +55,10 @@ vi.mock("@/hooks/useSettings", () => ({
   useSettings: () => ({ data: { pomodoro_default_minutes: 25 } }),
 }));
 
+vi.mock("@/hooks/useTasks", () => ({
+  useSetTaskStatus: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/lib/floatingBall", () => ({
   openFloatingBall: (...args: unknown[]) => mockOpenFloatingBall(...args),
   closeFloatingBall: (...args: unknown[]) => mockCloseFloatingBall(...args),
@@ -137,8 +141,10 @@ describe("TaskDetailPanel", () => {
     expect(onEdit.mock.calls[0][0].id).toBe("t1");
   });
 
-  it("工作区 Tab 默认显示：附件 + 专注启动器（番茄钟 / 自由计时）", () => {
+  it("工作区 Tab 默认显示：描述 + 附件 + 专注启动器（番茄钟 / 自由计时）", () => {
     render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    // 描述在工作区 Tab 顶部
+    expect(screen.getByTestId("workspace-description-text")).toHaveTextContent("本周完成 M3-C");
     expect(screen.getByTestId("attachment-panel-stub")).toBeInTheDocument();
     expect(screen.getByTestId("focus-launcher")).toBeInTheDocument();
     expect(screen.getByTestId("focus-launcher-pomodoro")).toBeInTheDocument();
@@ -151,11 +157,19 @@ describe("TaskDetailPanel", () => {
     expect(screen.getByText(/需先关联项目/)).toBeInTheDocument();
   });
 
-  it("切换到「详情」Tab 显示描述", async () => {
+  it("详情 Tab 不再显示任务描述（已移到工作区 Tab）", async () => {
     const user = userEvent.setup();
     render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
     await user.click(screen.getByTestId("tab-details"));
-    expect(screen.getByTestId("task-detail-description")).toHaveTextContent("本周完成 M3-C");
+    // 详情 Tab 不再有描述区块
+    expect(screen.queryByTestId("task-detail-description")).toBeNull();
+  });
+
+  it("详情 Tab 状态下拉显示当前状态", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    await user.click(screen.getByTestId("tab-details"));
+    expect(screen.getByTestId("task-status-select")).toBeInTheDocument();
   });
 
   it("已完成任务标题加删除线", () => {

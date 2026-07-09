@@ -63,6 +63,9 @@ pub struct TaskInput {
     pub priority: i32,
     #[serde(default)]
     pub due_date: Option<String>,
+    /// 开始时间：不传则由后端默认为创建时间（now_iso）
+    #[serde(default)]
+    pub started_at: Option<String>,
     #[serde(default)]
     pub estimated_minutes: Option<i32>,
     #[serde(default)]
@@ -92,6 +95,9 @@ pub struct TaskUpdate {
     pub status: Option<String>,
     #[serde(default)]
     pub due_date: Option<String>,
+    /// 开始时间：传字符串则更新（与 due_date 一致）
+    #[serde(default)]
+    pub started_at: Option<String>,
     #[serde(default)]
     pub estimated_minutes: Option<i32>,
     #[serde(default)]

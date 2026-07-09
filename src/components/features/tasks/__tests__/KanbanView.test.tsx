@@ -6,9 +6,10 @@
  * - 任务按 status 分到对应列
  * - 点击任务回调触发
  * - 空状态时显示"无任务"
+ * - 拖拽卡片到不同列触发 onMoveStatus
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { KanbanView } from "../KanbanView";
 import type { Task } from "@/types/task";
@@ -103,5 +104,29 @@ describe("KanbanView", () => {
   it("空状态显示占位文字", () => {
     render(<KanbanView tasks={[]} />);
     expect(screen.getByText(/没有任务/)).toBeInTheDocument();
+  });
+
+  it("拖拽卡片到不同列触发 onMoveStatus", () => {
+    const onMoveStatus = vi.fn();
+    render(<KanbanView tasks={sample} onMoveStatus={onMoveStatus} />);
+
+    // 模拟拖拽 t1（待办列）→ 进行中列
+    const card = screen.getByTestId("kanban-card-t1");
+    fireEvent.dragStart(card, {
+      dataTransfer: { setData: vi.fn(), effectAllowed: "move" },
+    });
+    const doingCol = screen.getByTestId("kanban-col-doing");
+    // jsdom 的 dataTransfer.getData 默认返回空字符串，需通过 onDrop 直接构造
+    // 这里用 mock dataTransfer 验证 onDrop 读取 getData("text/plain")
+    const dt = { getData: vi.fn().mockReturnValue("t1"), dropEffect: "move" };
+    fireEvent.drop(doingCol, { dataTransfer: dt });
+
+    expect(onMoveStatus).toHaveBeenCalledWith("t1", "doing");
+  });
+
+  it("未传 onMoveStatus 时卡片不可拖拽", () => {
+    render(<KanbanView tasks={sample} />);
+    const card = screen.getByTestId("kanban-card-t1");
+    expect(card).not.toHaveAttribute("draggable", "true");
   });
 });

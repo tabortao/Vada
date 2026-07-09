@@ -5,6 +5,7 @@
  * - 渲染月历标题（如"2026 年 7 月"）
  * - 渲染周一到周日的列头
  * - 任务按 due_date 落在对应日期格
+ * - 无 due_date 的任务按 created_at 兜底显示在创建日期当天
  * - 点击上一月 / 下一月按钮切换月份
  * - 点击任务触发 onEdit
  * - 任务数 > 3 时显示"+N"
@@ -130,13 +131,42 @@ describe("CalendarView", () => {
     expect(onEdit).toHaveBeenCalledWith("t1");
   });
 
-  it("没有 due_date 的任务不出现在月历上", () => {
-    const tasks = [makeTask("t1", "2026-07-15T00:00:00.000Z", "有日期")];
-    const t2 = makeTask("t2", "2026-07-15T00:00:00.000Z", "无日期");
+  it("无 due_date 的任务按 created_at 兜底显示在创建日期当天", () => {
+    // t2 无 due_date，但 created_at = 2026-07-01，应落在 7 月 1 日格
+    const t1 = makeTask("t1", "2026-07-15T00:00:00.000Z", "有截止日期");
+    const t2 = makeTask("t2", "2026-07-15T00:00:00.000Z", "无截止日期");
     t2.due_date = null;
-    render(<CalendarView tasks={[...tasks, t2]} initialDate={new Date(2026, 6, 1)} />);
+    // 把 t2 的 created_at 设到 7 月 5 日，验证它落在 5 日而不是 15 日
+    t2.created_at = "2026-07-05T08:30:00.000Z";
+    render(
+      <CalendarView
+        tasks={[t1, t2]}
+        initialDate={new Date(2026, 6, 1)}
+      />
+    );
+
+    // t1 落在 15 日
     const day15 = screen.getByTestId("cal-day-2026-07-15");
-    expect(within(day15).getByText("有日期")).toBeInTheDocument();
-    expect(within(day15).queryByText("无日期")).not.toBeInTheDocument();
+    expect(within(day15).getByText("有截止日期")).toBeInTheDocument();
+    // t2 不应在 15 日
+    expect(within(day15).queryByText("无截止日期")).not.toBeInTheDocument();
+    // t2 应落在 5 日
+    const day5 = screen.getByTestId("cal-day-2026-07-05");
+    expect(within(day5).getByText("无截止日期")).toBeInTheDocument();
+  });
+
+  it("无 due_date 且无 created_at 的任务不出现在月历上", () => {
+    // 极端兜底：created_at 也为 null 时不应渲染（理论上不会出现，但函数应安全返回 null）
+    const t = makeTask("t1", "2026-07-15T00:00:00.000Z", "异常任务");
+    t.due_date = null;
+    t.created_at = null as unknown as string;
+    render(
+      <CalendarView
+        tasks={[t]}
+        initialDate={new Date(2026, 6, 1)}
+      />
+    );
+    // 月历上不应有该任务标题
+    expect(screen.queryByText("异常任务")).not.toBeInTheDocument();
   });
 });

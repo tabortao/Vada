@@ -1,6 +1,16 @@
 /**
  * 任务筛选函数
  * 纯函数，按视图键（today/week/inbox/all/doing）筛选
+ *
+ * 视图归属规则（v1.7.0 梳理）：
+ * - all：全部任务
+ * - inbox：t.inbox === true（默认创建后无 project 的任务进入收件箱）
+ * - today：截止日期是今天 / 截止日期已过（逾期未完成）/ 无截止日期但创建日期或开始日期是今天
+ * - week：截止日期在本周 / 截止日期已过（逾期未完成）/ 无截止日期但创建日期或开始日期在本周
+ * - doing：status === "doing"（用户主动切换 / 看板拖拽）
+ *
+ * 关键：无 due_date 的任务不再被 today/week 视图排除，会按 started_at → created_at 兜底
+ * 归入对应日期，确保用户新建的任务能立即出现在「今天 / 本周」视图中。
  */
 import type { Task } from "@/types/task";
 import { isOverdue, isToday } from "@/lib/format";
@@ -30,6 +40,18 @@ export function isOverdueOpen(t: Task): boolean {
   return isOverdue(t.due_date);
 }
 
+/**
+ * 获取任务的锚定日期（用于 today/week 视图分类）
+ *
+ * 优先级：due_date → started_at → created_at
+ * - 有截止日期：用截止日期（用户明确设定的 deadline 优先级最高）
+ * - 无截止日期但有开始日期：用开始日期（用户主动设定的开始时间）
+ * - 都没有：用创建日期（任务诞生的时间，作为兜底锚点）
+ */
+export function getTaskAnchorDate(t: Task): string | null {
+  return t.due_date ?? t.started_at ?? t.created_at;
+}
+
 /** 按视图键筛选任务 */
 export function filterByView(tasks: Task[], view: TaskViewKey): Task[] {
   switch (view) {
@@ -38,9 +60,17 @@ export function filterByView(tasks: Task[], view: TaskViewKey): Task[] {
     case "inbox":
       return tasks.filter((t) => t.inbox);
     case "today":
-      return tasks.filter((t) => isToday(t.due_date) || isOverdueOpen(t));
+      // 截止日期是今天 / 逾期未完成 / 无截止日期但锚定日期是今天
+      return tasks.filter((t) => {
+        const anchor = getTaskAnchorDate(t);
+        return isToday(anchor) || isOverdueOpen(t);
+      });
     case "week":
-      return tasks.filter((t) => isThisWeek(t.due_date) || isOverdueOpen(t));
+      // 截止日期在本周 / 逾期未完成 / 无截止日期但锚定日期在本周
+      return tasks.filter((t) => {
+        const anchor = getTaskAnchorDate(t);
+        return isThisWeek(anchor) || isOverdueOpen(t);
+      });
     case "doing":
       return tasks.filter((t) => t.status === "doing");
     default:

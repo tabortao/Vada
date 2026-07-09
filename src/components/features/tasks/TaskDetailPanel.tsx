@@ -1,17 +1,28 @@
 import { useState } from "react";
-import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag, Clock, History } from "lucide-react";
+import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag, Clock, History, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { Empty } from "@/components/features/common/Empty";
 import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/hooks/useFocus";
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
+import { useSetTaskStatus } from "@/hooks/useTasks";
 import { openFloatingBall, sendFloatingBallState } from "@/lib/floatingBall";
 import {
   PRIORITY_LABELS,
   PRIORITY_COLORS,
+  TASK_STATUS_LABELS,
+  TASK_STATUS_COLORS,
+  TASK_STATUS_ICONS,
   formatDate,
   formatDateTime,
   isOverdue,
@@ -199,7 +210,27 @@ function TaskDetailPanelInner({
               forceMount
               style={tab === "workspace" ? undefined : { display: "none" }}
             >
-              {/* 上方：项目附件（只读） */}
+              {/* 顶部：任务描述（工作区 Tab 第一屏，便于边看描述边操作） */}
+              <div className="space-y-1" data-testid="workspace-description">
+                <p className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <FileText className="h-3 w-3" />
+                  任务描述
+                </p>
+                {task.description ? (
+                  <p
+                    className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/30 p-2 text-xs"
+                    data-testid="workspace-description-text"
+                  >
+                    {task.description}
+                  </p>
+                ) : (
+                  <p className="rounded-md border border-dashed border-border p-2 text-xs text-muted-foreground">
+                    （暂无描述）
+                  </p>
+                )}
+              </div>
+
+              {/* 中间：项目附件（只读） */}
               {hasProject ? (
                 <AttachmentPanel
                   projectId={task.project_id!}
@@ -215,7 +246,7 @@ function TaskDetailPanelInner({
                 />
               )}
 
-              {/* 下方：专注启动器（仅两图标，无停止按钮） */}
+              {/* 底部：专注启动器（仅两图标，无停止按钮） */}
               <FocusLauncher taskId={task.id} taskTitle={task.title} />
             </TabsContent>
 
@@ -262,6 +293,16 @@ function TaskDetailPanelInner({
                       {PRIORITY_LABELS[task.priority]}
                     </span>
                   </FieldRow>
+                  <FieldRow label="开始时间">
+                    {task.started_at ? (
+                      <span>
+                        <Clock className="mr-1 inline h-3 w-3" />
+                        {formatDateTime(task.started_at)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">未设置</span>
+                    )}
+                  </FieldRow>
                   <FieldRow label="截止日期">
                     {task.due_date ? (
                       <span className={isOverdue(task.due_date) && !isDone ? "text-destructive" : ""}>
@@ -272,8 +313,9 @@ function TaskDetailPanelInner({
                       <span className="text-muted-foreground">未设置</span>
                     )}
                   </FieldRow>
+                  {/* 状态：下拉选择（todo / doing / done / cancelled） */}
                   <FieldRow label="状态">
-                    <span>{task.status}</span>
+                    <StatusSelect taskId={task.id} status={task.status} />
                   </FieldRow>
                   <FieldRow label="预估时长">
                     {task.estimated_minutes ? (
@@ -304,25 +346,6 @@ function TaskDetailPanelInner({
                   actualMinutes={task.actual_minutes ?? 0}
                 />
               </div>
-
-              {/* 任务描述 */}
-              <div className="space-y-1">
-                <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  任务描述
-                </p>
-                {task.description ? (
-                  <p
-                    className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/30 p-2 text-xs"
-                    data-testid="task-detail-description"
-                  >
-                    {task.description}
-                  </p>
-                ) : (
-                  <p className="rounded-md border border-dashed border-border p-2 text-xs text-muted-foreground">
-                    （暂无描述）
-                  </p>
-                )}
-              </div>
             </TabsContent>
           </div>
         </Tabs>
@@ -337,6 +360,54 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
       <span className="text-muted-foreground">{label}</span>
       <span className="text-foreground">{children}</span>
     </div>
+  );
+}
+
+/**
+ * 状态下拉选择器（任务详情面板内）
+ *
+ * - 选项：待办 / 进行中 / 已完成 / 已取消
+ * - 选中即调用 `task_set_status` IPC，状态变更后由 React Query 刷新
+ * - 触发器展示当前状态彩色图标 + 中文标签
+ */
+function StatusSelect({ taskId, status }: { taskId: string; status: string }) {
+  const mutation = useSetTaskStatus();
+  const color = TASK_STATUS_COLORS[status] ?? TASK_STATUS_COLORS.todo;
+  const Icon = TASK_STATUS_ICONS[status] ?? TASK_STATUS_ICONS.todo;
+
+  return (
+    <Select
+      value={status}
+      onValueChange={(v) => {
+        mutation.mutate({ id: taskId, status: v });
+      }}
+    >
+      <SelectTrigger
+        className="h-7 w-[120px] text-xs"
+        data-testid="task-status-select"
+      >
+        <SelectValue>
+          <span className={cn("flex items-center gap-1", color.text)}>
+            <Icon className="h-3 w-3" />
+            {TASK_STATUS_LABELS[status] ?? status}
+          </span>
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {(["todo", "doing", "done", "cancelled"] as const).map((s) => {
+          const c = TASK_STATUS_COLORS[s];
+          const I = TASK_STATUS_ICONS[s];
+          return (
+            <SelectItem key={s} value={s}>
+              <span className={cn("flex items-center gap-1", c.text)}>
+                <I className="h-3 w-3" />
+                {TASK_STATUS_LABELS[s]}
+              </span>
+            </SelectItem>
+          );
+        })}
+      </SelectContent>
+    </Select>
   );
 }
 

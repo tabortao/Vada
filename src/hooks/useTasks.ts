@@ -76,3 +76,18 @@ export function useMoveTask() {
     },
   });
 }
+
+/** 设置任务状态（todo / doing / done / cancelled）
+ * 用于下拉选择 / 看板拖拽状态切换
+ */
+export function useSetTaskStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, status }: { id: string; status: string }) =>
+      call<Task>("task_set_status", { id, status }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+  });
+}

@@ -1,7 +1,9 @@
 /**
  * CalendarView 组件
  *
- * 任务月历视图：按 due_date 落在月历的对应日期格。
+ * 任务月历视图：按日期落在月历的对应日期格。
+ * 日期选取优先级：due_date（截止日期）→ created_at（创建日期）。
+ * 即没有设置截止日期的任务会显示在创建日期当天，便于在日历上看到所有任务。
  * 每格最多展示 3 个任务标题，更多以 "+N" 提示。
  * 提供上一月 / 下一月按钮切换月份。
  */
@@ -21,10 +23,16 @@ interface Props {
 const WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
 const MAX_TASKS_PER_CELL = 3;
 
-/** 任务日期 → YYYY-MM-DD（按本地时区，避免 ISO UTC 跨日） */
+/**
+ * 任务日期 → YYYY-MM-DD（按本地时区，避免 ISO UTC 跨日）
+ *
+ * 选取规则：优先使用 due_date；若无 due_date 则用 created_at 兜底，
+ * 保证无截止日期的任务仍能在日历上显示（落在创建日期当天）。
+ */
 function taskDayKey(t: Task): string | null {
-  if (!t.due_date) return null;
-  const d = new Date(t.due_date);
+  const iso = t.due_date ?? t.created_at;
+  if (!iso) return null;
+  const d = new Date(iso);
   if (isNaN(d.getTime())) return null;
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");

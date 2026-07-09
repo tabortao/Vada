@@ -90,10 +90,15 @@ impl TaskService {
     }
 
     /// 创建任务（含 tag_ids 关联）
+    ///
+    /// - `started_at` 不传则默认为创建时间（now_iso）
+    /// - 新建任务 `status` 固定为 `todo`
     pub async fn create(&self, input: TaskInput) -> CmdResult<Task> {
         let now = now_iso();
         let id = new_uuid();
         let inbox = if input.project_id.is_none() { 1 } else { input.inbox as i32 };
+        // 开始时间默认 = 创建时间
+        let started_at = input.started_at.unwrap_or_else(|| now.clone());
 
         let active = TaskActive {
             id: Set(id.clone()),
@@ -103,7 +108,7 @@ impl TaskService {
             priority: Set(input.priority),
             status: Set("todo".to_string()),
             due_date: Set(input.due_date),
-            started_at: Set(None),
+            started_at: Set(Some(started_at)),
             completed_at: Set(None),
             estimated_minutes: Set(input.estimated_minutes),
             actual_minutes: Set(0),
@@ -158,6 +163,9 @@ impl TaskService {
         if let Some(d) = input.due_date {
             active.due_date = Set(Some(d));
         }
+        if let Some(s) = input.started_at {
+            active.started_at = Set(Some(s));
+        }
         if let Some(e) = input.estimated_minutes {
             active.estimated_minutes = Set(Some(e));
         }
@@ -206,6 +214,40 @@ impl TaskService {
         } else {
             active.status = Set("todo".to_string());
             active.completed_at = Set(None);
+        }
+        active.updated_at = Set(now);
+        active.update(self.db.as_ref()).await?;
+        self.get(id).await
+    }
+
+    /// 设置任务状态（状态机：todo / doing / done / cancelled）
+    ///
+    /// - `done` → 写入 `completed_at = now`
+    /// - 从 `done` 转为其它状态 → 清空 `completed_at`
+    /// - `cancelled` → 保留原 `completed_at`（若有），便于恢复
+    ///
+    /// 用于下拉选择 / 看板拖拽状态切换
+    pub async fn set_status(&self, id: &str, status: &str) -> CmdResult<Task> {
+        let normalized = match status {
+            "todo" | "doing" | "done" | "cancelled" => status,
+            _ => return Err(AppError::Invalid(format!("不支持的任务状态: {status}"))),
+        };
+        let m = TaskEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("任务不存在: {id}")))?;
+        let now = now_iso();
+        let prev_status = m.status.clone();
+        let mut active: TaskActive = m.into_active_model();
+        active.status = Set(normalized.to_string());
+        // 仅在状态真正变化时维护 completed_at
+        if prev_status != normalized {
+            if normalized == "done" {
+                active.completed_at = Set(Some(now.clone()));
+            } else if prev_status == "done" {
+                // 从已完成转为其它状态 → 清空 completed_at
+                active.completed_at = Set(None);
+            }
         }
         active.updated_at = Set(now);
         active.update(self.db.as_ref()).await?;
@@ -305,6 +347,7 @@ mod tests {
             description: Some("desc".to_string()),
             priority: 1,
             due_date: None,
+            started_at: None,
             estimated_minutes: Some(60),
             is_favorite: false,
             inbox: true,
@@ -321,6 +364,8 @@ mod tests {
         assert_eq!(t.priority, 1);
         assert_eq!(t.status, "todo");
         assert!(t.inbox);
+        // started_at 不传 → 默认为创建时间
+        assert!(t.started_at.is_some(), "started_at 默认填充创建时间");
 
         let got = svc.get(&t.id).await.unwrap();
         assert_eq!(got.id, t.id);
@@ -485,5 +530,51 @@ mod tests {
         let moved = svc.move_to_project(&t.id, Some(pid.clone())).await.unwrap();
         assert_eq!(moved.project_id.as_deref(), Some(pid.as_str()));
         assert!(!moved.inbox);
+    }
+
+    #[tokio::test]
+    async fn set_status_transitions_and_completed_at() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("状态机测试")).await.unwrap();
+        // todo → doing
+        let doing = svc.set_status(&t.id, "doing").await.unwrap();
+        assert_eq!(doing.status, "doing");
+        assert!(doing.completed_at.is_none());
+        // doing → done（写入 completed_at）
+        let done = svc.set_status(&t.id, "done").await.unwrap();
+        assert_eq!(done.status, "done");
+        assert!(done.completed_at.is_some(), "完成时写入 completed_at");
+        // done → todo（清空 completed_at）
+        let reopened = svc.set_status(&t.id, "todo").await.unwrap();
+        assert_eq!(reopened.status, "todo");
+        assert!(reopened.completed_at.is_none(), "从完成重开清空 completed_at");
+        // → cancelled
+        let cancelled = svc.set_status(&t.id, "cancelled").await.unwrap();
+        assert_eq!(cancelled.status, "cancelled");
+        assert_eq!(cancelled.completed_at, None);
+        // 非法状态
+        let r = svc.set_status(&t.id, "unknown").await;
+        assert!(matches!(r, Err(AppError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn update_started_at_field() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("带开始时间")).await.unwrap();
+        assert!(t.started_at.is_some());
+        // 更新 started_at
+        let updated = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    started_at: Some("2026-01-15T09:00:00Z".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.started_at.as_deref(), Some("2026-01-15T09:00:00Z"));
     }
 }

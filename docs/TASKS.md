@@ -1105,6 +1105,29 @@
   - **状态分布统计条**：列表顶部新增 StatusDistribution，显示总任务数 + 各状态计数
   - **项目内任务展示优化**：نشاط 未完成在上 + 已完成按 completed_at 月份折叠（默认展开，点击折叠）
 
+### T-1014：任务状态下拉 + 看板拖拽 + 开始时间 + 日历兜底 + 视图归属梳理 ✅
+
+- **状态**：✅ 已完成（2026-07-09，v1.7.0）
+- **工时**：~80 min
+- **前置依赖**：T-1013（状态视觉清晰化）
+- **产出**：
+  - **后端 `task_set_status` IPC 命令 + 状态机**：`task_service.rs::set_status` 实现 todo/doing/done/cancelled 转换，自动维护 `completed_at`（→done 写入 now_iso；→其它清空；→cancelled 保留以便恢复）
+  - **`started_at` 字段贯通**：`db/models/task.rs` TaskInput/TaskUpdate 加 `started_at: Option<String>`；`task_service::create` 默认用 `now_iso`；前端 `TaskInput` 类型 + `TaskFormDialog` 加 datetime-local 输入框（留空则用创建时间，与截止时间并排）
+  - **TaskDetailPanel 详情 Tab 状态下拉**：用 shadcn Select 替代静态文案，下拉选择 4 种状态，即时触发 `useSetTaskStatus` mutation；新增"开始时间"显示行
+  - **TaskDetailPanel 工作区 Tab 顶部加任务描述**：`workspace-description-text` testid；详情 Tab 取消描述区块（描述归工作区，详情 Tab 聚焦元数据）
+  - **KanbanView 拖拽到不同状态列**：HTML5 drag-and-drop（不引入新依赖），KanbanCard `draggable` + `dataTransfer.setData("text/plain", task.id)`；列 onDragOver/onDrop 高亮整列；onMoveStatus prop 可选（未传则不可拖拽）
+  - **CalendarView 兜底显示无截止日期任务**：`taskDayKey` 从「仅 due_date」改为 `due_date ?? created_at`，无截止日期的任务也会显示在创建日期当天
+  - **视图归属规则梳理（D-079）**：`filter.ts::getTaskAnchorDate(t) = due_date ?? started_at ?? created_at`；`filterByView` 的 today/week 视图使用 anchor 兜底；`Tasks.tsx::buildFilter` 不再用后端 `due_after`/`due_before`（会排除无 due_date 任务），改为客户端 `filterByView` 过滤
+- **测试**：
+  - 后端 `task_service` 11 个测试通过（含 2 个新增：状态机转换 + started_at 字段）
+  - 后端 cargo test --lib 113 个测试全部通过
+  - 前端 320 测试通过（新增：CalendarView 2 个、KanbanView 2 个、TaskDetailPanel 1 个、filter.test.ts 7 个）
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+- **关键设计**：
+  - **D-079**：任务锚定日期 = `due_date ?? started_at ?? created_at`。无截止日期的任务按 started_at → created_at 兜底归入 today/week 视图与日历，确保用户新建任务能立即出现在「今天 / 本周」视图中
+  - **D-080**：状态机维护 `completed_at` 在 service 层而非前端，避免每个调用方都要重复写维护逻辑；cancelled 保留 `completed_at` 便于恢复时还原
+  - **D-081**：看板拖拽用原生 HTML5 drag-and-drop API（不引入 react-dnd 等重型库），KISS 原则；onMoveStatus 可选 prop 让组件复用性更好
+
 ---
 
 ## 完成度统计
@@ -1129,11 +1152,12 @@
 | T-1011 | 1   | 1    | 100% | （v1.6.0 修复：悬浮球"等待中"竞态 + 附件缩略图/双击打开 + 设置文件夹打开）
 | T-1012 | 1   | 1    | 100% | （v1.6.1 悬浮球拖动 + cmd 窗口消除 + 任务时长累计 + 图片灯箱）
 | T-1013 | 1   | 1    | 100% | （v1.6.2 任务状态清晰化 + 专注统计图标化 + 导航同步 + 月份折叠 + 状态分布统计）
-| **合计** | 53  | 53   | 100% |
+| T-1014 | 1   | 1    | 100% | （v1.7.0 状态下拉 + 看板拖拽 + 开始时间 + 日历兜底 + 视图归属梳理）
+| **合计** | 54  | 54   | 100% |
 
 **测试统计**：
-- 前端 vitest：36 个测试文件，**308 个测试** ✅ 全部通过
-- 后端 cargo test：14 个测试模块，**111 个测试** ✅ 全部通过
+- 前端 vitest：36 个测试文件，**320 个测试** ✅ 全部通过
+- 后端 cargo test：14 个测试模块，**113 个测试** ✅ 全部通过
 
 ---
 

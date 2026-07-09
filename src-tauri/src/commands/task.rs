@@ -51,6 +51,17 @@ pub async fn task_reopen(state: State<'_, AppState>, id: String) -> CmdResult<Ta
     service(&state).complete(&id, false).await
 }
 
+/// 设置任务状态（todo / doing / done / cancelled）
+/// 用于下拉选择 / 看板拖拽
+#[tauri::command]
+pub async fn task_set_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: String,
+) -> CmdResult<Task> {
+    service(&state).set_status(&id, &status).await
+}
+
 #[tauri::command]
 pub async fn task_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     service(&state).delete(&id).await
