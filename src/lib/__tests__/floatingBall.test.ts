@@ -60,8 +60,8 @@ describe("floatingBall", () => {
     });
   });
 
-  it("openFloatingBall swallows errors (e.g. test env without Tauri)", async () => {
+  it("openFloatingBall throws on error (v2.2.4: 不再静默吞掉)", async () => {
     mockCall.mockRejectedValueOnce(new Error("not in Tauri"));
-    await expect(openFloatingBall()).resolves.toBeUndefined();
+    await expect(openFloatingBall()).rejects.toThrow("not in Tauri");
   });
 });

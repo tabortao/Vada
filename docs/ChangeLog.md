@@ -17,6 +17,33 @@
 
 ---
 
+## [2.2.4] - 2026-07-10
+
+### 修复（Fixed）
+- **收件箱任务弹出悬浮球修复（根因）**：`floating_ball_hide` 之前调用 `win.close()` **销毁**窗口，下次 `floating_ball_show` 需要重新创建窗口，但 Tauri 内部 label 清理不完整导致 `WebviewWindowBuilder::new` 失败（第一次创建可以，第二次失败 — 这就是为什么项目任务可以但收件箱不行）。修复：改为 `win.hide()` 只隐藏不销毁，下次 `show()` 即可恢复。
+- **openFloatingBall 不再静默吞掉错误**：去掉 `openFloatingBall` 中的 try-catch，让 IPC 错误冒到 `handleStart` 的 catch 中，至少在 `console.error` 中能看到真正的失败原因。
+- **悬浮球右键菜单取消「仅隐藏」按钮**：删除右键菜单中的「仅隐藏」选项，只保留「暂停/恢复计时」和「结束专注」。
+
+### 测试
+- 前端 357 测试全部通过（删除了「仅隐藏」测试 1 个）
+- `pnpm tsc -b` 0 错误
+- `cargo check` 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
+## [2.2.3] - 2026-07-10
+
+### 修复（Fixed）
+- **悬浮球右键菜单不可见修复（根因）**：菜单 `absolute bottom-full right-0` 需要相对于 `relative` 父元素定位，但之前菜单是球体的**兄弟元素**（不在球体内部），root div 没有 `relative`，导致 `absolute` 相对于视口定位，`bottom: 100%` 把菜单推到了视口顶部之上完全不可见。修复：将右键菜单移入球体 div 内部（球体有 `relative`），`absolute` 正确相对于球体定位。
+
+### 测试
+- 前端 358 测试全部通过
+- `pnpm tsc -b` 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
 ## [2.2.2] - 2026-07-10
 
 ### 修复（Fixed）

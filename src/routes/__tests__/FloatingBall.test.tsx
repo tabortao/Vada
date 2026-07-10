@@ -181,18 +181,6 @@ describe("FloatingBall", () => {
     expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
   });
 
-  it("右键菜单「仅隐藏」调用 floating_ball_hide（不结束 session）", async () => {
-    render(<FloatingBall />);
-    await pushRunningState();
-    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
-    fireEvent.click(screen.getByTestId("floating-ball-menu-hide"));
-    await waitFor(() => {
-      expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
-    });
-    // 不应调用 focus_stop
-    expect(mockCall).not.toHaveBeenCalledWith("focus_stop", expect.anything());
-  });
-
   it("暂停态右键菜单显示「恢复」，点击调用 focus_resume", async () => {
     render(<FloatingBall />);
     await pushRunningState({ paused: true });

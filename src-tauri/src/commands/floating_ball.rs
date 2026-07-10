@@ -49,11 +49,15 @@ pub async fn floating_ball_show(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// 关闭悬浮球窗口
+/// 隐藏悬浮球窗口（v2.2.4：用 hide 代替 close，避免窗口销毁后重建失败）
+///
+/// 之前用 win.close() 会销毁窗口，下次 floating_ball_show 时需要重新创建，
+/// 但 Tauri 内部 label 清理可能不完整导致 WebviewWindowBuilder::new 失败。
+/// 改为 win.hide() 只隐藏不销毁，下次 show 即可。
 #[tauri::command]
 pub async fn floating_ball_hide(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(BALL_LABEL) {
-        let _ = win.close();
+        let _ = win.hide();
     }
     Ok(())
 }

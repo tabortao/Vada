@@ -34,19 +34,11 @@ export interface FloatingBallState {
 /**
  * 弹出悬浮球窗口（已在则前置显示）。
  *
- * v2.1.0 修复：去掉静默 catch，让 IPC 错误能冒到上层。
- * - 之前 catch 让用户无法感知「Tauri 端 floating_ball_show 失败」的具体原因
- *   （如多端测试环境、权限未开启、window 不可创建等）
- * - 现在保留 console.warn 方便开发诊断；上层仍可选择忽略 reject
+ * v2.2.4 修复：不再静默吞掉错误，让 handleStart 的 catch 能记录到 console.error，
+ * 方便用户在开发者工具中看到真正的失败原因（如窗口创建失败）。
  */
 export async function openFloatingBall(): Promise<void> {
-  try {
-    await call<void>("floating_ball_show");
-  } catch (e) {
-    // 非 Tauri 环境（单测）忽略；真实环境记录以便排查
-    // eslint-disable-next-line no-console
-    console.warn("[floatingBall] openFloatingBall failed:", e);
-  }
+  await call<void>("floating_ball_show");
 }
 
 /** 关闭悬浮球窗口（忽略错误：关闭失败通常意味着已关闭） */

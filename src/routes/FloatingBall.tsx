@@ -361,51 +361,41 @@ export function FloatingBall() {
         <span data-testid="floating-ball-state-icon" className="hidden">
           {state.paused ? "paused" : state.running ? "running" : "stopped"}
         </span>
-      </div>
 
-      {/* 右键菜单（v2.2.0：绝对定位在球体上方，完全展开，不被裁剪） */}
-      {menu.mounted && (
-        <div
-          data-testid="floating-ball-context-menu"
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          className={cn(
-            "absolute bottom-full right-0 z-50 mb-2 min-w-[120px] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl transition-opacity",
-            menu.open ? "opacity-100" : "pointer-events-none opacity-0"
-          )}
-        >
-          <button
-            data-testid="floating-ball-menu-toggle-pause"
-            className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap"
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleTogglePause();
-            }}
+        {/* 右键菜单（v2.2.2：移入球体内部，absolute 相对于球体 relative 定位） */}
+        {menu.mounted && (
+          <div
+            data-testid="floating-ball-context-menu"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            className={cn(
+              "absolute bottom-full right-0 z-50 mb-2 min-w-[120px] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl transition-opacity",
+              menu.open ? "opacity-100" : "pointer-events-none opacity-0"
+            )}
           >
-            {state.paused ? "▶ 恢复计时" : "⏸ 暂停计时"}
-          </button>
-          <button
-            data-testid="floating-ball-menu-stop"
-            className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap text-destructive"
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleStop();
-            }}
-          >
-            ⏹ 结束专注
-          </button>
-          <button
-            data-testid="floating-ball-menu-hide"
-            className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap"
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleHideOnly();
-            }}
-          >
-            👁 仅隐藏
-          </button>
-        </div>
-      )}
+            <button
+              data-testid="floating-ball-menu-toggle-pause"
+              className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleTogglePause();
+              }}
+            >
+              {state.paused ? "▶ 恢复计时" : "⏸ 暂停计时"}
+            </button>
+            <button
+              data-testid="floating-ball-menu-stop"
+              className="block w-full rounded px-3 py-2 text-left text-xs font-medium hover:bg-accent whitespace-nowrap text-destructive"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleStop();
+              }}
+            >
+              ⏹ 结束专注
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
