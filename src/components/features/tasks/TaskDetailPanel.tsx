@@ -16,7 +16,7 @@ import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/h
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
 import { useSetTaskStatus } from "@/hooks/useTasks";
-import { openFloatingBall, sendFloatingBallState } from "@/lib/floatingBall";
+import { sendFloatingBallState } from "@/lib/floatingBall";
 import {
   PRIORITY_LABELS,
   PRIORITY_COLORS,
@@ -538,14 +538,13 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
       : elapsedSec;
 
   // 启动专注
-  // v2.2.1 修复：收件箱任务（无 project_id）也能正常启动悬浮球
-  // - stop 旧 session 失败时不应中断新 session 创建（旧 session 可能已自动结束）
-  // - 确保 openFloatingBall + sendFloatingBallState 始终被调用
+  // v2.2.5 修复：后端 focus_start 已直接弹出悬浮球，前端只需推送状态
+  // 之前前端调用 openFloatingBall() 不可靠（IPC 可能静默失败），
+  // 现在由后端在创建 session 后直接调用 show_floating_ball，确保原子性
   const handleStart = async (m: "pomodoro" | "free") => {
     if (!taskId) return;
     try {
       // 如果当前有别的 session 在跑，先停掉它
-      // v2.2.1：stop 失败不应中断后续流程（旧 session 可能已被番茄钟自动结束）
       if (current && current.task_id !== taskId) {
         try {
           await stopMutation.mutateAsync({
@@ -557,11 +556,9 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
           // 旧 session stop 失败（可能已结束），忽略继续创建新 session
         }
       }
-      // 启动新 session（返回创建的 FocusSession）
+      // 启动新 session（后端 focus_start 会直接弹出悬浮球窗口）
       const session = await startMutation.mutateAsync({ task_id: taskId, mode: m });
-      // 弹出桌面悬浮球
-      await openFloatingBall();
-      // 推送初始状态给悬浮球（延迟 200ms 确保子窗口 listen 已注册）
+      // 推送初始状态给悬浮球（延迟 300ms 确保子窗口 listen 已注册）
       const totalSec = m === "pomodoro" ? totalMin * 60 : 0;
       setTimeout(() => {
         void sendFloatingBallState({
@@ -573,7 +570,7 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
           paused: false,
           session_id: session.id,
         });
-      }, 200);
+      }, 300);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error("[FocusLauncher] handleStart failed:", e);

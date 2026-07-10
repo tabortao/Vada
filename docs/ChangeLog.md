@@ -17,6 +17,23 @@
 
 ---
 
+## [2.2.5] - 2026-07-10
+
+### 修复（Fixed）
+- **收件箱任务弹出悬浮球（彻底修复）**：之前前端 `handleStart` 中调用 `openFloatingBall()` IPC 不可靠（可能静默失败），导致收件箱任务无法弹出悬浮球。修复：在后端 `focus_start` 命令中，创建 session 后直接调用 `show_floating_ball()` 弹出悬浮球窗口，确保 session 创建和悬浮球弹出在同一个 IPC 调用中完成（原子操作）。前端 `handleStart` 不再调用 `openFloatingBall`，只负责 `sendFloatingBallState` 推送状态。
+  - `floating_ball.rs`：提取 `pub fn show_floating_ball(app: &AppHandle)` 公开函数
+  - `focus.rs`：`focus_start` 命令新增 `app: AppHandle` 参数，创建 session 后调用 `show_floating_ball`
+  - `TaskDetailPanel.tsx`：移除 `openFloatingBall` 调用和 import
+  - `floatingBall.ts`：`openFloatingBall` 不再 catch 错误（仍保留供其他调用方使用）
+
+### 测试
+- 前端 357 测试全部通过（TaskDetailPanel 测试改为检查 `mockStartFocus` 被调用）
+- `pnpm tsc -b` 0 错误
+- `cargo check` 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
 ## [2.2.4] - 2026-07-10
 
 ### 修复（Fixed）

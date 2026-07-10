@@ -16,7 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { TaskDetailPanel } from "../TaskDetailPanel";
 import type { Task } from "@/types/task";
 
-const mockOpenFloatingBall = vi.fn();
+const mockStartFocus = vi.fn().mockResolvedValue({ id: "s1" });
 const mockCloseFloatingBall = vi.fn();
 const mockSendFloatingBallState = vi.fn();
 
@@ -31,7 +31,7 @@ vi.mock("@/components/features/attachments/AttachmentPanel", () => ({
 
 vi.mock("@/hooks/useFocus", () => ({
   useFocusStats: () => ({ data: { current_session: null } }),
-  useStartFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useStartFocus: () => ({ mutateAsync: mockStartFocus, isPending: false }),
   useStopFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
   usePauseFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
   useResumeFocus: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
@@ -60,7 +60,6 @@ vi.mock("@/hooks/useTasks", () => ({
 }));
 
 vi.mock("@/lib/floatingBall", () => ({
-  openFloatingBall: (...args: unknown[]) => mockOpenFloatingBall(...args),
   closeFloatingBall: (...args: unknown[]) => mockCloseFloatingBall(...args),
   sendFloatingBallState: (...args: unknown[]) => mockSendFloatingBallState(...args),
 }));
@@ -178,17 +177,17 @@ describe("TaskDetailPanel", () => {
     expect(screen.getByTestId("task-detail-title")).toHaveClass("line-through");
   });
 
-  it("点击专注启动器 - 番茄钟图标触发悬浮球", async () => {
+  it("点击专注启动器 - 番茄钟图标调用 focus_start（后端弹悬浮球）", async () => {
     const user = userEvent.setup();
     render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
     await user.click(screen.getByTestId("focus-launcher-pomodoro"));
-    expect(mockOpenFloatingBall).toHaveBeenCalled();
+    expect(mockStartFocus).toHaveBeenCalledWith({ task_id: "t1", mode: "pomodoro" });
   });
 
-  it("点击专注启动器 - 自由计时图标触发悬浮球", async () => {
+  it("点击专注启动器 - 自由计时图标调用 focus_start（后端弹悬浮球）", async () => {
     const user = userEvent.setup();
     render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
     await user.click(screen.getByTestId("focus-launcher-free"));
-    expect(mockOpenFloatingBall).toHaveBeenCalled();
+    expect(mockStartFocus).toHaveBeenCalledWith({ task_id: "t1", mode: "free" });
   });
 });

@@ -1,19 +1,23 @@
 //! 专注会话 IPC 命令（SeaORM 异步）
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::db::models::focus_session::{FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput};
 use crate::services::focus_service::FocusService;
 use crate::utils::error::CmdResult;
 use crate::AppState;
 
-/// 开启专注
+/// 开启专注（v2.2.5：创建 session 后直接弹出悬浮球，不依赖前端 openFloatingBall）
 #[tauri::command]
 pub async fn focus_start(
     state: State<'_, AppState>,
+    app: AppHandle,
     input: FocusStartInput,
 ) -> CmdResult<FocusSession> {
-    FocusService::new(state.sea.clone()).start(input).await
+    let session = FocusService::new(state.sea.clone()).start(input).await?;
+    // 在后端直接弹出悬浮球窗口，确保 session 创建和悬浮球弹出在同一个 IPC 调用中完成
+    let _ = crate::commands::floating_ball::show_floating_ball(&app);
+    Ok(session)
 }
 
 /// 结束专注
