@@ -160,6 +160,7 @@ mod tests {
             notes: Set(None),
             folder_path: Set("/tmp/test".to_string()),
             color: Set(None),
+            thumbnail_path: Set(None),
         }
         .insert(db)
         .await

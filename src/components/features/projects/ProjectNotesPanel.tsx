@@ -23,6 +23,9 @@ import {
   Send,
   Trash2,
   X,
+  Pencil,
+  Check,
+  FolderOpen,
   File as FileIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,10 +40,12 @@ import {
   useDeleteAttachment,
   useOpenAttachment,
   useOpenAttachmentLocation,
+  useRenameAttachment,
 } from "@/hooks/useAttachments";
 import { parseNoteContent, serializeNoteContent } from "@/lib/noteContent";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { utilOpen } from "@/lib/system";
 import type { ProjectNote } from "@/types/projectNote";
 import type { Attachment } from "@/types/attachment";
 
@@ -95,6 +100,39 @@ export function ProjectNotesPanel({ projectId }: Props) {
   const deleteAttachment = useDeleteAttachment();
   const openAttachment = useOpenAttachment();
   const openAttachmentLocation = useOpenAttachmentLocation();
+  const renameAttachment = useRenameAttachment();
+  // v2.2.8：备忘录内的附件 inline 重命名状态
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  /** v2.2.8：备忘录内附件重命名 + 删除 handler（含用户确认 + 物理文件一并删除） */
+  const handleRename = async () => {
+    if (!renamingId) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    try {
+      await renameAttachment.mutateAsync({ id: renamingId, newName: trimmed });
+      setRenamingId(null);
+      setRenameValue("");
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("重命名失败:", e);
+    }
+  };
+  const handleDeleteAttachment = async (a: Attachment) => {
+    if (!confirm(`确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除。`)) return;
+    try {
+      await deleteAttachment.mutateAsync(a.id);
+      // 若正在重命名该项，退出编辑
+      if (renamingId === a.id) {
+        setRenamingId(null);
+        setRenameValue("");
+      }
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("删除附件失败:", e);
+    }
+  };
 
   const [text, setText] = useState("");
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
@@ -178,17 +216,30 @@ export function ProjectNotesPanel({ projectId }: Props) {
   };
 
   /**
-   * v2.2.8 修正：统一用系统默认程序打开附件（双击 = 直接打开文件，和原 AttachmentPanel 行为一致）。
+   * v2.2.9 修正：改用 utilOpen（后端 util_open 命令）打开附件。
+   *
+   * 此前使用 @tauri-apps/plugin-shell 的 open()，Tauri 2.x 默认 scope 仅允许
+   * http/https/mailto 等 URL 协议，本地路径（如 D:\Projects\...）会被静默拒绝，
+   * 不抛错也不执行，导致用户双击附件没反应。
    * 「打开所在位置」功能由单独的 📂 按钮承担。
    */
   const handleOpenAttachment = async (a: Attachment) => {
     try {
       const path = await openAttachment.mutateAsync(a.id);
-      const { open: shellOpen } = await import("@tauri-apps/plugin-shell");
-      await shellOpen(path);
+      await utilOpen(path);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error("打开附件失败:", e);
+    }
+  };
+
+  /** v2.2.8：📂 按钮 — 在文件管理器中打开附件所在文件夹并选中文件 */
+  const handleOpenLocation = async (a: Attachment) => {
+    try {
+      await openAttachmentLocation.mutateAsync(a.id);
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("打开所在位置失败:", e);
     }
   };
 
@@ -218,7 +269,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
                     <img
                       src={convertFileSrc(p)}
                       alt={fileNameOf(p)}
-                      className="h-8 w-8 rounded object-cover"
+                      className="h-8 w-8 rounded object-contain"
                     />
                   ) : (
                     <span className="flex h-8 w-8 items-center justify-center rounded bg-muted text-muted-foreground">
@@ -290,6 +341,23 @@ export function ProjectNotesPanel({ projectId }: Props) {
                     onDelete={() => handleDelete(note)}
                     onImageClick={(src) => setLightboxSrc(src)}
                     onOpenAttachment={handleOpenAttachment}
+                    onOpenLocation={handleOpenLocation}
+                    renamingId={renamingId}
+                    renameValue={renameValue}
+                    onStartRename={(id, name) => {
+                      setRenamingId(id);
+                      setRenameValue(name);
+                    }}
+                    onRenameChange={setRenameValue}
+                    onSubmitRename={handleRename}
+                    onCancelRename={() => {
+                      setRenamingId(null);
+                      setRenameValue("");
+                    }}
+                    onDeleteAttachment={handleDeleteAttachment}
+                    renamePending={renameAttachment.isPending}
+                    deletePending={deleteAttachment.isPending}
+                    openLocationPending={openAttachmentLocation.isPending}
                   />
                 );
               })}
@@ -326,7 +394,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
   );
 }
 
-/** 单条备忘录卡片 */
+/** 单条备忘录卡片（v2.2.8：附件支持重命名/删除 + 📂打开位置） */
 function MemoCard({
   note,
   text,
@@ -335,6 +403,17 @@ function MemoCard({
   onDelete,
   onImageClick,
   onOpenAttachment,
+  onOpenLocation,
+  renamingId,
+  renameValue,
+  onStartRename,
+  onRenameChange,
+  onSubmitRename,
+  onCancelRename,
+  onDeleteAttachment,
+  renamePending,
+  deletePending,
+  openLocationPending,
 }: {
   note: ProjectNote;
   text: string;
@@ -343,6 +422,17 @@ function MemoCard({
   onDelete: () => void;
   onImageClick: (absolutePath: string) => void;
   onOpenAttachment: (a: Attachment) => void;
+  onOpenLocation: (a: Attachment) => void;
+  renamingId: string | null;
+  renameValue: string;
+  onStartRename: (id: string, currentName: string) => void;
+  onRenameChange: (v: string) => void;
+  onSubmitRename: () => void;
+  onCancelRename: () => void;
+  onDeleteAttachment: (a: Attachment) => void;
+  renamePending: boolean;
+  deletePending: boolean;
+  openLocationPending: boolean;
 }) {
   const attachments = imageIds
     .map((id) => attachmentMap.get(id))
@@ -364,7 +454,7 @@ function MemoCard({
           {text}
         </div>
       )}
-      {/* 图片网格 */}
+      {/* 图片网格（v2.2.8：每张图片 hover 显示重命名/删除按钮） */}
       {imageAttachments.length > 0 && (
         <div
           className={cn(
@@ -372,44 +462,244 @@ function MemoCard({
             imageAttachments.length === 1 ? "grid-cols-1" : "grid-cols-3"
           )}
         >
-          {imageAttachments.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => onImageClick(a.absolute_path)}
-              className="overflow-hidden rounded border border-border"
-              data-testid={`memo-img-${a.id}`}
-            >
-              <img
-                src={convertFileSrc(a.absolute_path)}
-                alt={a.file_name}
-                className={cn(
-                  "object-cover",
-                  imageAttachments.length === 1
-                    ? "max-h-64 w-full"
-                    : "h-20 w-full"
+          {imageAttachments.map((a) => {
+            const isRenaming = renamingId === a.id;
+            return (
+              <div key={a.id} className="group/thumb relative">
+                {isRenaming ? (
+                  <div className="flex flex-col gap-1">
+                    <img
+                      src={convertFileSrc(a.absolute_path)}
+                      alt={a.file_name}
+                      className="h-20 w-full rounded border border-border bg-muted/20 object-contain"
+                    />
+                    <input
+                      type="text"
+                      value={renameValue}
+                      onChange={(e) => onRenameChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          onSubmitRename();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          onCancelRename();
+                        }
+                      }}
+                      autoFocus
+                      onFocus={(e) => e.target.select()}
+                      className="w-full rounded border border-primary bg-background px-1 py-0.5 text-[11px] outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <div className="flex gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSubmitRename();
+                        }}
+                        disabled={renamePending || !renameValue.trim()}
+                        title="确认"
+                      >
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCancelRename();
+                        }}
+                        title="取消"
+                      >
+                        <X className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onImageClick(a.absolute_path)}
+                      className="block w-full overflow-hidden rounded border border-border bg-muted/20"
+                      data-testid={`memo-img-${a.id}`}
+                    >
+                      {/*
+                                v2.2.9：图片改为 object-contain，完整显示图片 100% 轮廓（不再裁切）。
+                                单图保持 max-h-64 限制；多图网格统一 h-20 高度，内容完整可见。
+                              */}
+                      <img
+                        src={convertFileSrc(a.absolute_path)}
+                        alt={a.file_name}
+                        className={cn(
+                          "object-contain",
+                          imageAttachments.length === 1
+                            ? "max-h-64 w-full"
+                            : "h-20 w-full"
+                        )}
+                      />
+                    </button>
+                    {/* hover 操作按钮（v2.2.8：+ 📂 打开所在位置） */}
+                    <div className="absolute right-1 top-1 flex gap-0.5 opacity-0 transition-opacity group-hover/thumb:opacity-100">
+                      <Button
+                        variant="secondary"
+                        size="icon"
+                        className="h-5 w-5 bg-background/80 hover:bg-background"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenLocation(a);
+                        }}
+                        disabled={openLocationPending}
+                        title="打开所在位置"
+                      >
+                        <FolderOpen className="h-2.5 w-2.5" />
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="icon"
+                        className="h-5 w-5 bg-background/80 hover:bg-background"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStartRename(a.id, a.file_name);
+                        }}
+                        title="重命名"
+                      >
+                        <Pencil className="h-2.5 w-2.5" />
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="icon"
+                        className="h-5 w-5 bg-background/80 hover:bg-destructive/80"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteAttachment(a);
+                        }}
+                        disabled={deletePending}
+                        title="删除"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                      </Button>
+                    </div>
+                  </>
                 )}
-              />
-            </button>
-          ))}
+              </div>
+            );
+          })}
         </div>
       )}
-      {/* 非图片附件列表（v2.2.8：双击直接打开文件，与原 AttachmentPanel 行为一致） */}
+      {/* 非图片附件列表（v2.2.8：双击打开 + hover 重命名/删除） */}
       {fileAttachments.length > 0 && (
         <div className="mt-2 space-y-1">
-          {fileAttachments.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-secondary/40"
-              onDoubleClick={() => onOpenAttachment(a)}
-              title="双击打开"
-              data-testid={`memo-file-${a.id}`}
-            >
-              <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate font-medium">{a.file_name}</span>
-            </button>
-          ))}
+          {fileAttachments.map((a) => {
+            const isRenaming = renamingId === a.id;
+            return (
+              <div key={a.id} className="group/file relative">
+                {isRenaming ? (
+                  <div className="flex items-center gap-1 rounded px-2 py-1">
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={renameValue}
+                      onChange={(e) => onRenameChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          onSubmitRename();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          onCancelRename();
+                        }
+                      }}
+                      autoFocus
+                      onFocus={(e) => e.target.select()}
+                      className="flex-1 rounded border border-primary bg-background px-1.5 py-0.5 text-xs outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-5 w-5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSubmitRename();
+                      }}
+                      disabled={renamePending || !renameValue.trim()}
+                      title="确认"
+                    >
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-5 w-5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCancelRename();
+                      }}
+                      title="取消"
+                    >
+                      <X className="h-3 w-3" />
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 rounded px-2 py-1 hover:bg-secondary/40">
+                    <button
+                      type="button"
+                      className="flex flex-1 items-center gap-2 text-left text-xs"
+                      onDoubleClick={() => onOpenAttachment(a)}
+                      title="双击打开"
+                      data-testid={`memo-file-${a.id}`}
+                    >
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate font-medium">{a.file_name}</span>
+                    </button>
+                    {/* hover 操作按钮（v2.2.8：+ 📂 打开所在位置） */}
+                    <div className="flex gap-0.5 opacity-0 transition-opacity group-hover/file:opacity-100">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenLocation(a);
+                        }}
+                        disabled={openLocationPending}
+                        title="打开所在位置"
+                      >
+                        <FolderOpen className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStartRename(a.id, a.file_name);
+                        }}
+                        title="重命名"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5 text-destructive/70 hover:text-destructive"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteAttachment(a);
+                        }}
+                        disabled={deletePending}
+                        title="删除"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">

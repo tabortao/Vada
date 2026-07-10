@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useProjects } from "@/hooks/useProjects";
 import { useProjectsUIStore } from "@/stores/feature";
-import { Plus, Folder, Archive, Tag as TagIcon } from "lucide-react";
+import { Plus, Folder } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 export function ProjectsSecondaryPanel() {
   const { data: projects = [] } = useProjects(false);
-  const { data: archived = [] } = useProjects(true);
+  // v2.2.8：侧边栏取消显示已归档项目，把更多空间留给进行中项目
   const selectedId = useProjectsUIStore((s) => s.selectedId);
   const setSelectedId = useProjectsUIStore((s) => s.setSelectedId);
   const navigate = useNavigate();
@@ -49,26 +49,6 @@ export function ProjectsSecondaryPanel() {
               }}
             />
           ))
-        )}
-
-        {archived.length > projects.length && (
-          <>
-            <SectionTitle className="mt-4">
-              <Archive className="mr-1 h-3 w-3" /> 已归档
-            </SectionTitle>
-            {archived
-              .filter((p) => p.status === "archived")
-              .map((p) => (
-                <ProjectItem
-                  key={p.id}
-                  id={p.id}
-                  name={p.name}
-                  type={p.type}
-                  active={id === p.id}
-                  onClick={() => navigate(`/projects/${p.id}`)}
-                />
-              ))}
-          </>
         )}
       </div>
     </div>

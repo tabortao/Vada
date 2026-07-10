@@ -16,6 +16,22 @@
 
 ---
 
+## [2.2.9] - 2026-07-10
+
+### 修复（Fixed）
+- **修复 pnpm tauri dev 界面持续闪动（v2.2.9）**：
+  - 根因：`AppShell` 每页调用无过滤器的 `useAttachmentList()` 全量加载附件，任何附件操作（上传/删除/重命名）触发 `["attachments"]` 缓存失效，导致 AppShell 整树重渲染 → 界面闪动；
+  - 修复：移除 AppShell 中的全局附件加载，改为 `GlobalSearch` 弹窗内部按需调用 `useAttachmentList()`（仅搜索弹窗打开时拉取）。
+- **修复合同与收款附件面板操作按钮超出卡片（v2.2.9）**：
+  - 移除 `AttachmentPanel` Card 上的 `overflow-hidden`，解决右侧「打开所在位置 / 重命名 / 删除」按钮在 hover 展开时被 Card 边界裁剪、点击不到的问题。
+- **修复备忘录附件双击无法打开（v2.2.9）**：
+  - 根因：`ProjectNotesPanel.handleOpenAttachment` 使用 `@tauri-apps/plugin-shell` 的 `open()`，Tauri 2.x 默认 scope 仅允许 http/https/mailto 等 URL 协议，本地路径被静默拒绝（不抛错也不执行）；
+  - 修复：改用 `utilOpen()`（后端 `util_open` 命令，Windows: cmd start / macOS: open / Linux: xdg-open）。
+- **修复备忘录图片显示裁切（v2.2.9）**：
+  - 备忘录上传的图片改用 `object-contain`，完整显示图片 100% 轮廓（不再裁切）；重命名模式预览、待选列表缩略图同步调整。
+
+---
+
 ## [2.2.8] - 2026-07-10
 
 ### 重大变更（Changed）
@@ -34,8 +50,35 @@
 - **项目对话框交互（v2.2.8）**：
   - DialogContent 拦截 `onPointerDownOutside` / `onEscapeKeyDown`，阻止外部点击/ESC 关闭，只能点 ✕ 或取消/保存；
   - 修复 ProjectDetail.tsx 空壳 `onSubmit={async () => {}}` → 改用真正的 `useUpdateProject` mutation，解决编辑项目时备注与任何字段不保存的问题。
+- **项目列表已归档区块（v2.2.8）**：
+  - 按归档年份（`archived_at`）折叠分组，默认全部折叠；
+  - 进行中项目显示总数、已归档项目显示总数；
+  - 修复归档条件 `archived.length > projects.length` 错误 → 改为 `archivedCount > 0`；
+  - 当无进行中项目但有已归档项目时，不再错误显示 Empty 占位。
+- **附件面板（v2.2.8）**：
+  - 新增 `category` 可选 prop 过滤展示指定分类附件；
+  - 外部锁定分类时（如合同/备忘录）**显示上传按钮**（此前被错误地整体隐藏），仅隐藏分类下拉；
+  - 合同与收款 Tab 挂载 `<AttachmentPanel category="contract">`，使用 `AttachmentCategory::Contract`（子目录「合同附件」）。
+- **项目缩略图（v2.2.8）**：
+  - 后端新增 `AttachmentCategory::Memo`（「备忘录」）、`AttachmentCategory::Contract`（「合同附件」）；
+  - projects 表新增 `thumbnail_path` 列（迁移 0006）；
+  - 基本信息 Tab 缩略图可点击放大（灯箱，点击背景/Esc 关闭）；
+  - 基本信息 Tab 改为左右两栏布局（左侧字段含「项目编号」改名、右侧缩略图）。
+- **备忘录附件操作（v2.2.8）**：
+  - 非图片附件预览不再显示裂图（改为文件图标 + 文件名）；
+  - 已有文件/图片支持 hover 显示重命名/删除按钮；
+  - 重命名使用 inline 编辑（Enter 提交、Esc 取消），复用 `useRenameAttachment`；
+  - 删除使用 `confirm()` 确认，物理文件随数据库记录一并删除（复用 `useDeleteAttachment`）；
+  - 全部附件统一用系统默认程序双击打开（此前非图片是打开文件夹，已修正与 AttachmentPanel 一致）；
+  - 图片块保留灯箱放大（100% 轮廓展示）。
 
-### 重大变更（Changed）- 修复总结
+### v2.2.8 补充变更（合同附件上传/双击行为修正）
+- **合同附件上传按钮**：修复 AttachmentPanel 在 `category="contract"` 锁定分类时上传按钮被错误整体隐藏的问题 — 现在仅隐藏分类下拉，上传按钮始终显示
+- **附件双击行为统一**：AttachmentPanel 与 ProjectNotesPanel 的双击行为统一为「无论图片/非图片，一律用系统默认程序打开文件」；📂 按钮负责打开所在文件夹
+- **备忘录附件补全**：MemCard 所有文件/图片块 hover 补上 📂「打开所在位置」按钮，调用 `useOpenAttachmentLocation` + `handleOpenLocation`
+- **左侧边栏**：ProjectsSecondaryPanel 取消显示已归档项目（移除整个归档分组），把空间全部留给进行中项目；修复归档条件 bug（原为 `archived.length > projects.length`，会导致归档项不显示）
+
+### 修复总结
 - **项目「备注」Tab 改名为「备忘录」（v2.2.8）**：
   - Tab 标题「备注」→ 「备忘录」；
   - 输入框 placeholder 「记录一条备注...」→ 「记录项目重要事件、会议决策、甲方决策等...」；

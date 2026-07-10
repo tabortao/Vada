@@ -19,6 +19,7 @@ import {
   Calendar,
   Receipt,
   StickyNote,
+  X,
 } from "lucide-react";
 import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -57,6 +58,18 @@ export function ProjectDetail() {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+  // v2.2.8：项目缩略图灯箱
+  const [thumbnailLightbox, setThumbnailLightbox] = useState<string | null>(null);
+
+  // Esc 关闭缩略图灯箱
+  useEffect(() => {
+    if (!thumbnailLightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setThumbnailLightbox(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [thumbnailLightbox]);
 
   // 详情面板任务对象
   const detailTask = detailTaskId ? tasks.find((x) => x.id === detailTaskId) ?? null : null;
@@ -254,9 +267,17 @@ export function ProjectDetail() {
                         </div>
                       </div>
                     </div>
-                    {/* 项目缩略图（右侧） */}
+                    {/* 项目缩略图（右侧，v2.2.8 可点击放大） */}
                     <div className="flex w-32 flex-shrink-0 flex-col items-center gap-1.5">
-                      <div className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30">
+                      <button
+                        type="button"
+                        className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30 transition-opacity hover:opacity-80 disabled:opacity-100"
+                        disabled={!project.thumbnail_path}
+                        onClick={() =>
+                          project.thumbnail_path && setThumbnailLightbox(project.thumbnail_path)
+                        }
+                        title={project.thumbnail_path ? "点击放大查看" : undefined}
+                      >
                         {project.thumbnail_path ? (
                           <img
                             src={convertFileSrc(project.thumbnail_path)}
@@ -269,7 +290,7 @@ export function ProjectDetail() {
                             未设置项目图
                           </span>
                         )}
-                      </div>
+                      </button>
                       <span className="text-[10px] text-muted-foreground">项目图片</span>
                     </div>
                   </div>
@@ -330,6 +351,32 @@ export function ProjectDetail() {
           </Tabs>
         </div>
       </ScrollArea>
+
+      {/* v2.2.8：项目缩略图灯箱 */}
+      {thumbnailLightbox && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm"
+          onClick={() => setThumbnailLightbox(null)}
+          data-testid="project-thumbnail-lightbox"
+        >
+          <button
+            type="button"
+            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            onClick={() => setThumbnailLightbox(null)}
+            title="关闭 (Esc)"
+            data-testid="project-thumbnail-lightbox-close"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={convertFileSrc(thumbnailLightbox)}
+            alt="项目缩略图"
+            className="max-h-[90vh] max-w-[90vw] rounded-md object-contain shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            data-testid="project-thumbnail-lightbox-img"
+          />
+        </div>
+      )}
 
       {/*
         v2.2.8：修复备注保存失败 —— 原来传了空函数 async () => {}，导致

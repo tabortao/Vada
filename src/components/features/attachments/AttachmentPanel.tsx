@@ -196,28 +196,16 @@ export function AttachmentPanel({
   };
 
   /**
-   * v2.2.8 拆分：
-   * - 双击图片 → 沿用系统默认工具打开（图片查看器）
-   * - 双击非图片 → 在文件管理器中打开所在文件夹并选中文件
-   * - （重命名 / 删除时避免误触）
+   * v2.2.8 修正：无论图片还是非图片，双击一律用系统默认程序打开文件本身。
+   * 打开所在文件夹的功能由旁边的 📂 按钮承担。
    */
   const handleOpen = async (a: Attachment) => {
-    const isImage = a.mime_type?.startsWith("image/");
-    if (isImage) {
-      try {
-        const path = await openMutation.mutateAsync(a.id);
-        await utilOpen(path);
-      } catch (e) {
-        // eslint-disable-next-line no-console
-        console.error("打开附件失败:", e);
-      }
-    } else {
-      try {
-        await openLocationMutation.mutateAsync(a.id);
-      } catch (e) {
-        // eslint-disable-next-line no-console
-        console.error("打开所在位置失败:", e);
-      }
+    try {
+      const path = await openMutation.mutateAsync(a.id);
+      await utilOpen(path);
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("打开附件失败:", e);
     }
   };
 
@@ -242,9 +230,13 @@ export function AttachmentPanel({
 
   return (
     <>
+    {/*
+      v2.2.9：移除 overflow-hidden，否则每行右侧的「打开所在位置 / 重命名 / 删除」按钮
+      在 hover 展开时会被 Card 边界裁剪掉，点击不到。
+    */}
     <Card
       className={cn(
-        "relative overflow-hidden transition-colors",
+        "relative transition-colors",
         className
       )}
       data-testid="attachment-panel"
@@ -256,22 +248,24 @@ export function AttachmentPanel({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 pb-4">
-        {/* 上传栏（只读模式 / 外部锁定分类 时隐藏） */}
-        {!readonly && !categoryLocked && (
+        {/* 上传栏：readonly 时整块隐藏；外部锁定时仅隐藏分类下拉，保留上传按钮 */}
+        {!readonly && (
           <>
             <div className="flex items-center gap-2">
-              <Select value={effectiveCategory} onValueChange={setInnerCategory}>
-                <SelectTrigger className="h-8 w-32 text-xs" data-testid="attachment-category">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ATTACHMENT_CATEGORIES.map((c) => (
-                    <SelectItem key={c.value} value={c.value}>
-                      {c.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {!categoryLocked && (
+                <Select value={effectiveCategory} onValueChange={setInnerCategory}>
+                  <SelectTrigger className="h-8 w-32 text-xs" data-testid="attachment-category">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ATTACHMENT_CATEGORIES.map((c) => (
+                      <SelectItem key={c.value} value={c.value}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
               <Button
                 size="sm"
                 onClick={handlePick}
@@ -286,6 +280,7 @@ export function AttachmentPanel({
 
             <p className="text-[10px] text-muted-foreground">
               提示：点击「选择文件上传」可多选
+              {categoryLocked ? `（${ATTACHMENT_CATEGORIES.find((c) => c.value === effectiveCategory)?.label ?? effectiveCategory}）` : ""}
             </p>
           </>
         )}
@@ -317,7 +312,7 @@ export function AttachmentPanel({
                   className="group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/40"
                   data-testid="attachment-item"
                   onDoubleClick={() => !isRenaming && handleOpen(a)}
-                  title={isRenaming ? undefined : "双击打开（图片）/ 打开所在位置（其他）"}
+                  title={isRenaming ? undefined : "双击打开"}
                 >
                   <AttachmentThumbnail
                     isImage={isImage}

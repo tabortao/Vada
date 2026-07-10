@@ -18,10 +18,6 @@ const sampleTasks = [
   { id: "t1", title: "完成周报", project_id: "p1", description: "本周要点" },
   { id: "t2", title: "明日评审", project_id: "p2", description: null },
 ];
-const sampleAttachments = [
-  { id: "a1", file_name: "需求文档.pdf", project_id: "p1", category: "reference" },
-];
-
 function renderWithRouter(ui: React.ReactNode) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);
 }
@@ -34,7 +30,6 @@ describe("GlobalSearch", () => {
         onClose={vi.fn()}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     expect(container.firstChild).toBeNull();
@@ -47,7 +42,6 @@ describe("GlobalSearch", () => {
         onClose={vi.fn()}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     expect(screen.getByTestId("global-search-modal")).toBeInTheDocument();
@@ -63,7 +57,6 @@ describe("GlobalSearch", () => {
         onClose={vi.fn()}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     await user.type(screen.getByTestId("global-search-input"), "周报");
@@ -79,7 +72,6 @@ describe("GlobalSearch", () => {
         onClose={vi.fn()}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     await user.type(screen.getByTestId("global-search-input"), "不存在的关键词xyz");
@@ -95,7 +87,6 @@ describe("GlobalSearch", () => {
         onClose={onClose}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     await user.click(screen.getByTestId("global-search-close"));
@@ -111,7 +102,6 @@ describe("GlobalSearch", () => {
         onClose={onClose}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     await user.keyboard("{Escape}");
@@ -127,7 +117,6 @@ describe("GlobalSearch", () => {
         onClose={onClose}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     await user.click(screen.getByTestId("global-search-overlay"));
@@ -143,7 +132,6 @@ describe("GlobalSearch", () => {
         onClose={onClose}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     await user.type(screen.getByTestId("global-search-input"), "海绵");
@@ -160,7 +148,6 @@ describe("GlobalSearch", () => {
         onClose={onClose}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     // 查询同时命中：项目 p2（海绵城市）、任务 t2（明日评审，描述为 null）、附件无
@@ -182,7 +169,6 @@ describe("GlobalSearch", () => {
         onClose={onClose}
         projects={sampleProjects}
         tasks={sampleTasks}
-        attachments={sampleAttachments}
       />,
     );
     await user.type(screen.getByTestId("global-search-input"), "周报");
@@ -194,7 +180,6 @@ describe("GlobalSearch", () => {
           onClose={onClose}
           projects={sampleProjects}
           tasks={sampleTasks}
-          attachments={sampleAttachments}
         />
       </MemoryRouter>,
     );
@@ -205,7 +190,6 @@ describe("GlobalSearch", () => {
           onClose={onClose}
           projects={sampleProjects}
           tasks={sampleTasks}
-          attachments={sampleAttachments}
         />
       </MemoryRouter>,
     );

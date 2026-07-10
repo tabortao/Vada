@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { useProjects, useCreateProject, useUpdateProject, useArchiveProject, useDeleteProject } from "@/hooks/useProjects";
 import { TopBar } from "@/components/layout/TopBar";
@@ -14,6 +14,8 @@ import {
   Trash2,
   Folder,
   ArchiveRestore,
+  ChevronRight,
+  ChevronDown,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -46,6 +48,32 @@ export function Projects() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
+  // v2.2.8：已归档项目按年份折叠状态（默认全部折叠）
+  const [expandedYears, setExpandedYears] = useState<Set<string>>(new Set());
+  const toggleYear = (y: string) =>
+    setExpandedYears((prev) => {
+      const next = new Set(prev);
+      next.has(y) ? next.delete(y) : next.add(y);
+      return next;
+    });
+
+  // v2.2.8：把已归档项目按归档年份分组（archived_at 年份，取不到时归 "未知"）
+  const archivedByYear = useMemo(() => {
+    const filtered = archived.filter((p) => p.status === "archived");
+    const map = new Map<string, Project[]>();
+    for (const p of filtered) {
+      const year = p.archived_at
+        ? String(new Date(p.archived_at).getFullYear())
+        : "未知";
+      if (!map.has(year)) map.set(year, []);
+      map.get(year)!.push(p);
+    }
+    // 年份降序（最新在前）
+    return Array.from(map.entries()).sort(([a, _a], [b, _b]) =>
+      a === "未知" ? 1 : b === "未知" ? -1 : b.localeCompare(a)
+    );
+  }, [archived]);
+  const archivedCount = archivedByYear.reduce((s, [_k, v]) => s + v.length, 0);
 
   // 项目进度的便捷查询
   const progressMap = new Map(
@@ -90,7 +118,7 @@ export function Projects() {
     <>
       <TopBar
         title="项目管理"
-        subtitle={`共 ${projects.length} 个进行中 · ${archived.length - projects.length} 个已归档`}
+        subtitle={`进行中 ${projects.length} · 已归档 ${archivedCount}`}
         right={
           <Button
             onClick={() => {
@@ -108,7 +136,7 @@ export function Projects() {
         <div className="mx-auto max-w-7xl p-6">
           {isLoading ? (
             <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
-          ) : projects.length === 0 ? (
+          ) : projects.length === 0 && archivedCount === 0 ? (
             <Empty
               title="还没有项目"
               desc="点击右上角创建你的第一个项目"
@@ -223,37 +251,63 @@ export function Projects() {
                 })}
               </div>
 
-              {archived.length > projects.length && (
-                <div className="mt-10">
-                  <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
+              {/* v2.2.8：已归档项目按年份分组、默认折叠、显示各年数量 */}
+              {archivedCount > 0 && (
+                <div className="mt-10 space-y-3">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
                     <Archive className="h-4 w-4" />
-                    已归档
+                    已归档项目（共 {archivedCount} 个）
                   </h2>
-                  <div className="space-y-2">
-                    {archived
-                      .filter((p) => p.status === "archived")
-                      .map((p) => (
-                        <div
-                          key={p.id}
-                          className="flex items-center justify-between rounded-md border border-border bg-card p-3 opacity-70"
+                  {archivedByYear.map(([year, list]) => {
+                    const isOpen = expandedYears.has(year);
+                    return (
+                      <div key={year} className="rounded-md border border-border">
+                        <button
+                          type="button"
+                          className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-muted/30"
+                          onClick={() => toggleYear(year)}
                         >
-                          <Link
-                            to={`/projects/${p.id}`}
-                            className="flex-1 truncate text-sm hover:underline"
-                          >
-                            {p.name}
-                          </Link>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => archiveProject.mutate({ id: p.id, archived: false })}
-                          >
-                            <ArchiveRestore className="mr-1 h-3 w-3" />
-                            取消归档
-                          </Button>
-                        </div>
-                      ))}
-                  </div>
+                          <span className="flex items-center gap-2 text-sm font-medium">
+                            {isOpen ? (
+                              <ChevronDown className="h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" />
+                            )}
+                            {year === "未知" ? "未知年份" : `${year} 年`}
+                            <span className="ml-1 text-xs font-normal text-muted-foreground">
+                              （{list.length}）
+                            </span>
+                          </span>
+                        </button>
+                        {isOpen && (
+                          <div className="space-y-1 border-t border-border p-2">
+                            {list.map((p) => (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-muted/20"
+                              >
+                                <Link
+                                  to={`/projects/${p.id}`}
+                                  className="flex-1 truncate text-sm text-muted-foreground hover:underline"
+                                >
+                                  {p.name}
+                                </Link>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => archiveProject.mutate({ id: p.id, archived: false })}
+                                  title="取消归档"
+                                >
+                                  <ArchiveRestore className="mr-1 h-3 w-3" />
+                                  取消归档
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </>

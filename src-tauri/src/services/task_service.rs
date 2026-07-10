@@ -519,6 +519,7 @@ mod tests {
             notes: Set(None),
             folder_path: Set(tmp.path().to_string_lossy().to_string()),
             color: Set(None),
+            thumbnail_path: Set(None),
         }
         .insert(db.as_ref())
         .await

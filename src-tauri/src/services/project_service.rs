@@ -306,6 +306,7 @@ mod tests {
             end_date: Some("2026-12-31".to_string()),
             notes: Some("test notes".to_string()),
             color: Some("#5B5BD6".to_string()),
+            thumbnail_path: None,
         }
     }
 

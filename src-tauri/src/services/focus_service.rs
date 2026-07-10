@@ -446,6 +446,7 @@ mod tests {
             notes: Set(None),
             folder_path: Set(std::env::temp_dir().to_string_lossy().to_string()),
             color: Set(None),
+            thumbnail_path: Set(None),
         }
         .insert(db)
         .await
@@ -568,6 +569,7 @@ mod tests {
             notes: Set(None),
             folder_path: Set(std::env::temp_dir().to_string_lossy().to_string()),
             color: Set(None),
+            thumbnail_path: Set(None),
         }
         .insert(db.as_ref())
         .await

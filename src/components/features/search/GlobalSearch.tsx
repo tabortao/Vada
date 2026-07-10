@@ -13,23 +13,25 @@ import { Search, X, Folder, ListChecks, Paperclip, CornerDownLeft } from "lucide
 import { globalSearch, type SearchResult } from "@/lib/search";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
+import { useAttachmentList } from "@/hooks/useAttachments";
 
 interface Props {
   open: boolean;
   onClose: () => void;
   projects: { id: string; name: string }[];
   tasks: { id: string; title: string; project_id: string | null; description: string | null }[];
-  attachments: { id: string; file_name: string; project_id: string; category: string | null }[];
 }
 
 /** 扁平化的搜索结果（带键盘导航索引），用于 ↑↓ / Enter 选中 */
 type FlatResult = SearchResult & { flatIndex: number };
 
-export function GlobalSearch({ open, onClose, projects, tasks, attachments }: Props) {
+export function GlobalSearch({ open, onClose, projects, tasks }: Props) {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const navigate = useNavigate();
+  // v2.2.9：按需加载附件数据（仅搜索弹窗打开时拉取），避免 AppShell 整树重渲染
+  const { data: attachments = [] } = useAttachmentList();
 
   // 重新打开时重置
   useEffect(() => {

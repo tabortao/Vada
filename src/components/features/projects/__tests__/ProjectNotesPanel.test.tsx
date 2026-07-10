@@ -21,6 +21,7 @@ const mockUploadAttachment = vi.fn();
 const mockDeleteAttachment = vi.fn();
 const mockOpenAttachment = vi.fn();
 const mockOpenAttachmentLocation = vi.fn();
+const mockRenameAttachment = vi.fn();
 const mockOpen = vi.fn();
 const mockConvertFileSrc = vi.fn((p: string) => `asset://${p}`);
 // dynamic import 的 plugin-shell mock：让 handleOpenAttachment 中的 shell.open 不报错
@@ -62,6 +63,10 @@ vi.mock("@/hooks/useAttachments", () => ({
   }),
   useOpenAttachmentLocation: () => ({
     mutateAsync: mockOpenAttachmentLocation,
+    isPending: false,
+  }),
+  useRenameAttachment: () => ({
+    mutateAsync: mockRenameAttachment,
     isPending: false,
   }),
 }));
@@ -110,6 +115,7 @@ beforeEach(() => {
   mockDeleteAttachment.mockReset();
   mockOpenAttachment.mockReset();
   mockOpenAttachmentLocation.mockReset();
+  mockRenameAttachment.mockReset();
   mockOpen.mockReset();
   mockConvertFileSrc.mockClear();
 });
