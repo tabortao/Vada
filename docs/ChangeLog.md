@@ -29,6 +29,15 @@
   - 修复：改用 `utilOpen()`（后端 `util_open` 命令，Windows: cmd start / macOS: open / Linux: xdg-open）。
 - **修复备忘录图片显示裁切（v2.2.9）**：
   - 备忘录上传的图片改用 `object-contain`，完整显示图片 100% 轮廓（不再裁切）；重命名模式预览、待选列表缩略图同步调整。
+- **修复合同与收款附件上传失败（v2.2.9）**：
+  - 根因：后端 `parse_category` 函数缺 `"contract"` 分支，前端传 `category="contract"` 时被解析为 `None`，回退到 `AttachmentCategory::Reference`（"资料"），文件被存到"资料"目录而非"合同附件"目录，前端按 `category=contract` 过滤查不到 → 用户误以为"合同附件上传失败"；
+  - 修复：在 `attachment_service::parse_category` 中添加 `"contract" => Some(AttachmentCategory::Contract)` 分支。
+- **修复备忘录附件删除无确认对话框（v2.2.9）**：
+  - 根因：`ProjectNotesPanel.handleDeleteAttachment` 和 `handleDelete` 使用 `window.confirm`，Tauri 2.x webview 中可能被静默拦截或失效；
+  - 修复：改用 Tauri 原生 `ask` 插件（`@tauri-apps/plugin-dialog` 的 `ask`），确保跨平台一致 + 真正阻塞主线程 + 显示系统原生「是/否」对话框。
+- **修复附件面板删除按钮无确认对话框（v2.2.9）**：
+  - `AttachmentPanel.handleDelete` 之前直接调用 `deleteMutation.mutate(a.id)`，误点就删物理文件（防误删是用户明确要求）；
+  - 修复：与备忘录保持一致，加 Tauri `ask` 确认对话框。
 
 ---
 

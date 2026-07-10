@@ -301,6 +301,10 @@ fn parse_category(s: &str) -> Option<AttachmentCategory> {
         "monthly" => Some(AttachmentCategory::Monthly),
         "note" => Some(AttachmentCategory::Note),
         "memo" => Some(AttachmentCategory::Memo),
+        // 合同附件（v2.2.8）：项目-合同与收款 Tab 上传的 PDF / 扫描件 / 补充协议
+        // 之前缺此分支导致前端传 "contract" 时被解析为 None，回退到 Reference（"资料"），
+        // 文件被存到"资料"目录而非"合同附件"目录，前端按 category=contract 过滤查不到 → 用户误以为"上传失败"
+        "contract" => Some(AttachmentCategory::Contract),
         "review" => Some(AttachmentCategory::Review),
         "other" => Some(AttachmentCategory::Other),
         _ => None,
@@ -760,6 +764,65 @@ mod tests {
             err.to_string().contains("已被移动或删除"),
             "unexpected error: {err}"
         );
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// v2.2.9 回归测试：合同附件分类必须被正确解析。
+    ///
+    /// 之前 parse_category 缺 "contract" 分支，导致前端传 category="contract" 时被解析为 None
+    /// → 回退到 AttachmentCategory::Reference → 文件被存到"资料"目录而非"合同附件"目录
+    /// → 前端按 category=contract 过滤查不到 → 用户误以为"合同附件上传失败"。
+    #[test]
+    fn parse_category_supports_contract() {
+        use crate::db::models::attachment::AttachmentCategory;
+        assert_eq!(parse_category("contract"), Some(AttachmentCategory::Contract));
+        // 兜底：未识别分类 → None（由调用方 unwrap_or 兜底）
+        assert_eq!(parse_category("garbage_value"), None);
+    }
+
+    /// v2.2.9 端到端：合同附件上传后物理路径必须落在"合同附件"子目录。
+    #[tokio::test]
+    async fn upload_contract_attachment_uses_contract_subdir() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let src = data_dir.join("contract.pdf");
+        std::fs::write(&src, b"%PDF-1.4 fake").unwrap();
+
+        let svc = AttachmentService::new(db);
+        let att = svc
+            .upload(AttachmentUploadInput {
+                project_id: pid.clone(),
+                task_id: None,
+                source_path: src.to_string_lossy().to_string(),
+                category: Some("contract".to_string()),
+            })
+            .await
+            .unwrap();
+
+        // DB.category 必须是 "contract"
+        assert_eq!(att.category.as_deref(), Some("contract"));
+        // 物理路径必须在"合同附件"子目录下
+        let abs = PathBuf::from(&att.absolute_path);
+        let parent = abs.parent().expect("parent dir");
+        assert_eq!(
+            parent.file_name().and_then(|s| s.to_str()),
+            Some("合同附件"),
+            "合同附件必须存到「合同附件」目录，实际: {parent:?}"
+        );
+        assert!(abs.is_file(), "文件应被实际写入磁盘");
+
+        // 按 category=contract 过滤能查到
+        let filtered = svc
+            .list(AttachmentFilter {
+                project_id: Some(pid),
+                category: Some("contract".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, att.id);
+
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

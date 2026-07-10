@@ -5,11 +5,14 @@
  * - 移除 Tauri 原生拖拽上传（dragDropEnabled=false 后失效），相关测试删除
  * - 新增 inline 重命名功能，新增对应测试
  *
+ * v2.2.9 改动：
+ * - 删除附件加确认对话框（Tauri ask 插件），更新删除按钮测试
+ *
  * 覆盖：
  * - 空附件渲染占位
  * - 附件项渲染（文件名 / 缩略图）
  * - 点击上传按钮触发文件选择器
- * - 删除按钮触发 mutation
+ * - 删除按钮触发 mutation（确认后）
  * - 传入 taskId 时透传给 upload
  * - 进入重命名模式 + 输入新名 + Enter 提交触发 mutation
  * - 重命名按 Esc 取消
@@ -28,6 +31,7 @@ const mockOpenAttachmentLocation = vi.fn();
 const mockRename = vi.fn();
 const mockOpenDialog = vi.fn();
 const mockOpenExternal = vi.fn();
+const mockAsk = vi.fn();
 const mockConvertFileSrc = vi.fn((p: string) => `asset://${p}`);
 
 vi.mock("@/hooks/useAttachments", () => ({
@@ -40,7 +44,7 @@ vi.mock("@/hooks/useAttachments", () => ({
     isPending: false,
   }),
   useDeleteAttachment: () => ({
-    mutate: mockDelete,
+    mutateAsync: mockDelete,
     isPending: false,
   }),
   useOpenAttachment: () => ({
@@ -59,6 +63,7 @@ vi.mock("@/hooks/useAttachments", () => ({
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (...args: unknown[]) => mockOpenDialog(...args),
+  ask: (...args: unknown[]) => mockAsk(...args),
 }));
 
 vi.mock("@/lib/system", () => ({
@@ -96,6 +101,9 @@ beforeEach(() => {
   mockRename.mockReset();
   mockOpenDialog.mockReset();
   mockOpenExternal.mockReset();
+  mockAsk.mockReset();
+  // 默认 ask 返回 true（用户确认），保证现有"点击删除直接调用 mutation"测试不需要再改
+  mockAsk.mockResolvedValue(true);
   mockConvertFileSrc.mockClear();
 });
 
@@ -131,11 +139,34 @@ describe("AttachmentPanel", () => {
     });
   });
 
-  it("clicking delete triggers mutation", () => {
+  it("clicking delete triggers mutation (after confirm)", async () => {
     mockList.mockReturnValue([sampleAttachment]);
+    mockDelete.mockResolvedValue(undefined);
     render(wrap(<AttachmentPanel projectId="p1" />));
     fireEvent.click(screen.getByTestId("attachment-delete"));
-    expect(mockDelete).toHaveBeenCalledWith("a1");
+    // v2.2.9：删除前必须弹 ask 确认对话框
+    await waitFor(() => {
+      expect(mockAsk).toHaveBeenCalledWith(
+        expect.stringContaining("report.pdf"),
+        expect.objectContaining({ kind: "warning" })
+      );
+    });
+    await waitFor(() => {
+      expect(mockDelete).toHaveBeenCalledWith("a1");
+    });
+  });
+
+  it("点击删除 + 用户取消时不应调用 mutation（防误删）", async () => {
+    mockList.mockReturnValue([sampleAttachment]);
+    mockAsk.mockResolvedValue(false); // 用户在确认框点了"取消"
+    render(wrap(<AttachmentPanel projectId="p1" />));
+    fireEvent.click(screen.getByTestId("attachment-delete"));
+    await waitFor(() => {
+      expect(mockAsk).toHaveBeenCalled();
+    });
+    // 等待可能的异步 mutation 调用，再断言
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 
   it("passes taskId to upload", async () => {

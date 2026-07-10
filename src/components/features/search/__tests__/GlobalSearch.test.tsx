@@ -2,6 +2,9 @@
  * GlobalSearch 组件测试
  *
  * 覆盖：渲染 / 关闭 / 输入触发搜索 / 三类结果分组 / 键盘导航 / 点击选择 / 点击遮罩关闭
+ *
+ * v2.2.9：GlobalSearch 内部 useAttachmentList 拉取附件数据用于搜索；
+ * 测试需要 mock 该 hook（无需拉起 QueryClient）。
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -9,6 +12,15 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
 import { GlobalSearch } from "../GlobalSearch";
+
+vi.mock("@/hooks/useAttachments", () => ({
+  useAttachmentList: () => ({ data: [] }),
+  useUploadAttachment: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteAttachment: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useOpenAttachment: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useOpenAttachmentLocation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRenameAttachment: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
 
 const sampleProjects = [
   { id: "p1", name: "Vada 主项目" },

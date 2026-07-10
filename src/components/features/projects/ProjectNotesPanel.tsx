@@ -16,7 +16,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, ask } from "@tauri-apps/plugin-dialog";
 import {
   FileText,
   ImagePlus,
@@ -119,8 +119,18 @@ export function ProjectNotesPanel({ projectId }: Props) {
       console.error("重命名失败:", e);
     }
   };
+  /**
+   * v2.2.9 修复：删除附件前必须弹确认对话框（防误删）。
+   *
+   * 之前用 `window.confirm`，在 Tauri 2.x webview 中可能被静默拦截或失效。
+   * 改用 Tauri 原生 `ask` 插件，确保跨平台一致 + 真正阻塞。
+   */
   const handleDeleteAttachment = async (a: Attachment) => {
-    if (!confirm(`确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除。`)) return;
+    const confirmed = await ask(
+      `确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除，此操作不可撤销。`,
+      { title: "删除附件", kind: "warning" }
+    );
+    if (!confirmed) return;
     try {
       await deleteAttachment.mutateAsync(a.id);
       // 若正在重命名该项，退出编辑
@@ -203,8 +213,14 @@ export function ProjectNotesPanel({ projectId }: Props) {
 
   /** 删除备忘录（同时删除关联附件） */
   const handleDelete = async (note: ProjectNote) => {
-    if (!confirm("确定删除这条备忘录？关联的附件也将被删除。")) return;
     const { images } = parseNoteContent(note.content);
+    const imgText =
+      images.length > 0 ? `\n\n此备忘录关联 ${images.length} 个附件，将一并删除。` : "";
+    const confirmed = await ask(
+      `确定删除这条备忘录？此操作不可撤销。${imgText}`,
+      { title: "删除备忘录", kind: "warning" }
+    );
+    if (!confirmed) return;
     for (const id of images) {
       try {
         await deleteAttachment.mutateAsync(id);

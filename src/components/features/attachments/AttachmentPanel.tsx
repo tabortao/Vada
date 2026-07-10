@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, ask } from "@tauri-apps/plugin-dialog";
 import {
   useAttachmentList,
   useDeleteAttachment,
@@ -193,6 +193,26 @@ export function AttachmentPanel({
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
     await uploadPaths(paths);
+  };
+
+  /**
+   * v2.2.9 修复：删除附件前必须弹确认对话框（防误删）。
+   *
+   * 之前直接 `deleteMutation.mutate(a.id)`，用户误点一下就删了物理文件。
+   * 改用 Tauri 原生 `ask` 插件，确保跨平台一致 + 真正阻塞主线程。
+   */
+  const handleDelete = async (a: Attachment) => {
+    const confirmed = await ask(
+      `确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除，此操作不可撤销。`,
+      { title: "删除附件", kind: "warning" }
+    );
+    if (!confirmed) return;
+    try {
+      await deleteMutation.mutateAsync(a.id);
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("删除附件失败:", e);
+    }
   };
 
   /**
@@ -432,7 +452,7 @@ export function AttachmentPanel({
                             className="h-6 w-6 opacity-0 group-hover:opacity-100"
                             onClick={(e) => {
                               e.stopPropagation();
-                              deleteMutation.mutate(a.id);
+                              void handleDelete(a);
                             }}
                             disabled={deleteMutation.isPending}
                             data-testid="attachment-delete"

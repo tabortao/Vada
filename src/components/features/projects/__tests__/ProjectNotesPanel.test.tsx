@@ -1,6 +1,9 @@
 /**
  * ProjectNotesPanel（v2.2.8 改名「备忘录」）组件测试
  *
+ * v2.2.9 改动：
+ * - 删除附件 + 删除备忘录前必须弹 Tauri ask 确认对话框
+ *
  * 覆盖：
  * - 空状态渲染占位
  * - 输入框 + 发布按钮存在
@@ -23,6 +26,7 @@ const mockOpenAttachment = vi.fn();
 const mockOpenAttachmentLocation = vi.fn();
 const mockRenameAttachment = vi.fn();
 const mockOpen = vi.fn();
+const mockAsk = vi.fn();
 const mockConvertFileSrc = vi.fn((p: string) => `asset://${p}`);
 // dynamic import 的 plugin-shell mock：让 handleOpenAttachment 中的 shell.open 不报错
 vi.mock("@tauri-apps/plugin-shell", () => ({
@@ -73,6 +77,7 @@ vi.mock("@/hooks/useAttachments", () => ({
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (...args: unknown[]) => mockOpen(...args),
+  ask: (...args: unknown[]) => mockAsk(...args),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -117,6 +122,9 @@ beforeEach(() => {
   mockOpenAttachmentLocation.mockReset();
   mockRenameAttachment.mockReset();
   mockOpen.mockReset();
+  mockAsk.mockReset();
+  // v2.2.9：删除前默认用户确认（true），与现有"点击直接删除"测试兼容
+  mockAsk.mockResolvedValue(true);
   mockConvertFileSrc.mockClear();
 });
 
@@ -166,5 +174,59 @@ describe("ProjectNotesPanel (备忘录)", () => {
     mockAttachmentList.mockReturnValue([]);
     render(wrap(<ProjectNotesPanel projectId="p1" />));
     expect(screen.getByTestId("memo-publish")).toBeDisabled();
+  });
+
+  /**
+   * v2.2.9：删除附件前必须弹 Tauri ask 确认对话框。
+   * 用户在确认框点"取消"时，不应调用 deleteAttachment mutation。
+   */
+  it("删除附件 + 用户取消时不应调用 mutation（防误删）", async () => {
+    mockAsk.mockResolvedValue(false); // 用户取消
+    mockNoteList.mockReturnValue([sampleNote]);
+    mockAttachmentList.mockReturnValue([sampleAttachment]);
+    render(wrap(<ProjectNotesPanel projectId="p1" />));
+    // hover 才会显示删除按钮（attachment-image）
+    const delBtn = screen.getByTitle("删除");
+    fireEvent.click(delBtn);
+    await waitFor(() => {
+      expect(mockAsk).toHaveBeenCalledWith(
+        expect.stringContaining("photo.jpg"),
+        expect.objectContaining({ kind: "warning" })
+      );
+    });
+    // 用户取消 → 不调用 deleteAttachment
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockDeleteAttachment).not.toHaveBeenCalled();
+  });
+
+  it("删除附件 + 用户确认时调用 mutation", async () => {
+    mockAsk.mockResolvedValue(true);
+    mockDeleteAttachment.mockResolvedValue(undefined);
+    mockNoteList.mockReturnValue([sampleNote]);
+    mockAttachmentList.mockReturnValue([sampleAttachment]);
+    render(wrap(<ProjectNotesPanel projectId="p1" />));
+    const delBtn = screen.getByTitle("删除");
+    fireEvent.click(delBtn);
+    await waitFor(() => {
+      expect(mockAsk).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(mockDeleteAttachment).toHaveBeenCalledWith("a1");
+    });
+  });
+
+  /** v2.2.9：删除整条备忘录前必须弹 ask 确认 */
+  it("删除备忘录 + 用户取消时不应调用 mutation（防误删）", async () => {
+    mockAsk.mockResolvedValue(false);
+    mockNoteList.mockReturnValue([sampleNote]);
+    mockAttachmentList.mockReturnValue([sampleAttachment]);
+    render(wrap(<ProjectNotesPanel projectId="p1" />));
+    const memoDelBtn = screen.getByTestId("memo-delete");
+    fireEvent.click(memoDelBtn);
+    await waitFor(() => {
+      expect(mockAsk).toHaveBeenCalled();
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockDeleteNote).not.toHaveBeenCalled();
   });
 });
