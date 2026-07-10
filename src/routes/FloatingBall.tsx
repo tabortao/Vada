@@ -3,12 +3,14 @@
  *
  * 形状：圆形（`rounded-full`，64x64）
  * 颜色：半透明浅蓝（`bg-sky-500/60`）+ 白色文字
+ * 布局（v2.2.7）：球体位于窗口左上角（m-1），窗口 240x240 给右下方菜单留空间，
+ *                这样球体可拖到屏幕最上方/最左方，不会被窗口底部边界限制。
  *
  * 交互（v2.1.0）：
  * - **双击** = 结束专注（focus_stop）+ 关闭悬浮球
  * - **按住拖动** = 移动悬浮球位置（整个球可拖，移动距离 > 5px 触发 startDragging）
- * - **右键菜单** = 暂停/恢复 + 结束专注并关闭 + 仅隐藏
- *   - v2.1.0：菜单固定在球体**左上方**展示，避开窗口右下角边界
+ * - **右键菜单** = 暂停/恢复 + 结束专注并关闭
+ *   - v2.2.7：菜单在球体右侧展开，随球体移动到屏幕边缘也不被裁剪
  *   - 菜单不再因 click 触发 close handler（mousedown 时已 stopPropagation）
  * - 单击不再触发暂停（v2.0.0 取消，暂停改由右键菜单控制）
  * - 中央时间区显示倒计时/正计时
@@ -18,6 +20,7 @@
  * - 通过 `floating-ball:state` 事件接收主窗口推送的计时状态
  * - mount 时主动拉取 `focus_stats` 兜底，消除事件丢失竞态
  * - 客户端每秒 tick 校准显示
+ * - v2.2.7：切换 session_id 时重置 tick，避免新 session 接着旧 tick 显示
  */
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -39,10 +42,12 @@ export function FloatingBall() {
   const stateRef = useRef<FloatingBallState | null>(null);
   stateRef.current = state;
 
-  // 让 body 背景透明（让 Tauri 透明 webview 透出来）
+  // 让 html/body/root 背景透明（让 Tauri 透明 webview 透出来）
   useEffect(() => {
+    document.documentElement.classList.add("floating-ball-window");
     document.body.classList.add("floating-ball-window");
     return () => {
+      document.documentElement.classList.remove("floating-ball-window");
       document.body.classList.remove("floating-ball-window");
     };
   }, []);
@@ -50,7 +55,13 @@ export function FloatingBall() {
   // 接收主窗口推送的状态
   useEffect(() => {
     const unlisten = listen<FloatingBallState>("floating-ball:state", (e) => {
-      setState(e.payload);
+      // v2.2.7：切换 session 时重置 tick，避免新 session 接着旧 session 的 tick 显示
+      setState((prev) => {
+        if (prev && prev.session_id && prev.session_id !== e.payload.session_id) {
+          setTick(0);
+        }
+        return e.payload;
+      });
     });
     return () => {
       void unlisten.then((u) => u());
@@ -268,12 +279,12 @@ export function FloatingBall() {
   if (!state) {
     return (
       <div
-        className="flex h-screen w-screen items-end justify-end bg-transparent p-0"
+        className="flex h-screen w-screen items-start justify-start bg-transparent p-0"
         data-testid="floating-ball-root"
       >
         <div
           data-testid="floating-ball-loading"
-          className="m-2 flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/60 text-[10px] font-medium text-white shadow-2xl backdrop-blur"
+          className="flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/60 text-[10px] font-medium text-white shadow-2xl backdrop-blur"
         >
           等待中
         </div>
@@ -309,7 +320,7 @@ export function FloatingBall() {
 
   return (
     <div
-      className="flex h-screen w-screen items-end justify-end bg-transparent p-0"
+      className="flex h-screen w-screen items-start justify-start bg-transparent p-0"
       data-testid="floating-ball-root"
     >
       {/* 球形悬浮球：64x64 圆，半透明，整球可拖 + 双击结束 + 右键菜单 */}
@@ -318,7 +329,7 @@ export function FloatingBall() {
         data-paused={state.paused ? "true" : "false"}
         onPointerDown={onPointerDown}
         onContextMenu={onContextMenu}
-        className="relative m-2 flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/60 text-white shadow-2xl backdrop-blur-md transition-colors active:cursor-grabbing"
+        className="relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/60 text-white shadow-2xl backdrop-blur-md transition-colors active:cursor-grabbing"
         title="双击结束 / 按住拖动移动 / 右键菜单"
       >
         {/* 进度环（仅 pomodoro 模式） */}
@@ -362,14 +373,14 @@ export function FloatingBall() {
           {state.paused ? "paused" : state.running ? "running" : "stopped"}
         </span>
 
-        {/* 右键菜单（v2.2.2：移入球体内部，absolute 相对于球体 relative 定位） */}
+        {/* 右键菜单（v2.2.7：球体改到左上角后，菜单向右下方展开，仍在 240x240 窗口内） */}
         {menu.mounted && (
           <div
             data-testid="floating-ball-context-menu"
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             className={cn(
-              "absolute bottom-full right-0 z-50 mb-2 min-w-[120px] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl transition-opacity",
+              "absolute left-full top-0 z-50 ml-2 min-w-[120px] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl transition-opacity",
               menu.open ? "opacity-100" : "pointer-events-none opacity-0"
             )}
           >

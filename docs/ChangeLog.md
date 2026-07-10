@@ -24,6 +24,12 @@
   - 新增迁移 `0005_focus_project_nullable.sql`：用「重建表」方式把已有表中 `project_id` 改为可空（SQLite 不支持 `ALTER TABLE ... DROP NOT NULL`）；
   - 在 `migrations.rs` 中注册 0005 迁移；
   - 新增回归测试 `migration_0005_makes_project_id_nullable`，模拟旧 schema 并验证迁移后可插入 `NULL`。
+- **悬浮球结束后重新点击需重新开始计时（v2.2.7）**：旧 session 结束后再次点击同一任务的番茄钟/自由计时，悬浮球会从初始时间（25:00 / 00:00）开始，而不是继承旧 session 的 tick。
+  - 修复：在 `FloatingBall.tsx` 的 `listen("floating-ball:state")` 事件中，检测到 `session_id` 变化时重置 `tick` state。
+  - 新增测试验证切换 session 后时间从 0 开始。
+- **悬浮球周边小正方形/透明优化（v2.2.7）**：增强透明背景 CSS，确保 `html.floating-ball-window`、`body`、`#root` 全部 `background: transparent !important`，减少窗口非球体区域可见残影。
+- **悬浮球可拖到显示器最上方（v2.2.7）**：将球体从窗口右下角改为左上角对齐（窗口仍 240x240 容纳菜单），这样窗口顶部与屏幕顶部对齐时球体也贴顶，不再被窗口底部边界限制。
+  - 右键菜单相应改为从球体右侧展开，避免被窗口边界裁剪。
 
 ### 测试
 - Rust：130 passed（新增 1 个迁移回归测试）

@@ -139,7 +139,9 @@
   }
 
   /* 悬浮球窗口：透明背景，让 Tauri 透明 webview 透出来 */
-  body.floating-ball-window {
+  html.floating-ball-window,
+  html.floating-ball-window body,
+  html.floating-ball-window body > #root {
     background: transparent !important;
   }
 

@@ -191,4 +191,48 @@ describe("FloatingBall", () => {
       expect(mockCall).toHaveBeenCalledWith("focus_resume", { id: "s1" });
     });
   });
+
+  it("切换 session_id 时重置 tick，避免新 session 接着旧时间显示（v2.2.7）", async () => {
+    render(<FloatingBall />);
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+
+    // 旧 session：100 秒，运行中；等待 1.1 秒让 tick 增加
+    act(() => {
+      listenHandler!({
+        payload: {
+          session_id: "s1",
+          mode: "free",
+          task_title: "旧任务",
+          seconds: 100,
+          total_seconds: 0,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("01:40");
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1100));
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("01:41");
+
+    // 推送新 session（seconds=0，session_id 不同）
+    act(() => {
+      listenHandler!({
+        payload: {
+          session_id: "s2",
+          mode: "free",
+          task_title: "新任务",
+          seconds: 0,
+          total_seconds: 0,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+
+    // 新 session 应立即从 0 开始，而不是继承 01:41
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("00:00");
+  });
 });

@@ -73,7 +73,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rusqlite::Connection;
 
     /// v2.2.6 回归测试：0005 迁移必须能把 focus_sessions.project_id 从 NOT NULL 改为可空，
