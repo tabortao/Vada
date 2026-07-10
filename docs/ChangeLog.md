@@ -19,6 +19,23 @@
 ## [2.2.8] - 2026-07-10
 
 ### 重大变更（Changed）
+- **项目「备注」Tab 改名为「备忘录」+ 附件全面升级（v2.2.8）**：
+  - 后端新增 `AttachmentCategory::Memo`（子目录「备忘录」）、`AttachmentCategory::Contract`（子目录「合同附件」）；
+  - 项目详情「合同与收款」Tab 新增 `<AttachmentPanel category="contract">`；
+  - 备忘录：placeholder 改为「记录项目重要事件、会议决策、甲方决策等...」，按钮「添加附件」；
+  - 非图片附件预览改为文件图标 + 文件名（不再显示裂图），双击直接打开文件；
+  - 附件面板新增「打开所在位置」📂 按钮（hover 可见，readonly 下也显示）；
+  - 后端新增 `attachment_open_location` IPC + `AttachmentService::reveal()` 跨平台实现。
+- **项目缩略图支持（v2.2.8）**：
+  - projects 表新增 `thumbnail_path` 列（迁移 0006）；
+  - ProjectFormDialog 新增图片选择+预览区，选择后由父组件上传至「资料」目录后再写 `thumbnail_path`；
+  - 基本信息 Tab 改为左右两栏布局（左侧字段，右侧缩略图展示）；
+  - 「项目代号」→「项目编号」。
+- **项目对话框交互（v2.2.8）**：
+  - DialogContent 拦截 `onPointerDownOutside` / `onEscapeKeyDown`，阻止外部点击/ESC 关闭，只能点 ✕ 或取消/保存；
+  - 修复 ProjectDetail.tsx 空壳 `onSubmit={async () => {}}` → 改用真正的 `useUpdateProject` mutation，解决编辑项目时备注与任何字段不保存的问题。
+
+### 重大变更（Changed）- 修复总结
 - **项目「备注」Tab 改名为「备忘录」（v2.2.8）**：
   - Tab 标题「备注」→ 「备忘录」；
   - 输入框 placeholder 「记录一条备注...」→ 「记录项目重要事件、会议决策、甲方决策等...」；

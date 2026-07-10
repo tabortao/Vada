@@ -25,6 +25,8 @@ pub struct Model {
     pub notes: Option<String>,
     pub folder_path: String,
     pub color: Option<String>,
+    /// 项目缩略图绝对路径（v2.2.8，可选；图片存储在项目「资料」子目录）
+    pub thumbnail_path: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

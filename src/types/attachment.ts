@@ -30,6 +30,7 @@ export interface AttachmentFilter {
 /** 附件分类（前端展示用，与后端 `AttachmentCategory` 枚举对齐） */
 export const ATTACHMENT_CATEGORIES = [
   { value: "memo", label: "备忘录", subdir: "备忘录" },
+  { value: "contract", label: "合同附件", subdir: "合同附件" },
   { value: "task", label: "任务附件", subdir: "任务附件" },
   { value: "reference", label: "项目资料", subdir: "资料" },
   { value: "weekly", label: "周报", subdir: "周报" },

@@ -17,7 +17,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FileText, ImagePlus, Send, Trash2, X } from "lucide-react";
+import {
+  FileText,
+  ImagePlus,
+  Send,
+  Trash2,
+  X,
+  File as FileIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   useProjectNoteList,
@@ -45,6 +52,17 @@ interface Props {
 interface NoteGroup {
   label: string;
   notes: ProjectNote[];
+}
+
+/** 简易图片检测：基于常见图片扩展名（v2.2.8：避免非图片文件在预览区显示裂图） */
+function isImageFileName(path: string): boolean {
+  return /\.(png|jpe?g|gif|bmp|webp|svg|ico)$/i.test(path);
+}
+
+/** 取路径最后一段作为文件名（去掉目录，仅用于待上传列表的文字提示） */
+function fileNameOf(path: string): string {
+  const m = /[\\/]([^\\/]+)$/.exec(path);
+  return m ? m[1] : path;
 }
 
 /** 按年月分组（倒序：最新在前） */
@@ -159,18 +177,15 @@ export function ProjectNotesPanel({ projectId }: Props) {
     await deleteNote.mutateAsync(note.id);
   };
 
-  /** 打开附件：图片 → 系统默认程序；非图片 → 打开所在文件夹 */
+  /**
+   * v2.2.8 修正：统一用系统默认程序打开附件（双击 = 直接打开文件，和原 AttachmentPanel 行为一致）。
+   * 「打开所在位置」功能由单独的 📂 按钮承担。
+   */
   const handleOpenAttachment = async (a: Attachment) => {
-    const isImage = a.mime_type?.startsWith("image/");
     try {
-      if (isImage) {
-        const path = await openAttachment.mutateAsync(a.id);
-        // 用系统默认程序打开图片
-        const { open: shellOpen } = await import("@tauri-apps/plugin-shell");
-        await shellOpen(path);
-      } else {
-        await openAttachmentLocation.mutateAsync(a.id);
-      }
+      const path = await openAttachment.mutateAsync(a.id);
+      const { open: shellOpen } = await import("@tauri-apps/plugin-shell");
+      await shellOpen(path);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error("打开附件失败:", e);
@@ -191,24 +206,39 @@ export function ProjectNotesPanel({ projectId }: Props) {
         />
         {selectedPaths.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
-            {selectedPaths.map((p, idx) => (
-              <div key={idx} className="relative">
-                <img
-                  src={convertFileSrc(p)}
-                  alt={`待上传 ${idx + 1}`}
-                  className="h-16 w-16 rounded border border-border object-cover"
+            {selectedPaths.map((p, idx) => {
+              const isImg = isImageFileName(p);
+              return (
+                <div
+                  key={idx}
+                  className="relative flex items-center gap-1.5 rounded border border-border bg-muted/30 pl-1 pr-1.5"
                   data-testid={`memo-selected-file-${idx}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => removeSelectedPath(idx)}
-                  className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
-                  title="移除"
                 >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-            ))}
+                  {isImg ? (
+                    <img
+                      src={convertFileSrc(p)}
+                      alt={fileNameOf(p)}
+                      className="h-8 w-8 rounded object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-8 w-8 items-center justify-center rounded bg-muted text-muted-foreground">
+                      <FileIcon className="h-4 w-4" />
+                    </span>
+                  )}
+                  <span className="max-w-[120px] truncate text-[11px] text-muted-foreground">
+                    {fileNameOf(p)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeSelectedPath(idx)}
+                    className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
+                    title="移除"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
         <div className="mt-2 flex items-center justify-between">
@@ -364,7 +394,7 @@ function MemoCard({
           ))}
         </div>
       )}
-      {/* 非图片附件列表（双击打开所在文件夹） */}
+      {/* 非图片附件列表（v2.2.8：双击直接打开文件，与原 AttachmentPanel 行为一致） */}
       {fileAttachments.length > 0 && (
         <div className="mt-2 space-y-1">
           {fileAttachments.map((a) => (
@@ -373,7 +403,7 @@ function MemoCard({
               type="button"
               className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-secondary/40"
               onDoubleClick={() => onOpenAttachment(a)}
-              title="双击打开所在文件夹"
+              title="双击打开"
               data-testid={`memo-file-${a.id}`}
             >
               <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />

@@ -1,5 +1,5 @@
 import { useParams, Link, useNavigate } from "react-router-dom";
-import { useProject, useProjectProgress, useArchiveProject, useDeleteProject } from "@/hooks/useProjects";
+import { useProject, useProjectProgress, useArchiveProject, useDeleteProject, useUpdateProject } from "@/hooks/useProjects";
 import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -23,12 +23,14 @@ import {
 import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState, useEffect } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
 import { TaskItem } from "@/components/features/tasks/TaskItem";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
 import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
+import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { PaymentSection } from "@/components/features/payments/PaymentSection";
 import { ProjectNotesPanel } from "@/components/features/projects/ProjectNotesPanel";
 import { ProjectReviewsPanel } from "@/components/features/projects/ProjectReviewsPanel";
@@ -42,6 +44,8 @@ export function ProjectDetail() {
   const { data: progress } = useProjectProgress(id);
   const archiveProject = useArchiveProject();
   const deleteProject = useDeleteProject();
+  // v2.2.8：修复编辑提交空壳 mutation（原来传空函数导致 notes/任何字段不保存）
+  const updateProject = useUpdateProject();
   const { data: tasks = [] } = useTasks({ project_id: id });
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
@@ -225,16 +229,48 @@ export function ProjectDetail() {
             </TabsList>
 
             <TabsContent value="basic" className="mt-4">
+              {/*
+                v2.2.8：基本信息改为左右两栏布局：左侧字段，右侧项目缩略图。
+                缩略图字段来自 project.thumbnail_path（绝对路径）。
+              */}
               <Card>
-                <CardContent className="space-y-3 p-4 text-sm">
-                  <InfoRow label="项目类型" value={PROJECT_TYPE_LABELS[project.type] ?? "—"} />
-                  <InfoRow label="项目阶段" value={PROJECT_PHASE_LABELS[project.phase] ?? "—"} />
-                  <InfoRow label="客户" value={project.client ?? "—"} />
-                  <InfoRow label="物理路径" value={project.folder_path} mono />
-                  <div>
-                    <div className="text-xs text-muted-foreground">备注</div>
-                    <div className="mt-1 whitespace-pre-wrap text-sm">
-                      {project.notes || <span className="text-muted-foreground">暂无备注</span>}
+                <CardContent className="p-4 text-sm">
+                  <div className="flex gap-4">
+                    <div className="flex-1 space-y-3">
+                      {project.code && (
+                        <InfoRow
+                          label="项目编号"
+                          value={project.code}
+                        />
+                      )}
+                      <InfoRow label="项目类型" value={PROJECT_TYPE_LABELS[project.type] ?? "—"} />
+                      <InfoRow label="项目阶段" value={PROJECT_PHASE_LABELS[project.phase] ?? "—"} />
+                      <InfoRow label="客户" value={project.client ?? "—"} />
+                      <InfoRow label="物理路径" value={project.folder_path} mono />
+                      <div>
+                        <div className="text-xs text-muted-foreground">备注</div>
+                        <div className="mt-1 whitespace-pre-wrap text-sm">
+                          {project.notes || <span className="text-muted-foreground">暂无备注</span>}
+                        </div>
+                      </div>
+                    </div>
+                    {/* 项目缩略图（右侧） */}
+                    <div className="flex w-32 flex-shrink-0 flex-col items-center gap-1.5">
+                      <div className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30">
+                        {project.thumbnail_path ? (
+                          <img
+                            src={convertFileSrc(project.thumbnail_path)}
+                            alt="项目缩略图"
+                            className="h-full w-full object-cover"
+                            data-testid="project-thumbnail"
+                          />
+                        ) : (
+                          <span className="px-2 text-center text-[10px] text-muted-foreground">
+                            未设置项目图
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-muted-foreground">项目图片</span>
                     </div>
                   </div>
                 </CardContent>
@@ -274,8 +310,14 @@ export function ProjectDetail() {
               )}
             </TabsContent>
 
-            <TabsContent value="contract" className="mt-4">
+            <TabsContent value="contract" className="mt-4 space-y-4">
               <PaymentSection projectId={project.id} />
+              {/* v2.2.8：项目合同附件（合同 PDF / 扫描件 / 补充协议等） */}
+              <AttachmentPanel
+                projectId={project.id}
+                category="contract"
+                title={`合同附件：${project.name}`}
+              />
             </TabsContent>
 
             <TabsContent value="review" className="mt-4">
@@ -289,12 +331,21 @@ export function ProjectDetail() {
         </div>
       </ScrollArea>
 
-      <ProjectFormDialog
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        project={project}
-        onSubmit={async () => {}}
-      />
+      {/*
+        v2.2.8：修复备注保存失败 —— 原来传了空函数 async () => {}，导致
+        保存时无任何 mutation 发出。改用 useUpdateProject mutation（见组件顶部 hook）。
+      */}
+      {project && (
+        <ProjectFormDialog
+          key={project.id}
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          project={project}
+          onSubmit={async (input) => {
+            await updateProject.mutateAsync({ id: project.id, input });
+          }}
+        />
+      )}
 
       <TaskFormDialog
         open={taskDialogOpen}

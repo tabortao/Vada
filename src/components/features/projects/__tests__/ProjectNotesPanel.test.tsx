@@ -23,6 +23,10 @@ const mockOpenAttachment = vi.fn();
 const mockOpenAttachmentLocation = vi.fn();
 const mockOpen = vi.fn();
 const mockConvertFileSrc = vi.fn((p: string) => `asset://${p}`);
+// dynamic import 的 plugin-shell mock：让 handleOpenAttachment 中的 shell.open 不报错
+vi.mock("@tauri-apps/plugin-shell", () => ({
+  open: (...args: unknown[]) => Promise.resolve(),
+}));
 
 vi.mock("@/hooks/useProjectNotes", () => ({
   useProjectNoteList: (filter: { project_id?: string }) => ({

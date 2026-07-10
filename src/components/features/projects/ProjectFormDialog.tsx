@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { X } from "lucide-react";
 import {
   Select,
   SelectTrigger,
@@ -17,10 +18,13 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Project, ProjectInput } from "@/types/project";
 import { PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
 import { PROJECT_COLOR_PALETTE, resolveProjectColor } from "@/lib/projectColors";
 import { cn } from "@/lib/cn";
+import { useUploadAttachment } from "@/hooks/useAttachments";
 
 interface Props {
   open: boolean;
@@ -39,6 +43,10 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
   const [endDate, setEndDate] = useState("");
   const [notes, setNotes] = useState("");
   const [color, setColor] = useState<string | null>(null);
+  // v2.2.8：项目缩略图（已上传的 attachment_id 或本地待上传路径）
+  const [thumbnailAttachmentId, setThumbnailAttachmentId] = useState<string | null>(null);
+  const [thumbnailPreview, setThumbnailPreview] = useState<string | null>(null);
+  const uploadAttachment = useUploadAttachment();
 
   useEffect(() => {
     if (project) {
@@ -51,6 +59,9 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
       setEndDate(project.end_date ?? "");
       setNotes(project.notes ?? "");
       setColor(project.color ?? null);
+      // 缩略图沿用 project.thumbnail_path 作为预览源
+      setThumbnailPreview(project.thumbnail_path ?? null);
+      setThumbnailAttachmentId(null);
     } else {
       setName("");
       setCode("");
@@ -61,11 +72,54 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
       setEndDate("");
       setNotes("");
       setColor(PROJECT_COLOR_PALETTE[0]);
+      setThumbnailPreview(null);
+      setThumbnailAttachmentId(null);
     }
   }, [project, open]);
 
+  /** v2.2.8：选择项目缩略图（仅图片） */
+  const handlePickThumbnail = async () => {
+    const selected = await openDialog({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "bmp", "webp"] }],
+    });
+    if (!selected || Array.isArray(selected)) return;
+    setThumbnailPreview(selected);
+    // 注意：此时仅记录路径；项目保存时由调用方负责先把图片上传到「资料」目录
+    // 这里仅记录路径，由父组件在 onCreate 成功后发起上传
+    setThumbnailAttachmentId(null);
+  };
+
+  const clearThumbnail = () => {
+    setThumbnailPreview(null);
+    setThumbnailAttachmentId(null);
+  };
+
   const submit = async () => {
     if (!name.trim()) return;
+    // 选择图片后，先上传到「资料」子目录（复用 attachments 机制）
+    let finalThumbnailPath = thumbnailPreview;
+    if (thumbnailPreview && !thumbnailAttachmentId) {
+      try {
+        // 父组件需提供 project id；新建场景下 id 尚未生成，由调用方处理后期上传
+        // 编辑场景直接用 project.id
+        if (project?.id) {
+          const att = await uploadAttachment.mutateAsync({
+            project_id: project.id,
+            task_id: null,
+            source_path: thumbnailPreview,
+            category: "reference",
+          });
+          finalThumbnailPath = att.absolute_path;
+        }
+        // 新建场景：finalThumbnailPath 保持为本地路径占位，由父组件创建项目后再上传
+      } catch (e) {
+        // 缩略图上传失败不阻塞主流程
+        // eslint-disable-next-line no-console
+        console.error("缩略图上传失败:", e);
+      }
+    }
     await onSubmit({
       name: name.trim(),
       code: code || null,
@@ -76,13 +130,19 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
       end_date: endDate || null,
       notes: notes || null,
       color: color || null,
+      thumbnail_path: finalThumbnailPath ?? null,
     });
     onOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      {/* v2.2.8：阻止外部点击/ESC 关闭；只能手动点 ✕ 或 取消/保存 */}
+      <DialogContent
+        className="max-w-xl"
+        onPointerDownOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>{project ? "编辑项目" : "新建项目"}</DialogTitle>
         </DialogHeader>
@@ -95,7 +155,8 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label className="mb-1.5 block">项目代号</Label>
+              {/* v2.2.8：「项目代号」→「项目编号」 */}
+              <Label className="mb-1.5 block">项目编号</Label>
               <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="可选" />
             </div>
             <div>
@@ -192,6 +253,50 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
               >
                 ×
               </button>
+            </div>
+          </div>
+
+          {/* v2.2.8：项目缩略图 */}
+          <div>
+            <Label className="mb-1.5 block">项目缩略图</Label>
+            <div className="flex items-center gap-3">
+              <div className="flex h-20 w-20 flex-shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30">
+                {thumbnailPreview ? (
+                  <img
+                    src={
+                      thumbnailPreview.startsWith("asset:") ||
+                      thumbnailPreview.startsWith("http")
+                        ? thumbnailPreview
+                        : convertFileSrc(thumbnailPreview)
+                    }
+                    alt="缩略图预览"
+                    className="h-full w-full object-cover"
+                    data-testid="project-thumbnail-preview"
+                  />
+                ) : (
+                  <span className="text-[10px] text-muted-foreground">未设置</span>
+                )}
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Button type="button" variant="outline" size="sm" onClick={handlePickThumbnail}>
+                  选择图片
+                </Button>
+                {thumbnailPreview && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={clearThumbnail}
+                    className="h-7 px-2 text-muted-foreground"
+                  >
+                    <X className="mr-1 h-3 w-3" />
+                    清除
+                  </Button>
+                )}
+                <span className="text-[10px] text-muted-foreground">
+                  200×200 建议，支持 png/jpg/webp
+                </span>
+              </div>
             </div>
           </div>
 

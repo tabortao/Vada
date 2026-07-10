@@ -89,6 +89,8 @@ impl ProjectService {
             notes: Set(input.notes),
             folder_path: Set(folder_path.to_string_lossy().to_string()),
             color: Set(input.color),
+            // v2.2.8：支持项目缩略图
+            thumbnail_path: Set(input.thumbnail_path),
         };
         active.insert(self.db.as_ref()).await?;
         self.get(&id).await
@@ -111,6 +113,8 @@ impl ProjectService {
         active.end_date = Set(input.end_date);
         active.notes = Set(input.notes);
         active.color = Set(input.color);
+        // v2.2.8：支持项目缩略图更新
+        active.thumbnail_path = Set(input.thumbnail_path);
         active.updated_at = Set(now);
         active.update(self.db.as_ref()).await?;
         self.get(id).await
@@ -232,6 +236,8 @@ fn model_to_dto(m: Model) -> Project {
         notes: m.notes,
         folder_path: m.folder_path,
         color: m.color,
+        // v2.2.8：项目缩略图
+        thumbnail_path: m.thumbnail_path,
     }
 }
 

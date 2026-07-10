@@ -20,6 +20,8 @@ pub enum AttachmentCategory {
     Note,
     /// 项目备忘录附件（v2.2.8：项目级文字备忘录 + 任意文件）
     Memo,
+    /// 项目合同附件（v2.2.8：合同 PDF / 扫描件 / 补充协议等）
+    Contract,
     /// 项目复盘图片（v1.9.0）
     Review,
     /// 其他
@@ -35,6 +37,7 @@ impl AttachmentCategory {
             AttachmentCategory::Monthly => "monthly",
             AttachmentCategory::Note => "note",
             AttachmentCategory::Memo => "memo",
+            AttachmentCategory::Contract => "contract",
             AttachmentCategory::Review => "review",
             AttachmentCategory::Other => "other",
         }
@@ -49,6 +52,7 @@ impl AttachmentCategory {
             AttachmentCategory::Monthly => "月报",
             AttachmentCategory::Note => "备注",
             AttachmentCategory::Memo => "备忘录",
+            AttachmentCategory::Contract => "合同附件",
             AttachmentCategory::Review => "复盘",
             AttachmentCategory::Other => "其他",
         }

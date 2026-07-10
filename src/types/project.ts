@@ -14,6 +14,8 @@ export interface Project {
   notes: string | null;
   folder_path: string;
   color: string | null;
+  /** 项目缩略图绝对路径（v2.2.8，可选） */
+  thumbnail_path?: string | null;
 }
 
 export interface ProjectInput {
@@ -26,6 +28,8 @@ export interface ProjectInput {
   end_date?: string | null;
   notes?: string | null;
   color?: string | null;
+  /** 项目缩略图绝对路径（v2.2.8，可选） */
+  thumbnail_path?: string | null;
 }
 
 export interface ProjectProgress {

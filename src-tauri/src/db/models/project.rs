@@ -103,6 +103,9 @@ pub struct Project {
     pub notes: Option<String>,
     pub folder_path: String,
     pub color: Option<String>,
+    /// 项目缩略图绝对路径（v2.2.8，可选）
+    #[serde(default)]
+    pub thumbnail_path: Option<String>,
 }
 
 /// 创建/更新项目输入
@@ -124,6 +127,9 @@ pub struct ProjectInput {
     pub notes: Option<String>,
     #[serde(default)]
     pub color: Option<String>,
+    /// 项目缩略图绝对路径（v2.2.8，可选）
+    #[serde(default)]
+    pub thumbnail_path: Option<String>,
 }
 
 /// 阶段进度（项目内任务完成率）

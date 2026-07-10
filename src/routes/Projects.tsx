@@ -27,6 +27,7 @@ import { MoreHorizontal } from "lucide-react";
 import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
 import { useDashboard } from "@/hooks/useDashboard";
+import { useUploadAttachment } from "@/hooks/useAttachments";
 import { Empty } from "@/components/features/common/Empty";
 import type { Project, ProjectInput } from "@/types/project";
 
@@ -40,6 +41,8 @@ export function Projects() {
   const archiveProject = useArchiveProject();
   const deleteProject = useDeleteProject();
   const { data: dashboard } = useDashboard();
+  // v2.2.8：新建项目成功后用于缩略图延后上传
+  const uploadAttachment = useUploadAttachment();
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
@@ -53,7 +56,31 @@ export function Projects() {
     if (editing) {
       await updateProject.mutateAsync({ id: editing.id, input });
     } else {
-      const p = await createProject.mutateAsync(input);
+      // v2.2.8：若选择了缩略图（本地路径），先创建项目，再把图片上传到「资料」目录，最后更新 thumbnail_path
+      let thumbnailPath = input.thumbnail_path;
+      const localThumbnail = thumbnailPath; // 暂存本地路径
+      // 不含附件的项目先不带缩略图创建（避免 absolute_path 指向未复制文件）
+      const inputForCreate = { ...input, thumbnail_path: null };
+      const p = await createProject.mutateAsync(inputForCreate);
+      if (localThumbnail) {
+        try {
+          const att = await uploadAttachment.mutateAsync({
+            project_id: p.id,
+            task_id: null,
+            source_path: localThumbnail,
+            category: "reference",
+          });
+          thumbnailPath = att.absolute_path;
+          // 回写 thumbnail_path
+          await updateProject.mutateAsync({
+            id: p.id,
+            input: { ...input, thumbnail_path: thumbnailPath },
+          });
+        } catch (e) {
+          // eslint-disable-next-line no-console
+          console.error("项目缩略图上传失败:", e);
+        }
+      }
       navigate(`/projects/${p.id}`);
     }
     setEditing(null);

@@ -30,13 +30,15 @@ interface Props {
   projectId: string;
   /** 任务 ID（可选，用于 task 分类自动推断） */
   taskId?: string | null;
+  /** 分类过滤（可选）；仅展示该分类的附件，undefined 表示不过滤 */
+  category?: string | null;
   /** 自定义类名 */
   className?: string;
   /** 标题 */
   title?: string;
   /**
    * 是否只读（隐藏上传 / 删除按钮 + 拖拽监听）
-   * v1.5.0：任务详情面板使用只读模式，编辑/上传入口改到 TaskFormDialog
+   * v1.5.0：任务详情面板使用只读模式，编辑/入口改到 TaskFormDialog
    */
   readonly?: boolean;
 }
@@ -104,18 +106,25 @@ function AttachmentThumbnail({
 export function AttachmentPanel({
   projectId,
   taskId,
+  category = undefined,
   className,
   title = "项目附件",
   readonly = false,
 }: Props) {
-  const { data: attachments = [], isLoading } = useAttachmentList({ project_id: projectId });
+  const { data: attachments = [], isLoading } = useAttachmentList({
+    project_id: projectId,
+    category,
+  });
   const uploadMutation = useUploadAttachment();
   const deleteMutation = useDeleteAttachment();
   const openMutation = useOpenAttachment();
   const openLocationMutation = useOpenAttachmentLocation();
   const renameMutation = useRenameAttachment();
 
-  const [category, setCategory] = useState<string>("reference");
+  // v2.2.8：当外部传入 category 时锁定为该分类（隐藏分类下拉），否则内部 state 可控
+  const [innerCategory, setInnerCategory] = useState<string>("reference");
+  const effectiveCategory = category ?? innerCategory;
+  const categoryLocked = category != null;
   const [uploading, setUploading] = useState(false);
   // 灯箱预览：当前展示的本地图片绝对路径（null = 未打开）
   const [lightboxPath, setLightboxPath] = useState<string | null>(null);
@@ -170,7 +179,7 @@ export function AttachmentPanel({
           project_id: projectId,
           task_id: taskId ?? null,
           source_path: sourcePath,
-          category,
+          category: effectiveCategory,
         });
       }
     } finally {
@@ -247,11 +256,11 @@ export function AttachmentPanel({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 pb-4">
-        {/* 上传栏（只读模式隐藏） */}
-        {!readonly && (
+        {/* 上传栏（只读模式 / 外部锁定分类 时隐藏） */}
+        {!readonly && !categoryLocked && (
           <>
             <div className="flex items-center gap-2">
-              <Select value={category} onValueChange={setCategory}>
+              <Select value={effectiveCategory} onValueChange={setInnerCategory}>
                 <SelectTrigger className="h-8 w-32 text-xs" data-testid="attachment-category">
                   <SelectValue />
                 </SelectTrigger>
