@@ -1,6 +1,6 @@
 //! 专注会话 IPC 命令（SeaORM 异步）
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::db::models::focus_session::{FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput};
 use crate::services::focus_service::FocusService;
@@ -24,9 +24,16 @@ pub async fn focus_start(
 #[tauri::command]
 pub async fn focus_stop(
     state: State<'_, AppState>,
+    app: AppHandle,
     input: FocusStopInput,
 ) -> CmdResult<FocusSession> {
-    FocusService::new(state.sea.clone()).stop(input).await
+    let result = FocusService::new(state.sea.clone()).stop(input).await;
+    // v2.2.8：通知前端（主窗口）任务时间已更新，使其失效缓存并刷新
+    // 「任务花费时间」显示。悬浮球子窗口无 QueryClient，无法自行失效。
+    if result.is_ok() {
+        let _ = app.emit("focus:stopped", ());
+    }
+    result
 }
 
 /// 暂停专注（v1.5.0）

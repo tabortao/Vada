@@ -1,4 +1,7 @@
+import { useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
+import { listen } from "@tauri-apps/api/event";
+import { useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
 import { Dashboard } from "@/routes/Dashboard";
 import { Tasks } from "@/routes/Tasks";
@@ -15,6 +18,21 @@ import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryP
 import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsSecondaryPanel";
 
 function App() {
+  // v2.2.8：监听后端 Rust focus_stop 事件，失效任务缓存。
+  // 悬浮球子窗口走的直接 IPC 路径不走 useStopFocus.onSuccess，需靠此事件刷新详情面板。
+  const qc = useQueryClient();
+  useEffect(() => {
+    const unlisten = listen<void>("focus:stopped", () => {
+      qc.invalidateQueries({ queryKey: ["focus"] });
+      qc.invalidateQueries({ queryKey: ["task"] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
   return (
     <Routes>
       <Route

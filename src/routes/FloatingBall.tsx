@@ -2,7 +2,7 @@
  * 悬浮球窗口（Tauri 子窗口，v2.1.0 重构）
  *
  * 形状：圆形（`rounded-full`，64x64）
- * 颜色：半透明浅蓝（`bg-sky-500/60`）+ 白色文字
+ * 颜色：半透明浅蓝（`bg-sky-500/50`）+ 白色文字
  * 布局（v2.2.7）：球体位于窗口左上角（m-1），窗口 240x240 给右下方菜单留空间，
  *                这样球体可拖到屏幕最上方/最左方，不会被窗口底部边界限制。
  *
@@ -74,6 +74,23 @@ export function FloatingBall() {
     const t = setInterval(() => setTick((x) => x + 1), 1000);
     return () => clearInterval(t);
   }, [state?.running]);
+
+  // v2.2.8：番茄钟倒计时归零 → 自动结束 + 关闭悬浮球。
+  // 仅当悬浮球子窗口独立存在时生效（主窗口可见时由 PomodoroTimer 主导）。
+  // 实际显示值 = state.seconds（主窗推送的 base） - tick（本地每秒累加），两者任一变化都需重判。
+  const pomodoroAutoClosedRef = useRef(false);
+  useEffect(() => {
+    if (!state || state.mode !== "pomodoro") {
+      pomodoroAutoClosedRef.current = false;
+      return;
+    }
+    const displaySec = state.running
+      ? Math.max(0, state.seconds - tick)
+      : state.seconds;
+    if (displaySec > 0 || pomodoroAutoClosedRef.current) return;
+    pomodoroAutoClosedRef.current = true;
+    void handleStop();
+  }, [state?.seconds, state?.mode, state?.running, tick]);
 
   // mount 时主动拉取当前 state，消除「等待中」竞态
   useEffect(() => {
@@ -203,12 +220,22 @@ export function FloatingBall() {
     closeMenu();
     const cur = stateRef.current;
     if (!cur || !cur.session_id) return;
-    // v2.0.0 需求 8：传实际消费秒数，让后端精确记录 actual_minutes
-    // - pomodoro：倒计时总长 - 剩余秒 = 已消费秒
-    // - free：正计时已累计秒 = 已消费秒
-    const durationSeconds = cur.mode === "pomodoro"
-      ? Math.max(0, cur.total_seconds - cur.seconds)
-      : Math.max(0, cur.seconds);
+    // v2.0.0 需求 8：传实际消费秒数，让后端精确记录 actual_minutes。
+    // 关键：使用与屏显完全一致的「修正后秒数」(displaySec)，而非 cur.seconds
+    // （cur.seconds 是主窗推送的 base 值，在推送间隙或主窗关闭后会滞后于 tick，
+    //  导致时长计算错误）。
+    // - pomodoro 已消费秒 = 总量 - displaySec(剩余)
+    // - free 已消费秒 = displaySec(累计)
+    const baseSec = cur.seconds;
+    const isPomodoro = cur.mode === "pomodoro";
+    const displaySec = !cur.running
+      ? baseSec
+      : isPomodoro
+      ? Math.max(0, baseSec - tick)
+      : baseSec + tick;
+    const durationSeconds = isPomodoro
+      ? Math.max(0, cur.total_seconds - displaySec)
+      : Math.max(0, displaySec);
     try {
       await call("focus_stop", {
         input: {
@@ -284,7 +311,7 @@ export function FloatingBall() {
       >
         <div
           data-testid="floating-ball-loading"
-          className="flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/80 text-[10px] font-medium text-white"
+          className="flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/50 text-[10px] font-medium text-white"
         >
           等待中
         </div>
@@ -329,7 +356,7 @@ export function FloatingBall() {
         data-paused={state.paused ? "true" : "false"}
         onPointerDown={onPointerDown}
         onContextMenu={onContextMenu}
-        className="relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/80 text-white transition-colors active:cursor-grabbing"
+        className="relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/50 text-white transition-colors active:cursor-grabbing"
         title="双击结束 / 按住拖动移动 / 右键菜单"
       >
         {/* 进度环（仅 pomodoro 模式） */}
@@ -344,8 +371,8 @@ export function FloatingBall() {
           />
         )}
 
-        {/* 内圈遮罩（让中间区域可读，保持半透明） */}
-        <div className="absolute inset-[3px] rounded-full bg-sky-500/60" />
+        {/* 内圈遮罩（让中间区域可读，保持半透明，比外圈更透以保留层级） */}
+        <div className="absolute inset-[3px] rounded-full bg-sky-500/40" />
 
         {/* 时间文本 */}
         <span

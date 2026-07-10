@@ -53,7 +53,13 @@ export function useStopFocus() {
   return useMutation({
     mutationFn: (input: FocusStopInput) => call<FocusSession>("focus_stop", { input }),
     onSuccess: () => {
+      // 失效专注相关缓存
       qc.invalidateQueries({ queryKey: ["focus"] });
+      // v2.2.8：同时失效任务与面板缓存，确保「任务花费时间」(focus_stop 已写入
+      // tasks.actual_minutes) 在详情面板立即可见，避免显示旧值 0。
+      qc.invalidateQueries({ queryKey: ["task"] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
   });
 }
