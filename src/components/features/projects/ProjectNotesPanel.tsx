@@ -16,7 +16,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open, ask } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   FileText,
   ImagePlus,
@@ -46,6 +46,7 @@ import { parseNoteContent, serializeNoteContent } from "@/lib/noteContent";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { utilOpen } from "@/lib/system";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { ProjectNote } from "@/types/projectNote";
 import type { Attachment } from "@/types/attachment";
 
@@ -101,6 +102,8 @@ export function ProjectNotesPanel({ projectId }: Props) {
   const openAttachment = useOpenAttachment();
   const openAttachmentLocation = useOpenAttachmentLocation();
   const renameAttachment = useRenameAttachment();
+  // v2.3.0：全局自定义确认对话框
+  const confirm = useConfirm();
   // v2.2.8：备忘录内的附件 inline 重命名状态
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -120,17 +123,19 @@ export function ProjectNotesPanel({ projectId }: Props) {
     }
   };
   /**
-   * v2.2.9 修复：删除附件前必须弹确认对话框（防误删）。
+   * v2.3.0：删除备忘录附件前必须弹确认对话框（防误删）。
    *
-   * 之前用 `window.confirm`，在 Tauri 2.x webview 中可能被静默拦截或失效。
-   * 改用 Tauri 原生 `ask` 插件，确保跨平台一致 + 真正阻塞。
+   * 用全局自定义 ConfirmDialog（精美 UI + 危险变体红色高亮）替代 OS 默认对话框。
+   * 用户必须点红色「确认删除」按钮才会执行。
    */
   const handleDeleteAttachment = async (a: Attachment) => {
-    const confirmed = await ask(
-      `确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除，此操作不可撤销。`,
-      { title: "删除附件", kind: "warning" }
-    );
-    if (!confirmed) return;
+    const ok = await confirm({
+      title: "删除附件",
+      description: `确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除，此操作不可撤销。`,
+      variant: "danger",
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
     try {
       await deleteAttachment.mutateAsync(a.id);
       // 若正在重命名该项，退出编辑
@@ -214,13 +219,17 @@ export function ProjectNotesPanel({ projectId }: Props) {
   /** 删除备忘录（同时删除关联附件） */
   const handleDelete = async (note: ProjectNote) => {
     const { images } = parseNoteContent(note.content);
-    const imgText =
-      images.length > 0 ? `\n\n此备忘录关联 ${images.length} 个附件，将一并删除。` : "";
-    const confirmed = await ask(
-      `确定删除这条备忘录？此操作不可撤销。${imgText}`,
-      { title: "删除备忘录", kind: "warning" }
-    );
-    if (!confirmed) return;
+    const desc =
+      images.length > 0
+        ? `此备忘录关联 ${images.length} 个附件，将一并删除。\n\n此操作不可撤销。`
+        : "此操作不可撤销。";
+    const ok = await confirm({
+      title: "删除备忘录",
+      description: desc,
+      variant: "danger",
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
     for (const id of images) {
       try {
         await deleteAttachment.mutateAsync(id);

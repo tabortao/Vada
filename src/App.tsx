@@ -16,6 +16,7 @@ import { FloatingBall } from "@/routes/FloatingBall";
 import { AIAssistantPanelContent } from "@/components/features/ai/AIAssistantPanelContent";
 import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryPanel";
 import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsSecondaryPanel";
+import { ConfirmHost } from "@/components/ui/ConfirmDialog";
 
 function App() {
   // v2.2.8：监听后端 Rust focus_stop 事件，失效任务缓存。
@@ -34,6 +35,7 @@ function App() {
   }, [qc]);
 
   return (
+    <>
     <Routes>
       <Route
         path="/"
@@ -123,6 +125,9 @@ function App() {
       <Route path="/floating-ball" element={<FloatingBall />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    {/* v2.3.0：全局确认对话框 Host（任意 useConfirm() 触发时统一弹出） */}
+    <ConfirmHost />
+    </>
   );
 }
 

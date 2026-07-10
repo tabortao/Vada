@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-10（v2.1.1：T-1025 悬浮球 tick 重置 + 透明优化 + 贴顶拖动；T-1024 收件箱悬浮球数据库 NOT NULL 修复）
+> 上次更新：2026-07-10（v2.3.0：T-1026 自定义确认对话框 + 项目类型/阶段动态管理 + 项目删除确认）
 
 ---
 
@@ -1305,6 +1305,64 @@
 
 ---
 
+### T-1026：自定义确认对话框 + 项目类型/阶段动态管理 + 项目删除确认 ✅
+
+- **状态**：✅ 已完成（2026-07-10，v2.3.0）
+- **工时**：~120 min
+- **前置依赖**：T-1025 + T-1011（util_open）
+- **用户需求**：
+  1. 项目-合同与收款-合同附件删除时，使用自定义组件弹出删除对话框（默认的难看）
+  2. 项目-合同与收款-备忘录附件删除时，同上
+  3. 新建项目、编辑项目中，项目类型、项目阶段需要可以删除、可以编辑、可以创建
+  4. 点击项目菜单，点击删除，删除项目时需要用户确认才能删除（自定义组件）
+- **产出**：
+  - **全局自定义确认对话框**：
+    - `src/components/ui/ConfirmDialog.tsx`：基于 Radix UI Dialog + Zustand store + Promise resolve
+    - 支持 `variant: "default" | "danger"`（蓝色 / 红色）+ 双按钮布局 + 自定义文案
+    - `useConfirm()` hook：`const ok = await confirm({ title, description, variant, confirmText, cancelText })`
+    - `src/App.tsx` 根节点挂载 `<ConfirmHost />` 单例
+    - ESC / 遮罩点击均 `resolve(false)`（不阻止默认行为，让 Radix 自然处理）
+  - **集成到 3 个删除场景**：
+    - `src/components/features/attachments/AttachmentPanel.tsx`：合同附件 + 资料附件删除前 ConfirmDialog
+    - `src/components/features/projects/ProjectNotesPanel.tsx`：备忘录附件 + 备忘录删除前 ConfirmDialog
+    - `src/routes/Projects.tsx`：项目菜单「删除」前 ConfirmDialog（danger 变体 + 描述含项目名 + 提示文件夹保留）
+    - `src/routes/ProjectDetail.tsx`：详情页「删除」前 ConfirmDialog（删除成功跳转 `/projects`）
+  - **项目类型 / 阶段动态管理**：
+    - `src/stores/taxonomy.ts`：Zustand + persist 持久化的 `projectTypes` / `projectPhases` store
+      - 默认 4 种类型（绿建评价 / 海绵城市 / 节能咨询 / 其他）+ 5 种阶段（前期咨询 / 方案设计 / 施工图设计 / 施工配合 / 收尾交付）
+      - CRUD：`createProjectType` / `updateProjectType` / `deleteProjectType` / `resetProjectTypes` + 阶段对称四方法
+      - 校验：value 仅 `[a-z0-9_]` / label 1-32 字符 / value 不与已有重复
+    - `src/components/features/projects/TaxonomyManageDialog.tsx`：管理子对话框
+      - 列表展示 + 新增 / 编辑 / 删除 / 恢复默认
+      - `kind: "type" | "phase"` 双模式
+    - `src/components/features/projects/ProjectFormDialog.tsx`：项目类型 / 阶段 Select 旁加「管理」齿轮按钮
+      - 打开子对话框管理后立即在当前 Select 体现
+    - 4 个消费点切换到动态 store：`Projects.tsx` / `ProjectDetail.tsx` / `Dashboard.tsx` / `format.ts`
+- **关键设计**：
+  - **D-093**：全局确认对话框采用 Zustand store + Promise resolve 而非 modal context — 单一对话框实例，无需 Provider 包裹，任意组件 `useConfirm()` 即可调用
+  - **D-094**：ConfirmDialog 不在 `onPointerDownOutside` / `onEscapeKeyDown` 阻止默认行为 — 让 Radix Dialog 自然处理关闭事件 + 通过 `Dialog onOpenChange` 回调触发 `resolve(false)`
+  - **D-095**：项目类型 / 阶段 store 用 `value -> label` 的 Record 结构（而非 Array）— 保持与 `project.type` / `project.phase` 字段的 O(1) 查询
+  - **D-096**：删除现有类型 / 阶段时仅从 store 移除（不联动修改已有项目）— KISS 原则，避免「项目中已使用的 value 不能删除」的复杂校验
+- **测试**：
+  - 前端 13 个新增测试：taxonomy 13（store CRUD / 校验 / 持久化 / 重置）
+  - 前端 10 个新增测试：TaxonomyManageDialog 10（kind 切换 / 新增 / 编辑 / 删除 / 重置 / 校验）
+  - 前端 12 个新增测试：ConfirmDialog 12（dialog 渲染 / 标题描述 / 确认取消 / ESC / 变体 / 自定义按钮 / 关闭后复用 / 多行 / 遮罩）
+  - 调整 3 个测试：AttachmentPanel / ProjectNotesPanel（删除前 ConfirmDialog 交互）
+  - 调整 2 个测试：format.test.ts / Dashboard 测试（动态 label）
+  - 后端 0 新增
+- **验证**：
+  - `pnpm test:run` → 42 文件 / **397 测试** 全过（+39）
+  - `cargo test --lib` → **132 测试** 全过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功（4.74s）
+  - `cargo check` 0 错误
+- **踩坑**：
+  - 早期 ConfirmDialog 在 `onPointerDownOutside` / `onEscapeKeyDown` 用 `e.preventDefault()` 阻止默认行为，导致 Radix Dialog 关闭逻辑失效（不触发 `onOpenChange(false)`）→ 移除后正常
+  - `TaxonomyManageDialog` 测试中误用 `vi.useFakeTimers()` 导致 `waitFor` 内部计时器（依赖真实时间流逝）超时 → 删除 fake timer 调用
+  - Radix Dialog 默认 `role="dialog"`，不是 `role="alertdialog"` → 测试断言改用 `data-testid` 选择
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -1333,11 +1391,12 @@
 | T-1017 | 1   | 1    | 100% | （v2.0.0 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
 | T-1024 | 1   | 1    | 100% | （v2.1.1 收件箱悬浮球数据库 NOT NULL 修复）
 | T-1025 | 1   | 1    | 100% | （v2.1.1 悬浮球 tick 重置 + 透明优化 + 贴顶拖动）
-| **合计** | 58  | 58   | 100% |
+| T-1026 | 1   | 1    | 100% | （v2.3.0 自定义确认对话框 + 项目类型/阶段动态管理 + 项目删除确认）
+| **合计** | 59  | 59   | 100% |
 
 **测试统计**：
-- 前端 vitest：38 个测试文件，**358 个测试** ✅ 全部通过
-- 后端 cargo test：16 个测试模块，**130 个测试** ✅ 全部通过
+- 前端 vitest：42 个测试文件，**397 个测试** ✅ 全部通过
+- 后端 cargo test：16 个测试模块，**132 个测试** ✅ 全部通过
 
 ---
 

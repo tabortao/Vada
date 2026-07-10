@@ -26,11 +26,13 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { MoreHorizontal } from "lucide-react";
-import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
+import { formatDate } from "@/lib/format";
+import { useTaxonomyStore } from "@/stores/taxonomy";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
 import { useDashboard } from "@/hooks/useDashboard";
 import { useUploadAttachment } from "@/hooks/useAttachments";
 import { Empty } from "@/components/features/common/Empty";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { Project, ProjectInput } from "@/types/project";
 
 export function Projects() {
@@ -45,6 +47,11 @@ export function Projects() {
   const { data: dashboard } = useDashboard();
   // v2.2.8：新建项目成功后用于缩略图延后上传
   const uploadAttachment = useUploadAttachment();
+  // v2.3.0：全局自定义确认对话框
+  const confirm = useConfirm();
+  // v2.3.0：项目类型 / 阶段字典（用户可在「管理」中增删改）
+  const typeLabels = useTaxonomyStore((s) => s.projectTypes);
+  const phaseLabels = useTaxonomyStore((s) => s.projectPhases);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
@@ -171,10 +178,10 @@ export function Projects() {
                           <CardTitle className="truncate">{p.name}</CardTitle>
                           <CardDescription className="mt-1 flex flex-wrap gap-1">
                             <Badge variant="outline" className="text-[10px]">
-                              {PROJECT_TYPE_LABELS[p.type] ?? p.type}
+                              {typeLabels[p.type] ?? p.type}
                             </Badge>
                             <Badge variant="secondary" className="text-[10px]">
-                              {PROJECT_PHASE_LABELS[p.phase] ?? p.phase}
+                              {phaseLabels[p.phase] ?? p.phase}
                             </Badge>
                           </CardDescription>
                         </div>
@@ -208,7 +215,13 @@ export function Projects() {
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
                                 onSelect={async () => {
-                                  if (confirm(`确定删除项目"${p.name}"？\n\n项目文件夹将保留在磁盘上。`)) {
+                                  const ok = await confirm({
+                                    title: "删除项目",
+                                    description: `确定删除项目「${p.name}」？\n\n项目文件夹将保留在磁盘上。`,
+                                    variant: "danger",
+                                    confirmText: "确认删除",
+                                  });
+                                  if (ok) {
                                     await deleteProject.mutateAsync({ id: p.id, deleteFolder: false });
                                   }
                                 }}

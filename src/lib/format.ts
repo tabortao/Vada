@@ -1,5 +1,12 @@
 // 公共格式化函数
 
+import {
+  DEFAULT_PROJECT_TYPES,
+  DEFAULT_PROJECT_PHASES,
+  getDefaultProjectTypeLabels,
+  getDefaultProjectPhaseLabels,
+} from "@/stores/taxonomy";
+
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -63,20 +70,21 @@ export function todayLocalDate(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export const PROJECT_TYPE_LABELS: Record<string, string> = {
-  green: "绿建评价",
-  sponge: "海绵城市",
-  energy: "节能咨询",
-  other: "其他",
-};
+/**
+ * v2.3.0：项目类型 / 阶段字典从 `lib/format.ts` 迁移到 `stores/taxonomy.ts`，
+ * 改为可在「新建/编辑项目」对话框内由用户增删改。
+ *
+ * 此处保留导出（指向默认字典）以兼容旧测试和旧代码。
+ * 实际渲染时务必使用 `useTaxonomyStore` 的 `useProjectTypeOptions()` /
+ * `useProjectPhaseOptions()` 或直接 select `projectTypes` / `projectPhases`。
+ */
+export const PROJECT_TYPE_LABELS: Record<string, string> = getDefaultProjectTypeLabels();
 
-export const PROJECT_PHASE_LABELS: Record<string, string> = {
-  pre_consult: "前期咨询",
-  scheme: "方案设计",
-  construction: "施工图设计",
-  construction_support: "施工配合",
-  closing: "收尾交付",
-};
+export const PROJECT_PHASE_LABELS: Record<string, string> = getDefaultProjectPhaseLabels();
+
+// 兼容旧 default 值的直接访问
+export const DEFAULT_PROJECT_TYPES_EXPORT = DEFAULT_PROJECT_TYPES;
+export const DEFAULT_PROJECT_PHASES_EXPORT = DEFAULT_PROJECT_PHASES;
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
   todo: "待办",

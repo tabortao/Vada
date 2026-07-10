@@ -8,6 +8,9 @@
  * v2.2.9 改动：
  * - 删除附件加确认对话框（Tauri ask 插件），更新删除按钮测试
  *
+ * v2.3.0 改动：
+ * - 删除附件改用全局 ConfirmDialog（useConfirm hook）替代 Tauri ask
+ *
  * 覆盖：
  * - 空附件渲染占位
  * - 附件项渲染（文件名 / 缩略图）
@@ -22,6 +25,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AttachmentPanel } from "../AttachmentPanel";
+import { ConfirmHost } from "@/components/ui/ConfirmDialog";
 
 const mockList = vi.fn();
 const mockUpload = vi.fn();
@@ -31,7 +35,6 @@ const mockOpenAttachmentLocation = vi.fn();
 const mockRename = vi.fn();
 const mockOpenDialog = vi.fn();
 const mockOpenExternal = vi.fn();
-const mockAsk = vi.fn();
 const mockConvertFileSrc = vi.fn((p: string) => `asset://${p}`);
 
 vi.mock("@/hooks/useAttachments", () => ({
@@ -63,7 +66,6 @@ vi.mock("@/hooks/useAttachments", () => ({
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (...args: unknown[]) => mockOpenDialog(...args),
-  ask: (...args: unknown[]) => mockAsk(...args),
 }));
 
 vi.mock("@/lib/system", () => ({
@@ -76,7 +78,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 function wrap(ui: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={qc}>
+      {ui}
+      <ConfirmHost />
+    </QueryClientProvider>
+  );
 }
 
 const sampleAttachment = {
@@ -101,9 +108,6 @@ beforeEach(() => {
   mockRename.mockReset();
   mockOpenDialog.mockReset();
   mockOpenExternal.mockReset();
-  mockAsk.mockReset();
-  // 默认 ask 返回 true（用户确认），保证现有"点击删除直接调用 mutation"测试不需要再改
-  mockAsk.mockResolvedValue(true);
   mockConvertFileSrc.mockClear();
 });
 
@@ -139,18 +143,20 @@ describe("AttachmentPanel", () => {
     });
   });
 
+  /**
+   * v2.3.0：删除附件前必须弹全局 ConfirmDialog 确认（用户点确认后才执行 mutation）。
+   */
   it("clicking delete triggers mutation (after confirm)", async () => {
     mockList.mockReturnValue([sampleAttachment]);
     mockDelete.mockResolvedValue(undefined);
     render(wrap(<AttachmentPanel projectId="p1" />));
     fireEvent.click(screen.getByTestId("attachment-delete"));
-    // v2.2.9：删除前必须弹 ask 确认对话框
+    // 确认对话框弹出
     await waitFor(() => {
-      expect(mockAsk).toHaveBeenCalledWith(
-        expect.stringContaining("report.pdf"),
-        expect.objectContaining({ kind: "warning" })
-      );
+      expect(screen.getByTestId("confirm-dialog")).toBeInTheDocument();
     });
+    // 点确认 → mutation
+    fireEvent.click(screen.getByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(mockDelete).toHaveBeenCalledWith("a1");
     });
@@ -158,12 +164,12 @@ describe("AttachmentPanel", () => {
 
   it("点击删除 + 用户取消时不应调用 mutation（防误删）", async () => {
     mockList.mockReturnValue([sampleAttachment]);
-    mockAsk.mockResolvedValue(false); // 用户在确认框点了"取消"
     render(wrap(<AttachmentPanel projectId="p1" />));
     fireEvent.click(screen.getByTestId("attachment-delete"));
     await waitFor(() => {
-      expect(mockAsk).toHaveBeenCalled();
+      expect(screen.getByTestId("confirm-dialog")).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByTestId("confirm-dialog-cancel"));
     // 等待可能的异步 mutation 调用，再断言
     await new Promise((r) => setTimeout(r, 50));
     expect(mockDelete).not.toHaveBeenCalled();

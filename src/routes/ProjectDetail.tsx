@@ -21,7 +21,8 @@ import {
   StickyNote,
   X,
 } from "lucide-react";
-import { formatDate, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
+import { formatDate } from "@/lib/format";
+import { useTaxonomyStore } from "@/stores/taxonomy";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState, useEffect } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -35,6 +36,7 @@ import { AttachmentPanel } from "@/components/features/attachments/AttachmentPan
 import { PaymentSection } from "@/components/features/payments/PaymentSection";
 import { ProjectNotesPanel } from "@/components/features/projects/ProjectNotesPanel";
 import { ProjectReviewsPanel } from "@/components/features/projects/ProjectReviewsPanel";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 
@@ -53,6 +55,11 @@ export function ProjectDetail() {
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const setTaskStatus = useSetTaskStatus();
+  // v2.3.0：全局自定义确认对话框
+  const confirm = useConfirm();
+  // v2.3.0：项目类型 / 阶段字典（用户可在「管理」中增删改）
+  const typeLabels = useTaxonomyStore((s) => s.projectTypes);
+  const phaseLabels = useTaxonomyStore((s) => s.projectPhases);
 
   const [editOpen, setEditOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -115,8 +122,8 @@ export function ProjectDetail() {
             <Badge variant={project.status === "active" ? "default" : "secondary"}>
               {project.status === "active" ? "进行中" : "已归档"}
             </Badge>
-            <span>· {PROJECT_TYPE_LABELS[project.type]}</span>
-            <span>· {PROJECT_PHASE_LABELS[project.phase]}</span>
+            <span>· {typeLabels[project.type] ?? project.type}</span>
+            <span>· {phaseLabels[project.phase] ?? project.phase}</span>
           </span>
         }
         right={
@@ -161,7 +168,13 @@ export function ProjectDetail() {
               size="icon"
               className="h-8 w-8"
               onClick={async () => {
-                if (confirm(`确定删除项目"${project.name}"？\n\n项目文件夹将保留在磁盘上。`)) {
+                const ok = await confirm({
+                  title: "删除项目",
+                  description: `确定删除项目「${project.name}」？\n\n项目文件夹将保留在磁盘上。`,
+                  variant: "danger",
+                  confirmText: "确认删除",
+                });
+                if (ok) {
                   await deleteProject.mutateAsync({ id: project.id, deleteFolder: false });
                   navigate("/projects");
                 }
@@ -256,8 +269,8 @@ export function ProjectDetail() {
                           value={project.code}
                         />
                       )}
-                      <InfoRow label="项目类型" value={PROJECT_TYPE_LABELS[project.type] ?? "—"} />
-                      <InfoRow label="项目阶段" value={PROJECT_PHASE_LABELS[project.phase] ?? "—"} />
+                      <InfoRow label="项目类型" value={typeLabels[project.type] ?? "—"} />
+                      <InfoRow label="项目阶段" value={phaseLabels[project.phase] ?? "—"} />
                       <InfoRow label="客户" value={project.client ?? "—"} />
                       <InfoRow label="物理路径" value={project.folder_path} mono />
                       <div>

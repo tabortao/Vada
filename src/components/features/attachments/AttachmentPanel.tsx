@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { open, ask } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   useAttachmentList,
   useDeleteAttachment,
@@ -24,6 +24,7 @@ import {
 import { ATTACHMENT_CATEGORIES, formatFileSize, type Attachment } from "@/types/attachment";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 interface Props {
   /** 项目 ID（必填） */
@@ -120,6 +121,7 @@ export function AttachmentPanel({
   const openMutation = useOpenAttachment();
   const openLocationMutation = useOpenAttachmentLocation();
   const renameMutation = useRenameAttachment();
+  const confirm = useConfirm();
 
   // v2.2.8：当外部传入 category 时锁定为该分类（隐藏分类下拉），否则内部 state 可控
   const [innerCategory, setInnerCategory] = useState<string>("reference");
@@ -196,17 +198,19 @@ export function AttachmentPanel({
   };
 
   /**
-   * v2.2.9 修复：删除附件前必须弹确认对话框（防误删）。
+   * v2.3.0：删除附件前必须弹确认对话框（防误删）。
    *
-   * 之前直接 `deleteMutation.mutate(a.id)`，用户误点一下就删了物理文件。
-   * 改用 Tauri 原生 `ask` 插件，确保跨平台一致 + 真正阻塞主线程。
+   * 用全局自定义 ConfirmDialog（精美 UI + 危险变体红色高亮）替代 OS 默认对话框。
+   * 用户误点一下不会直接删除物理文件，必须点红色「确认删除」按钮才会执行。
    */
   const handleDelete = async (a: Attachment) => {
-    const confirmed = await ask(
-      `确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除，此操作不可撤销。`,
-      { title: "删除附件", kind: "warning" }
-    );
-    if (!confirmed) return;
+    const ok = await confirm({
+      title: "删除附件",
+      description: `确定删除附件「${a.file_name}」？\n\n磁盘文件将一并删除，此操作不可撤销。`,
+      variant: "danger",
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
     try {
       await deleteMutation.mutateAsync(a.id);
     } catch (e) {

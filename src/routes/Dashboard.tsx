@@ -8,7 +8,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { FocusStatsCard } from "@/components/features/focus/FocusStatsCard";
 import { EnergyPanel } from "@/components/features/energy/EnergyPanel";
 import { OverduePaymentsCard } from "@/components/features/payments/OverduePaymentsCard";
-import { formatDate, formatRelativeTime, PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS, PRIORITY_LABELS, PRIORITY_COLORS, isOverdue } from "@/lib/format";
+import { formatDate, formatRelativeTime, PRIORITY_LABELS, PRIORITY_COLORS, isOverdue } from "@/lib/format";
+import { useTaxonomyStore } from "@/stores/taxonomy";
 import { Link } from "react-router-dom";
 import {
   Folder,
@@ -22,6 +23,9 @@ import {
 
 export function Dashboard() {
   const { data, isLoading } = useDashboard();
+  // v2.3.0：项目类型 / 阶段字典
+  const typeLabels = useTaxonomyStore((s) => s.projectTypes);
+  const phaseLabels = useTaxonomyStore((s) => s.projectPhases);
   const today = new Date().toLocaleDateString("zh-CN", {
     year: "numeric",
     month: "long",
@@ -110,10 +114,10 @@ export function Dashboard() {
                           <div className="flex items-center gap-2">
                             <span className="font-medium">{p.name}</span>
                             <Badge variant="outline" className="text-[10px]">
-                              {PROJECT_TYPE_LABELS[p.project_type] ?? p.project_type}
+                              {typeLabels[p.project_type] ?? p.project_type}
                             </Badge>
                             <Badge variant="secondary" className="text-[10px]">
-                              {PROJECT_PHASE_LABELS[p.phase] ?? p.phase}
+                              {phaseLabels[p.phase] ?? p.phase}
                             </Badge>
                           </div>
                           {p.overdue_count > 0 && (

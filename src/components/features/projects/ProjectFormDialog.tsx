@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { X } from "lucide-react";
+import { Settings, X } from "lucide-react";
 import {
   Select,
   SelectTrigger,
@@ -21,10 +21,16 @@ import {
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Project, ProjectInput } from "@/types/project";
-import { PROJECT_TYPE_LABELS, PROJECT_PHASE_LABELS } from "@/lib/format";
 import { PROJECT_COLOR_PALETTE, resolveProjectColor } from "@/lib/projectColors";
 import { cn } from "@/lib/cn";
 import { useUploadAttachment } from "@/hooks/useAttachments";
+import {
+  useProjectTypeOptions,
+  useProjectPhaseOptions,
+  DEFAULT_PROJECT_TYPES,
+  DEFAULT_PROJECT_PHASES,
+} from "@/stores/taxonomy";
+import { TaxonomyManageDialog } from "./TaxonomyManageDialog";
 
 interface Props {
   open: boolean;
@@ -36,8 +42,9 @@ interface Props {
 export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Props) {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [type, setType] = useState("other");
-  const [phase, setPhase] = useState("pre_consult");
+  // v2.3.0：项目类型/阶段从 taxonomy store 读取（用户可在「管理」中增删改）
+  const [type, setType] = useState<string>(Object.keys(DEFAULT_PROJECT_TYPES)[0] ?? "other");
+  const [phase, setPhase] = useState<string>(Object.keys(DEFAULT_PROJECT_PHASES)[0] ?? "pre_consult");
   const [client, setClient] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -47,6 +54,13 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
   const [thumbnailAttachmentId, setThumbnailAttachmentId] = useState<string | null>(null);
   const [thumbnailPreview, setThumbnailPreview] = useState<string | null>(null);
   const uploadAttachment = useUploadAttachment();
+  // v2.3.0：管理子对话框
+  const [manageType, setManageType] = useState(false);
+  const [managePhase, setManagePhase] = useState(false);
+
+  // v2.3.0：从 store 实时读取最新字典
+  const typeOptions = useProjectTypeOptions();
+  const phaseOptions = useProjectPhaseOptions();
 
   useEffect(() => {
     if (project) {
@@ -65,8 +79,8 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
     } else {
       setName("");
       setCode("");
-      setType("other");
-      setPhase("pre_consult");
+      setType(Object.keys(DEFAULT_PROJECT_TYPES)[0] ?? "other");
+      setPhase(Object.keys(DEFAULT_PROJECT_PHASES)[0] ?? "pre_consult");
       setClient("");
       setStartDate(new Date().toISOString().slice(0, 10));
       setEndDate("");
@@ -136,190 +150,231 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSubmit }: Pro
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* v2.2.8：阻止外部点击/ESC 关闭；只能手动点 ✕ 或 取消/保存 */}
-      <DialogContent
-        className="max-w-xl"
-        onPointerDownOutside={(e) => e.preventDefault()}
-        onEscapeKeyDown={(e) => e.preventDefault()}
-      >
-        <DialogHeader>
-          <DialogTitle>{project ? "编辑项目" : "新建项目"}</DialogTitle>
-        </DialogHeader>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        {/* v2.2.8：阻止外部点击/ESC 关闭；只能手动点 ✕ 或 取消/保存 */}
+        <DialogContent
+          className="max-w-xl"
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle>{project ? "编辑项目" : "新建项目"}</DialogTitle>
+          </DialogHeader>
 
-        <div className="space-y-3">
-          <div>
-            <Label className="mb-1.5 block">项目名 *</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          </div>
+          <div className="space-y-3">
+            <div>
+              <Label className="mb-1.5 block">项目名 *</Label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+            </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              {/* v2.2.8：「项目代号」→「项目编号」 */}
-              <Label className="mb-1.5 block">项目编号</Label>
-              <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="可选" />
-            </div>
-            <div>
-              <Label className="mb-1.5 block">客户</Label>
-              <Input value={client} onChange={(e) => setClient(e.target.value)} placeholder="可选" />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label className="mb-1.5 block">项目类型</Label>
-              <Select value={type} onValueChange={setType}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(PROJECT_TYPE_LABELS).map(([k, v]) => (
-                    <SelectItem key={k} value={k}>
-                      {v}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className="mb-1.5 block">项目阶段</Label>
-              <Select value={phase} onValueChange={setPhase}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(PROJECT_PHASE_LABELS).map(([k, v]) => (
-                    <SelectItem key={k} value={k}>
-                      {v}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label className="mb-1.5 block">起始日期</Label>
-              <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </div>
-            <div>
-              <Label className="mb-1.5 block">截止日期</Label>
-              <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-            </div>
-          </div>
-
-          <div>
-            <Label className="mb-1.5 block">项目颜色（用于日历区分）</Label>
-            <div className="flex flex-wrap items-center gap-2" data-testid="project-color-picker">
-              {PROJECT_COLOR_PALETTE.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setColor(c)}
-                  title={c}
-                  aria-label={`选择颜色 ${c}`}
-                  data-testid={`project-color-swatch-${c.replace("#", "")}`}
-                  className={cn(
-                    "h-7 w-7 rounded-full border-2 transition-all hover:scale-110",
-                    resolveProjectColor(color) === c
-                      ? "border-foreground ring-2 ring-primary ring-offset-1"
-                      : "border-transparent"
-                  )}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
-              {/* 自定义颜色输入 */}
-              <input
-                type="color"
-                value={resolveProjectColor(color)}
-                onChange={(e) => setColor(e.target.value)}
-                title="自定义颜色"
-                aria-label="自定义颜色"
-                data-testid="project-color-custom"
-                className="h-7 w-7 cursor-pointer rounded-full border-2 border-border bg-transparent p-0"
-              />
-              {/* 清除颜色 */}
-              <button
-                type="button"
-                onClick={() => setColor(null)}
-                title="不设置颜色"
-                aria-label="不设置颜色"
-                data-testid="project-color-clear"
-                className={cn(
-                  "flex h-7 w-7 items-center justify-center rounded-full border-2 text-[10px] text-muted-foreground hover:scale-110",
-                  color === null ? "border-foreground" : "border-border"
-                )}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-
-          {/* v2.2.8：项目缩略图 */}
-          <div>
-            <Label className="mb-1.5 block">项目缩略图</Label>
-            <div className="flex items-center gap-3">
-              <div className="flex h-20 w-20 flex-shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30">
-                {thumbnailPreview ? (
-                  <img
-                    src={
-                      thumbnailPreview.startsWith("asset:") ||
-                      thumbnailPreview.startsWith("http")
-                        ? thumbnailPreview
-                        : convertFileSrc(thumbnailPreview)
-                    }
-                    alt="缩略图预览"
-                    className="h-full w-full object-cover"
-                    data-testid="project-thumbnail-preview"
-                  />
-                ) : (
-                  <span className="text-[10px] text-muted-foreground">未设置</span>
-                )}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                {/* v2.2.8：「项目代号」→「项目编号」 */}
+                <Label className="mb-1.5 block">项目编号</Label>
+                <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="可选" />
               </div>
-              <div className="flex flex-col gap-1.5">
-                <Button type="button" variant="outline" size="sm" onClick={handlePickThumbnail}>
-                  选择图片
-                </Button>
-                {thumbnailPreview && (
+              <div>
+                <Label className="mb-1.5 block">客户</Label>
+                <Input value={client} onChange={(e) => setClient(e.target.value)} placeholder="可选" />
+              </div>
+            </div>
+
+            {/* v2.3.0：项目类型 / 阶段由 store 驱动 + 「管理」按钮（齿轮图标）*/}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <Label>项目类型</Label>
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    onClick={clearThumbnail}
-                    className="h-7 px-2 text-muted-foreground"
+                    size="icon"
+                    className="h-6 w-6 text-muted-foreground"
+                    onClick={() => setManageType(true)}
+                    title="管理项目类型"
+                    data-testid="manage-project-types"
                   >
-                    <X className="mr-1 h-3 w-3" />
-                    清除
+                    <Settings className="h-3.5 w-3.5" />
                   </Button>
-                )}
-                <span className="text-[10px] text-muted-foreground">
-                  200×200 建议，支持 png/jpg/webp
-                </span>
+                </div>
+                <Select value={type} onValueChange={setType}>
+                  <SelectTrigger data-testid="project-type-select">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {typeOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <Label>项目阶段</Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 text-muted-foreground"
+                    onClick={() => setManagePhase(true)}
+                    title="管理项目阶段"
+                    data-testid="manage-project-phases"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                <Select value={phase} onValueChange={setPhase}>
+                  <SelectTrigger data-testid="project-phase-select">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {phaseOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="mb-1.5 block">起始日期</Label>
+                <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              </div>
+              <div>
+                <Label className="mb-1.5 block">截止日期</Label>
+                <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              </div>
+            </div>
+
+            <div>
+              <Label className="mb-1.5 block">项目颜色（用于日历区分）</Label>
+              <div className="flex flex-wrap items-center gap-2" data-testid="project-color-picker">
+                {PROJECT_COLOR_PALETTE.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    title={c}
+                    aria-label={`选择颜色 ${c}`}
+                    data-testid={`project-color-swatch-${c.replace("#", "")}`}
+                    className={cn(
+                      "h-7 w-7 rounded-full border-2 transition-all hover:scale-110",
+                      resolveProjectColor(color) === c
+                        ? "border-foreground ring-2 ring-primary ring-offset-1"
+                        : "border-transparent"
+                    )}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+                {/* 自定义颜色输入 */}
+                <input
+                  type="color"
+                  value={resolveProjectColor(color)}
+                  onChange={(e) => setColor(e.target.value)}
+                  title="自定义颜色"
+                  aria-label="自定义颜色"
+                  data-testid="project-color-custom"
+                  className="h-7 w-7 cursor-pointer rounded-full border-2 border-border bg-transparent p-0"
+                />
+                {/* 清除颜色 */}
+                <button
+                  type="button"
+                  onClick={() => setColor(null)}
+                  title="不设置颜色"
+                  aria-label="不设置颜色"
+                  data-testid="project-color-clear"
+                  className={cn(
+                    "flex h-7 w-7 items-center justify-center rounded-full border-2 text-[10px] text-muted-foreground hover:scale-110",
+                    color === null ? "border-foreground" : "border-border"
+                  )}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+
+            {/* v2.2.8：项目缩略图 */}
+            <div>
+              <Label className="mb-1.5 block">项目缩略图</Label>
+              <div className="flex items-center gap-3">
+                <div className="flex h-20 w-20 flex-shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30">
+                  {thumbnailPreview ? (
+                    <img
+                      src={
+                        thumbnailPreview.startsWith("asset:") ||
+                        thumbnailPreview.startsWith("http")
+                          ? thumbnailPreview
+                          : convertFileSrc(thumbnailPreview)
+                      }
+                      alt="缩略图预览"
+                      className="h-full w-full object-cover"
+                      data-testid="project-thumbnail-preview"
+                    />
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground">未设置</span>
+                  )}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Button type="button" variant="outline" size="sm" onClick={handlePickThumbnail}>
+                    选择图片
+                  </Button>
+                  {thumbnailPreview && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={clearThumbnail}
+                      className="h-7 px-2 text-muted-foreground"
+                    >
+                      <X className="mr-1 h-3 w-3" />
+                      清除
+                    </Button>
+                  )}
+                  <span className="text-[10px] text-muted-foreground">
+                    200×200 建议，支持 png/jpg/webp
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <Label className="mb-1.5 block">备注</Label>
+              <Textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={3}
+                placeholder="（可选）"
+              />
             </div>
           </div>
 
-          <div>
-            <Label className="mb-1.5 block">备注</Label>
-            <Textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-              placeholder="（可选）"
-            />
-          </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button onClick={submit} disabled={!name.trim()}>
+              {project ? "保存" : "创建"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button onClick={submit} disabled={!name.trim()}>
-            {project ? "保存" : "创建"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      {/* v2.3.0：管理子对话框（嵌套在 ProjectFormDialog 内） */}
+      <TaxonomyManageDialog
+        kind="type"
+        open={manageType}
+        onOpenChange={setManageType}
+      />
+      <TaxonomyManageDialog
+        kind="phase"
+        open={managePhase}
+        onOpenChange={setManagePhase}
+      />
+    </>
   );
 }

@@ -16,6 +16,62 @@
 
 ---
 
+## [2.3.0] - 2026-07-10
+
+### 重大变更（Changed）
+- **全局自定义确认对话框（v2.3.0）**：
+  - 新建 `src/components/ui/ConfirmDialog.tsx` + `useConfirm` hook + Zustand 全局 store + `<ConfirmHost>` 渲染节点
+  - 解决原 Tauri `ask` 提示框在 webview 中样式简陋、与系统 UI 不一致的问题
+  - 基于 Radix UI Dialog 实现，支持 `variant: "default" | "danger"` 双变体（默认蓝色 / 危险红色），danger 变体下显示 AlertTriangle 警告图标
+  - 支持自定义 `title` / `description`（whitespace-pre-wrap 多行展示）/ `confirmText` / `cancelText` 文案
+  - ESC / 遮罩点击均 resolve false，Promise 风格 API：`const ok = await confirm({...})`
+  - `src/App.tsx` 根节点挂载 `<ConfirmHost />`（单例）
+- **项目类型 / 项目阶段可动态管理（v2.3.0）**：
+  - 新建 `src/stores/taxonomy.ts`：Zustand + persist 持久化的项目分类 store（`projectTypes` / `projectPhases` 两个 `Record<string, string>`）
+  - 默认值 4 种项目类型（绿建评价 / 海绵城市 / 节能咨询 / 其他）+ 5 种项目阶段（前期咨询 / 方案设计 / 施工图设计 / 施工配合 / 收尾交付）
+  - 提供完整 CRUD：`createProjectType` / `updateProjectType` / `deleteProjectType` + 阶段对称四方法 + `resetProjectTypes` / `resetProjectPhases` 恢复默认
+  - 校验：value 仅允许 `[a-z0-9_]`（normalize 兜底）/ label 1-32 字符 / value 不与已有重复
+  - 新建 `src/components/features/projects/TaxonomyManageDialog.tsx`：管理弹窗，列表展示 + 新增/编辑/删除 + 恢复默认
+  - `src/components/features/projects/ProjectFormDialog.tsx` 集成：在项目类型 / 项目阶段 Select 旁加「管理」齿轮按钮（`manage-project-types` / `manage-project-phases` testid），打开子对话框管理
+  - `src/routes/Projects.tsx` / `src/routes/ProjectDetail.tsx` / `src/routes/Dashboard.tsx`：从硬编码 `PROJECT_TYPE_LABELS` 切换为 `useTaxonomyStore` 动态读取，新增 / 删除的类型立即在所有页面生效
+  - `src/lib/format.ts`：移除硬编码字典，从 taxonomy store 重新导出默认值（保持向后兼容，避免大范围 import 修改）
+- **项目删除双重确认（v2.3.0）**：
+  - `src/routes/Projects.tsx` 项目菜单的「删除」+ `src/routes/ProjectDetail.tsx` 详情页「删除」按钮：从 `window.confirm` 切换为全局 `useConfirm` 自定义对话框
+  - 描述文案包含项目名 + 「项目文件夹将保留在磁盘上」提示，危险变体 + 红色「确认删除」按钮
+  - 用户点取消则 mutation 不触发，防止误删
+
+### 新增（Added）
+- **`src/components/ui/ConfirmDialog.tsx`**：全局确认对话框（Dialog + AlertTriangle/Info 图标 + 双按钮布局 + danger 变体）
+- **`src/stores/taxonomy.ts`**：项目类型 / 阶段分类 store（Zustand + persist 持久化到 `vada-taxonomy-store` localStorage key，version: 1）
+- **`src/components/features/projects/TaxonomyManageDialog.tsx`**：分类管理子对话框（支持 type / phase 两种 kind）
+- **`src/stores/__tests__/taxonomy.test.ts`**：13 个单测（默认值 / CRUD / 校验 / 重置 / persist）
+- **`src/components/features/projects/__tests__/TaxonomyManageDialog.test.tsx`**：10 个组件测试
+- **`src/components/ui/__tests__/ConfirmDialog.test.tsx`**：12 个组件测试
+
+### 修复（Fixed）
+- 修复 Tauri 原生 `ask` 对话框在 webview 中样式简陋、与应用 UI 风格不统一 → 改用全局自定义 ConfirmDialog
+- 修复 `Projects.tsx` / `ProjectDetail.tsx` 项目删除仅 `window.confirm`（Tauri webview 中可能静默失效）→ 改用 useConfirm Promise 风格 API，跨平台一致
+- 修复项目类型 / 项目阶段硬编码在 `format.ts`，用户无法扩展 → 改为 dynamic store + 管理对话框
+- 修复 `TaxonomyManageDialog` 测试中 `vi.useFakeTimers()` 干扰 `waitFor` 真实计时（删除 fake timer 调用）
+
+### 测试
+- 前端：42 个测试文件 / **397 个测试** 全部通过（+39：ConfirmDialog 12 + TaxonomyManageDialog 10 + taxonomy 13 + AttachmentPanel 调整 1 + ProjectNotesPanel 调整 1 + Dashboard / format 调整 2）
+- Rust：**132 个测试** 全部通过（无新增）
+- `pnpm tsc -b` 0 错误
+- `pnpm build` 成功（4.74s）
+
+### 关键设计
+- **D-093**：全局确认对话框采用 Zustand store + Promise resolve 而非 modal context — 单一对话框实例，无需 Provider 包裹，任意组件 `useConfirm()` 即可调用；resolve 闭包在 store 中保持，避免组件卸载导致 Promise 悬挂
+- **D-094**：ConfirmDialog 不在 `onPointerDownOutside` / `onEscapeKeyDown` 阻止默认行为 — 让 Radix Dialog 自然处理关闭事件 + 通过 `Dialog onOpenChange` 回调触发 `resolve(false)`，用户既能用 ESC / 遮罩点取消，也能被 store 状态机正确感知
+- **D-095**：项目类型 / 阶段 store 用 `value -> label` 的 Record 结构（而非 Array）— 保持与 `project.type` / `project.phase` 字段的 O(1) 查询，避免每次渲染都做 find；新增时仅 Object.assign 即可
+- **D-096**：删除现有类型 / 阶段时仅从 store 移除（不联动修改已有项目）— KISS 原则，避免引入「项目中已使用的 value 不能删除」的复杂校验；旧 value 在 store 中找不到 label 时 fallback 到显示原 value（已迁移项目 + 历史项目都不出错）
+
+### 已知限制
+- 项目类型 / 阶段删除后，已存在项目的 `type` / `phase` 字段保留旧 value（store 中找不到 label 时显示原 value），但**不影响功能**（v2.3.0 后 ProjectFormDialog 改读 store，已删除 value 仍能选）
+- 确认对话框只有一个实例（不支持多对话框队列），先弹的会覆盖后弹的（实际场景中此情况罕见）
+
+---
+
 ## [2.2.9] - 2026-07-10
 
 ### 修复（Fixed）
