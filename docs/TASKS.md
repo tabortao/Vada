@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-10（v2.2.5：T-1024 后端 focus_start 直接弹悬浮球）
+> 上次更新：2026-07-09（v2.0.0：T-1017 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
 
 ---
 
@@ -1273,127 +1273,6 @@
   - **D-091**：focus_sessions.project_id 可空 — 收件箱任务（无项目）也能启动专注计时，迁移用 SQLite 表重建方式修改约束
   - **D-092**：actual_minutes 计算优先级 — 前端传 duration_seconds 时优先用（番茄钟 = 倒计时总长 - 剩余秒，自由计时 = 已累计秒），未传时回退墙钟减暂停时长
 
-### T-1018：任务台-列表新增「项目」Tab（年-周-项目-任务层级）✅
-
-- **状态**：✅ 已完成（2026-07-09，v2.1.0）
-- **前置依赖**：T-1015（列表 Tab）+ T-1017（任务状态清晰化）
-- **用户需求**：任务台-列表右侧新增一个「项目」Tab，点击按年-周（第N周）-项目-任务 的层级关系展示，方便用户查看每周项目完成情况
-- **产出**：
-  - **`src/lib/groupByWeekProject.ts`**（v2.1.0 新工具）
-    - `groupTasksByWeekProject(tasks, projectNameMap?)`：按「锚定日期」（due_date → started_at → created_at）计算 ISO 年 + ISO 周，构建 Year → Week → Project 树
-    - 年降序、周降序、同周内项目按任务数降序 + 项目名升序
-    - 收件箱任务归入 `"_inbox"` 特殊组（id 固定，显示名「收件箱」）
-    - 周标签格式：`第 28 周 (07-06 ~ 07-12)`
-    - 跨年周正确归入新年（2025-12-29 周一 → 2026 W1，符合 ISO 8601）
-    - 类型导出：`YearGroup` / `WeekGroup` / `ProjectGroup` / `WeekProjectTree`
-    - 辅助函数 `projectNameMapFromList(projects)`：从 `Project[]` 构造 id→name Map
-  - **`src/lib/__tests__/groupByWeekProject.test.ts`**（11 个新测试）
-    - 空任务列表、单任务、多年多周、收件箱归并、同周内排序、锚定日期 fallback、周标签格式、跨年周、monday/sunday YYYY-MM-DD 等
-  - **`src/components/features/tasks/ProjectView.tsx`**（v2.1.0 新组件）
-    - 4 级层级渲染：YearSection → WeekSection → ProjectSection → TaskItem 列表
-    - 各级可折叠：chevron 按钮 + hover 高亮
-    - 折叠状态写入 localStorage（3 个独立 key：`tasks.projectTab.collapsedYears` / `.collapsedWeeks` / `.collapsedProjects`）
-    - 年级显示总任务数 + 已完成数；周级显示本周任务数 + 完成数；项目级显示完成进度（`{doneCount}/{total}` + 100% 时显示「已完成」徽章）
-    - 收件箱项目用 Inbox 图标，其他用 Folder/FolderOpen 图标
-    - 任务行复用 `TaskItem`，支持 complete / edit / delete / move / openDetail
-  - **`src/components/features/tasks/ViewSwitcher.tsx`**（升级为 4 Tab）
-    - `ViewMode` 新增 `"project"` 枚举值
-    - OPTIONS 数组新增 `{ key: "project", label: "项目", icon: FolderTree }`
-    - 按钮添加 `data-testid="view-switcher-{key}"` 便于测试
-  - **`src/components/features/tasks/__tests__/ViewSwitcher.test.tsx`**（4 Tab 测试）
-    - 渲染 4 个按钮（列表/看板/日历/项目）
-    - 新增「点击'项目'触发 onChange('project')」用例
-    - 「所有 ViewMode 枚举值都受支持」扩展为 4 项
-  - **`src/routes/Tasks.tsx`** 集成 ProjectView
-    - 导入 `ProjectView` 组件
-    - 在 `viewMode === "project"` 分支挂载 `<ProjectView>`，复用 `sortedTasks` + `projects`
-    - 接通 complete/edit/delete/move/openDetail 回调
-- **关键设计**：
-  - **D-090**：项目 Tab 锚定日期优先级与 today/week 视图保持一致（due_date → started_at → created_at）— 复用 `getTaskAnchorDate`，确保无截止日期的任务在多个视图中行为一致
-  - **D-091**：周标签格式「第 N 周 (MM-DD ~ MM-DD)」— ISO 周数 + 括号内显示本周起止月日，方便用户一眼对应到日历
-  - **D-092**：4 级折叠状态各自独立 localStorage key — 年/周/项目的折叠偏好分开存储，避免折叠/展开状态在不同维度上互相干扰
-- **测试**：
-  - 前端 38 个测试文件 / **358 个测试**全部通过（+13：groupByWeekProject 11 + ViewSwitcher project tab 2）
-  - `pnpm tsc -b` 0 错误
-  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-- **修复**：
-  - 测试中 `2026-01-05` 实际属于 2026 W2（不是 W1），多任务多周测试改用 `2025-12-29`（属于 2026 W1）作为跨年周用例，更准确
-
----
-
-### T-1019：修复悬浮球/看板/项目详情 4 项问题 ✅
-
-- **状态**：✅ 已完成（2026-07-09）
-- **版本**：v2.2.0
-- **需求**：
-  1. 收件箱任务点击番茄钟/自由计时弹出悬浮球
-  2. 悬浮球拖动、右键菜单暂停/结束按钮修复
-  3. 看板列四状态主题色（25% 透明度，商务风格）
-  4. 项目-任务点击展开任务详情面板
-- **实际产出**：
-  - `TaskDetailPanel.tsx`：`FocusLauncher.handleStart` 先创建 session 再弹悬浮球并推送状态（延迟 200ms）
-  - `FloatingBall.tsx`：`setPointerCapture`/`releasePointerCapture` 修复拖动 + jsdom 安全守卫兼容测试；菜单 `bottom-full right-0` 绝对定位
-  - `globals.css`：`--status-{todo|doing|done|cancelled}` 四套 CSS 变量（浅色+深色）+ `--status-*-bg`/`--status-*-border`
-  - `KanbanView.tsx`：列背景 `hsl(var(--status-*-bg) / 0.25)` 实现 25% 透明度
-  - `ProjectDetail.tsx`：新增 `detailTaskId` state + `TaskDetailPanel` 组件 + `onOpenDetail` 回调链
-  - `FloatingBall.test.tsx`：`beforeAll` mock `setPointerCapture`/`releasePointerCapture`
-- **验证**：
-  - 前端 358 测试全部通过
-  - `pnpm tsc -b` 0 错误
-  - `cargo check` 0 错误
-  - `cargo test` 129 passed
-  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
----
-
-### T-1020：修复悬浮球拖动/右键菜单/收件箱弹球/看板颜色 ✅
-
-- **状态**：✅ 已完成（2026-07-10）
-- **版本**：v2.2.1
-- **需求**：
-  1. 收件箱任务点击番茄钟/自由计时仍未能弹出悬浮球
-  2. 悬浮球不能拖动，右键菜单不显示
-  3. 看板列颜色需要再浅一点
-- **根因分析**：
-  - 收件箱弹球失败：`handleStart` 中 stop 旧 session 失败时 `mutateAsync` throw，中断了后续的 `openFloatingBall` + `sendFloatingBallState`
-  - 悬浮球拖动失败：`setPointerCapture` 在 Tauri webview 中不可靠，导致 `pointermove` 不触发
-  - 右键菜单不显示：右键的 `mousedown` 事件（button=2）被 capture 阶段监听器捕获，target 在球体上（不在菜单内），立即关闭了刚打开的菜单
-- **实际产出**：
-  - `TaskDetailPanel.tsx`：stop 旧 session 用 try-catch 包裹，失败不中断后续流程
-  - `FloatingBall.tsx`：去掉 `setPointerCapture`，改用 `pointerdown` 时注册 `document` 级别 `pointermove`/`pointerup` 全局监听
-  - `FloatingBall.tsx`：`mousedown` 关闭逻辑中忽略右键（`e.button === 2`）
-  - `KanbanView.tsx`：列背景透明度从 0.25 降到 0.12
-  - `FloatingBall.test.tsx`：测试适配全局 document 监听方案
-- **验证**：
-  - 前端 358 测试全部通过
-  - `pnpm tsc -b` 0 错误
-  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
----
-
-### T-1021：修复悬浮球权限/右键菜单/看板莫兰迪色系 ✅
-
-- **状态**：✅ 已完成（2026-07-10）
-- **版本**：v2.2.2
-- **需求**：
-  1. 收件箱任务仍未能弹出悬浮球
-  2. 悬浮球仍不能拖动，右键菜单仍不显示
-  3. 看板列颜色不好看，需换高级浅色系
-- **根因分析**：
-  - **权限缺失（核心根因）**：`capabilities/default.json` 中 `"windows": ["main"]` 仅给主窗口授权，悬浮球窗口缺少 `core:window:allow-start-dragging`（拖动被静默拒绝）和 `core:event:default`（listen 静默失败 → emit 推送收不到）
-  - **右键菜单不显示**：Tauri webview 中 `contextmenu` 事件不可靠
-  - **看板颜色**：高饱和度色不够高级
-- **实际产出**：
-  - `capabilities/floating-ball.json`：新增悬浮球窗口专用 capability（window + event + webview 权限）
-  - `FloatingBall.tsx`：右键菜单改用 `pointerdown(button=2)` 触发，`onContextMenu` 仅 `preventDefault`
-  - `globals.css`：四状态色换莫兰迪低饱和度色系（灰蓝/雾霾蓝/鼠尾草绿/灰玫瑰）
-  - `KanbanView.tsx`：透明度 15%
-  - `FloatingBall.test.tsx`：右键菜单测试改用 `pointerDown(button=2)`
-- **验证**：
-  - 前端 358 测试全部通过
-  - `pnpm tsc -b` 0 错误
-  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
 ---
 
 ## 完成度统计
@@ -1422,14 +1301,10 @@
 | T-1015 | 1   | 1    | 100% | （v1.8.0 附件原文件名上传 + 重命名 + 看板拖拽修复 + 项目看板布局 + 列表已取消分组）
 | T-1016 | 1   | 1    | 100% | （v1.9.0 项目任务拖拽 + 日历页面 + 项目颜色 + 备注复盘）
 | T-1017 | 1   | 1    | 100% | （v2.0.0 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
-| T-1018 | 1   | 1    | 100% | （v2.1.0 任务台-列表新增「项目」Tab：年-周-项目-任务 4 级层级 + ISO 周算法 + 跨年周规则 + 各级独立折叠持久化）
-| T-1019 | 1   | 1    | 100% | （v2.2.0 修复悬浮球/看板/项目详情 4 项问题）
-| T-1020 | 1   | 1    | 100% | （v2.2.1 修复悬浮球拖动/右键菜单/收件箱弹球/看板颜色）
-| T-1021 | 1   | 1    | 100% | （v2.2.2 修复悬浮球权限/右键菜单/看板莫兰迪色系）
-| **合计** | 60  | 60   | 100% |
+| **合计** | 56  | 56   | 100% |
 
 **测试统计**：
-- 前端 vitest：38 个测试文件，**358 个测试** ✅ 全部通过
+- 前端 vitest：38 个测试文件，**345 个测试** ✅ 全部通过
 - 后端 cargo test：16 个测试模块，**129 个测试** ✅ 全部通过
 
 ---

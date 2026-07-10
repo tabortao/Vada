@@ -135,7 +135,7 @@ CREATE INDEX IF NOT EXISTS idx_attachments_project ON attachments(project_id);
 CREATE TABLE IF NOT EXISTS focus_sessions (
     id                TEXT PRIMARY KEY,
     task_id           TEXT NOT NULL,
-    project_id        TEXT NOT NULL,
+    project_id        TEXT,  -- v2.2.6：可空，支持收件箱任务专注
     started_at        TEXT NOT NULL,
     ended_at          TEXT,
     duration_min      INTEGER NOT NULL DEFAULT 0,

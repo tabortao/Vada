@@ -60,11 +60,18 @@
 - **避免 `as Type` 断言**；用类型守卫（`typeof` / `in` / Zod schema）替代。
 - 公共 API 必须有完整 TypeScript 类型签名。
 
-### 10. 版本号 — 每次完成修改后更新 ChangeLog
+### 10. 版本号 — 每次完成修改后同步 ChangeLog 与 tauri.conf.json
 
-- 每次完成一个原子任务 → 更新 `docs/ChangeLog.md` 版本号。
-- 格式：`v0.1.0`（major.minor.patch）。
-- 今日所有修改合并到同一版本号下（避免每天多次发版）。
+- **版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)**：`MAJOR.MINOR.PATCH`。
+  - `MAJOR`：不兼容的 API / 数据格式变更。
+  - `MINOR`：向下兼容的功能新增（如 M2 阶段启动、新增模块）。
+  - `PATCH`：向下兼容的问题修复、体验优化。
+- **每次完成一个原子任务** → 更新 `docs/ChangeLog.md` 版本号。
+- **每次更新 ChangeLog 版本号** → 必须同步更新以下两个文件，确保软件版本与文档一致：
+  - `src-tauri/tauri.conf.json` 中的 `version`
+  - `src-tauri/Cargo.toml` 中的 `package.version`
+- **今日所有修改合并到同一版本号下**（避免一天内多次发版）。
+- **示例**：M1 完成后发布 `0.1.0`；M2 功能集完成后发布 `0.2.0`；同日内后续修复可归属为 `0.2.1`。项目当前实际版本号以 `tauri.conf.json` 与 `Cargo.toml` 中记录的值为准。
 
 ---
 

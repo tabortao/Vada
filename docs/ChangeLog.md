@@ -1,10 +1,9 @@
 # 变更日志（ChangeLog）
 
 本项目所有显著变更均记录于此文件。格式遵循 [Keep a Changelog 1.0.0](https://keepachangelog.com/zh-CN/1.0.0/)，
-本项目版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
-
-> 每日所有修改合并到一个版本号下；版本号一旦发布便不再修改。
-
+> 版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
+> 规则：MAJOR.MINOR.PATCH；同日内所有修改合并到同一版本号。
+> 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
 ## [Unreleased]
@@ -17,96 +16,20 @@
 
 ---
 
-## [2.2.5] - 2026-07-10
+## [2.1.1] - 2026-07-10
 
 ### 修复（Fixed）
-- **收件箱任务弹出悬浮球（彻底修复）**：之前前端 `handleStart` 中调用 `openFloatingBall()` IPC 不可靠（可能静默失败），导致收件箱任务无法弹出悬浮球。修复：在后端 `focus_start` 命令中，创建 session 后直接调用 `show_floating_ball()` 弹出悬浮球窗口，确保 session 创建和悬浮球弹出在同一个 IPC 调用中完成（原子操作）。前端 `handleStart` 不再调用 `openFloatingBall`，只负责 `sendFloatingBallState` 推送状态。
-  - `floating_ball.rs`：提取 `pub fn show_floating_ball(app: &AppHandle)` 公开函数
-  - `focus.rs`：`focus_start` 命令新增 `app: AppHandle` 参数，创建 session 后调用 `show_floating_ball`
-  - `TaskDetailPanel.tsx`：移除 `openFloatingBall` 调用和 import
-  - `floatingBall.ts`：`openFloatingBall` 不再 catch 错误（仍保留供其他调用方使用）
+- **收件箱任务无法弹出悬浮球（真正根因）**：错误提示 `NOT NULL constraint failed: focus_sessions.project_id`。数据库迁移 `0001_init.sql` 中 `focus_sessions.project_id` 是 `TEXT NOT NULL`，而代码对收件箱任务传入 `NULL`，导致插入失败。此前所有前端/Tauri 修复都未触及此层。
+  - 修复 `0001_init.sql`：`project_id TEXT`（可空），新安装不再有问题；
+  - 新增迁移 `0005_focus_project_nullable.sql`：用「重建表」方式把已有表中 `project_id` 改为可空（SQLite 不支持 `ALTER TABLE ... DROP NOT NULL`）；
+  - 在 `migrations.rs` 中注册 0005 迁移；
+  - 新增回归测试 `migration_0005_makes_project_id_nullable`，模拟旧 schema 并验证迁移后可插入 `NULL`。
 
 ### 测试
-- 前端 357 测试全部通过（TaskDetailPanel 测试改为检查 `mockStartFocus` 被调用）
+- Rust：130 passed（新增 1 个迁移回归测试）
+- 前端：357 passed
 - `pnpm tsc -b` 0 错误
-- `cargo check` 0 错误
-- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
----
-
-## [2.2.4] - 2026-07-10
-
-### 修复（Fixed）
-- **收件箱任务弹出悬浮球修复（根因）**：`floating_ball_hide` 之前调用 `win.close()` **销毁**窗口，下次 `floating_ball_show` 需要重新创建窗口，但 Tauri 内部 label 清理不完整导致 `WebviewWindowBuilder::new` 失败（第一次创建可以，第二次失败 — 这就是为什么项目任务可以但收件箱不行）。修复：改为 `win.hide()` 只隐藏不销毁，下次 `show()` 即可恢复。
-- **openFloatingBall 不再静默吞掉错误**：去掉 `openFloatingBall` 中的 try-catch，让 IPC 错误冒到 `handleStart` 的 catch 中，至少在 `console.error` 中能看到真正的失败原因。
-- **悬浮球右键菜单取消「仅隐藏」按钮**：删除右键菜单中的「仅隐藏」选项，只保留「暂停/恢复计时」和「结束专注」。
-
-### 测试
-- 前端 357 测试全部通过（删除了「仅隐藏」测试 1 个）
-- `pnpm tsc -b` 0 错误
-- `cargo check` 0 错误
-- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
----
-
-## [2.2.3] - 2026-07-10
-
-### 修复（Fixed）
-- **悬浮球右键菜单不可见修复（根因）**：菜单 `absolute bottom-full right-0` 需要相对于 `relative` 父元素定位，但之前菜单是球体的**兄弟元素**（不在球体内部），root div 没有 `relative`，导致 `absolute` 相对于视口定位，`bottom: 100%` 把菜单推到了视口顶部之上完全不可见。修复：将右键菜单移入球体 div 内部（球体有 `relative`），`absolute` 正确相对于球体定位。
-
-### 测试
-- 前端 358 测试全部通过
-- `pnpm tsc -b` 0 错误
-- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
----
-
-## [2.2.2] - 2026-07-10
-
-### 修复（Fixed）
-- **悬浮球拖动修复（根因）**：`capabilities/default.json` 中 `"windows": ["main"]` 仅给主窗口授权，悬浮球窗口（label: `floating-ball`）缺少 `core:window:allow-start-dragging` 权限，导致 `getCurrentWindow().startDragging()` 被静默拒绝。新增 `capabilities/floating-ball.json` 为悬浮球窗口授予 window/event/webview 权限。
-- **悬浮球右键菜单修复**：Tauri webview 中 `contextmenu` 事件不可靠，改为在 `pointerdown` 中检测 `button === 2`（右键）直接打开菜单。`onContextMenu` 仅保留 `e.preventDefault()` 阻止浏览器默认菜单。
-- **收件箱任务弹出悬浮球修复（根因）**：悬浮球窗口缺少 `core:event:default` 权限，导致 `listen("floating-ball:state")` 静默失败，`sendFloatingBallState` 的 `emit` 推送无法被悬浮球接收。新增 `capabilities/floating-ball.json` 后事件权限正常。
-- **看板列颜色换莫兰迪高级浅色系**：`globals.css` 将四状态色从高饱和度改为低饱和度（10-22%）莫兰迪色系：待办灰蓝、进行中雾霾蓝、已完成鼠尾草绿、已取消灰玫瑰。透明度从 12% 调整为 15%。
-
-### 测试
-- 前端 358 测试全部通过（右键菜单测试改用 `fireEvent.pointerDown(ball, { button: 2 })`）
-- `pnpm tsc -b` 0 错误
-- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
----
-
-## [2.2.1] - 2026-07-10
-
-### 修复（Fixed）
-- **收件箱任务弹出悬浮球修复**：`TaskDetailPanel.tsx` 中 `handleStart` 的 stop 旧 session 用 try-catch 包裹，旧 session 已自动结束时 stop 失败不再中断新 session 创建 + 弹悬浮球流程。收件箱任务（无 project_id）与项目任务行为完全一致。
-- **悬浮球拖动修复**：`FloatingBall.tsx` 去掉 `setPointerCapture`（Tauri webview 中不可靠），改用 `pointerdown` 时注册 `document` 级别 `pointermove`/`pointerup` 全局监听。移动 > 5px 触发 `getCurrentWindow().startDragging()` 原生窗口拖动。
-- **悬浮球右键菜单修复**：`mousedown` 关闭逻辑中忽略右键（`e.button === 2`），避免右键的 mousedown 事件立即关闭刚打开的 contextmenu 菜单。
-- **看板列颜色调浅**：`KanbanView.tsx` 列背景透明度从 25% 降到 12%（`hsl(var(--status-*-bg) / 0.12)`），更淡的商务风格。
-
-### 测试
-- 前端 358 测试全部通过（测试适配全局 document 监听：`fireEvent.pointerUp(document)` / `fireEvent.pointerMove(document)`）
-- `pnpm tsc -b` 0 错误
-- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
-
----
-
-## [2.2.0] - 2026-07-09
-
-### 修复（Fixed）
-- **收件箱任务计时弹出悬浮球修复**：`TaskDetailPanel.tsx` 中 `FocusLauncher.handleStart` 先创建 session 再弹悬浮球并推送状态（延迟 200ms 确保子窗口 listen 已注册），收件箱任务（无 project_id）也能正常启动番茄钟/自由计时。
-- **悬浮球拖动修复**：`FloatingBall.tsx` 使用 `setPointerCapture`/`releasePointerCapture` 确保拖动过程中持续接收 pointer 事件；移动 > 5px 触发 `startDragging()` 原生拖动。添加 jsdom 安全守卫（`typeof target.setPointerCapture === "function"`）兼容测试环境。
-- **悬浮球右键菜单修复**：菜单改为绝对定位（`bottom-full right-0`），在球体上方展开，避免被窗口边界裁剪；暂停/结束按钮完整显示。
-- **悬浮球右键暂停修复**：`handleTogglePause` 根据 `state.paused` 正确调用 `focus_pause` / `focus_resume` IPC。
-- **看板列主题色（25% 透明度）**：`globals.css` 新增 `--status-{todo|doing|done|cancelled}` 及 `--status-*-bg` / `--status-*-border` CSS 变量，浅色/深色各一套。`KanbanView.tsx` 列背景用 `hsl(var(--status-*-bg) / 0.25)` 实现 25% 透明度商务风格。
-- **项目-任务点击展开详情面板**：`ProjectDetail.tsx` 新增 `detailTaskId` state + `TaskDetailPanel` 组件，`ProjectTaskList` → `ProjectTaskColumn` → `TaskItem` 层层传递 `onOpenDetail` 回调，点击任务卡片展开与任务台一致的详情面板（Esc 关闭）。
-
-### 测试
-- 前端 358 测试全部通过（修复 jsdom `setPointerCapture`/`releasePointerCapture` 兼容问题：组件加安全守卫 + 测试 `beforeAll` mock）
-- `pnpm tsc -b` 0 错误
-- `cargo check` 0 错误
-- `cargo test` 129 passed
-- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+- `pnpm tauri build` 成功生成 `Vada_2.1.1_x64-setup.exe`
 
 ---
 

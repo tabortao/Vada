@@ -542,7 +542,10 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
   // 之前前端调用 openFloatingBall() 不可靠（IPC 可能静默失败），
   // 现在由后端在创建 session 后直接调用 show_floating_ball，确保原子性
   const handleStart = async (m: "pomodoro" | "free") => {
-    if (!taskId) return;
+    if (!taskId) {
+      alert("无法启动专注：未找到任务 ID");
+      return;
+    }
     try {
       // 如果当前有别的 session 在跑，先停掉它
       if (current && current.task_id !== taskId) {
@@ -572,8 +575,11 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
         });
       }, 300);
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
       // eslint-disable-next-line no-console
       console.error("[FocusLauncher] handleStart failed:", e);
+      // v2.2.6：把真实错误显示出来，方便用户反馈具体原因
+      alert(`专注启动失败：${msg}`);
     }
   };
 

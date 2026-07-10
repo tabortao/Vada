@@ -1,14 +1,16 @@
 -- ============================================================================
--- 0005_focus_project_nullable.sql：focus_sessions.project_id 改为可空（v2.0.0）
+-- 0005_focus_project_nullable.sql：focus_sessions.project_id 改为可空（v2.2.6）
 --
--- 需求：收件箱任务（无 project_id）也能启动专注计时。
--- 原 focus_sessions.project_id 为 NOT NULL，无法记录无项目的专注会话。
+-- 根因：v2.0.0 已支持收件箱任务（project_id = NULL）启动专注，但 0001_init.sql
+-- 中 focus_sessions.project_id 仍是 TEXT NOT NULL，导致插入收件箱任务专注记录时
+-- 报错 "NOT NULL constraint failed: focus_sessions.project_id"。
 --
--- SQLite 不支持直接修改列约束（NOT NULL → NULL），需重建表。
+-- SQLite 不支持 ALTER TABLE ... ALTER COLUMN ... DROP NOT NULL，
+-- 因此使用「创建新表 → 复制数据 → 删除旧表 → 重命名」的方式重建表。
 -- ============================================================================
 
--- 1. 创建新表（project_id 可空，含 v1.5.0 暂停字段）
-CREATE TABLE IF NOT EXISTS focus_sessions_new (
+-- 1) 创建新表，project_id 可空
+CREATE TABLE focus_sessions_new (
     id                TEXT PRIMARY KEY,
     task_id           TEXT NOT NULL,
     project_id        TEXT,
@@ -25,19 +27,22 @@ CREATE TABLE IF NOT EXISTS focus_sessions_new (
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
 
--- 2. 复制旧表数据
-INSERT INTO focus_sessions_new (id, task_id, project_id, started_at, ended_at,
-    duration_min, mode, interrupted, interrupt_reason, note,
-    paused_at, paused_total_seconds)
-SELECT id, task_id, project_id, started_at, ended_at,
-    duration_min, mode, interrupted, interrupt_reason, note,
-    paused_at, paused_total_seconds
+-- 2) 复制旧表数据
+INSERT INTO focus_sessions_new (
+    id, task_id, project_id, started_at, ended_at, duration_min,
+    mode, interrupted, interrupt_reason, note, paused_at, paused_total_seconds
+)
+SELECT
+    id, task_id, project_id, started_at, ended_at, duration_min,
+    mode, interrupted, interrupt_reason, note, paused_at, paused_total_seconds
 FROM focus_sessions;
 
--- 3. 删除旧表 + 重命名新表
+-- 3) 删除旧表
 DROP TABLE focus_sessions;
+
+-- 4) 重命名新表
 ALTER TABLE focus_sessions_new RENAME TO focus_sessions;
 
--- 4. 重建索引
+-- 5) 重建索引
 CREATE INDEX IF NOT EXISTS idx_focus_task    ON focus_sessions(task_id);
 CREATE INDEX IF NOT EXISTS idx_focus_project ON focus_sessions(project_id);
