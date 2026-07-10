@@ -17,10 +17,11 @@ import {
   useAttachmentList,
   useDeleteAttachment,
   useOpenAttachment,
+  useOpenAttachmentLocation,
   useRenameAttachment,
   useUploadAttachment,
 } from "@/hooks/useAttachments";
-import { ATTACHMENT_CATEGORIES, formatFileSize } from "@/types/attachment";
+import { ATTACHMENT_CATEGORIES, formatFileSize, type Attachment } from "@/types/attachment";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -111,6 +112,7 @@ export function AttachmentPanel({
   const uploadMutation = useUploadAttachment();
   const deleteMutation = useDeleteAttachment();
   const openMutation = useOpenAttachment();
+  const openLocationMutation = useOpenAttachmentLocation();
   const renameMutation = useRenameAttachment();
 
   const [category, setCategory] = useState<string>("reference");
@@ -185,18 +187,38 @@ export function AttachmentPanel({
   };
 
   /**
-   * 双击用系统默认工具打开附件（图片查看器、Word、PDF 阅读器等）
-   * - 后端校验文件存在（已移动 / 删除会报错）
-   * - 前端用 plugin-shell 的 open() 调起系统默认应用
+   * v2.2.8 拆分：
+   * - 双击图片 → 沿用系统默认工具打开（图片查看器）
+   * - 双击非图片 → 在文件管理器中打开所在文件夹并选中文件
+   * - （重命名 / 删除时避免误触）
    */
-  const handleOpen = async (id: string) => {
+  const handleOpen = async (a: Attachment) => {
+    const isImage = a.mime_type?.startsWith("image/");
+    if (isImage) {
+      try {
+        const path = await openMutation.mutateAsync(a.id);
+        await utilOpen(path);
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.error("打开附件失败:", e);
+      }
+    } else {
+      try {
+        await openLocationMutation.mutateAsync(a.id);
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.error("打开所在位置失败:", e);
+      }
+    }
+  };
+
+  /** 独立按钮：「打开所在位置」（图片/非图片通用，始终可用） */
+  const handleOpenLocation = async (a: Attachment) => {
     try {
-      const path = await openMutation.mutateAsync(id);
-      // 使用后端 util_open 命令打开（绕过 Tauri plugin-shell 的本地路径 scope 限制）
-      await utilOpen(path);
+      await openLocationMutation.mutateAsync(a.id);
     } catch (e) {
       // eslint-disable-next-line no-console
-      console.error("打开附件失败:", e);
+      console.error("打开所在位置失败:", e);
     }
   };
 
@@ -285,8 +307,8 @@ export function AttachmentPanel({
                   key={a.id}
                   className="group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/40"
                   data-testid="attachment-item"
-                  onDoubleClick={() => !isRenaming && handleOpen(a.id)}
-                  title={isRenaming ? undefined : "单击放大预览 / 双击用系统默认工具打开"}
+                  onDoubleClick={() => !isRenaming && handleOpen(a)}
+                  title={isRenaming ? undefined : "双击打开（图片）/ 打开所在位置（其他）"}
                 >
                   <AttachmentThumbnail
                     isImage={isImage}
@@ -334,9 +356,27 @@ export function AttachmentPanel({
                       )}
                     </div>
                   </div>
-                  {!readonly && (
-                    <div className="flex items-center">
-                      {isRenaming ? (
+                  {/* 操作区：打开所在位置（始终显示）+ 编辑操作（只读时隐藏） */}
+                  <div className="flex items-center">
+                    {/* 「打开所在位置」— 图片/非图片通用，readonly 下也显示 */}
+                    {!isRenaming && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 opacity-0 group-hover:opacity-100"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleOpenLocation(a);
+                        }}
+                        disabled={openLocationMutation.isPending}
+                        data-testid="attachment-open-location"
+                        title="打开所在位置"
+                      >
+                        <FolderOpen className="h-3 w-3" />
+                      </Button>
+                    )}
+                    {!readonly &&
+                      (isRenaming ? (
                         // 编辑模式：确认 + 取消
                         <>
                           <Button
@@ -397,9 +437,8 @@ export function AttachmentPanel({
                             <Trash2 className="h-3 w-3" />
                           </Button>
                         </>
-                      )}
-                    </div>
-                  )}
+                      ))}
+                  </div>
                 </div>
               );
             })}

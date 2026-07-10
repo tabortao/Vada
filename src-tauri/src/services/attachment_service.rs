@@ -237,6 +237,44 @@ impl AttachmentService {
         }
         Ok(m.absolute_path)
     }
+
+    /// 在系统文件管理器中打开附件所在文件夹并选中文件（v2.2.8）。
+    ///
+    /// 跨平台实现：
+    /// - Windows：`explorer /select,"<path>"`（打开父目录并高亮选中）
+    /// - macOS：`open -R <path>`（Finder 中显示并选中）
+    /// - Linux：`xdg-open <parent_dir>`（多数文件管理器不支持选中，退回打开父目录）
+    pub async fn reveal(&self, id: &str) -> CmdResult<()> {
+        let absolute_path = self.open_path(id).await?;
+        let path = Path::new(&absolute_path);
+        // 启动文件管理器是「尽力而为」操作：失败不阻塞主流程，但返回错误便于前端提示。
+        let result = if cfg!(target_os = "windows") {
+            std::process::Command::new("explorer")
+                .args(["/select,", &absolute_path])
+                .spawn()
+        } else if cfg!(target_os = "macos") {
+            std::process::Command::new("open")
+                .args(["-R", &absolute_path])
+                .spawn()
+        } else {
+            // Linux / 其他：退回打开父目录
+            let parent = path.parent().map(|p| p.to_string_lossy().to_string());
+            match parent {
+                Some(dir) => std::process::Command::new("xdg-open").arg(&dir).spawn(),
+                None => {
+                    return Err(AppError::Invalid(format!(
+                        "无法解析父目录: {absolute_path}"
+                    )))
+                }
+            }
+        };
+        // spawn 失败（如命令不存在）返回 Err；静默忽略成功启动后的退出码，
+        // 因为部分文件管理器进程会 detach 并立刻返回非 0。
+        match result {
+            Ok(_) => Ok(()),
+            Err(e) => Err(AppError::Io(e)),
+        }
+    }
 }
 
 fn model_to_dto(m: AttModel) -> Attachment {
@@ -262,6 +300,7 @@ fn parse_category(s: &str) -> Option<AttachmentCategory> {
         "weekly" => Some(AttachmentCategory::Weekly),
         "monthly" => Some(AttachmentCategory::Monthly),
         "note" => Some(AttachmentCategory::Note),
+        "memo" => Some(AttachmentCategory::Memo),
         "review" => Some(AttachmentCategory::Review),
         "other" => Some(AttachmentCategory::Other),
         _ => None,

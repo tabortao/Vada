@@ -220,7 +220,7 @@ export function ProjectDetail() {
               </TabsTrigger>
               <TabsTrigger value="notes">
                 <StickyNote className="mr-1 h-3.5 w-3.5" />
-                备注
+                备忘录
               </TabsTrigger>
             </TabsList>
 

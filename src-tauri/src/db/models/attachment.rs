@@ -16,8 +16,10 @@ pub enum AttachmentCategory {
     Weekly,
     /// 月报
     Monthly,
-    /// 项目备注图片（v1.9.0）
+    /// 项目备注图片（v1.9.0，v2.2.8 起归类到 Memo，保留以兼容旧数据）
     Note,
+    /// 项目备忘录附件（v2.2.8：项目级文字备忘录 + 任意文件）
+    Memo,
     /// 项目复盘图片（v1.9.0）
     Review,
     /// 其他
@@ -32,6 +34,7 @@ impl AttachmentCategory {
             AttachmentCategory::Weekly => "weekly",
             AttachmentCategory::Monthly => "monthly",
             AttachmentCategory::Note => "note",
+            AttachmentCategory::Memo => "memo",
             AttachmentCategory::Review => "review",
             AttachmentCategory::Other => "other",
         }
@@ -45,6 +48,7 @@ impl AttachmentCategory {
             AttachmentCategory::Weekly => "周报",
             AttachmentCategory::Monthly => "月报",
             AttachmentCategory::Note => "备注",
+            AttachmentCategory::Memo => "备忘录",
             AttachmentCategory::Review => "复盘",
             AttachmentCategory::Other => "其他",
         }

@@ -1,22 +1,23 @@
 /**
- * 项目备注面板（v1.9.0）
+ * 项目备忘录面板（v2.2.8，由「备注」改名而来）
  *
  * 朋友圈样式：
  * - 按创建时间倒序，以年、月分组（YYYY 年 MM 月）
- * - 支持文字 + 多张图片
+ * - 支持文字 + 任意附件（图片、PDF、Word 等）
  * - 图片网格展示（3 列），单图大图，点击放大预览
- * - 上传图片到项目"备注"文件夹（category="note"）
+ * - 非图片附件显示文件图标 + 文件名，双击打开所在文件夹
+ * - 上传附件到项目「备忘录」文件夹（category="memo"）
  *
  * 数据流：
- * - 备注列表：useProjectNoteList
- * - 图片附件：useAttachmentList({ project_id, category: "note" })
- * - 创建：先上传图片 → 收集 attachment_id → 创建备注（content = JSON）
- * - 删除：先删除关联图片附件 → 再删除备注
+ * - 备忘录列表：useProjectNoteList
+ * - 附件：useAttachmentList({ project_id, category: "memo" })
+ * - 创建：先上传附件 → 收集 attachment_id → 创建备忘录（content = JSON）
+ * - 删除：先删除关联附件 → 再删除备忘录
  */
 import { useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ImagePlus, Send, Trash2, X } from "lucide-react";
+import { FileText, ImagePlus, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   useProjectNoteList,
@@ -27,6 +28,8 @@ import {
   useAttachmentList,
   useUploadAttachment,
   useDeleteAttachment,
+  useOpenAttachment,
+  useOpenAttachmentLocation,
 } from "@/hooks/useAttachments";
 import { parseNoteContent, serializeNoteContent } from "@/lib/noteContent";
 import { formatDateTime } from "@/lib/format";
@@ -66,29 +69,31 @@ export function ProjectNotesPanel({ projectId }: Props) {
   const { data: notes = [] } = useProjectNoteList({ project_id: projectId });
   const { data: allAttachments = [] } = useAttachmentList({
     project_id: projectId,
-    category: "note",
+    category: "memo",
   });
   const createNote = useCreateProjectNote();
   const deleteNote = useDeleteProjectNote();
   const uploadAttachment = useUploadAttachment();
   const deleteAttachment = useDeleteAttachment();
+  const openAttachment = useOpenAttachment();
+  const openAttachmentLocation = useOpenAttachmentLocation();
 
   const [text, setText] = useState("");
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
-  // 前端过滤 category="note"（兜底，确保后端未过滤时也正确）
-  const noteAttachments = useMemo(
-    () => allAttachments.filter((a) => a.category === "note"),
+  // 前端过滤 category="memo"（兜底，确保后端未过滤时也正确）
+  const memoAttachments = useMemo(
+    () => allAttachments.filter((a) => a.category === "memo"),
     [allAttachments]
   );
   // 附件 ID → Attachment 映射
   const attachmentMap = useMemo(() => {
     const m = new Map<string, Attachment>();
-    for (const a of noteAttachments) m.set(a.id, a);
+    for (const a of memoAttachments) m.set(a.id, a);
     return m;
-  }, [noteAttachments]);
+  }, [memoAttachments]);
 
   const groups = useMemo(() => groupByYearMonth(notes), [notes]);
 
@@ -102,20 +107,20 @@ export function ProjectNotesPanel({ projectId }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [lightboxSrc]);
 
-  /** 选择图片（Tauri 文件选择器） */
-  const handlePickImages = async () => {
+  /** 选择附件（Tauri 文件选择器，任意类型） */
+  const handlePickAttachments = async () => {
     const selected = await open({ multiple: true, directory: false });
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
     setSelectedPaths((prev) => [...prev, ...paths]);
   };
 
-  /** 移除已选图片 */
+  /** 移除已选附件 */
   const removeSelectedPath = (idx: number) => {
     setSelectedPaths((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  /** 发布备注：先上传图片，再创建备注 */
+  /** 发布备忘录：先上传附件，再创建备忘录 */
   const handlePublish = async () => {
     const trimmed = text.trim();
     if (!trimmed && selectedPaths.length === 0) return;
@@ -127,7 +132,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
           project_id: projectId,
           task_id: null,
           source_path: path,
-          category: "note",
+          category: "memo",
         });
         imageIds.push(att.id);
       }
@@ -140,31 +145,49 @@ export function ProjectNotesPanel({ projectId }: Props) {
     }
   };
 
-  /** 删除备注（同时删除关联图片） */
+  /** 删除备忘录（同时删除关联附件） */
   const handleDelete = async (note: ProjectNote) => {
-    if (!confirm("确定删除这条备注？关联的图片也将被删除。")) return;
+    if (!confirm("确定删除这条备忘录？关联的附件也将被删除。")) return;
     const { images } = parseNoteContent(note.content);
     for (const id of images) {
       try {
         await deleteAttachment.mutateAsync(id);
       } catch {
-        // 图片可能已删除，忽略
+        // 附件可能已删除，忽略
       }
     }
     await deleteNote.mutateAsync(note.id);
   };
 
+  /** 打开附件：图片 → 系统默认程序；非图片 → 打开所在文件夹 */
+  const handleOpenAttachment = async (a: Attachment) => {
+    const isImage = a.mime_type?.startsWith("image/");
+    try {
+      if (isImage) {
+        const path = await openAttachment.mutateAsync(a.id);
+        // 用系统默认程序打开图片
+        const { open: shellOpen } = await import("@tauri-apps/plugin-shell");
+        await shellOpen(path);
+      } else {
+        await openAttachmentLocation.mutateAsync(a.id);
+      }
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("打开附件失败:", e);
+    }
+  };
+
   return (
-    <div className="space-y-4" data-testid="project-notes-panel">
-      {/* 添加备注区域 */}
+    <div className="space-y-4" data-testid="project-memo-panel">
+      {/* 添加备忘录区域 */}
       <div className="rounded-lg border border-border bg-card p-3">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="记录一条备注..."
+          placeholder="记录项目重要事件、会议决策、甲方决策等..."
           rows={3}
           className="w-full resize-none rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-primary"
-          data-testid="note-input"
+          data-testid="memo-input"
         />
         {selectedPaths.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
@@ -174,7 +197,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
                   src={convertFileSrc(p)}
                   alt={`待上传 ${idx + 1}`}
                   className="h-16 w-16 rounded border border-border object-cover"
-                  data-testid={`note-selected-img-${idx}`}
+                  data-testid={`memo-selected-file-${idx}`}
                 />
                 <button
                   type="button"
@@ -192,17 +215,17 @@ export function ProjectNotesPanel({ projectId }: Props) {
           <Button
             variant="outline"
             size="sm"
-            onClick={handlePickImages}
+            onClick={handlePickAttachments}
             disabled={uploading}
           >
             <ImagePlus className="mr-1 h-3.5 w-3.5" />
-            添加图片
+            添加附件
           </Button>
           <Button
             size="sm"
             onClick={handlePublish}
             disabled={uploading || (!text.trim() && selectedPaths.length === 0)}
-            data-testid="note-publish"
+            data-testid="memo-publish"
           >
             <Send className="mr-1 h-3.5 w-3.5" />
             {uploading ? "发布中…" : "发布"}
@@ -210,17 +233,17 @@ export function ProjectNotesPanel({ projectId }: Props) {
         </div>
       </div>
 
-      {/* 备注列表 */}
+      {/* 备忘录列表 */}
       {groups.length === 0 ? (
         <div
           className="py-8 text-center text-sm text-muted-foreground"
-          data-testid="note-empty"
+          data-testid="memo-empty"
         >
-          还没有备注，在上方输入框记录第一条吧
+          还没有备忘录，在上方输入框记录第一条吧
         </div>
       ) : (
         groups.map((g) => (
-          <div key={g.label} data-testid={`note-group-${g.label}`}>
+          <div key={g.label} data-testid={`memo-group-${g.label}`}>
             <div className="sticky top-0 z-10 border-b border-border bg-background/95 py-1.5 text-sm font-medium backdrop-blur">
               {g.label}
             </div>
@@ -228,7 +251,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
               {g.notes.map((note) => {
                 const { text: noteText, images } = parseNoteContent(note.content);
                 return (
-                  <NoteCard
+                  <MemoCard
                     key={note.id}
                     note={note}
                     text={noteText}
@@ -236,6 +259,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
                     attachmentMap={attachmentMap}
                     onDelete={() => handleDelete(note)}
                     onImageClick={(src) => setLightboxSrc(src)}
+                    onOpenAttachment={handleOpenAttachment}
                   />
                 );
               })}
@@ -249,7 +273,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm"
           onClick={() => setLightboxSrc(null)}
-          data-testid="note-lightbox"
+          data-testid="memo-lightbox"
         >
           <button
             type="button"
@@ -264,7 +288,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
             alt="预览"
             className="max-h-[90vh] max-w-[90vw] rounded-md object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
-            data-testid="note-lightbox-img"
+            data-testid="memo-lightbox-img"
           />
         </div>
       )}
@@ -272,14 +296,15 @@ export function ProjectNotesPanel({ projectId }: Props) {
   );
 }
 
-/** 单条备注卡片 */
-function NoteCard({
+/** 单条备忘录卡片 */
+function MemoCard({
   note,
   text,
   imageIds,
   attachmentMap,
   onDelete,
   onImageClick,
+  onOpenAttachment,
 }: {
   note: ProjectNote;
   text: string;
@@ -287,23 +312,29 @@ function NoteCard({
   attachmentMap: Map<string, Attachment>;
   onDelete: () => void;
   onImageClick: (absolutePath: string) => void;
+  onOpenAttachment: (a: Attachment) => void;
 }) {
-  const imageAttachments = imageIds
+  const attachments = imageIds
     .map((id) => attachmentMap.get(id))
-    .filter(
-      (a): a is Attachment => !!a && (a.mime_type?.startsWith("image/") ?? false)
-    );
+    .filter((a): a is Attachment => !!a);
+  const imageAttachments = attachments.filter((a) =>
+    a.mime_type?.startsWith("image/")
+  );
+  const fileAttachments = attachments.filter(
+    (a) => !a.mime_type?.startsWith("image/")
+  );
 
   return (
     <div
       className="group rounded-lg border border-border bg-card p-3"
-      data-testid="note-card"
+      data-testid="memo-card"
     >
       {text && (
-        <div className="whitespace-pre-wrap text-sm" data-testid="note-text">
+        <div className="whitespace-pre-wrap text-sm" data-testid="memo-text">
           {text}
         </div>
       )}
+      {/* 图片网格 */}
       {imageAttachments.length > 0 && (
         <div
           className={cn(
@@ -317,7 +348,7 @@ function NoteCard({
               type="button"
               onClick={() => onImageClick(a.absolute_path)}
               className="overflow-hidden rounded border border-border"
-              data-testid={`note-img-${a.id}`}
+              data-testid={`memo-img-${a.id}`}
             >
               <img
                 src={convertFileSrc(a.absolute_path)}
@@ -333,6 +364,24 @@ function NoteCard({
           ))}
         </div>
       )}
+      {/* 非图片附件列表（双击打开所在文件夹） */}
+      {fileAttachments.length > 0 && (
+        <div className="mt-2 space-y-1">
+          {fileAttachments.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-secondary/40"
+              onDoubleClick={() => onOpenAttachment(a)}
+              title="双击打开所在文件夹"
+              data-testid={`memo-file-${a.id}`}
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate font-medium">{a.file_name}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
         <span>{formatDateTime(note.created_at)}</span>
         <Button
@@ -340,8 +389,8 @@ function NoteCard({
           size="icon"
           className="h-6 w-6 opacity-0 group-hover:opacity-100"
           onClick={onDelete}
-          data-testid="note-delete"
-          title="删除备注"
+          data-testid="memo-delete"
+          title="删除备忘录"
         >
           <Trash2 className="h-3 w-3" />
         </Button>

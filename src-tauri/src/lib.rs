@@ -99,6 +99,7 @@ pub fn run() {
             commands::attachment::attachment_delete,
             commands::attachment::attachment_open,
             commands::attachment::attachment_rename,
+            commands::attachment::attachment_open_location,
             commands::floating_ball::floating_ball_show,
             commands::floating_ball::floating_ball_hide,
             commands::payment::payment_create,

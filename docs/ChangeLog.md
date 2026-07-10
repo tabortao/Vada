@@ -16,6 +16,52 @@
 
 ---
 
+## [2.2.8] - 2026-07-10
+
+### 重大变更（Changed）
+- **项目「备注」Tab 改名为「备忘录」（v2.2.8）**：
+  - Tab 标题「备注」→ 「备忘录」；
+  - 输入框 placeholder 「记录一条备注...」→ 「记录项目重要事件、会议决策、甲方决策等...」；
+  - 上传按钮「添加图片」→ 「添加附件」，支持任意文件类型（图片、PDF、Word 等）；
+  - 附件存储分类从 `note`（子目录「备注」）改为 `memo`（子目录「备忘录」）；
+  - 备忘录卡片中非图片附件显示文件图标 + 文件名，双击打开所在文件夹；图片沿用灯箱预览；
+  - 后端 `AttachmentCategory` 枚举新增 `Memo` 变体（`as_str="memo"`，`subdir="备忘录"`）。
+- **附件面板增加「打开所在位置」按钮（v2.2.8）**：
+  - 附件列表每项 hover 显示 📂 图标按钮，点击在系统文件管理器中打开所在文件夹并选中文件；
+  - 只读模式（任务详情内嵌）下仍显示此按钮（仅隐藏上传/删除/重命名）；
+  - 后端新增 `attachment_open_location` IPC 命令 + `AttachmentService::reveal()` 方法，跨平台实现（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
+- **任务详情时间线展示增强（v2.2.8）**：
+  - 每条专注记录从「单时间戳 + 分钟数」改为三列：开始时间 → 结束时间（或「进行中」Badge）→ 时长；
+  - 合计条保留「总共已花费 (共 N 次专注) X 分钟」。
+
+### 修复（Fixed）
+- **悬浮球结束后任务花费时间仍为 0（v2.2.8 根因修复）**：
+  - 根因：`FloatingBall.handleStop` 计算 `duration_seconds` 时使用了过期的 `cur.seconds`（主窗推送的 base 值），而非屏显 tick 修正值 `displaySec`。当主窗关闭或推送间隙时，`cur.seconds` 严重滞后，导致传给后端的秒数接近 0。
+  - 修复：`handleStop` 改用与屏显完全一致的 `displaySec`（`state.seconds - tick` 番茄钟剩余 / `state.seconds + tick` 自由计时累计）计算 `durationSeconds`。
+  - 番茄钟自然结束 → `displaySec=0` → `durationSeconds=total_seconds`（25min → 1500s → 25min）✅；
+  - 番茄钟提前结束 → `durationSeconds=total_seconds-剩余秒` ✅；
+  - 自由计时 → `durationSeconds=累计秒` ✅。
+- **缓存失效链路补全（v2.2.8）**：
+  - `useFocus.ts::useStopFocus.onSuccess` 增加失效 `["task"] / ["tasks"] / ["dashboard"]` 前缀，确保 `task.actual_minutes` 在详情面板立即可见；
+  - `App.tsx` 新增监听 `focus:stopped` 事件（后端 `focus_stop` 成功后 emit），覆盖悬浮球直连 IPC 路径（该路径不走 `useStopFocus.onSuccess`）。
+- **悬浮球番茄钟归零自动关闭（v2.2.8）**：`FloatingBall.tsx` 新增 `useEffect` 检测 `displaySec<=0` 时自动调用 `handleStop()`，解决主窗不可见时悬浮球不自动关闭的问题。
+- **悬浮球透明度提升（v2.2.8）**：球体外圈 `bg-sky-500/80` → `bg-sky-500/50`，内圈 `bg-sky-500/60` → `bg-sky-500/40`，更通透。
+- **migrations.rs 未使用导入警告（v2.2.8）**：删除测试模块中多余的 `use super::*`。
+
+### 新增（Added）
+- **后端 `AttachmentCategory::Memo` 变体**：`as_str()="memo"`，`subdir()="备忘录"`，`parse_category()` 增加 `"memo"` 分支。
+- **后端 `attachment_open_location` IPC 命令**：`commands/attachment.rs` 新增，调用 `AttachmentService::reveal()`。
+- **后端 `AttachmentService::reveal(id)` 方法**：跨平台打开文件所在文件夹并选中文件。
+- **前端 `useOpenAttachmentLocation` hook**：`hooks/useAttachments.ts` 新增导出。
+- **前端 `AttachmentPanel` 打开所在位置按钮**：📂 图标，hover 可见，调用 `useOpenAttachmentLocation`。
+
+### 测试
+- 前端：358 passed（ProjectNotesPanel 测试 id 从 `note-*` 改为 `memo-*`，AttachmentPanel 测试 mock 增加 `useOpenAttachmentLocation`）
+- Rust：130 passed
+- `pnpm tsc -b` 0 错误
+
+---
+
 ## [2.1.1] - 2026-07-10
 
 ### 修复（Fixed）

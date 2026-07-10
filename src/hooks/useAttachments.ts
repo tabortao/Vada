@@ -55,3 +55,14 @@ export function useRenameAttachment() {
     },
   });
 }
+
+/** 在系统文件管理器中打开附件所在文件夹并选中文件（v2.2.8） */
+export function useOpenAttachmentLocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => call<void>("attachment_open_location", { id }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["attachments"] });
+    },
+  });
+}

@@ -456,27 +456,53 @@ function FocusTimeline({
   return (
     <div className="rounded-md border border-border" data-testid="task-detail-focus-timeline">
       <ul className="divide-y divide-border">
-        {timeline.map((r, idx) => (
-          <li
-            key={r.id}
-            className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs"
-            data-testid="task-detail-focus-record"
-          >
-            <span className="flex items-center gap-1 text-muted-foreground">
-              <Clock className="h-3 w-3" />
-              {/* 优先展示结束时间；未结束则显示开始时间 */}
-              <span data-testid="task-detail-focus-record-time">
-                {formatDateTime(r.ended_at ?? r.started_at)}
+        {timeline.map((r, idx) => {
+          // v2.2.8：同时展示开始时间、结束时间（进行中高亮）、时长三列，
+          // 让用户一目了然看到「什么时候开始 / 什么时候结束 / 总共多久」。
+          const ongoing = !r.ended_at;
+          return (
+            <li
+              key={r.id}
+              className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 px-2 py-1.5 text-xs"
+              data-testid="task-detail-focus-record"
+            >
+              {/* 时间列：开始 → 结束（或进行中） */}
+              <span className="flex items-center gap-1 truncate text-muted-foreground">
+                <Clock className="h-3 w-3 shrink-0" />
+                <span className="flex items-center gap-1 truncate">
+                  <span data-testid="task-detail-focus-record-start">
+                    {formatDateTime(r.started_at)}
+                  </span>
+                  <span className="text-muted-foreground/60">→</span>
+                  {ongoing ? (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 px-1 text-[9px] font-normal"
+                      data-testid="task-detail-focus-record-ongoing"
+                    >
+                      进行中
+                    </Badge>
+                  ) : (
+                    <span data-testid="task-detail-focus-record-end">
+                      {formatDateTime(r.ended_at!)}
+                    </span>
+                  )}
+                </span>
               </span>
-            </span>
-            <Badge variant="outline" className="h-4 px-1 text-[9px]">
-              {modeLabel(r.mode)}
-            </Badge>
-            <span className="ml-auto font-medium tabular-nums text-foreground">
-              <span data-testid="task-detail-focus-record-min">{r.duration_min}</span> 分钟
-            </span>
-          </li>
-        ))}
+              {/* 模式标签 */}
+              <Badge variant="outline" className="h-4 px-1 text-[9px] justify-self-center">
+                {modeLabel(r.mode)}
+              </Badge>
+              {/* 时长 */}
+              <span
+                className="font-medium tabular-nums text-foreground justify-self-end"
+                data-testid="task-detail-focus-record-min"
+              >
+                {r.duration_min} 分钟
+              </span>
+            </li>
+          );
+        })}
       </ul>
       {/* 合计条 */}
       <div className="flex items-center justify-between border-t border-border bg-muted/30 px-2 py-1.5 text-xs">

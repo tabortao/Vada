@@ -54,3 +54,14 @@ pub async fn attachment_rename(
         .rename(&id, &new_name)
         .await
 }
+
+/// 在系统文件管理器中打开附件所在文件夹并选中文件（v2.2.8）。
+///
+/// 前端在附件列表点击「打开所在位置」按钮时调用。
+#[tauri::command]
+pub async fn attachment_open_location(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<()> {
+    AttachmentService::new(state.sea.clone()).reveal(&id).await
+}

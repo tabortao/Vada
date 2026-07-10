@@ -27,13 +27,14 @@ export interface AttachmentFilter {
   category?: string | null;
 }
 
-/** 附件分类（前端展示用） */
+/** 附件分类（前端展示用，与后端 `AttachmentCategory` 枚举对齐） */
 export const ATTACHMENT_CATEGORIES = [
-  { value: "reference", label: "项目资料", subdir: "资料" },
+  { value: "memo", label: "备忘录", subdir: "备忘录" },
   { value: "task", label: "任务附件", subdir: "任务附件" },
+  { value: "reference", label: "项目资料", subdir: "资料" },
   { value: "weekly", label: "周报", subdir: "周报" },
   { value: "monthly", label: "月报", subdir: "月报" },
-  { value: "note", label: "备注", subdir: "备注" },
+  { value: "note", label: "备注（旧）", subdir: "备注" },
   { value: "review", label: "复盘", subdir: "复盘" },
   { value: "other", label: "其他", subdir: "其他" },
 ] as const;

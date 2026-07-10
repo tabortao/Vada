@@ -24,6 +24,7 @@ const mockList = vi.fn();
 const mockUpload = vi.fn();
 const mockDelete = vi.fn();
 const mockOpenAttachment = vi.fn();
+const mockOpenAttachmentLocation = vi.fn();
 const mockRename = vi.fn();
 const mockOpenDialog = vi.fn();
 const mockOpenExternal = vi.fn();
@@ -44,6 +45,10 @@ vi.mock("@/hooks/useAttachments", () => ({
   }),
   useOpenAttachment: () => ({
     mutateAsync: mockOpenAttachment,
+    isPending: false,
+  }),
+  useOpenAttachmentLocation: () => ({
+    mutateAsync: mockOpenAttachmentLocation,
     isPending: false,
   }),
   useRenameAttachment: () => ({
