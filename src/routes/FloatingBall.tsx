@@ -284,7 +284,7 @@ export function FloatingBall() {
       >
         <div
           data-testid="floating-ball-loading"
-          className="flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/60 text-[10px] font-medium text-white shadow-2xl backdrop-blur"
+          className="flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/80 text-[10px] font-medium text-white"
         >
           等待中
         </div>
@@ -329,7 +329,7 @@ export function FloatingBall() {
         data-paused={state.paused ? "true" : "false"}
         onPointerDown={onPointerDown}
         onContextMenu={onContextMenu}
-        className="relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/60 text-white shadow-2xl backdrop-blur-md transition-colors active:cursor-grabbing"
+        className="relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/80 text-white transition-colors active:cursor-grabbing"
         title="双击结束 / 按住拖动移动 / 右键菜单"
       >
         {/* 进度环（仅 pomodoro 模式） */}
