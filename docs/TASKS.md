@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-09（v2.2.0：T-1019 修复悬浮球/看板/项目详情 4 项问题）
+> 上次更新：2026-07-10（v2.2.2：T-1021 修复悬浮球权限/右键菜单/看板莫兰迪色系）
 
 ---
 
@@ -1346,6 +1346,56 @@
 
 ---
 
+### T-1020：修复悬浮球拖动/右键菜单/收件箱弹球/看板颜色 ✅
+
+- **状态**：✅ 已完成（2026-07-10）
+- **版本**：v2.2.1
+- **需求**：
+  1. 收件箱任务点击番茄钟/自由计时仍未能弹出悬浮球
+  2. 悬浮球不能拖动，右键菜单不显示
+  3. 看板列颜色需要再浅一点
+- **根因分析**：
+  - 收件箱弹球失败：`handleStart` 中 stop 旧 session 失败时 `mutateAsync` throw，中断了后续的 `openFloatingBall` + `sendFloatingBallState`
+  - 悬浮球拖动失败：`setPointerCapture` 在 Tauri webview 中不可靠，导致 `pointermove` 不触发
+  - 右键菜单不显示：右键的 `mousedown` 事件（button=2）被 capture 阶段监听器捕获，target 在球体上（不在菜单内），立即关闭了刚打开的菜单
+- **实际产出**：
+  - `TaskDetailPanel.tsx`：stop 旧 session 用 try-catch 包裹，失败不中断后续流程
+  - `FloatingBall.tsx`：去掉 `setPointerCapture`，改用 `pointerdown` 时注册 `document` 级别 `pointermove`/`pointerup` 全局监听
+  - `FloatingBall.tsx`：`mousedown` 关闭逻辑中忽略右键（`e.button === 2`）
+  - `KanbanView.tsx`：列背景透明度从 0.25 降到 0.12
+  - `FloatingBall.test.tsx`：测试适配全局 document 监听方案
+- **验证**：
+  - 前端 358 测试全部通过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
+### T-1021：修复悬浮球权限/右键菜单/看板莫兰迪色系 ✅
+
+- **状态**：✅ 已完成（2026-07-10）
+- **版本**：v2.2.2
+- **需求**：
+  1. 收件箱任务仍未能弹出悬浮球
+  2. 悬浮球仍不能拖动，右键菜单仍不显示
+  3. 看板列颜色不好看，需换高级浅色系
+- **根因分析**：
+  - **权限缺失（核心根因）**：`capabilities/default.json` 中 `"windows": ["main"]` 仅给主窗口授权，悬浮球窗口缺少 `core:window:allow-start-dragging`（拖动被静默拒绝）和 `core:event:default`（listen 静默失败 → emit 推送收不到）
+  - **右键菜单不显示**：Tauri webview 中 `contextmenu` 事件不可靠
+  - **看板颜色**：高饱和度色不够高级
+- **实际产出**：
+  - `capabilities/floating-ball.json`：新增悬浮球窗口专用 capability（window + event + webview 权限）
+  - `FloatingBall.tsx`：右键菜单改用 `pointerdown(button=2)` 触发，`onContextMenu` 仅 `preventDefault`
+  - `globals.css`：四状态色换莫兰迪低饱和度色系（灰蓝/雾霾蓝/鼠尾草绿/灰玫瑰）
+  - `KanbanView.tsx`：透明度 15%
+  - `FloatingBall.test.tsx`：右键菜单测试改用 `pointerDown(button=2)`
+- **验证**：
+  - 前端 358 测试全部通过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -1374,7 +1424,9 @@
 | T-1017 | 1   | 1    | 100% | （v2.0.0 悬浮球半透明 + 双击结束 + 整球拖动 + 右键菜单 + 收件箱计时 + 项目自动激活 + 番茄钟完成通知 + 实际时长修复）
 | T-1018 | 1   | 1    | 100% | （v2.1.0 任务台-列表新增「项目」Tab：年-周-项目-任务 4 级层级 + ISO 周算法 + 跨年周规则 + 各级独立折叠持久化）
 | T-1019 | 1   | 1    | 100% | （v2.2.0 修复悬浮球/看板/项目详情 4 项问题）
-| **合计** | 58  | 58   | 100% |
+| T-1020 | 1   | 1    | 100% | （v2.2.1 修复悬浮球拖动/右键菜单/收件箱弹球/看板颜色）
+| T-1021 | 1   | 1    | 100% | （v2.2.2 修复悬浮球权限/右键菜单/看板莫兰迪色系）
+| **合计** | 60  | 60   | 100% |
 
 **测试统计**：
 - 前端 vitest：38 个测试文件，**358 个测试** ✅ 全部通过

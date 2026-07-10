@@ -538,19 +538,24 @@ function FocusLauncher({ taskId, taskTitle }: { taskId: string; taskTitle: strin
       : elapsedSec;
 
   // 启动专注
-  // v2.2.0 修复：收件箱任务（无 project_id）也能正常启动悬浮球
-  // - 先创建 session，再弹出悬浮球并推送状态
-  // - 如果 session 创建失败，提示用户并返回
+  // v2.2.1 修复：收件箱任务（无 project_id）也能正常启动悬浮球
+  // - stop 旧 session 失败时不应中断新 session 创建（旧 session 可能已自动结束）
+  // - 确保 openFloatingBall + sendFloatingBallState 始终被调用
   const handleStart = async (m: "pomodoro" | "free") => {
     if (!taskId) return;
     try {
       // 如果当前有别的 session 在跑，先停掉它
+      // v2.2.1：stop 失败不应中断后续流程（旧 session 可能已被番茄钟自动结束）
       if (current && current.task_id !== taskId) {
-        await stopMutation.mutateAsync({
-          id: current.id,
-          interrupted: true,
-          interrupt_reason: "switch_task",
-        });
+        try {
+          await stopMutation.mutateAsync({
+            id: current.id,
+            interrupted: true,
+            interrupt_reason: "switch_task",
+          });
+        } catch {
+          // 旧 session stop 失败（可能已结束），忽略继续创建新 session
+        }
       }
       // 启动新 session（返回创建的 FocusSession）
       const session = await startMutation.mutateAsync({ task_id: taskId, mode: m });

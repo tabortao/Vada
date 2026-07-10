@@ -37,21 +37,9 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import { FloatingBall } from "../FloatingBall";
 
-// jsdom 不支持 setPointerCapture / releasePointerCapture，需要 mock
-beforeAll(() => {
-  if (!HTMLElement.prototype.setPointerCapture) {
-    Object.defineProperty(HTMLElement.prototype, "setPointerCapture", {
-      value: vi.fn(),
-      writable: true,
-    });
-  }
-  if (!HTMLElement.prototype.releasePointerCapture) {
-    Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
-      value: vi.fn(),
-      writable: true,
-    });
-  }
-});
+// jsdom 不支持 document 级别的 pointermove/pointerup（v2.2.1 改用全局监听）
+// fireEvent.pointerDown 在球体上触发后，全局 document 监听器已注册
+// fireEvent.pointerMove/Up 需要在 document 上触发才能被捕获
 
 beforeEach(() => {
   mockCall.mockReset();
@@ -131,12 +119,13 @@ describe("FloatingBall", () => {
     expect(screen.getByTestId("floating-ball")).toBeInTheDocument();
 
     const ball = screen.getByTestId("floating-ball");
-    // 第一次点击（pointerDown + pointerUp，无移动 → 算单击）
+    // 第一次点击（pointerDown 在球上 → document 注册全局 pointerup；
+    // 全局 pointerup 触发单击逻辑）
     fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerUp(ball);
+    fireEvent.pointerUp(document, { button: 0 });
     // 同步触发第二次（间隔 < 300ms）→ 双击
     fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerUp(ball);
+    fireEvent.pointerUp(document, { button: 0 });
 
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("focus_stop", expect.anything());
@@ -149,7 +138,7 @@ describe("FloatingBall", () => {
     await pushRunningState();
     const ball = screen.getByTestId("floating-ball");
     fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerUp(ball);
+    fireEvent.pointerUp(document, { button: 0 });
     // 单击不应调用 focus_pause / focus_stop
     expect(mockCall).not.toHaveBeenCalledWith("focus_pause", expect.anything());
     expect(mockCall).not.toHaveBeenCalledWith("focus_stop", expect.anything());
@@ -160,9 +149,10 @@ describe("FloatingBall", () => {
     await pushRunningState();
     const ball = screen.getByTestId("floating-ball");
     fireEvent.pointerDown(ball, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(ball, { clientX: 20, clientY: 0 });
+    // v2.2.1：全局 document 监听 pointermove
+    fireEvent.pointerMove(document, { clientX: 20, clientY: 0 });
     expect(mockStartDragging).toHaveBeenCalledTimes(1);
-    fireEvent.pointerUp(ball);
+    fireEvent.pointerUp(document);
     // 拖动后不触发双击/单击
     expect(mockCall).not.toHaveBeenCalledWith("focus_stop", expect.anything());
   });
@@ -171,7 +161,8 @@ describe("FloatingBall", () => {
     render(<FloatingBall />);
     await pushRunningState();
     const ball = screen.getByTestId("floating-ball");
-    fireEvent.contextMenu(ball, { clientX: 10, clientY: 10 });
+    // v2.2.2：右键菜单通过 pointerDown(button=2) 触发
+    fireEvent.pointerDown(ball, { button: 2 });
     expect(screen.getByTestId("floating-ball-context-menu")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
     await waitFor(() => {
@@ -182,7 +173,7 @@ describe("FloatingBall", () => {
   it("右键菜单「结束并关闭」调用 focus_stop + floating_ball_hide", async () => {
     render(<FloatingBall />);
     await pushRunningState();
-    fireEvent.contextMenu(screen.getByTestId("floating-ball"), { clientX: 10, clientY: 10 });
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
     fireEvent.click(screen.getByTestId("floating-ball-menu-stop"));
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("focus_stop", expect.anything());
@@ -193,7 +184,7 @@ describe("FloatingBall", () => {
   it("右键菜单「仅隐藏」调用 floating_ball_hide（不结束 session）", async () => {
     render(<FloatingBall />);
     await pushRunningState();
-    fireEvent.contextMenu(screen.getByTestId("floating-ball"), { clientX: 10, clientY: 10 });
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
     fireEvent.click(screen.getByTestId("floating-ball-menu-hide"));
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
@@ -205,7 +196,7 @@ describe("FloatingBall", () => {
   it("暂停态右键菜单显示「恢复」，点击调用 focus_resume", async () => {
     render(<FloatingBall />);
     await pushRunningState({ paused: true });
-    fireEvent.contextMenu(screen.getByTestId("floating-ball"), { clientX: 10, clientY: 10 });
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
     expect(screen.getByTestId("floating-ball-menu-toggle-pause")).toHaveTextContent("恢复");
     fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
     await waitFor(() => {

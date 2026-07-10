@@ -17,6 +17,36 @@
 
 ---
 
+## [2.2.2] - 2026-07-10
+
+### 修复（Fixed）
+- **悬浮球拖动修复（根因）**：`capabilities/default.json` 中 `"windows": ["main"]` 仅给主窗口授权，悬浮球窗口（label: `floating-ball`）缺少 `core:window:allow-start-dragging` 权限，导致 `getCurrentWindow().startDragging()` 被静默拒绝。新增 `capabilities/floating-ball.json` 为悬浮球窗口授予 window/event/webview 权限。
+- **悬浮球右键菜单修复**：Tauri webview 中 `contextmenu` 事件不可靠，改为在 `pointerdown` 中检测 `button === 2`（右键）直接打开菜单。`onContextMenu` 仅保留 `e.preventDefault()` 阻止浏览器默认菜单。
+- **收件箱任务弹出悬浮球修复（根因）**：悬浮球窗口缺少 `core:event:default` 权限，导致 `listen("floating-ball:state")` 静默失败，`sendFloatingBallState` 的 `emit` 推送无法被悬浮球接收。新增 `capabilities/floating-ball.json` 后事件权限正常。
+- **看板列颜色换莫兰迪高级浅色系**：`globals.css` 将四状态色从高饱和度改为低饱和度（10-22%）莫兰迪色系：待办灰蓝、进行中雾霾蓝、已完成鼠尾草绿、已取消灰玫瑰。透明度从 12% 调整为 15%。
+
+### 测试
+- 前端 358 测试全部通过（右键菜单测试改用 `fireEvent.pointerDown(ball, { button: 2 })`）
+- `pnpm tsc -b` 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
+## [2.2.1] - 2026-07-10
+
+### 修复（Fixed）
+- **收件箱任务弹出悬浮球修复**：`TaskDetailPanel.tsx` 中 `handleStart` 的 stop 旧 session 用 try-catch 包裹，旧 session 已自动结束时 stop 失败不再中断新 session 创建 + 弹悬浮球流程。收件箱任务（无 project_id）与项目任务行为完全一致。
+- **悬浮球拖动修复**：`FloatingBall.tsx` 去掉 `setPointerCapture`（Tauri webview 中不可靠），改用 `pointerdown` 时注册 `document` 级别 `pointermove`/`pointerup` 全局监听。移动 > 5px 触发 `getCurrentWindow().startDragging()` 原生窗口拖动。
+- **悬浮球右键菜单修复**：`mousedown` 关闭逻辑中忽略右键（`e.button === 2`），避免右键的 mousedown 事件立即关闭刚打开的 contextmenu 菜单。
+- **看板列颜色调浅**：`KanbanView.tsx` 列背景透明度从 25% 降到 12%（`hsl(var(--status-*-bg) / 0.12)`），更淡的商务风格。
+
+### 测试
+- 前端 358 测试全部通过（测试适配全局 document 监听：`fireEvent.pointerUp(document)` / `fireEvent.pointerMove(document)`）
+- `pnpm tsc -b` 0 错误
+- `pnpm tauri build` 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+---
+
 ## [2.2.0] - 2026-07-09
 
 ### 修复（Fixed）

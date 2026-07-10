@@ -103,58 +103,55 @@ export function FloatingBall() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ---- 拖动 + 双击判定（v2.2.0：修复拖动）----
-  // 拖动与点击的区分：pointerdown 记录起点 + setPointerCapture 确保持续接收事件，
-  // pointermove 移动 > 5px 才 startDragging；
-  // pointerup 时若未拖动则视为点击，累计判定双击。
+  // ---- 拖动 + 双击判定（v2.2.1：全局监听方案）----
+  // v2.2.1 修复：去掉 setPointerCapture（Tauri webview 中不可靠），
+  // 改用 pointerdown 时注册 document 级别 pointermove/pointerup 监听，
+  // 确保即使鼠标移出球体也能持续接收事件。
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const draggedRef = useRef(false);
   const lastClickTs = useRef(0);
 
   function onPointerDown(e: React.PointerEvent) {
+    // v2.2.2：右键（button=2）直接打开菜单，不依赖 contextmenu 事件（Tauri webview 中不可靠）
+    if (e.button === 2) {
+      e.preventDefault();
+      setMenu({ open: true, mounted: true });
+      return;
+    }
     if (e.button !== 0) return; // 仅响应左键
     pointerStart.current = { x: e.clientX, y: e.clientY };
     draggedRef.current = false;
-    // 捕获指针，确保拖动过程中持续收到 pointermove/pointerup 事件
-    // v2.2.0：安全守卫 — jsdom 测试环境不支持 setPointerCapture
-    const target = e.target as HTMLElement;
-    if (typeof target.setPointerCapture === "function") {
-      target.setPointerCapture(e.pointerId);
-    }
-  }
 
-  function onPointerMove(e: React.PointerEvent) {
-    if (!pointerStart.current || draggedRef.current) return;
-    const dx = e.clientX - pointerStart.current.x;
-    const dy = e.clientY - pointerStart.current.y;
-    // 移动超过 5px 才进入原生拖动，避免微抖动误触发
-    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-      draggedRef.current = true;
-      void getCurrentWindow().startDragging().catch(() => {});
-    }
-  }
+    // 全局监听 pointermove / pointerup（不依赖 setPointerCapture）
+    const onMove = (ev: PointerEvent) => {
+      if (!pointerStart.current || draggedRef.current) return;
+      const dx = ev.clientX - pointerStart.current.x;
+      const dy = ev.clientY - pointerStart.current.y;
+      if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+        draggedRef.current = true;
+        void getCurrentWindow().startDragging().catch(() => {});
+      }
+    };
+    const onUp = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      if (!pointerStart.current) return;
+      const dragged = draggedRef.current;
+      pointerStart.current = null;
+      draggedRef.current = false;
+      if (dragged) return;
 
-  function onPointerUp(e: React.PointerEvent) {
-    if (!pointerStart.current) return;
-    // 释放指针捕获（v2.2.0：安全守卫 — jsdom 测试环境不支持）
-    const target = e.target as HTMLElement;
-    if (typeof target.releasePointerCapture === "function") {
-      target.releasePointerCapture(e.pointerId);
-    }
-    const dragged = draggedRef.current;
-    pointerStart.current = null;
-    draggedRef.current = false;
-    if (dragged) return; // 拖动了，不触发点击
-
-    // 双击判定（300ms 内第二次点击）
-    const now = Date.now();
-    if (now - lastClickTs.current < 300) {
-      lastClickTs.current = 0;
-      void handleStop(); // 双击：结束专注 + 关闭
-    } else {
-      lastClickTs.current = now;
-      // 单击不做任何事（v2.0.0：取消单击暂停，暂停改由右键菜单控制）
-    }
+      // 双击判定（300ms 内第二次点击）
+      const now = Date.now();
+      if (now - lastClickTs.current < 300) {
+        lastClickTs.current = 0;
+        void handleStop();
+      } else {
+        lastClickTs.current = now;
+      }
+    };
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
   }
 
   /**
@@ -166,8 +163,8 @@ export function FloatingBall() {
    * - 使用 mounted 双阶段，避免 exit 动画期间 click 穿透到外层
    */
   function onContextMenu(e: React.MouseEvent) {
+    // v2.2.2：仅阻止浏览器默认菜单，打开逻辑已移到 onPointerDown(button=2)
     e.preventDefault();
-    setMenu({ open: true, mounted: true });
   }
 
   function closeMenu() {
@@ -240,15 +237,15 @@ export function FloatingBall() {
     }
   }, [menu.open, menu.mounted]);
 
-  // 点击菜单外关闭菜单（用 mousedown 提前拦截，避免 click 穿透）
+  // 点击菜单外关闭菜单（v2.2.1：忽略右键 mousedown，否则右键菜单刚打开就被关闭）
   useEffect(() => {
     if (!menu.open) return;
-    // 关闭菜单的统一函数（无参：mousedown/blur 共用）
     const close = () => {
       closeMenu();
     };
-    // mousedown：点击菜单外关闭（需要在 click 前拦截）
     const onMouseDown = (e: MouseEvent) => {
+      // 忽略右键的 mousedown（contextmenu 事件会单独处理）
+      if (e.button === 2) return;
       const target = e.target as HTMLElement | null;
       if (target && target.closest("[data-testid='floating-ball-context-menu']")) {
         return;
@@ -320,8 +317,6 @@ export function FloatingBall() {
         data-testid="floating-ball"
         data-paused={state.paused ? "true" : "false"}
         onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
         onContextMenu={onContextMenu}
         className="relative m-2 flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/60 text-white shadow-2xl backdrop-blur-md transition-colors active:cursor-grabbing"
         title="双击结束 / 按住拖动移动 / 右键菜单"

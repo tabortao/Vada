@@ -45,23 +45,23 @@
     --sidebar-accent: 240 5% 94%;
     --sidebar-border: 240 6% 88%;
 
-    /* v2.2.0 任务台看板四状态主题色（25% 透明度，商务风格，随主题切换） */
-    /* 待办：中性灰蓝 */
-    --status-todo: 215 20% 50%;
-    --status-todo-bg: 215 20% 96%;
-    --status-todo-border: 215 20% 80%;
-    /* 进行中：专业蓝 */
-    --status-doing: 217 70% 55%;
-    --status-doing-bg: 217 70% 94%;
-    --status-doing-border: 217 70% 78%;
-    /* 已完成：商务绿 */
-    --status-done: 160 50% 42%;
-    --status-done-bg: 160 50% 92%;
-    --status-done-border: 160 50% 70%;
-    /* 已取消：柔和玫瑰 */
-    --status-cancelled: 350 55% 55%;
-    --status-cancelled-bg: 350 55% 95%;
-    --status-cancelled-border: 350 55% 78%;
+    /* v2.2.2 任务台看板四状态主题色（莫兰迪高级浅色系，随主题切换） */
+    /* 待办：灰蓝（冷调中性） */
+    --status-todo: 215 14% 55%;
+    --status-todo-bg: 215 10% 95%;
+    --status-todo-border: 215 14% 82%;
+    /* 进行中：雾霾蓝 */
+    --status-doing: 210 22% 52%;
+    --status-doing-bg: 210 18% 93%;
+    --status-doing-border: 210 22% 78%;
+    /* 已完成：鼠尾草绿 */
+    --status-done: 152 14% 48%;
+    --status-done-bg: 152 10% 93%;
+    --status-done-border: 152 14% 78%;
+    /* 已取消：灰玫瑰 */
+    --status-cancelled: 350 14% 55%;
+    --status-cancelled-bg: 350 10% 95%;
+    --status-cancelled-border: 350 14% 82%;
 
     --radius: 0.5rem;
   }
@@ -109,18 +109,18 @@
     --sidebar-border: 240 5% 22%;
 
     /* v2.2.0 任务台看板四状态主题色（深色变体，25% 透明度） */
-    --status-todo: 215 20% 65%;
-    --status-todo-bg: 215 20% 15%;
-    --status-todo-border: 215 20% 35%;
-    --status-doing: 217 70% 65%;
-    --status-doing-bg: 217 50% 18%;
-    --status-doing-border: 217 60% 38%;
-    --status-done: 160 50% 55%;
-    --status-done-bg: 160 40% 16%;
-    --status-done-border: 160 45% 32%;
-    --status-cancelled: 350 55% 65%;
-    --status-cancelled-bg: 350 45% 18%;
-    --status-cancelled-border: 350 50% 38%;
+    --status-todo: 215 14% 62%;
+    --status-todo-bg: 215 10% 16%;
+    --status-todo-border: 215 14% 30%;
+    --status-doing: 210 22% 58%;
+    --status-doing-bg: 210 18% 18%;
+    --status-doing-border: 210 22% 32%;
+    --status-done: 152 14% 55%;
+    --status-done-bg: 152 10% 16%;
+    --status-done-border: 152 14% 30%;
+    --status-cancelled: 350 14% 60%;
+    --status-cancelled-bg: 350 10% 16%;
+    --status-cancelled-border: 350 14% 30%;
   }
 }
 

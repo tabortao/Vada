@@ -146,9 +146,9 @@ function KanbanColumn({
         setDraggingId(null);
       }}
       style={{
-        // 列边框用对应状态色（v2.2.0：25% 透明度）
+        // 列边框用对应状态色（v2.2.2：莫兰迪色系，15% 透明度）
         borderColor: `hsl(var(--status-${column.key}-border))`,
-        background: `hsl(var(--status-${column.key}-bg) / 0.25)`,
+        background: `hsl(var(--status-${column.key}-bg) / 0.15)`,
       }}
       className={cn(
         "flex h-full flex-col rounded-lg border-2 transition-all",
