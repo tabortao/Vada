@@ -39,3 +39,30 @@ if (typeof window !== "undefined" && !window.matchMedia) {
     })),
   });
 }
+
+/**
+ * v2.5.5 (T-1038)：Radix Select 在 pointerdown 事件中调用 `target.hasPointerCapture`，
+ * jsdom 不实现此 API。给 HTMLElement.prototype 打补丁返回 false，行为对齐浏览器（无指针捕获时一致）。
+ */
+if (
+  typeof window !== "undefined" &&
+  typeof (window as unknown as { HTMLElement?: { prototype: { hasPointerCapture: unknown } } })
+    .HTMLElement !== "undefined"
+) {
+  const proto = window.HTMLElement.prototype as unknown as {
+    hasPointerCapture?: (pointerId: number) => boolean;
+    scrollIntoView?: (arg?: boolean | ScrollIntoViewOptions) => void;
+  };
+  if (typeof proto.hasPointerCapture !== "function") {
+    proto.hasPointerCapture = function hasPointerCapture() {
+      return false;
+    };
+  }
+  // Radix Select 在打开下拉时调用 `candidate.scrollIntoView` 滚动到当前选中项，
+  // jsdom 不实现此 API。给 HTMLElement.prototype 打补丁为空实现。
+  if (typeof proto.scrollIntoView !== "function") {
+    proto.scrollIntoView = function scrollIntoView() {
+      /* noop in jsdom */
+    };
+  }
+}

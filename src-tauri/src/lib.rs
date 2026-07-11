@@ -141,6 +141,7 @@ pub fn run() {
             commands::report::report_stats,
             commands::report::report_placeholders_list,
             commands::report::report_aggregate,
+            commands::report::report_ai_generate,
             commands::report::report_get_content,
             commands::report::report_update_content,
             commands::report::report_versions_list,

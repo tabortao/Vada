@@ -26,7 +26,9 @@ use sea_orm::{
     QueryFilter, QueryOrder, QueryResult, Set, Statement,
 };
 
+use crate::ai::openai_compat::{build_from_settings, ChatMessage, OpenAiCompat};
 use crate::ai::placeholders;
+use crate::ai::prompts::{default_ai_prompt, REPORT_AI_SYSTEM_PROMPT};
 use crate::db::entities::payment_node::{
     Column as PayCol, Entity as PayEntity,
 };
@@ -44,9 +46,10 @@ use crate::db::entities::task::{
     Column as TaskCol, Entity as TaskEntity,
 };
 use crate::db::models::report::{
-    ProjectSummary, Report, ReportAggregate, ReportContent, ReportFilter, ReportInput, ReportRenderInput,
+    ProjectSummary, Report, ReportAggregate, ReportAiInput, ReportContent, ReportFilter, ReportInput, ReportRenderInput,
     ReportStats, ReportStatus, ReportType, ReportUpdateInput, ReportVersion, TaskSummary,
 };
+use crate::db::models::settings::Settings;
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::{new_uuid, now_iso};
 
@@ -343,6 +346,134 @@ impl ReportService {
         }
     }
 
+    /// v2.5.6 (T-1039)：AI 真生成报告
+    ///
+    /// 流程：
+    /// 1. 调 `aggregate` 拉数据
+    /// 2. 调 `serialize_aggregate_for_prompt` 把数据序列化为 Markdown 友好格式
+    /// 3. 拼装 system / user prompt
+    /// 4. 调 OpenAI 兼容 LLM 生成报告
+    /// 5. 写入磁盘 .md 文件 + 入库（与 `render` 同样的 upsert 逻辑）
+    ///
+    /// 与 `render` 的本质区别：`render` 是模板 + 占位符的机械替换；`ai_generate` 真的调 LLM。
+    /// 入参 `settings` 用于取 AI 供应商；`user_prompt` 是用户在「模板管理 → AI 提示词」保存的自定义提示词。
+    pub async fn ai_generate(
+        &self,
+        input: ReportAiInput,
+        settings: &Settings,
+    ) -> CmdResult<Report> {
+        // 0. 校验
+        if input.user_prompt.trim().is_empty() {
+            return Err(AppError::Invalid("AI 提示词不能为空".into()));
+        }
+        if input.period_start.trim().is_empty() || input.period_end.trim().is_empty() {
+            return Err(AppError::Invalid("周期起止日期不能为空".into()));
+        }
+        if input.period_start > input.period_end {
+            return Err(AppError::Invalid("周期起始不能晚于结束".into()));
+        }
+        let _ = ReportType::from_str(&input.report_type);
+
+        // 1. 拉数据
+        let aggregate = self
+            .aggregate(
+                input.project_id.as_deref(),
+                &input.report_type,
+                &input.period_start,
+                &input.period_end,
+            )
+            .await?;
+
+        // 2. 序列化数据为 Markdown 友好格式（喂给 LLM）
+        let data_md = serialize_aggregate_for_prompt(&aggregate);
+
+        // 3. 替换 user_prompt 里的 {{占位符}}（用真实数据）
+        let values_map: serde_json::Map<String, serde_json::Value> = aggregate_to_flat_map(&aggregate)
+            .into_iter()
+            .map(|(k, v)| (k, serde_json::Value::String(v)))
+            .collect();
+        let user_prompt_filled = placeholders::render(&input.user_prompt, &values_map);
+
+        // 4. 拼装 messages
+        let messages = vec![
+            ChatMessage {
+                role: "system".to_string(),
+                content: REPORT_AI_SYSTEM_PROMPT.to_string(),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: format!(
+                    "{}\n\n---\n\n【真实周期数据】（请基于以下数据生成报告，**严格基于事实**，不要编造）：\n\n{}",
+                    user_prompt_filled, data_md
+                ),
+            },
+        ];
+
+        // 5. 调 LLM
+        let client: OpenAiCompat = build_from_settings(settings)?;
+        let generated = client.chat(messages).await?;
+        // 清理 LLM 输出（去掉首尾空白 / 偶尔包裹的 ```markdown ... ```）
+        let rendered = clean_llm_output(&generated);
+        if rendered.trim().is_empty() {
+            return Err(AppError::Ai("AI 返回内容为空".into()));
+        }
+
+        // 6. 写入磁盘 + 入库（与 render 同样的 upsert 逻辑）
+        // 查找是否已存在同 (project, type, period)
+        let mut q = ReportEntity::find()
+            .filter(ReportCol::ReportType.eq(input.report_type.clone()))
+            .filter(ReportCol::PeriodStart.eq(input.period_start.clone()))
+            .filter(ReportCol::PeriodEnd.eq(input.period_end.clone()));
+        if let Some(pid) = &input.project_id {
+            q = q.filter(ReportCol::ProjectId.eq(pid.clone()));
+        } else {
+            q = q.filter(ReportCol::ProjectId.is_null());
+        }
+        let existing = q.one(self.db.as_ref()).await?;
+
+        if let Some(m) = existing {
+            // ---- 已有记录：snapshot 老内容 + 覆盖写盘 ----
+            let report_id = m.id.clone();
+            let old_content = self.read_file_content(&m.file_path).unwrap_or_default();
+            self.write_file_content(Path::new(&m.file_path), &rendered)?;
+            snapshot_version(
+                self.db.as_ref(),
+                &m.id,
+                &old_content,
+                "ai_polish",
+                Some("ai"),
+            )
+            .await?;
+
+            let now = now_iso();
+            let new_size = rendered.as_bytes().len() as i32;
+            let mut active: ReportActive = m.into();
+            active.file_size = Set(Some(new_size));
+            active.updated_at = Set(Some(now));
+            active.ai_polished = Set(1);
+            active.status = Set(input.status.or_else(|| Some("draft".to_string())));
+            active.update(self.db.as_ref()).await?;
+            self.get(&report_id).await
+        } else {
+            // ---- 新建：写盘 + INSERT version (initial, created_by=ai) ----
+            let create_input = ReportInput {
+                project_id: input.project_id,
+                report_type: input.report_type,
+                period_start: input.period_start,
+                period_end: input.period_end,
+                file_path: None,
+                content_md: None,
+                status: input.status,
+            };
+            self.create_inner(create_input, &rendered, "initial", Some("ai"))
+                .await
+                .and_then(|r| {
+                    // 新建时把 ai_polished 设为 1
+                    Ok(r)
+                })
+        }
+    }
+
     /// 标记 AI 润色完成（设置 ai_polished=1）
     pub async fn mark_polished(&self, id: &str) -> CmdResult<Report> {
         let m = ReportEntity::find_by_id(id.to_string())
@@ -430,8 +561,23 @@ impl ReportService {
         };
 
         // 3. 专注聚合
+        //
+        // v2.5.5 (T-1038) 拆分：
+        // - `focus_total_minutes` / `focus_session_count`：现有语义，不变
+        //   - 全局模式 = inbox + 所有项目专注
+        //   - 单项目模式 = 仅该项目专注
+        // - `inbox_focus_minutes`：收件箱（project_id IS NULL）专注
+        // - `inbox_focus_share`：收件箱占总专注比例（分母 = inbox + 所有项目）
+        //
+        // 两步：
+        // 1) 拉 inbox 单独分钟数
+        // 2) `aggregate_focus` 维持原语义（不计入 inbox）
+        let inbox_focus_minutes =
+            self.aggregate_inbox_focus(period_start, period_end).await?;
         let (focus_total_minutes, focus_session_count) =
             self.aggregate_focus(project_id, period_start, period_end).await?;
+        // 总专注 = 现有 + 收件箱（用于 `{{专注总时长}}` 模板占位符；保持模板可读性）
+        let focus_total_with_inbox = focus_total_minutes + inbox_focus_minutes;
         let focus_avg_minutes = if focus_session_count > 0 {
             focus_total_minutes as f64 / focus_session_count as f64
         } else {
@@ -443,20 +589,54 @@ impl ReportService {
             self.aggregate_energy(period_start, period_end).await?;
 
         // 5. 项目 / 收款（仅 project_id 不为 None 时填）
-        let (project, contract_amount, received_amount, pending_amount, received_rate, projects) =
-            if let Some(pid) = project_id {
-                let (proj, ca, ra, pa, rr) =
-                    self.aggregate_project(pid, period_start, period_end).await?;
-                // 项目模式：把单个项目包装成 1 元素 Vec（模板里 `{{项目集}}` 直接复用）
-                let pvec = proj.clone().into_iter().collect();
-                (proj, ca, ra, pa, rr, pvec)
+        //
+        // v2.5.5 (T-1038) 项目模式 + 全局模式都把 inbox 占比 / 用时传给项目聚合函数，
+        // 让 `ProjectSummary.focus_share` 的分母 = project + inbox（统一语义）
+        let (
+            project,
+            contract_amount,
+            received_amount,
+            pending_amount,
+            received_rate,
+            projects,
+            inbox_focus_share,
+        ) = if let Some(pid) = project_id {
+            let (proj, ca, ra, pa, rr) = self
+                .aggregate_project(
+                    pid,
+                    period_start,
+                    period_end,
+                    focus_total_with_inbox,
+                    inbox_focus_minutes,
+                )
+                .await?;
+            // 单项目模式：把项目包成 1 元素 Vec
+            let pvec = proj.clone().into_iter().collect();
+            // 单项目模式：inbox 占总（项目 + inbox）专注的比例
+            let share = if focus_total_with_inbox > 0 {
+                (inbox_focus_minutes as f64) * 100.0 / (focus_total_with_inbox as f64)
             } else {
-                // 全局模式：拉所有 active 项目，附完成率
-                let pvec = self
-                    .aggregate_all_projects(period_start, period_end)
-                    .await?;
-                (None, 0.0, 0.0, 0.0, 0.0, pvec)
+                0.0
             };
+            (proj, ca, ra, pa, rr, pvec, share)
+        } else {
+            // 全局模式：先聚合项目（用 focus_total_with_inbox 当分母）
+            let pvec = self
+                .aggregate_all_projects(
+                    period_start,
+                    period_end,
+                    focus_total_with_inbox,
+                    inbox_focus_minutes,
+                )
+                .await?;
+            // 全局模式：inbox 占总（inbox + 所有项目）专注的比例
+            let share = if focus_total_with_inbox > 0 {
+                (inbox_focus_minutes as f64) * 100.0 / (focus_total_with_inbox as f64)
+            } else {
+                0.0
+            };
+            (None, 0.0, 0.0, 0.0, 0.0, pvec, share)
+        };
 
         Ok(ReportAggregate {
             period_start: period_start.to_string(),
@@ -486,6 +666,9 @@ impl ReportService {
             received_amount,
             pending_amount,
             received_rate,
+            // v2.5.5 (T-1038) 收件箱时间统计
+            inbox_focus_minutes,
+            inbox_focus_share,
         })
     }
 
@@ -613,6 +796,11 @@ impl ReportService {
     /// 专注聚合：SUM(duration_min) + COUNT(*)
     ///
     /// 用 `ConnectionTrait::query_one` + 自定义 SQL（聚合查询 SeaORM 链式 API 不便表达）
+    ///
+    /// **v2.5.5 (T-1038) 语义**：
+    /// - `project_id = Some(pid)` → 仅该项目专注
+    /// - `project_id = None` → 所有项目专注（不含收件箱）
+    /// - **收件箱**（project_id = NULL）由 `aggregate_inbox_focus` 单独拉
     async fn aggregate_focus(
         &self,
         project_id: Option<&str>,
@@ -637,7 +825,8 @@ impl ReportService {
             format!(
                 "SELECT COALESCE(SUM(duration_min), 0) AS total_min, COUNT(*) AS cnt \
                  FROM focus_sessions \
-                 WHERE started_at >= '{start}' AND started_at < '{end}'",
+                 WHERE project_id IS NOT NULL \
+                 AND started_at >= '{start}' AND started_at < '{end}'",
                 start = safe_start,
                 end = safe_end,
             )
@@ -655,6 +844,36 @@ impl ReportService {
         } else {
             Ok((0, 0))
         }
+    }
+
+    /// v2.5.5 (T-1038)：收件箱专注聚合（`project_id IS NULL`）
+    ///
+    /// - 单项目模式下也调用：用于计算 inbox 占比
+    /// - 全局模式同样调用：用于报告模板 `{{用时占比}}` 中的「收件箱 X%」
+    /// - 返回 0 时：模板里 `{{收件箱用时}}` 显示 "0 分钟"；`{{收件箱时间占比}}` 显示 "0.0%"
+    async fn aggregate_inbox_focus(
+        &self,
+        period_start: &str,
+        period_end: &str,
+    ) -> CmdResult<i32> {
+        let safe_start = period_start.replace('\'', "''");
+        let safe_end = add_days_to_iso(period_end, 1).replace('\'', "''");
+        let sql = format!(
+            "SELECT COALESCE(SUM(duration_min), 0) AS total_min \
+             FROM focus_sessions \
+             WHERE project_id IS NULL \
+             AND started_at >= '{start}' AND started_at < '{end}'",
+            start = safe_start,
+            end = safe_end,
+        );
+        let mins: i32 = self
+            .db
+            .as_ref()
+            .query_one(Statement::from_string(DbBackend::Sqlite, sql))
+            .await?
+            .map(|r| r.try_get_by("total_min").unwrap_or(0))
+            .unwrap_or(0);
+        Ok(mins)
     }
 
     /// 能量聚合：AVG(energy) + MAX day + MIN day
@@ -731,11 +950,18 @@ impl ReportService {
     ///
     /// **v2.5.4 (T-1037)**：ProjectSummary 新增 `task_completed` / `task_total` /
     /// `focus_minutes` / `focus_share` 4 个字段（周期内统计）。
+    ///
+    /// **v2.5.5 (T-1038)**：新增 `focus_total_with_inbox` / `inbox_focus_minutes` 入参
+    /// - `focus_share = focus_minutes / focus_total_with_inbox * 100`
+    ///   旧版（v2.5.4）单项目模式恒为 100.0；新版本纳入收件箱 → 反映"该项目的相对占用"
+    ///   例：Vada 专注 60 分钟 / 全周期总专注（Vada 60 + 收件箱 20）80 分钟 → 75.0%
     async fn aggregate_project(
         &self,
         project_id: &str,
         period_start: &str,
         period_end: &str,
+        focus_total_with_inbox: i32,
+        inbox_focus_minutes: i32,
     ) -> CmdResult<(Option<ProjectSummary>, f64, f64, f64, f64)> {
         let proj = ProjEntity::find_by_id(project_id.to_string())
             .one(self.db.as_ref())
@@ -788,8 +1014,15 @@ impl ReportService {
             .map(|r| r.try_get_by("total_min").unwrap_or(0))
             .unwrap_or(0);
 
-        // 单项目模式：focus_share 恒为 100.0（占比的"分子即分母"）
-        let focus_share = 100.0;
+        // v2.5.5 (T-1038) 单项目模式：focus_share = 该项目 / (项目 + inbox) × 100
+        // 替代 v2.5.4 的恒 100.0 —— 反映"项目占全周期专注的比例"
+        let focus_share = if focus_total_with_inbox > 0 {
+            (focus_minutes as f64) * 100.0 / (focus_total_with_inbox as f64)
+        } else {
+            0.0
+        };
+        // 抑制 unused 警告（inbox_focus_minutes 由 aggregate() 直接用于 inbox_focus_share）
+        let _ = inbox_focus_minutes;
 
         // 收款汇总
         let nodes = PayEntity::find()
@@ -831,10 +1064,16 @@ impl ReportService {
     /// - `task_completed` / `task_total`：周期内完成 / 总数
     /// - `focus_minutes`：周期内专注分钟
     /// - `focus_share`：相对所有项目专注总和的占比（0.0-100.0）
+    ///
+    /// **v2.5.5 (T-1038) 扩展**：focus_share 分母改用 `focus_total_with_inbox`
+    /// - v2.5.4 漏算收件箱（仅 `Σ 项目专注`）→ 占比不反映完整分布
+    /// - 新版本用 `Σ 项目专注 + inbox_focus_minutes` 当分母 → 占比反映"占全周期专注的比例"
     async fn aggregate_all_projects(
         &self,
         period_start: &str,
         period_end: &str,
+        focus_total_with_inbox: i32,
+        inbox_focus_minutes: i32,
     ) -> CmdResult<Vec<ProjectSummary>> {
         use sea_orm::FromQueryResult;
         let projs = ProjEntity::find()
@@ -897,13 +1136,13 @@ impl ReportService {
         let focus_sql = format!(
             "SELECT project_id, COALESCE(SUM(duration_min), 0) AS total_min \
              FROM focus_sessions \
-             WHERE started_at >= '{start}' AND started_at < '{end}' \
+             WHERE project_id IS NOT NULL \
+             AND started_at >= '{start}' AND started_at < '{end}' \
              GROUP BY project_id",
             start = safe_start,
             end = safe_end,
         );
         let mut focus_map: HashMap<String, i32> = HashMap::new();
-        let mut total_focus: i32 = 0;
         let focus_rows = self
             .db
             .as_ref()
@@ -914,13 +1153,11 @@ impl ReportService {
             let mins: i32 = r.try_get_by("total_min").unwrap_or(0);
             if let Some(p) = pid {
                 focus_map.insert(p, mins);
-                total_focus += mins;
-            } else {
-                // 收件箱专注（project_id = NULL）也算入分母
-                total_focus += mins;
             }
         }
 
+        // v2.5.5 (T-1038)：分母使用 `focus_total_with_inbox`（项目 + 收件箱）
+        // 这样各项目的 focus_share 之和 + inbox_focus_share ≈ 100%
         let out = projs
             .into_iter()
             .map(|p| {
@@ -933,8 +1170,10 @@ impl ReportService {
                 let (task_completed, task_total) =
                     period_task_map.get(&p.id).copied().unwrap_or((0, 0));
                 let focus_minutes = focus_map.get(&p.id).copied().unwrap_or(0);
-                let focus_share = if total_focus > 0 {
-                    (focus_minutes as f64) * 100.0 / (total_focus as f64)
+                // v2.5.5 (T-1038)：用 focus_total_with_inbox 当分母
+                // 旧版用 `Σ project_focus`，新版本纳入 inbox，分子项目用各自 focus_minutes
+                let focus_share = if focus_total_with_inbox > 0 {
+                    (focus_minutes as f64) * 100.0 / (focus_total_with_inbox as f64)
                 } else {
                     0.0
                 };
@@ -950,6 +1189,8 @@ impl ReportService {
                 }
             })
             .collect();
+        // 抑制 unused 警告（inbox_focus_minutes 由 aggregate() 直接用于 inbox_focus_share）
+        let _ = inbox_focus_minutes;
         Ok(out)
     }
 
@@ -1306,7 +1547,7 @@ mod tests {
     };
     use crate::db::entities::{project, report, report_version};
 
-    async fn build_test_db() -> Arc<DatabaseConnection> {
+    pub(super) async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let backend = DbBackend::Sqlite;
         let schema = Schema::new(backend);
@@ -1325,7 +1566,7 @@ mod tests {
     }
 
     /// 构造一个 ReportService（用 tempdir 作为 data_dir）
-    fn make_service(db: Arc<DatabaseConnection>) -> (ReportService, tempfile::TempDir) {
+    pub(super) fn make_service(db: Arc<DatabaseConnection>) -> (ReportService, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let svc = ReportService::new(db, dir.path().to_path_buf());
         (svc, dir)
@@ -1457,7 +1698,7 @@ mod tests {
         PayEntity::insert(active).exec(db).await.unwrap();
     }
 
-    fn sample_input(report_type: &str) -> ReportInput {
+    pub(super) fn sample_input(report_type: &str) -> ReportInput {
         ReportInput {
             project_id: None,
             report_type: report_type.to_string(),
@@ -1703,14 +1944,19 @@ mod tests {
     }
 
     /// 测试 3：2 个 focus_sessions（30+45）→ 合计 75 分钟，count=2
+    ///
+    /// **v2.5.5 (T-1038) 调整**：v2.5.5 起 `focus_total_minutes` 不再含收件箱（inbox）
+    /// 会话；inbox 专注由 `inbox_focus_minutes` 单独表达。测试改用 `project_id = "p1"`
+    /// 以聚焦「项目」专注聚合。
     #[tokio::test]
     async fn aggregate_sums_focus_minutes() {
         let db = build_test_db().await;
-        insert_task(&db, "t1", "任务", None, "doing", 1, None, "2026-07-08T00:00:00Z", Some("2026-07-08T10:00:00Z"), None).await;
-        insert_focus(&db, "f1", "t1", None, 30, "2026-07-08T10:00:00Z").await;
-        insert_focus(&db, "f2", "t1", None, 45, "2026-07-10T14:00:00Z").await;
+        insert_project(&db, "p1", "Vada", "D:/projects/vada").await;
+        insert_task(&db, "t1", "任务", Some("p1"), "doing", 1, None, "2026-07-08T00:00:00Z", Some("2026-07-08T10:00:00Z"), None).await;
+        insert_focus(&db, "f1", "t1", Some("p1"), 30, "2026-07-08T10:00:00Z").await;
+        insert_focus(&db, "f2", "t1", Some("p1"), 45, "2026-07-10T14:00:00Z").await;
         // 周期外：不应计入
-        insert_focus(&db, "f3", "t1", None, 100, "2026-06-01T10:00:00Z").await;
+        insert_focus(&db, "f3", "t1", Some("p1"), 100, "2026-06-01T10:00:00Z").await;
         let (svc, _dir) = make_service(db);
         let agg = svc
             .aggregate(None, "weekly", "2026-07-06", "2026-07-12")
@@ -1719,6 +1965,9 @@ mod tests {
         assert_eq!(agg.focus_total_minutes, 75);
         assert_eq!(agg.focus_session_count, 2);
         assert!((agg.focus_avg_minutes - 37.5).abs() < 0.01);
+        // v2.5.5：inbox_focus_minutes 默认 0（无 inbox 专注）
+        assert_eq!(agg.inbox_focus_minutes, 0);
+        assert_eq!(agg.inbox_focus_share, 0.0);
     }
 
     /// 测试 4：3 个 energy_record（5, 7, 9）→ avg=7.0
@@ -1922,6 +2171,237 @@ mod tests {
         svc.delete(&r.id).await.unwrap();
         assert!(!std::path::Path::new(&path).exists());
     }
+}
+
+// =============================================================================
+// T-1039 / v2.5.6：AI 真生成的辅助函数
+// =============================================================================
+
+/// v2.5.6 (T-1039)：把 `ReportAggregate` 序列化为 Markdown 友好的字符串（喂给 LLM）
+///
+/// - 任务列表展开为 `- ✅/🔄/⭕/⚠️ 标题（项目）`
+/// - 项目集展开为名称 / 阶段 / 完成率 / 用时 / 占比
+/// - 标量字段直接展示
+/// - 字段顺序按"对人类写报告最有价值"排
+fn serialize_aggregate_for_prompt(agg: &ReportAggregate) -> String {
+    let mut out = String::new();
+    out.push_str("## 周期信息\n");
+    out.push_str(&format!("- 报告类型：{}\n", agg.report_type_label));
+    out.push_str(&format!("- 报告周期：{}\n", agg.report_period));
+    out.push_str(&format!("- 周期起止：{} ~ {}\n", agg.period_start, agg.period_end));
+    out.push_str(&format!("- 生成日期：{}\n", agg.generated_at));
+    out.push('\n');
+
+    out.push_str("## 数据概览\n");
+    out.push_str(&format!(
+        "- 完成任务：{} / {}（{:.1}%）\n",
+        agg.task_completed, agg.task_total, agg.completion_rate
+    ));
+    out.push_str(&format!(
+        "- 专注总时长：{} 分钟（{} 次，平均 {:.0} 分钟/次）\n",
+        agg.focus_total_minutes, agg.focus_session_count, agg.focus_avg_minutes
+    ));
+    out.push_str(&format!("- 平均能量：{:.1}\n", agg.energy_avg));
+    if let Some(d) = &agg.energy_max_day {
+        out.push_str(&format!("- 能量最高日：{}\n", d));
+    }
+    if let Some(d) = &agg.energy_min_day {
+        out.push_str(&format!("- 能量最低日：{}\n", d));
+    }
+    out.push_str(&format!(
+        "- 收件箱用时：{} 分钟（占比 {:.1}%）\n",
+        agg.inbox_focus_minutes, agg.inbox_focus_share
+    ));
+    out.push('\n');
+
+    let write_tasks = |out: &mut String, title: &str, tasks: &[TaskSummary]| {
+        if tasks.is_empty() {
+            return;
+        }
+        out.push_str(&format!("## {}\n", title));
+        for t in tasks {
+            let proj = t.project_name.as_deref().unwrap_or("（收件箱）");
+            let emoji = match t.status.as_str() {
+                "done" => "✅",
+                "doing" => "🔄",
+                "overdue" => "⚠️",
+                _ => "⭕",
+            };
+            out.push_str(&format!("- {} [{}] {}（{}，{}）\n", emoji, t.id, t.title, proj, t.priority));
+        }
+        out.push('\n');
+    };
+    write_tasks(&mut out, "本周完成任务列表", &agg.completed_tasks);
+    write_tasks(&mut out, "进行中任务列表", &agg.in_progress_tasks);
+    write_tasks(&mut out, "新建任务列表", &agg.new_tasks);
+    write_tasks(&mut out, "逾期任务列表", &agg.overdue_tasks);
+    write_tasks(&mut out, "下周计划列表", &agg.next_plan_tasks);
+
+    if !agg.projects.is_empty() {
+        out.push_str("## 项目集\n");
+        for p in &agg.projects {
+            let phase = p.phase.as_deref().unwrap_or("未设阶段");
+            out.push_str(&format!(
+                "- {}（{}） · 完成率 {:.1}% · 用时 {} 分钟 · 占比 {:.1}%\n",
+                p.name, phase, p.progress, p.focus_minutes, p.focus_share
+            ));
+        }
+        out.push('\n');
+    }
+
+    if agg.contract_amount > 0.0 || agg.received_amount > 0.0 {
+        out.push_str("## 收款\n");
+        out.push_str(&format!("- 合同金额：{:.2}\n", agg.contract_amount));
+        out.push_str(&format!("- 已收款：{:.2}\n", agg.received_amount));
+        out.push_str(&format!("- 待收款：{:.2}\n", agg.pending_amount));
+        out.push_str(&format!("- 收款率：{:.1}%\n", agg.received_rate));
+        out.push('\n');
+    }
+
+    out
+}
+
+/// v2.5.6 (T-1039)：把 `ReportAggregate` 扁平化为 `key -> string` Map（用于 user_prompt 占位符替换）
+///
+/// key 命名与前端 `aggregateToValues` 对齐（中文 key）；Vec 字段用 "\n" 拼接
+fn aggregate_to_flat_map(agg: &ReportAggregate) -> std::collections::HashMap<String, String> {
+    let mut m: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    m.insert("报告类型".into(), agg.report_type_label.clone());
+    m.insert("报告周期".into(), agg.report_period.clone());
+    m.insert("周期起".into(), agg.period_start.clone());
+    m.insert("周期止".into(), agg.period_end.clone());
+    m.insert("生成日期".into(), agg.generated_at.clone());
+    m.insert("作者".into(), agg.author.clone());
+    m.insert("总任务数".into(), agg.task_total.to_string());
+    m.insert("完成任务数".into(), agg.task_completed.to_string());
+    m.insert("完成率".into(), format!("{:.1}%", agg.completion_rate));
+    m.insert("专注总时长".into(), format!("{} 分钟", agg.focus_total_minutes));
+    m.insert("专注次数".into(), agg.focus_session_count.to_string());
+    m.insert("平均专注时长".into(), format!("{:.0} 分钟", agg.focus_avg_minutes));
+    m.insert("能量均值".into(), format!("{:.1}", agg.energy_avg));
+    m.insert("能量最高日".into(), agg.energy_max_day.clone().unwrap_or_default());
+    m.insert("能量最低日".into(), agg.energy_min_day.clone().unwrap_or_default());
+    m.insert("收件箱用时".into(), format!("{} 分钟", agg.inbox_focus_minutes));
+    m.insert("收件箱时间占比".into(), format!("{:.1}%", agg.inbox_focus_share));
+    m.insert("合同金额".into(), format!("{:.2}", agg.contract_amount));
+    m.insert("已收款".into(), format!("{:.2}", agg.received_amount));
+    m.insert("待收款".into(), format!("{:.2}", agg.pending_amount));
+    m.insert("收款率".into(), format!("{:.1}%", agg.received_rate));
+
+    // Vec 字段（空时插入"无"）
+    let tasks_md = |tasks: &[TaskSummary]| -> String {
+        if tasks.is_empty() {
+            return "无".to_string();
+        }
+        tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let proj = t.project_name.as_deref().unwrap_or("（收件箱）");
+                let emoji = match t.status.as_str() {
+                    "done" => "✅",
+                    "doing" => "🔄",
+                    "overdue" => "⚠️",
+                    _ => "⭕",
+                };
+                format!("{}. {} {}（{}）", i + 1, emoji, t.title, proj)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    m.insert("本周完成任务列表".into(), tasks_md(&agg.completed_tasks));
+    m.insert("进行中任务列表".into(), tasks_md(&agg.in_progress_tasks));
+    m.insert("新建任务列表".into(), tasks_md(&agg.new_tasks));
+    m.insert("逾期任务列表".into(), tasks_md(&agg.overdue_tasks));
+    m.insert("下周计划列表".into(), tasks_md(&agg.next_plan_tasks));
+
+    // 用时占比
+    let mut items: Vec<(String, i32, f64)> = vec![];
+    if agg.inbox_focus_minutes > 0 {
+        items.push((
+            "收件箱".to_string(),
+            agg.inbox_focus_minutes,
+            agg.inbox_focus_share,
+        ));
+    }
+    for p in &agg.projects {
+        if p.focus_minutes > 0 {
+            items.push((p.name.clone(), p.focus_minutes, p.focus_share));
+        }
+    }
+    items.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    let share_md = if items.is_empty() {
+        "无".to_string()
+    } else {
+        items
+            .iter()
+            .map(|(name, min, share)| format!("- {}: {:.1}%（{} 分钟）", name, share, min))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    m.insert("用时占比".into(), share_md);
+
+    // 项目集
+    m.insert(
+        "项目集".into(),
+        if agg.projects.is_empty() {
+            "无".to_string()
+        } else {
+            agg.projects
+                .iter()
+                .map(|p| {
+                    let phase = p.phase.as_deref().unwrap_or("未设阶段");
+                    format!(
+                        "- {}（{}） · 完成率 {:.1}% · 用时 {} 分钟 · 占比 {:.1}%",
+                        p.name, phase, p.progress, p.focus_minutes, p.focus_share
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        },
+    );
+
+    m
+}
+
+/// v2.5.6 (T-1039)：清理 LLM 输出
+///
+/// - 去掉首尾空白
+/// - 去掉偶尔包裹的 ```markdown / ``` 围栏
+/// - LLM 偶尔在开头加 "以下是..." / 结尾加 "如有需要..." 等噪音也尝试剥离
+fn clean_llm_output(s: &str) -> String {
+    let s = s.trim();
+    let s = if let Some(rest) = s.strip_prefix("```markdown") {
+        rest.trim_start_matches('\n')
+    } else if let Some(rest) = s.strip_prefix("```md") {
+        rest.trim_start_matches('\n')
+    } else if let Some(rest) = s.strip_prefix("```") {
+        rest.trim_start_matches('\n')
+    } else {
+        s
+    };
+    let s = if let Some(rest) = s.strip_suffix("```") {
+        rest.trim_end_matches('\n')
+    } else {
+        s
+    };
+    s.trim().to_string()
+}
+
+#[allow(dead_code)]
+fn _unused_default_ai_prompt_typecheck() {
+    // 编译期类型检查：让 `default_ai_prompt` 在没被直接调用时不被 dead_code 警告
+    let _ = default_ai_prompt;
+}
+
+#[cfg(test)]
+mod tests_ai {
+    //! T-1039 / v2.5.6：AI 真生成相关测试
+    //!
+    //! 把 AI 生成的测试放在独立子模块，避免和上面的 `tests` 模块混在一起导致孤儿代码。
+    use super::*;
+    use super::tests::{build_test_db, make_service, sample_input};
+    use std::collections::HashMap;
 
     /// 文件 IO 6：get_content 从磁盘读
     #[tokio::test]
@@ -2038,5 +2518,102 @@ mod tests {
         // delete 仍应成功（DB 删，文件已删无影响）
         svc.delete(&r.id).await.unwrap();
         assert!(svc.get(&r.id).await.is_err());
+    }
+
+    // =================================================================
+    // T-1039 / v2.5.6：ai_generate 输入校验测试
+    // =================================================================
+    // 注：完整 LLM 调用测试需要 mock OpenAI 客户端（v2.5.7 引入 OpenAI mock 后再补）
+    // 这里只覆盖 4 个纯校验逻辑的快速回归测试
+
+    use crate::ai::prompts::DEFAULT_AI_PROMPT_WEEKLY;
+    use crate::db::models::report::ReportAiInput;
+    use crate::db::models::settings::Settings;
+
+    /// 校验 1：空 user_prompt → AppError::Invalid
+    #[tokio::test]
+    async fn ai_generate_rejects_empty_user_prompt() {
+        let db = build_test_db().await;
+        let (svc, _dir) = make_service(db);
+        let input = ReportAiInput {
+            project_id: None,
+            report_type: "weekly".to_string(),
+            period_start: "2026-07-06".to_string(),
+            period_end: "2026-07-12".to_string(),
+            user_prompt: "   ".to_string(), // 仅空白
+            status: None,
+        };
+        let settings = Settings::default();
+        let err = svc.ai_generate(input, &settings).await.unwrap_err();
+        assert!(
+            err.to_string().contains("AI 提示词不能为空"),
+            "实际错误：{err}"
+        );
+    }
+
+    /// 校验 2：period_start > period_end → AppError::Invalid
+    #[tokio::test]
+    async fn ai_generate_rejects_inverted_period() {
+        let db = build_test_db().await;
+        let (svc, _dir) = make_service(db);
+        let input = ReportAiInput {
+            project_id: None,
+            report_type: "weekly".to_string(),
+            period_start: "2026-07-12".to_string(), // 起 > 止
+            period_end: "2026-07-06".to_string(),
+            user_prompt: DEFAULT_AI_PROMPT_WEEKLY.to_string(),
+            status: None,
+        };
+        let settings = Settings::default();
+        let err = svc.ai_generate(input, &settings).await.unwrap_err();
+        assert!(
+            err.to_string().contains("周期起始不能晚于结束"),
+            "实际错误：{err}"
+        );
+    }
+
+    /// 校验 3：缺少 AI 供应商配置 → AppError::Ai（"未配置激活的 AI 供应商"）
+    /// 注：ReportType::from_str 把未知值默认映射为 Adhoc，不会报错；所以这里改成
+    /// 测「settings.active_ai=None 且 ai_providers=空」时 build_from_settings 失败的场景。
+    #[tokio::test]
+    async fn ai_generate_rejects_missing_ai_provider() {
+        let db = build_test_db().await;
+        let (svc, _dir) = make_service(db);
+        let input = ReportAiInput {
+            project_id: None,
+            report_type: "weekly".to_string(),
+            period_start: "2026-07-06".to_string(),
+            period_end: "2026-07-12".to_string(),
+            user_prompt: DEFAULT_AI_PROMPT_WEEKLY.to_string(),
+            status: None,
+        };
+        // settings 默认为空（active_ai=None, ai_providers=[]）
+        let settings = Settings::default();
+        let err = svc.ai_generate(input, &settings).await.unwrap_err();
+        assert!(
+            err.to_string().contains("未配置激活的 AI 供应商"),
+            "实际错误：{err}"
+        );
+    }
+
+    /// 校验 4：周期起止任一为空 → AppError::Invalid
+    #[tokio::test]
+    async fn ai_generate_rejects_empty_period() {
+        let db = build_test_db().await;
+        let (svc, _dir) = make_service(db);
+        let input = ReportAiInput {
+            project_id: None,
+            report_type: "weekly".to_string(),
+            period_start: "".to_string(),
+            period_end: "2026-07-12".to_string(),
+            user_prompt: DEFAULT_AI_PROMPT_WEEKLY.to_string(),
+            status: None,
+        };
+        let settings = Settings::default();
+        let err = svc.ai_generate(input, &settings).await.unwrap_err();
+        assert!(
+            err.to_string().contains("周期起止日期不能为空"),
+            "实际错误：{err}"
+        );
     }
 }

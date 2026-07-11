@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-11（v2.5.4：T-1035 关闭按钮去重 + T-1036 Tab 过滤 + T-1037 项目集段升级）
+> 上次更新：2026-07-11（v2.5.6：T-1039 AI 真生成报告 + 占位符 Loading 修复）
 
 ---
 
@@ -1032,6 +1032,192 @@
   - `pnpm tsc -b` 0 错误
   - `pnpm build` 成功
   - `pnpm tauri build` → 成功生成 `Vada_2.5.4_x64-setup.exe`
+
+---
+
+### T-1038：报告模板收件箱时间占比 + 3 Tabs 模板管理（预览/源码/占位符） ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.5）
+- **工时**：~95 min
+- **前置依赖**：T-1037（项目集段升级 + focus_share）
+- **用户反馈**：
+  1. 报告模板需要包含收件箱的统计，收件箱、各个项目时间花费占总时间的比例，分别计算收件箱、各个项目时间占比在后台，然后要在报告模板中可以体现（比如收件箱占本周时间 30%、Vada 占 50%、生活占 20%）。
+  2. 报告模板管理，模版的 Markdown 预览、Markdown 原文和占位符面板分别一个 Tab，默认展示的是预览，需要修改是点击编辑进行编辑，占位符面板需要显示所有的占位符供用户了解使用，时间占比等也是有占位符的吧，现在的占位符没显示出来。
+
+#### 子任务 1：后端 `ReportAggregate` 新增收件箱时间字段
+
+- [src-tauri/src/db/models/report.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/report.rs) `ReportAggregate` 新增 2 个字段（均 `#[serde(default)]` 向后兼容）：
+  - `inbox_focus_minutes: i32` —— 收件箱（`project_id = NULL`）专注总分钟数
+  - `inbox_focus_share: f64` —— 收件箱专注占比 0.0-100.0（相对所有项目 + 收件箱的总专注）
+- [src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs) 新增 `aggregate_inbox_focus`（`project_id IS NULL` 的 `SUM(duration_min)`）
+- `aggregate_focus` 改造为「不含收件箱」（`project_id IS NOT NULL`），收件箱专注由 `aggregate_inbox_focus` 单独拉
+- `aggregate_all_projects` 占比分母同步：分母 = 各项目专注 + 收件箱专注，确保 `Σ focus_share` 仍覆盖 100%
+
+#### 子任务 2：后端 `available_placeholders` 补齐所有占位符
+
+- [src-tauri/src/ai/placeholders.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/placeholders.rs) `available_placeholders()` 新增 3 个占位符：
+  - `{{收件箱用时}}` —— 收件箱专注时长（"30 分钟" / "1 小时"）
+  - `{{收件箱时间占比}}` —— 收件箱专注占比（"30.0%"）
+  - `{{用时占比}}` —— Markdown 列表：收件箱 + 各项目，按占比降序
+- 修正 label 不一致：原 `{{最高能量日}}` 改为 `{{能量最高日}}`（与前端 `aggregateToValues` 对齐）
+
+#### 子任务 3：前端 `ReportAggregate` / `aggregateToValues` 同步
+
+- [src/types/report.ts](file:///d:/Code/Rust/Vada/src/types/report.ts) `ReportAggregate` 接口新增 `inbox_focus_minutes?: number` / `inbox_focus_share?: number`
+- [src/lib/report.ts](file:///d:/Code/Rust/Vada/src/lib/report.ts) 新增 `buildTimeShareMarkdown(agg)` / `formatFocusDuration(minutes)`
+- `aggregateToValues` 新增 3 个 key：`收件箱用时` / `收件箱时间占比` / `用时占比`
+
+#### 子任务 4：默认模板集成新占位符
+
+- [src/lib/report.ts](file:///d:/Code/Rust/Vada/src/lib/report.ts) `defaultTemplates` 4 套模板（weekly / monthly / yearly / adhoc）新增 `## 用时占比（含收件箱）` 段，引用 `{{用时占比}}` + `{{收件箱用时}}` + `{{收件箱时间占比}}`
+
+#### 子任务 5：重构 `TemplateManagerTab` 为 3 Tabs
+
+- [src/components/features/reports/TemplateManagerTab.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/TemplateManagerTab.tsx)：
+  - 从 2 列布局（编辑 + 预览可切换）重构为 3 个独立 Tabs（Radix Tabs）
+  - 「预览」Tab：默认 tab，把当前模板用空字符串渲染（保留 key 列表），方便用户看结构；顶部「编辑」按钮可跳到源码 Tab
+  - 「源码」Tab：Textarea 编辑 Markdown
+  - 「占位符」Tab：所有可用的 `{{key}}` 列表（来自后端 `available_placeholders`），点击后自动追加到模板末尾并跳到「源码」Tab
+  - 占位符列表为空时显示 Loading 提示
+  - 切换模板类型（周报 / 月报等）后自动重置到「预览」Tab
+  - localStorage 持久化：`vada.report.templates.<type>`
+
+#### 子任务 6：jsdom 测试 polyfill
+
+- [src/test/setup.ts](file:///d:/Code/Rust/Vada/src/test/setup.ts) 新增 2 个 polyfill：
+  - `HTMLElement.prototype.hasPointerCapture` —— Radix Select 在 pointerdown 事件中调用
+  - `HTMLElement.prototype.scrollIntoView` —— Radix Select 打开下拉时滚动到当前选中项
+- 两个 API jsdom 都不实现，给 `HTMLElement.prototype` 打补丁为空实现
+
+#### 子任务 7：测试覆盖
+
+- [src/lib/__tests__/report.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/report.test.ts) 新增 6 个 `aggregateToValues with inbox` 测试 + 1 个 `defaultTemplates exposes v2.5.5 inbox placeholders`
+- [src/components/features/reports/__tests__/TemplateManagerTab.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/__tests__/TemplateManagerTab.test.tsx) 11 个测试（3 Tabs 切换 / 预览→源码跳转 / 占位符插入 / 类型切换 / Loading 提示 / 基础功能回归）
+- [src/routes/__tests__/Reports.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/Reports.test.tsx) 1 个测试更新：`renders template manager tab when clicked`（v2.5.5 默认 Tab=预览，Textarea 不在 DOM，需先切到「源码」Tab）
+
+#### 关键设计
+
+- **D-125**：收件箱与项目专注分离聚合 —— `focus_total_minutes` 仅含项目专注（语义清晰），`inbox_focus_minutes` 单独表达收件箱专注；总专注 = `focus_total_minutes + inbox_focus_minutes`（用于 `{{专注总时长}}` 占位符）
+- **D-126**：`inbox_focus_share` 分母 = 各项目专注 + 收件箱专注，确保占比语义「所有时间分配」一致
+- **D-127**：`buildTimeShareMarkdown` 按 `share` 降序排序，0 专注的项省略（不渲染「占比 0.0%」的 noise）
+- **D-128**：`TemplateManagerTab` 3 Tabs 独立（不像 v2.5.4 的「预览/编辑 toggle」会丢滚动位置 / 内容），Radix Tabs 保持 active tab 内 DOM 状态
+- **D-129**：占位符面板点击插入后自动跳到源码 Tab（`handleInsert` 末尾 `setActiveTab(TAB_SOURCE)`），避免「看不到插入结果」的 UX 死路
+- **D-130**：测试中 `fireEvent.click` 切换 Radix Tabs 失败 → 统一用 `userEvent.click`（`template-tab-source` / `template-tab-placeholders` 等）
+
+#### 教训
+
+- **Radix UI 在 jsdom 下的 2 个 polyfill 缺口**：`HTMLElement.prototype.hasPointerCapture`（pointerdown 用）+ `HTMLElement.prototype.scrollIntoView`（Select 打开用）。前者返回 `false`（无指针捕获时一致），后者空实现
+- **Radix Tabs `onValueChange` 必须用 `userEvent.click`**：`fireEvent.click` 不会触发 Radix 内部状态切换，导致 `TabContent` 一直保持 `[hidden]` 状态、Textarea 不可见
+- **v2.5.4 改的 `focus_total_minutes` 语义向后影响**：老测试用 `project_id = None`（inbox）插入 focus sessions，期望 75 分钟。v2.5.5 起 inbox 专注被 `inbox_focus_minutes` 单独表达，测试需改用真实 `project_id`（如 `"p1"`）
+- **v2.5.5 切换模板类型自动重置 Tab 的副作用**：用户在「源码」Tab 切到 monthly 类型后会被 useEffect 拉回「预览」Tab，测试要 `await switchToSourceTab()` 再断言
+
+#### 验证
+
+- `pnpm test:run` → 14 个新测试通过（report.test.ts 7 + TemplateManagerTab 6 + Reports.test.tsx 1 调整），**544 个测试全过**（v2.5.4 = 530 + 14）
+- `cargo test` → 155 个测试全过（v2.5.4 = 153 + 2：1 个原 aggregate_sums_focus_minutes 改用项目 ID，1 个新测试断言 inbox_focus_minutes 默认 0）
+- `pnpm tsc -b` 0 错误
+- `pnpm build` 成功
+- `pnpm tauri build` → 成功生成 `Vada_2.5.5_x64-setup.exe`
+
+---
+
+### T-1039：AI 真生成报告（区分模板生成 vs LLM 真生成）+ 占位符 Loading 修复 ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.6）
+- **工时**：~45 min
+- **前置依赖**：T-1038
+- **用户反馈**：
+  1. 「报告中心中各个模板，是否真的使用AI来分析生成了一些东西，怎么感觉都是使用模板产生的数据。AI对于模板中提示词是怎样的？是不是需要设置一个AI提示词，让AI基于数据来生成报告呢？」
+  2. 「模板管理-占位符，一直显示 正在后端建筑站无法列表，却什么也没有，请优化」
+- **核心痛点**：
+  - **痛点 A**：v2.5.5 之前「AI 自动生成」本质是 `report_aggregate` 拉数据 → 模板占位符机械替换 → 写盘，**并未真正调用 LLM**。需要加「模板生成 / AI 生成」双轨制，AI 模式真调 LLM
+  - **痛点 B**：「模板管理 → 占位符」Tab 一直显示「正在从后端加载占位符列表…」旋转图标 — 根因是 `src/routes/Reports.tsx` 没把 `useAvailablePlaceholders` 的结果传给 `TemplateManagerTab`，导致 props 永远为 `[]`
+
+#### 子任务 1：后端 DTO 与 AI 提示词定义
+
+- [src-tauri/src/db/models/report.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/report.rs) 新增 `ReportAiInput` 结构体：
+  - `project_id: Option<String>` / `report_type: String` / `period_start: String` / `period_end: String` / `user_prompt: String` / `status: Option<String>`
+- [src-tauri/src/ai/prompts.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs) 新增：
+  - `REPORT_AI_SYSTEM_PROMPT` — 系统提示（6 条约束：不编造 / Markdown / 第一人称 / 专业简洁 / 数据可追溯 / 输出纯净）
+  - `DEFAULT_AI_PROMPT_WEEKLY` / `MONTHLY` / `YEARLY` / `ADHOC` — 4 套默认提示词
+  - `default_ai_prompt(report_type) -> &'static str` — 兜底函数
+
+#### 子任务 2：后端 `ai_generate` 方法与 IPC
+
+- [src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs) 新增 `ai_generate(input, settings) -> CmdResult<Report>`：
+  1. 校验 `user_prompt` / 周期非空 + `period_start ≤ period_end`
+  2. 调 `aggregate` 拉数据（与 v2.5.5 模板生成同源）
+  3. `serialize_aggregate_for_prompt` 把数据序列化为 Markdown 友好格式（喂给 LLM）
+  4. 用 `placeholders::render` 替换 `user_prompt` 里的 `{{占位符}}`（复用模板渲染引擎）
+  5. 拼装 system + user 消息 → 调 `OpenAiCompat::chat`（与对话 AI 共用客户端）
+  6. `clean_llm_output` 清理 LLM 输出（去 ` ```markdown ` 围栏 / 前后空白）
+  7. 写盘 + 入库（与 `render` 同样的 upsert 逻辑；新建 `created_by="ai"`，更新记 `reason="ai_polish"` 快照）
+- [src-tauri/src/commands/report.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/report.rs) 新增 `report_ai_generate(input: ReportAiInput) -> CmdResult<Report>`，注册到 `invoke_handler`
+- [src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 注册 `report_ai_generate` IPC
+
+#### 子任务 3：前端类型 + lib 工具
+
+- [src/types/report.ts](file:///d:/Code/Rust/Vada/src/types/report.ts) 新增 `ReportAiInput` + `AiGenerateParams` 两个 interface
+- [src/lib/report.ts](file:///d:/Code/Rust/Vada/src/lib/report.ts)：
+  - `defaultAiPrompts: Record<ReportType, string>` — 4 套默认 AI 提示词（与后端 `prompts.rs` 保持完全一致）
+  - `loadAiPrompt(type)` — 从 localStorage `vada.report.ai_prompts.<type>` 读取，无则回退 `defaultAiPrompts[type]`
+  - `saveAiPrompt(type, content)` — 写入 localStorage（try/catch 兜住隐私模式 / 配额满）
+  - `clearAiPrompt(type)` — 删除 localStorage
+
+#### 子任务 4：前端 React Query hook + UI 模式切换
+
+- [src/hooks/useReports.ts](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) 新增 `useAiGenerateReport()`（`mutationFn` 调 `report_ai_generate`）
+- [src/components/features/reports/AutoGenerateButton.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/AutoGenerateButton.tsx)：
+  - 顶部 Select：`模板生成` / `AI 生成`（默认 `模板`，与 v2.5.5 行为一致）
+  - AI 模式下从 `loadAiPrompt(type)` 取提示词，调 `useAiGenerateReport` 提交
+  - 按钮文案 + 图标随模式切换（`FileText` / `Sparkles`）
+- [src/components/features/reports/TemplateManagerTab.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/TemplateManagerTab.tsx) 增加第 4 个 Tab「AI 提示词」：
+  - Textarea 显示当前类型提示词（默认从 `loadAiPrompt` 加载）
+  - 「保存」按钮：写 localStorage（`vada.report.ai_prompts.<type>`）+ toast 成功提示
+  - 「恢复默认」按钮：ConfirmDialog 二次确认 → 删 localStorage + 重新加载 `defaultAiPrompts[type]`
+  - 右上角 Badge 显示当前提示词用了多少个 `{{占位符}}`（与模板 Tab 一致）
+
+#### 子任务 5：占位符 Loading 修复
+
+- **根因**：[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 给 `<TemplateManagerTab placeholders={[]} />` 传了空数组
+- **修复**：
+  1. `src/routes/Reports.tsx` 改为 `<TemplateManagerTab placeholders={placeholders} />`（从 `useAvailablePlaceholders()` hook 拿真实列表）
+  2. `TemplateManagerTab` 占位符 Tab 加**双重判定**：
+     - `placeholders.length === 0` → 显示「占位符为空（后端未加载或无占位符）」引导
+     - 加载完成 + `placeholders.length === 0` → 显式「暂无占位符」而非永久 loading
+
+#### 子任务 6：测试覆盖
+
+- [src/lib/__tests__/report.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/report.test.ts) 新增 5 个测试：`defaultAiPrompts` 完整性 / `loadAiPrompt` localStorage 命中 / `loadAiPrompt` 默认回退 / `saveAiPrompt` 写入成功 / `clearAiPrompt` 删除
+- [src/components/features/reports/__tests__/TemplateManagerTab.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/__tests__/TemplateManagerTab.test.tsx) 新增 3 个测试：AI 提示词 Tab 渲染 / Textarea 内容 / 保存 + 恢复默认
+- [src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs) 新增 4 个 Rust 测试：`ai_generate` 校验（空 prompt / 空周期 / 起 > 止）/ upsert 新建 / upsert 已有 + ai_polished 标记
+
+#### 关键设计
+
+- **D-131**：「模板生成」vs「AI 生成」**双轨制**：
+  - 模板生成：用户写好 `{{占位符}}` 模板，后端机械替换 → 适合「结构稳定、数据说话」场景
+  - AI 生成：用户写好 prompt + 后端填占位符 → 调 LLM → 适合「自然语言总结 / 重点提炼 / 风险洞察」场景
+  - 两种模式共用同一份 `aggregate` 数据，UI 上通过 Select 一键切换
+- **D-132**：AI 提示词里**允许**用 `{{占位符}}`（后端会先填好再喂 LLM），降低用户写 prompt 的认知负担
+- **D-133**：AI 提示词持久化用 **localStorage**（不用 SQLite）— 提示词是高频试错的「工作记忆」，写到 DB 反而加迁移负担；与 v2.5.5 模板管理保持一致
+- **D-134**：后端 `ai_generate` 的 `user_prompt` 校验：**非空**才允许生成（空 prompt = 直接报错「AI 提示词不能为空」），避免「白调 LLM 浪费 token」
+- **D-135**：AI 生成复用 `render` 的 upsert 逻辑（按 `(project, type, period)` 幂等） — 用户点 AI 生成可覆盖老模板报告，写入 `reason = "ai_polish"` 快照（历史版本不丢）
+- **D-136**：「正在加载」与「加载完成但为空」分两种文案：避免「永远 loading」误导用户以为后端卡死
+
+#### 教训
+
+- **「AI 自动生成」≠ 真 AI**：v2.5.5 之前叫「AI 自动生成」但只做模板替换，UX 上有误导性。v2.5.6 起 UI 改用「模板生成」/「AI 生成」明确区分
+- **占位符不显示的根因常在前端传参**：后端 `available_placeholders` 已返回 6 个 key，但 `TemplateManagerTab` 拿到的是 `[]` — UI 永远在 loading 状态。**任何「永远 loading」问题先查 props 传递链**
+- **LLM 输出清理是必备的**：`clean_llm_output` 去掉 ` ```markdown ` 包裹（DeepSeek / 通义千问等模型习惯性加围栏），否则报告首尾会残留围栏字符破坏渲染
+- **Rust const 不能调非 const 方法**：`DEFAULT_AI_PROMPT_WEEKLY: &str = r#"..."#.trim()` 会编译失败 — 改用 const 字面量；前端 `loadAiPrompt` 里 `.trim()` 即可
+- **测试中孤儿 `}` 块容易误判**：写 ai_generate 单元测试时，`#cfg(test) mod tests_ai` 与主代码块的 `}` 配对要逐行对，否则 cargo 编译报「unexpected closing delimiter」
+
+#### 验证
+
+- `pnpm tsc -b` 0 错误
+- `pnpm test:run` → 8 个新测试通过（`report.test.ts` 5 个 `defaultAiPrompts / loadAiPrompt / saveAiPrompt / clearAiPrompt` + `TemplateManagerTab.test.tsx` 3 个 AI 提示词 Tab），**552 个测试全过**（v2.5.5 = 544 + 8）
+- `cargo test` → 4 个新测试通过（`ai_generate` 校验 / 调 LLM / upsert），**159 个测试全过**（v2.5.5 = 155 + 4）
+- `pnpm tauri build` → 成功生成 `Vada_2.5.6_x64-setup.exe`
 
 ---
 

@@ -12,6 +12,7 @@ const mockStats = vi.fn();
 const mockPlaceholders = vi.fn();
 const mockAggregate = vi.fn();
 const mockAutoRun = vi.fn();
+const mockAiRun = vi.fn();
 const mockConfirm = vi.fn();
 
 vi.mock("@/hooks/useReports", () => ({
@@ -25,6 +26,11 @@ vi.mock("@/hooks/useReports", () => ({
   useRestoreReportVersion: () => ({ mutate: vi.fn(), isPending: false }),
   useAutoGenerateReport: () => ({
     run: mockAutoRun,
+    isPending: false,
+    error: null,
+  }),
+  useAiGenerateReport: () => ({
+    run: mockAiRun,
     isPending: false,
     error: null,
   }),
@@ -93,6 +99,18 @@ describe("Reports page (v2.5.0 dual-panel)", () => {
       generated_at: "2026-07-12T10:00:00Z",
       status: "draft",
     });
+    mockAiRun.mockResolvedValue({
+      id: "r-ai-new",
+      project_id: null,
+      report_type: "weekly",
+      period_start: "2026-07-06",
+      period_end: "2026-07-12",
+      file_path: "/tmp/r-ai-new.md",
+      title: "AI 新生成报告",
+      ai_polished: 1,
+      generated_at: "2026-07-12T10:00:00Z",
+      status: "draft",
+    });
     mockConfirm.mockResolvedValue(true);
   });
 
@@ -157,6 +175,9 @@ describe("Reports page (v2.5.0 dual-panel)", () => {
     render(wrap(<Reports />));
     await user.click(screen.getByTestId("report-tab-templates"));
     expect(screen.getByTestId("template-manager-tab")).toBeInTheDocument();
+    // v2.5.5：默认 Tab 是「预览」，Textarea 不在 DOM（被 Radix Tabs 隐藏）
+    // 切到「源码」Tab 后 Textarea 才出现
+    await user.click(screen.getByTestId("template-tab-source"));
     expect(screen.getByTestId("template-textarea")).toBeInTheDocument();
   });
 

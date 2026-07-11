@@ -225,6 +225,35 @@ pub struct ReportRenderInput {
     pub status: Option<String>,
 }
 
+/// v2.5.6 (T-1039)：AI 真生成输入
+///
+/// 流程：
+/// 1. 调 `aggregate` 拉数据（按 project_id + 周期）
+/// 2. 拼装 system / user prompt（user_prompt + JSON 序列化数据）
+/// 3. 调 OpenAI 兼容 LLM 生成 Markdown
+/// 4. 写入磁盘 .md 文件 + 入库（与 `render` 同样的 upsert 逻辑）
+///
+/// 与 `ReportRenderInput` 区别：
+/// - 无 template：AI 是基于数据 + 提示词自由发挥，不依赖占位符模板
+/// - 多一个 `user_prompt`：用户在「模板管理」Tab 自定义的 AI 提示词
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportAiInput {
+    /// 关联项目 ID（None 表示全局）
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// 报告类型
+    pub report_type: String,
+    /// 周期起始
+    pub period_start: String,
+    /// 周期结束
+    pub period_end: String,
+    /// 用户自定义 AI 提示词（来自「模板管理 → AI 提示词」）
+    pub user_prompt: String,
+    /// 状态（默认 draft）
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
 /// 报告统计（按类型聚合）
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ReportStats {
@@ -349,4 +378,11 @@ pub struct ReportAggregate {
     pub pending_amount: f64,
     /// 收款率（0.0-100.0）
     pub received_rate: f64,
+    // v2.5.5 (T-1038) 收件箱时间统计
+    /// 收件箱（project_id = NULL）专注总分钟数
+    #[serde(default)]
+    pub inbox_focus_minutes: i32,
+    /// 收件箱专注占比 0.0-100.0（相对所有项目 + 收件箱的总专注）
+    #[serde(default)]
+    pub inbox_focus_share: f64,
 }

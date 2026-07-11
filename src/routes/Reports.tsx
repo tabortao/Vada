@@ -13,6 +13,7 @@ import { TemplateManagerTab } from "@/components/features/reports/TemplateManage
 import { PeriodRangePicker } from "@/components/features/reports/PeriodRangePicker";
 import { AutoGenerateButton } from "@/components/features/reports/AutoGenerateButton";
 import {
+  useReportPlaceholders,
   useReportStats,
 } from "@/hooks/useReports";
 import {
@@ -57,6 +58,9 @@ export function Reports() {
   }>(initialRange);
 
   const { data: stats } = useReportStats();
+  // v2.5.6 / T-1039：占位符列表（来自后端 `available_placeholders`）
+  // 之前 v2.5.5 写死 `placeholders={[]}` → 占位符 Tab 永远显示 Loading
+  const { data: placeholders = [] } = useReportPlaceholders();
 
   // 切顶部 Tab 时，重置时间范围到当前周期 + 清空选中的报告
   useEffect(() => {
@@ -222,7 +226,9 @@ export function Reports() {
               className="mt-3"
               data-testid="report-tab-content-templates"
             >
-              <TemplateManagerTab placeholders={[]} />
+              {/* v2.5.6 / T-1039：把 useReportPlaceholders() 拉到的占位符列表传下去
+                  （之前 hard-code placeholders={[]} 导致占位符 Tab 永远 Loading） */}
+              <TemplateManagerTab placeholders={placeholders} />
             </TabsContent>
           </Tabs>
         </div>

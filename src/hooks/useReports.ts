@@ -3,10 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
 import { aggregateToValues } from "@/lib/report";
 import type {
+  AiGenerateParams,
   Placeholder,
   Report,
   ReportAggregate,
   ReportAggregateInput,
+  ReportAiInput,
   ReportAutoInput,
   ReportContent,
   ReportFilter,
@@ -246,5 +248,59 @@ export function useAutoGenerateReport() {
     },
     isPending: aggregateMut.isPending || renderMut.isPending,
     error: aggregateMut.error ?? renderMut.error,
+  };
+}
+
+/**
+ * v2.5.6 / T-1039：AI 真生成报告（区别于 `useAutoGenerateReport` 模板生成）
+ *
+ * **关键区别**：
+ * - `useAutoGenerateReport` → 后端只做模板占位符替换（不调 LLM）
+ * - `useAiGenerateReport`   → 后端真的会调 OpenAI 兼容 LLM 生成报告内容
+ *
+ * 工作流：
+ * 1. 调后端 `report_ai_generate`（内部会：aggregate 拉数据 → 拼 prompt → 调 LLM → 写盘入库）
+ * 2. 后端用 `user_prompt` 里的 `{{占位符}}` + 真实周期数据拼成最终 prompt
+ * 3. LLM 输出清洗（去掉 ``` 围栏 / 首尾空白）后存为报告 .md
+ *
+ * 入参 `AiGenerateParams`：
+ * - `input`：周期聚合输入（project_id / report_type / period_start / period_end）
+ * - `user_prompt`：用户自定义 AI 提示词（已从 localStorage 加载）
+ *
+ * 调用方在调用前需用 `loadAiPrompt(type)` 加载 user_prompt，本 hook 不再嵌套读取副作用。
+ */
+export function useAiGenerateReport() {
+  const qc = useQueryClient();
+  const aiMut = useMutation({
+    mutationFn: (input: ReportAiInput) =>
+      call<Report>("report_ai_generate", { input }),
+    onSuccess: (report) => {
+      // 跟 useAutoGenerateReport 一致：刷历史列表 + 统计 + 缓存当前报告
+      qc.invalidateQueries({ queryKey: ["reports", "list"] });
+      qc.invalidateQueries({ queryKey: ["reports", "stats"] });
+      qc.setQueryData(["reports", "get", report.id], report);
+    },
+  });
+
+  return {
+    /**
+     * 触发 AI 真生成（后端调 LLM）
+     *
+     * 与 `useAutoGenerateReport.run` 的 API 形式对称，方便上层 AutoGenerateButton 切换模式。
+     */
+    run: async (params: AiGenerateParams): Promise<Report> => {
+      const projectId = params.input.project_id ?? null;
+      const report = await aiMut.mutateAsync({
+        project_id: projectId,
+        report_type: params.input.report_type,
+        period_start: params.input.period_start,
+        period_end: params.input.period_end,
+        user_prompt: params.user_prompt,
+        status: params.status ?? "draft",
+      });
+      return report;
+    },
+    isPending: aiMut.isPending,
+    error: aiMut.error,
   };
 }

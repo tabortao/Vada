@@ -294,6 +294,9 @@ function makeAggregate(over: Partial<ReportAggregate> = {}): ReportAggregate {
     received_amount: 0,
     pending_amount: 0,
     received_rate: 0,
+    // v2.5.5 (T-1038) 收件箱时间统计（默认值 0，老 payload 向后兼容）
+    inbox_focus_minutes: 0,
+    inbox_focus_share: 0,
     ...over,
   };
 }
@@ -717,5 +720,163 @@ describe("aggregateToValues with taskByProject (v2.5.4)", () => {
     expect(projMd).toContain("    - ✅ 出图");
     expect(projMd).toContain("  - 进行中（1）：");
     expect(projMd).toContain("    - 🔄 校对");
+  });
+});
+
+// =============================================================================
+// T-1038 / v2.5.5：收件箱时间占比占位符
+// =============================================================================
+
+describe("aggregateToValues with inbox (v2.5.5)", () => {
+  it("收件箱 0 分钟时占位符 = '0 分钟' / '0.0%' / 用时占比='无'", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        inbox_focus_minutes: 0,
+        inbox_focus_share: 0,
+        projects: [],
+      }),
+    );
+    expect(v["收件箱用时"]).toBe("0 分钟");
+    expect(v["收件箱时间占比"]).toBe("0.0%");
+    expect(v["用时占比"]).toBe("无");
+  });
+
+  it("收件箱 + 单项目时用时占比按降序排列", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        inbox_focus_minutes: 30, // 收件箱 30 分钟
+        inbox_focus_share: 30.0,
+        projects: [
+          {
+            id: "p1",
+            name: "Vada",
+            phase: "开发",
+            progress: 50,
+            focus_minutes: 70, // 项目 70 分钟
+            focus_share: 70.0,
+          },
+        ],
+      }),
+    );
+    expect(v["收件箱用时"]).toBe("30 分钟");
+    expect(v["收件箱时间占比"]).toBe("30.0%");
+    // Vada 70% > 收件箱 30% → Vada 在前
+    expect(v["用时占比"]).toBe(
+      "- Vada: 70.0%（1 小时 10 分钟）\n- 收件箱: 30.0%（30 分钟）",
+    );
+  });
+
+  it("收件箱 + 多项目 + 整小时用时（无 0 分钟尾巴）", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        inbox_focus_minutes: 60, // 1 小时
+        inbox_focus_share: 20.0,
+        projects: [
+          {
+            id: "p1",
+            name: "Vada",
+            phase: null,
+            progress: 100,
+            focus_minutes: 120, // 2 小时
+            focus_share: 40.0,
+          },
+          {
+            id: "p2",
+            name: "生活",
+            phase: "日常",
+            progress: 80,
+            focus_minutes: 120, // 2 小时
+            focus_share: 40.0,
+          },
+        ],
+      }),
+    );
+    // 排序：Vada 40% / 生活 40% / 收件箱 20%
+    expect(v["用时占比"]).toBe(
+      "- Vada: 40.0%（2 小时）\n- 生活: 40.0%（2 小时）\n- 收件箱: 20.0%（1 小时）",
+    );
+  });
+
+  it("focus_minutes=0 的项目在用时占比中省略", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        inbox_focus_minutes: 60,
+        inbox_focus_share: 50.0,
+        projects: [
+          {
+            id: "p1",
+            name: "活跃",
+            phase: "施工",
+            progress: 80,
+            focus_minutes: 60,
+            focus_share: 50.0,
+          },
+          {
+            id: "p2",
+            name: "闲置",
+            phase: "归档",
+            progress: 100,
+            focus_minutes: 0, // 无专注
+            focus_share: 0,
+          },
+        ],
+      }),
+    );
+    // 闲置项目省略；活跃 + 收件箱 各占 50%（顺序由 stable sort 决定，仅断言内容）
+    const md = v["用时占比"] as string;
+    expect(md).toContain("活跃: 50.0%（1 小时）");
+    expect(md).toContain("收件箱: 50.0%（1 小时）");
+    expect(md).not.toContain("闲置");
+  });
+
+  it("inbox_focus_minutes / share 缺失时（老 payload）默认 0", () => {
+    const agg = makeAggregate({ projects: [] });
+    // 模拟 v2.5.4 之前的后端 payload（字段是 optional，设为 undefined 即可走兜底）
+    agg.inbox_focus_minutes = undefined;
+    agg.inbox_focus_share = undefined;
+    const v = aggregateToValues(agg);
+    expect(v["收件箱用时"]).toBe("0 分钟");
+    expect(v["收件箱时间占比"]).toBe("0.0%");
+    expect(v["用时占比"]).toBe("无");
+  });
+
+  it("模板中的 {{用时占比}} / {{收件箱用时}} / {{收件箱时间占比}} 都能被替换", () => {
+    const tpl = `## 用时占比
+
+{{用时占比}}
+
+> 收件箱：{{收件箱用时}}（{{收件箱时间占比}}）
+`;
+    const v = aggregateToValues(
+      makeAggregate({
+        inbox_focus_minutes: 30,
+        inbox_focus_share: 30.0,
+        projects: [
+          {
+            id: "p1",
+            name: "Vada",
+            phase: null,
+            progress: 100,
+            focus_minutes: 70,
+            focus_share: 70.0,
+          },
+        ],
+      }),
+    );
+    const out = renderTemplate(tpl, v);
+    expect(out).toContain("- Vada: 70.0%（1 小时 10 分钟）");
+    expect(out).toContain("- 收件箱: 30.0%（30 分钟）");
+    expect(out).toContain("> 收件箱：30 分钟（30.0%）");
+  });
+});
+
+describe("defaultTemplates exposes v2.5.5 inbox placeholders", () => {
+  it("weekly / monthly / yearly / adhoc 模板都包含 {{用时占比}} / {{收件箱用时}} / {{收件箱时间占比}}", () => {
+    for (const t of ["weekly", "monthly", "yearly", "adhoc"] as const) {
+      const keys = extractPlaceholderKeys(defaultTemplates[t]);
+      expect(keys).toContain("用时占比");
+      expect(keys).toContain("收件箱用时");
+      expect(keys).toContain("收件箱时间占比");
+    }
   });
 });

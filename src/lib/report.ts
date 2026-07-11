@@ -1,5 +1,7 @@
 // 报告相关纯函数：占位符渲染 / 周期键生成 / T-1027 时间范围选项 + aggregateToValues
 
+import { toast } from "sonner";
+
 import type {
   PeriodRangeOption,
   ProjectSummary,
@@ -37,7 +39,7 @@ export const defaultTemplates: Record<ReportType, string> = {
 ## 数据
 
 - 完成任务：{{完成任务数}} / {{总任务数}}（{{完成率}}）
-- 专注总时长：{{专注总时长}}
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次，平均 {{平均专注时长}}）
 - 平均能量：{{能量均值}}
 
 ## 项目集
@@ -46,6 +48,12 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 > 每个项目依次展示：阶段 · 周期内已完成/总数 · 完成率 · 用时 · 全局占比；
 > 项目下挂载「已完成 / 进行中」具体任务清单。
+
+## 用时占比（含收件箱）
+
+{{用时占比}}
+
+> 收件箱：{{收件箱用时}}（{{收件箱时间占比}}）
 
 ## 下周计划
 
@@ -66,7 +74,7 @@ export const defaultTemplates: Record<ReportType, string> = {
 ## 数据
 
 - 完成任务：{{完成任务数}} / {{总任务数}}（{{完成率}}）
-- 专注总时长：{{专注总时长}}
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次）
 - 平均能量：{{能量均值}}
 
 ## 项目状态
@@ -75,6 +83,12 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 > 每个项目依次展示：阶段 · 周期内已完成/总数 · 完成率 · 用时 · 全局占比；
 > 项目下挂载「已完成 / 进行中」具体任务清单。
+
+## 用时占比（含收件箱）
+
+{{用时占比}}
+
+> 收件箱：{{收件箱用时}}（{{收件箱时间占比}}）
 
 ## 收款
 
@@ -92,7 +106,7 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 - 总任务：{{总任务数}}
 - 完成：{{完成任务数}}（{{完成率}}）
-- 专注总时长：{{专注总时长}}
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次）
 - 平均能量：{{能量均值}}
 
 ## 项目集
@@ -101,6 +115,12 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 > 每个项目依次展示：阶段 · 周期内已完成/总数 · 完成率 · 用时 · 全局占比；
 > 项目下挂载「已完成 / 进行中」具体任务清单。
+
+## 用时占比（含收件箱）
+
+{{用时占比}}
+
+> 收件箱：{{收件箱用时}}（{{收件箱时间占比}}）
 
 ## 亮点
 
@@ -125,7 +145,7 @@ export const defaultTemplates: Record<ReportType, string> = {
 ## 数据
 
 - 完成任务：{{完成任务数}} / {{总任务数}}
-- 专注总时长：{{专注总时长}}
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次）
 
 ## 项目集
 
@@ -133,6 +153,12 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 > 每个项目依次展示：阶段 · 周期内已完成/总数 · 完成率 · 用时 · 全局占比；
 > 项目下挂载「已完成 / 进行中」具体任务清单。
+
+## 用时占比（含收件箱）
+
+{{用时占比}}
+
+> 收件箱：{{收件箱用时}}（{{收件箱时间占比}}）
 `,
   risk: `# 风险扫描（{{报告周期}}）
 
@@ -639,5 +665,258 @@ export function aggregateToValues(
     已收款: `${agg.received_amount.toFixed(2)}`,
     待收款: `${agg.pending_amount.toFixed(2)}`,
     收款率: `${agg.received_rate.toFixed(1)}%`,
+    // v2.5.5 (T-1038) 收件箱时间统计
+    收件箱用时: formatFocusDuration(agg.inbox_focus_minutes ?? 0),
+    收件箱时间占比: `${(agg.inbox_focus_share ?? 0).toFixed(1)}%`,
+    用时占比: buildTimeShareMarkdown(agg),
   };
+}
+
+/**
+ * v2.5.5 (T-1038)：渲染收件箱 / 各项目时间占比 Markdown 列表
+ *
+ * - 格式：`- 收件箱: 30.0%（5 小时）` / `- Vada: 50.0%（3 小时 30 分钟）`
+ * - 排序：按占比降序（专注 0 的项省略）
+ * - 单项目模式：仍展示「收件箱 + 该项目」2 行
+ * - 无专注时返回 "无"
+ *
+ * 实现说明：
+ * - 复用 `agg.inbox_focus_minutes` / `agg.inbox_focus_share`（后端已聚合）
+ * - 复用 `agg.projects` 中各项目的 `focus_minutes` / `focus_share`
+ * - 不增加新字段，纯前端组合
+ */
+function buildTimeShareMarkdown(agg: ReportAggregate): string {
+  type Item = { name: string; minutes: number; share: number };
+  const items: Item[] = [];
+
+  // 收件箱
+  const inboxMin = agg.inbox_focus_minutes ?? 0;
+  const inboxShare = agg.inbox_focus_share ?? 0;
+  if (inboxMin > 0) {
+    items.push({ name: "收件箱", minutes: inboxMin, share: inboxShare });
+  }
+
+  // 各项目
+  for (const p of agg.projects ?? []) {
+    const min = p.focus_minutes ?? 0;
+    const share = p.focus_share ?? 0;
+    if (min > 0) {
+      items.push({ name: p.name, minutes: min, share });
+    }
+  }
+
+  if (items.length === 0) return "无";
+  items.sort((a, b) => b.share - a.share);
+  return items
+    .map(
+      (it) =>
+        `- ${it.name}: ${it.share.toFixed(1)}%（${formatFocusDuration(it.minutes)}）`,
+    )
+    .join("\n");
+}
+
+/** v2.5.5 (T-1038)：复用 `renderTimeSeg` 的时间格式（去前缀"· 用时"） */
+function formatFocusDuration(minutes: number): string {
+  if (minutes <= 0) return "0 分钟";
+  if (minutes < 60) return `${minutes} 分钟`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
+}
+
+// =============================================================================
+// T-1039 / v2.5.6：AI 提示词管理（前端 localStorage 持久化）
+// =============================================================================
+
+/**
+ * v2.5.6 / T-1039：默认 AI 提示词（前端版本）
+ *
+ * - 与后端 `src-tauri/src/ai/prompts.rs::DEFAULT_AI_PROMPT_*` 内容保持一致
+ * - 后端 const 字符串末尾会带 `\n`（Rust const 不允许 `.trim()`），前端版本手动 trim
+ *   便于 UI 文本框显示更干净
+ * - 用户在「模板管理 → AI 提示词」Tab 编辑后存 localStorage
+ *
+ * **同步约定**：
+ * - 改后端 `prompts.rs` 的内容时，必须同步改这里（前端"恢复默认"按钮依赖）
+ * - 改完后务必跑 `pnpm test:run` 验证 `defaultAiPrompts` 单元测试
+ */
+export const defaultAiPrompts: Record<ReportType, string> = {
+  weekly: `请基于以下【真实周期数据】生成一份周报（Markdown 格式），覆盖 {{报告周期}}（{{周期起}} ~ {{周期止}}）一周的工作。
+
+输出结构建议（可微调）：
+# 周报（{{报告周期}}）
+> 生成日期：{{生成日期}}
+> 作者：{{作者}}
+
+## 本周完成
+基于「本周完成任务列表」数据，每条任务用「- ✅ 标题（项目名）」格式列出。
+
+## 进行中
+基于「进行中任务列表」数据，列出当前在做的关键任务。
+
+## 数据概览
+- 完成任务：{{完成任务数}} / {{总任务数}}（{{完成率}}）
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次，平均 {{平均专注时长}}）
+- 平均能量：{{能量均值}}
+- 收件箱用时：{{收件箱用时}}（占比 {{收件箱时间占比}}）
+
+## 用时占比（含收件箱）
+基于「用时占比」数据，按 \`- 项目名: 占比%（用时）\` 格式列出收件箱 + 各项目。
+
+## 下周计划
+基于「下周计划列表」数据，列出下周计划做的关键事项。
+
+## 需协调
+基于「逾期任务列表」+ 数据中可见的障碍，列出本周需要协调 / 推动的事项。
+
+要求：
+- 语气专业简洁，适合发给上级或客户
+- 数据必须从下方 JSON 中读取
+- 关键数字（如完成率）保留 1 位小数`,
+  monthly: `请基于以下【真实周期数据】生成一份月报（Markdown 格式），覆盖 {{报告周期}}（{{周期起}} ~ {{周期止}}）一个月的工作。
+
+输出结构建议：
+# 月报（{{报告周期}}）
+> 生成日期：{{生成日期}}
+
+## 本月完成
+基于「本周完成任务列表」数据（聚合自本月所有周报），列出本月完成的关键任务。
+
+## 数据概览
+- 完成任务：{{完成任务数}} / {{总任务数}}（{{完成率}}）
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次）
+- 平均能量：{{能量均值}}
+
+## 项目状态
+基于「项目集」数据，每个项目一行，包含：阶段 / 周期内已完成/总数 / 完成率 / 用时 / 全局占比。
+
+## 用时占比（含收件箱）
+按 \`- 项目名: 占比%（用时）\` 格式列出收件箱 + 各项目（按占比降序）。
+
+## 收款
+合同金额 {{合同金额}} · 已收款 {{已收款}} · 待收款 {{待收款}}（收款率 {{收款率}}）
+
+## 下月计划
+基于「下周计划列表」数据。
+
+要求：
+- 关注月度趋势而非周内细节
+- 对未达标的项目给出简洁的根因分析`,
+  yearly: `请基于以下【真实周期数据】生成一份年报（Markdown 格式），覆盖 {{报告周期}}（{{周期起}} ~ {{周期止}}）一年的工作。
+
+输出结构建议：
+# 年报（{{报告周期}}）
+> 生成日期：{{生成日期}}
+
+## 全年数据
+- 总任务：{{总任务数}}
+- 完成：{{完成任务数}}（{{完成率}}）
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次）
+- 平均能量：{{能量均值}}
+
+## 项目集
+基于「项目集」数据，按项目维度列出年度成果（阶段 / 完成率 / 用时 / 占比）。
+
+## 用时占比（含收件箱）
+按 \`- 项目名: 占比%（用时）\` 格式列出收件箱 + 各项目。
+
+## 亮点
+基于「本周亮点」+ 数据中可见的高完成率项目 / 高专注度时段，提取 3-5 个年度亮点。
+
+## 不足
+基于「遇到的问题」+ 数据中可见的低完成率任务 / 长逾期项，提取 2-3 个需改进的方面。
+
+## 明年重点
+基于「下周重点」+ 数据趋势，推导明年的核心方向。
+
+要求：
+- 战略视角：不只罗列数据，要分析趋势
+- 适合年终复盘 / 战略复盘场景`,
+  adhoc: `请基于以下【真实周期数据】生成一份临时报告（Markdown 格式），覆盖 {{周期起}} ~ {{周期止}} 的工作内容。
+
+输出结构建议：
+# 报告（{{报告周期}}）
+> 生成日期：{{生成日期}}
+
+## 内容
+基于「本周完成任务列表」+「进行中任务列表」数据，列出该周期内的关键工作。
+
+## 数据
+- 完成任务：{{完成任务数}} / {{总任务数}}
+- 专注总时长：{{专注总时长}}（{{专注次数}} 次）
+
+## 项目集
+基于「项目集」数据，列出涉及的项目（阶段 / 完成率 / 用时）。
+
+## 用时占比（含收件箱）
+按 \`- 项目名: 占比%（用时）\` 格式列出收件箱 + 各项目。
+
+要求：
+- 灵活自由：根据用户实际需求调整章节
+- 数据从 JSON 中读取，不要编造`,
+  risk: `请基于以下【真实周期数据】生成一份风险扫描报告，识别逾期任务、低完成率项目、长期未推进的领域。
+
+# 风险扫描（{{报告周期}}）
+
+## 风险清单
+基于「逾期任务列表」+ 数据中的低能量日 + 低专注时段，逐条列出风险项。
+
+## 项目风险
+- 完成率 < 30% 的项目
+- 用时占比 < 5% 但任务积压多的项目
+
+## 建议
+基于以上风险给出 3-5 条具体改进建议。`,
+};
+
+/** AI 提示词 localStorage key 模板前缀 */
+const AI_PROMPT_STORAGE_PREFIX = "vada.report.ai_prompts.";
+
+/**
+ * 读取指定类型的 AI 提示词
+ *
+ * 优先级：localStorage → `defaultAiPrompts[type]`
+ *
+ * - 隐私模式 / localStorage 不可用 → 静默回退到默认
+ * - 用户清除 localStorage → 自动回退到默认
+ *
+ * @example
+ * loadAiPrompt("weekly")  // 用户编辑过则返回用户版本；否则返回默认周报提示词
+ */
+export function loadAiPrompt(type: ReportType): string {
+  try {
+    const stored = localStorage.getItem(AI_PROMPT_STORAGE_PREFIX + type);
+    if (stored != null && stored.length > 0) return stored;
+  } catch {
+    // 隐私模式 / 配额满 → 静默回退
+  }
+  return defaultAiPrompts[type];
+}
+
+/**
+ * 保存 AI 提示词到 localStorage
+ *
+ * - 失败 → 弹 toast 提示（不阻塞 UI）
+ * - 空字符串也允许保存（用户主动清空）
+ */
+export function saveAiPrompt(type: ReportType, content: string): void {
+  try {
+    localStorage.setItem(AI_PROMPT_STORAGE_PREFIX + type, content);
+  } catch (e) {
+    toast.error("AI 提示词保存失败：" + (e as Error).message);
+  }
+}
+
+/**
+ * 清除指定类型的 AI 提示词（恢复默认时调用）
+ *
+ * - 删除 localStorage 后下次 `loadAiPrompt` 会自动回退到 `defaultAiPrompts[type]`
+ * - 失败（隐私模式）→ 不弹错；用户刷新页面后会发现还没恢复（已知限制）
+ */
+export function clearAiPrompt(type: ReportType): void {
+  try {
+    localStorage.removeItem(AI_PROMPT_STORAGE_PREFIX + type);
+  } catch {
+    // 静默忽略
+  }
 }

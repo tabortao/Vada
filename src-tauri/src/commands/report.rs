@@ -3,7 +3,7 @@
 use tauri::State;
 
 use crate::db::models::report::{
-    Report, ReportAggregate, ReportAggregateInput, ReportContent, ReportFilter, ReportInput,
+    Report, ReportAggregate, ReportAggregateInput, ReportAiInput, ReportContent, ReportFilter, ReportInput,
     ReportRenderInput, ReportStats, ReportUpdateInput, ReportVersion,
 };
 use crate::services::report_service::ReportService;
@@ -101,6 +101,31 @@ pub async fn report_aggregate(
             &input.period_end,
         )
         .await
+}
+
+/// v2.5.6 (T-1039)：AI 真生成报告（区别于 `report_render` 模板占位符替换）
+///
+/// 工作流：
+/// 1. 后端 `aggregate` 拉取周期真实数据
+/// 2. 拼装 system prompt + user prompt（user_prompt 用前端传的；占位符用真实数据填充）
+/// 3. 调 OpenAI 兼容 LLM 生成 Markdown
+/// 4. 写盘 + 入库（按 period 幂等 upsert，与 `report_render` 同样行为）
+///
+/// 与 `report_render` 的关键区别：
+/// - `render` 是机械的占位符替换（不调 LLM）
+/// - `ai_generate` 真的会调 LLM（真正"AI 生成"）
+///
+/// 入参 `ReportAiInput.user_prompt` 来自「模板管理 → AI 提示词」Tab，用户可自定义。
+/// AI 供应商（base_url / api_key / model）从 settings 表读取。
+#[tauri::command]
+pub async fn report_ai_generate(
+    state: State<'_, AppState>,
+    input: ReportAiInput,
+) -> CmdResult<Report> {
+    // 取 AI 供应商配置（base_url / api_key / model）
+    let settings = state.settings.get().await?;
+    let svc = ReportService::new(state.sea.clone(), state.data_dir.clone());
+    svc.ai_generate(input, &settings).await
 }
 
 // =============================================================================

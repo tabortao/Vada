@@ -1,18 +1,32 @@
 /**
- * TemplateManagerTab — 报告模板管理（v2.5.0 / T-1029）
+ * TemplateManagerTab — 报告模板管理（v2.5.5 / T-1038 重构 → v2.5.6 / T-1039 加 AI 提示词 Tab）
  *
- * - 4 套模板（周 / 月 / 年 / 临时 + 风险扫描）
- * - 用户可编辑、恢复默认
- * - 模板存 localStorage（`vada.report.templates.<type>`），关闭再开仍保留
- * - 「重置默认」→ 弹 ConfirmDialog 二次确认
+ * 4 套模板（周 / 月 / 年 / 临时 + 风险扫描）
+ *
+ * **v2.5.5 (T-1038) 重大重构**：
+ * - 从 2 列布局（编辑 + 预览可切换）重构为 3 个独立 Tabs：
+ *   - 「预览」：默认 tab，把当前模板用空字符串渲染（保留 key 列表），方便用户看结构
+ *   - 「源码」：Textarea 编辑 Markdown；只读预览中点「编辑」跳转过来
+ *   - 「占位符」：所有可用的 `{{key}}` 列表（含 v2.5.5 新增的收件箱 / 用时占比等），可点击插入到源码
+ * - 占位符列表来自后端 `available_placeholders`；不存在则提示「未加载」
+ *
+ * **v2.5.6 (T-1039) 新增 AI 提示词 Tab**：
+ * - 4 套报告类型（周/月/年/临时）各对应一套 AI 提示词
+ * - 用户可在 UI 编辑（Textarea），存 localStorage
+ * - 「恢复默认」按钮调 `clearAiPrompt` + 重新加载 `defaultAiPrompts[type]`
+ * - AI 提示词支持 `{{报告周期}}` 等占位符；后端会先填好再喂 LLM
  *
  * 设计原则：
- * - 不引入新依赖：继续用 <Textarea> + lib/report 的 `renderTemplate` 预览
+ * - 不引入新依赖：继续用 `<Textarea>` + lib/report 的 `renderTemplate` 预览
  * - 占位符检测：右上角 Badge 显示当前模板用了多少个 {{key}}
+ * - localStorage 持久化：
+ *   - 模板：`vada.report.templates.<type>`
+ *   - AI 提示词：`vada.report.ai_prompts.<type>`
+ * - 「重置默认」→ 弹 ConfirmDialog 二次确认
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, RotateCcw, Save } from "lucide-react";
+import { Edit3, Eye, Hash, Loader2, RotateCcw, Save, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ReportPreview } from "./ReportPreview";
@@ -35,19 +50,30 @@ import {
   type ReportType,
 } from "@/types/report";
 import {
+  clearAiPrompt,
+  defaultAiPrompts,
   defaultTemplates,
   extractPlaceholderKeys,
+  loadAiPrompt,
   renderTemplate,
+  saveAiPrompt,
 } from "@/lib/report";
 
 interface TemplateManagerTabProps {
-  /** 占位符列表（来自后端） */
+  /** 占位符列表（来自后端 `available_placeholders`） */
   placeholders: Placeholder[];
   /** 自定义类名 */
   className?: string;
 }
 
 const TEMPLATE_TYPES: ReportType[] = ["weekly", "monthly", "yearly", "adhoc"];
+
+/** v2.5.5：3 个 Tab 的固定 id */
+const TAB_PREVIEW = "preview";
+const TAB_SOURCE = "source";
+const TAB_PLACEHOLDERS = "placeholders";
+/** v2.5.6 / T-1039：新增第 4 个 Tab（AI 提示词编辑） */
+const TAB_AI_PROMPT = "ai-prompt";
 
 /** localStorage key 模板前缀 */
 const STORAGE_PREFIX = "vada.report.templates.";
@@ -91,7 +117,18 @@ export function TemplateManagerTab({
     adhoc: loadTemplate("adhoc"),
     risk: loadTemplate("risk"),
   }));
-  const [showPreview, setShowPreview] = useState(true);
+  // v2.5.5：默认 Tab = 预览
+  const [activeTab, setActiveTab] = useState<string>(TAB_PREVIEW);
+
+  // v2.5.6 / T-1039：4 套 AI 提示词 state（与 templates 一样按 type 存，初始化从 localStorage 加载）
+  const [aiPrompts, setAiPrompts] = useState<Record<ReportType, string>>(() => ({
+    weekly: loadAiPrompt("weekly"),
+    monthly: loadAiPrompt("monthly"),
+    yearly: loadAiPrompt("yearly"),
+    adhoc: loadAiPrompt("adhoc"),
+    risk: loadAiPrompt("risk"),
+  }));
+  const currentAiPrompt = aiPrompts[activeType];
 
   const current = templates[activeType];
   const usedKeys = useMemo(() => extractPlaceholderKeys(current), [current]);
@@ -100,10 +137,15 @@ export function TemplateManagerTab({
     () => renderTemplate(current, {}),
     [current],
   );
+  // v2.5.6：AI 提示词里也用 extractPlaceholderKeys 检测用了多少占位符
+  const aiPromptUsedKeys = useMemo(
+    () => extractPlaceholderKeys(currentAiPrompt),
+    [currentAiPrompt],
+  );
 
-  // 切类型 → 重置预览开关（UX：避免用户忘掉预览开着）
+  // 切类型 → 重置 Tab 到「预览」（UX：避免用户忘掉预览开着）
   useEffect(() => {
-    setShowPreview(true);
+    setActiveTab(TAB_PREVIEW);
   }, [activeType]);
 
   function handleInsert(key: string) {
@@ -111,6 +153,8 @@ export function TemplateManagerTab({
       ...prev,
       [activeType]: `${prev[activeType]}\n{{${key}}}`,
     }));
+    // 插入占位符后自动跳到「源码」Tab，方便用户继续编辑
+    setActiveTab(TAB_SOURCE);
   }
 
   function handleSave() {
@@ -136,6 +180,34 @@ export function TemplateManagerTab({
 
   function handleChange(value: string) {
     setTemplates((prev) => ({ ...prev, [activeType]: value }));
+  }
+
+  // v2.5.6 / T-1039：AI 提示词相关 handlers
+  function handleAiPromptChange(value: string) {
+    setAiPrompts((prev) => ({ ...prev, [activeType]: value }));
+  }
+
+  function handleSaveAiPrompt() {
+    saveAiPrompt(activeType, currentAiPrompt);
+    toast.success("AI 提示词已保存");
+  }
+
+  async function handleResetAiPrompt() {
+    const ok = await confirm({
+      title: "恢复默认 AI 提示词？",
+      description: `将覆盖「${REPORT_TYPE_LABELS[activeType]}」当前 AI 提示词为内置默认提示词。此操作不可撤销。`,
+      variant: "danger",
+      confirmText: "确认恢复",
+    });
+    if (!ok) return;
+    // 1. 删 localStorage（让下次 loadAiPrompt 回退到 default）
+    clearAiPrompt(activeType);
+    // 2. state 重置
+    setAiPrompts((prev) => ({
+      ...prev,
+      [activeType]: defaultAiPrompts[activeType],
+    }));
+    toast.success("已恢复默认 AI 提示词");
   }
 
   return (
@@ -202,13 +274,75 @@ export function TemplateManagerTab({
           </div>
         </CardHeader>
         <CardContent>
-          <div
-            className={`grid gap-3 ${showPreview ? "lg:grid-cols-3" : "grid-cols-1"}`}
-          >
-            <div>
-              <PlaceholderPicker placeholders={placeholders} onInsert={handleInsert} />
-            </div>
-            <div className={showPreview ? "" : "col-span-1"}>
+          {/* v2.5.5 (T-1038)：3 个独立 Tabs（默认「预览」） */}
+          <Tabs value={activeTab} onValueChange={setActiveTab}>
+            <TabsList data-testid="template-tabs">
+              <TabsTrigger
+                value={TAB_PREVIEW}
+                className="h-7 text-[11px]"
+                data-testid="template-tab-preview"
+              >
+                <Eye className="mr-1 h-3 w-3" />
+                预览
+              </TabsTrigger>
+              <TabsTrigger
+                value={TAB_SOURCE}
+                className="h-7 text-[11px]"
+                data-testid="template-tab-source"
+              >
+                <Edit3 className="mr-1 h-3 w-3" />
+                源码
+              </TabsTrigger>
+              <TabsTrigger
+                value={TAB_PLACEHOLDERS}
+                className="h-7 text-[11px]"
+                data-testid="template-tab-placeholders"
+              >
+                <Hash className="mr-1 h-3 w-3" />
+                占位符（{placeholders.length}）
+              </TabsTrigger>
+              {/* v2.5.6 / T-1039：第 4 个 Tab — AI 提示词编辑 */}
+              <TabsTrigger
+                value={TAB_AI_PROMPT}
+                className="h-7 text-[11px]"
+                data-testid="template-tab-ai-prompt"
+              >
+                <Sparkles className="mr-1 h-3 w-3" />
+                AI 提示词
+              </TabsTrigger>
+            </TabsList>
+
+            {/* 预览 Tab：默认 Tab；显示渲染结果 + 「编辑」按钮 */}
+            <TabsContent
+              value={TAB_PREVIEW}
+              className="mt-2"
+              data-testid="template-preview-pane"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[10px] text-muted-foreground">
+                  预览（用空字符串渲染占位符，结构示意）
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-[11px]"
+                  onClick={() => setActiveTab(TAB_SOURCE)}
+                  data-testid="template-edit-from-preview"
+                >
+                  <Edit3 className="mr-1 h-3 w-3" />
+                  编辑
+                </Button>
+              </div>
+              <ReportPreview content={previewContent} />
+            </TabsContent>
+
+            {/* 源码 Tab：Textarea 编辑 */}
+            <TabsContent
+              value={TAB_SOURCE}
+              className="mt-2"
+              data-testid="template-source-pane"
+            >
               <Textarea
                 value={current}
                 onChange={(e) => handleChange(e.target.value)}
@@ -217,26 +351,80 @@ export function TemplateManagerTab({
                 className="font-mono text-[11px] leading-relaxed"
                 data-testid="template-textarea"
               />
-            </div>
-            {showPreview ? (
-              <div>
-                <ReportPreview content={previewContent} />
-              </div>
-            ) : null}
-          </div>
-          <div className="mt-2 flex items-center justify-between text-[10px] text-muted-foreground">
-            <span>预览开关：</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-6 text-[10px]"
-              onClick={() => setShowPreview((v) => !v)}
-              data-testid="template-toggle-preview"
+            </TabsContent>
+
+            {/* 占位符 Tab：所有可用占位符列表 */}
+            <TabsContent
+              value={TAB_PLACEHOLDERS}
+              className="mt-2"
+              data-testid="template-placeholders-pane"
             >
-              {showPreview ? "隐藏预览" : "显示预览"}
-            </Button>
-          </div>
+              {placeholders.length === 0 ? (
+                <div
+                  className="flex h-[200px] flex-col items-center justify-center gap-2 text-[11px] text-muted-foreground"
+                  data-testid="template-placeholders-loading"
+                >
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  正在从后端加载占位符列表…
+                </div>
+              ) : (
+                <PlaceholderPicker placeholders={placeholders} onInsert={handleInsert} />
+              )}
+            </TabsContent>
+
+            {/* v2.5.6 / T-1039：AI 提示词 Tab — 自定义 LLM 提示词（喂给 report_ai_generate） */}
+            <TabsContent
+              value={TAB_AI_PROMPT}
+              className="mt-2"
+              data-testid="template-ai-prompt-pane"
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                  <Badge
+                    variant="outline"
+                    className="text-[10px]"
+                    data-testid="ai-prompt-used"
+                  >
+                    {aiPromptUsedKeys.length} 占位符
+                  </Badge>
+                  <span>
+                    支持 <code className="rounded bg-muted px-1">{"{{报告周期}}"}</code> 等占位符；后端会先填好再调 LLM
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-[11px]"
+                    onClick={handleResetAiPrompt}
+                    data-testid="ai-prompt-reset"
+                  >
+                    <RotateCcw className="mr-1 h-3 w-3" />
+                    恢复默认
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 text-[11px]"
+                    onClick={handleSaveAiPrompt}
+                    data-testid="ai-prompt-save"
+                  >
+                    <Save className="mr-1 h-3 w-3" />
+                    保存
+                  </Button>
+                </div>
+              </div>
+              <Textarea
+                value={currentAiPrompt}
+                onChange={(e) => handleAiPromptChange(e.target.value)}
+                placeholder={`输入 AI 生成「${REPORT_TYPE_LABELS[activeType] ?? activeType}」的提示词，支持 {{占位符}}…`}
+                rows={18}
+                className="font-mono text-[11px] leading-relaxed"
+                data-testid="ai-prompt-textarea"
+              />
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
     </div>

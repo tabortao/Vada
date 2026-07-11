@@ -221,6 +221,21 @@ export interface ReportAggregate {
   received_amount: number;
   pending_amount: number;
   received_rate: number;
+  /**
+   * v2.5.5 (T-1038)：收件箱（`project_id = NULL`）专注总分钟数
+   *
+   * - 全局模式：周期内所有收件箱专注
+   * - 单项目模式：周期内所有收件箱专注（与全局模式相同）
+   */
+  inbox_focus_minutes?: number;
+  /**
+   * v2.5.5 (T-1038)：收件箱专注占比 0.0-100.0
+   *
+   * - 全局模式：inbox / (Σ project + inbox) × 100
+   * - 单项目模式：inbox / (project + inbox) × 100
+   * - 总专注为 0 时为 0
+   */
+  inbox_focus_share?: number;
 }
 
 /** 时间范围选项（PeriodRangePicker 内部使用） */
@@ -235,12 +250,53 @@ export interface PeriodRangeOption {
   end: string;
 }
 
-/** AI 自动生成输入（useAutoGenerateReport 用） */
+/** AI 自动生成输入（useAutoGenerateReport 用 — 模板生成） */
 export interface ReportAutoInput {
   /** 周期聚合输入 */
   input: ReportAggregateInput;
   /** 模板正文（带 {{占位符}}） */
   template: string;
+  /** 报告状态（默认 draft） */
+  status?: string | null;
+}
+
+/**
+ * v2.5.6 / T-1039：AI 真生成输入（useAiGenerateReport 用 — LLM 真生成）
+ *
+ * 与 ReportAutoInput 的本质区别：
+ * - `ReportAutoInput` → 后端只做模板占位符替换（不调 LLM）
+ * - `ReportAiInput` → 后端会真的调 OpenAI 兼容 LLM 生成报告内容
+ *
+ * `user_prompt` 来自「模板管理 → AI 提示词」Tab（localStorage 持久化）。
+ * 后端会先把 user_prompt 里的 `{{占位符}}` 用真实数据填好，再调 LLM。
+ */
+export interface ReportAiInput {
+  /** 关联项目 ID（None 表示全局） */
+  project_id?: string | null;
+  /** 报告类型（weekly / monthly / yearly / adhoc） */
+  report_type: ReportType | string;
+  /** 周期起始（YYYY-MM-DD） */
+  period_start: string;
+  /** 周期结束（YYYY-MM-DD） */
+  period_end: string;
+  /** 用户自定义 AI 提示词（来自「模板管理 → AI 提示词」Tab） */
+  user_prompt: string;
+  /** 报告状态（默认 draft） */
+  status?: string | null;
+}
+
+/**
+ * v2.5.6 / T-1039：AI 真生成的高层包装参数
+ *
+ * 把 `ReportAiInput` 跟 user_prompt 解耦：
+ * - 前端 useAiGenerateReport 只接收「周期 + 类型 + user_prompt」
+ * - user_prompt 由调用方从 localStorage 加载，避免 hook 内部再嵌套读取副作用
+ */
+export interface AiGenerateParams {
+  /** 周期聚合输入（project_id / report_type / period_start / period_end） */
+  input: ReportAggregateInput;
+  /** 用户自定义 AI 提示词（已从 localStorage 加载） */
+  user_prompt: string;
   /** 报告状态（默认 draft） */
   status?: string | null;
 }

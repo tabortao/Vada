@@ -1,19 +1,35 @@
 import { useEffect, useState } from "react";
 
-import { Loader2, Sparkles } from "lucide-react";
+import { FileText, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Button } from "@/components/ui/button";
-import { useAutoGenerateReport } from "@/hooks/useReports";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useAiGenerateReport, useAutoGenerateReport } from "@/hooks/useReports";
+import { loadAiPrompt } from "@/lib/report";
 import type { ProjectScope, Report, ReportType } from "@/types/report";
+
+/**
+ * v2.5.6 / T-1039：报告生成模式
+ *
+ * - `template`：模板生成（后端做占位符替换，不调 LLM；快、确定性强）
+ * - `ai`：AI 真生成（后端调 LLM；慢、依赖 AI 供应商配置 + 网络）
+ */
+export type GenerationMode = "template" | "ai";
 
 interface AutoGenerateButtonProps {
   /** 报告类型（weekly / monthly / yearly / adhoc） */
   reportType: ReportType;
   /** 当前选中的时间范围 */
   range: { start: string; end: string; key?: string } | null;
-  /** 模板正文（带 {{占位符}}） */
+  /** 模板正文（带 {{占位符}}；template 模式用） */
   template: string;
   /** 成功后回调（弹出预览） */
   onSuccess?: (report: Report) => void;
@@ -27,11 +43,14 @@ interface AutoGenerateButtonProps {
 }
 
 /**
- * AI 一键生成报告按钮（v2.4.0 / T-1027；v2.5.2 / T-1033 接收 scope）
+ * AI 一键生成报告按钮（v2.4.0 / T-1027；v2.5.2 / T-1033 接收 scope；
+ * v2.5.6 / T-1039 加 AI/模板模式切换）
  *
  * - 状态机：idle → confirm → loading → success/error
  * - 点击后弹 `useConfirm` 自定义确认框（v2.3.0 能力）
- * - 确认 → 调 `useAutoGenerateReport.run(...)` 触发后端 aggregate + 扁平化 + render
+ * - 确认 → 按当前 mode 触发：
+ *   - template 模式：useAutoGenerateReport（aggregate + 扁平化 + render）
+ *   - ai 模式：useAiGenerateReport（后端调 LLM 真生成）
  * - 成功 → 触发 onSuccess（父组件弹预览）
  * - 失败 → toast.error（更显眼；同时下方红字 fallback）
  */
@@ -43,42 +62,72 @@ export function AutoGenerateButton({
   scope = { kind: "all" },
 }: AutoGenerateButtonProps) {
   const [error, setError] = useState<string | null>(null);
+  // v2.5.6 / T-1039：默认走模板生成（保留旧行为；用户主动切到 AI）
+  const [mode, setMode] = useState<GenerationMode>("template");
   const confirm = useConfirm();
-  const { run, isPending, error: mutError } = useAutoGenerateReport();
+  const { run: runTemplate, isPending: isTplPending, error: tplError } =
+    useAutoGenerateReport();
+  const { run: runAi, isPending: isAiPending, error: aiError } =
+    useAiGenerateReport();
 
+  const isPending = isTplPending || isAiPending;
+  const mutError = tplError ?? aiError;
   const errMsg = error ?? (mutError ? (mutError as Error).message : null);
 
   // 失败时同时弹 toast（v2.5.0 hotfix：用户反馈按钮下方的红字太小看漏了）
   useEffect(() => {
-    if (errMsg) toast.error("AI 自动生成失败：" + errMsg);
+    if (errMsg) {
+      const prefix = mode === "ai" ? "AI 真生成失败：" : "模板生成失败：";
+      toast.error(prefix + errMsg);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [errMsg]);
 
-  const disabled = !range || !template.trim() || isPending;
+  const disabled = !range || isPending;
 
   async function handleClick() {
     if (!range) return;
     setError(null);
+    const modeLabel = mode === "ai" ? "AI 真生成" : "模板生成";
     const ok = await confirm({
-      title: "AI 自动生成",
-      description: `将根据 ${range.start} ~ ${range.end} 周期内数据，按模板生成${labelOf(reportType)}，并覆盖当前编辑器内容。\n\n确认继续？`,
-      confirmText: "开始生成",
+      title: modeLabel,
+      description:
+        mode === "ai"
+          ? `将根据 ${range.start} ~ ${range.end} 周期内数据，调用 LLM 生成${labelOf(reportType)}，并覆盖当前编辑器内容。\n\n⚠️ AI 生成依赖网络 + AI 供应商配置，可能耗时数秒到数分钟。\n\n确认继续？`
+          : `将根据 ${range.start} ~ ${range.end} 周期内数据，按模板生成${labelOf(reportType)}，并覆盖当前编辑器内容。\n\n确认继续？`,
+      confirmText: mode === "ai" ? "开始 AI 生成" : "开始生成",
       cancelText: "取消",
     });
     if (!ok) return;
     // v2.5.2 / T-1033：把 scope 转换为 project_id 传给后端
     const projectId = scope.kind === "project" ? scope.project_id : null;
     try {
-      const report = await run({
-        input: {
-          project_id: projectId,
-          report_type: reportType,
-          period_start: range.start,
-          period_end: range.end,
-        },
-        template,
-        status: "draft",
-      });
+      let report: Report;
+      if (mode === "ai") {
+        // AI 真生成：从 localStorage 加载 user_prompt（用户在「模板管理 → AI 提示词」维护）
+        const userPrompt = loadAiPrompt(reportType);
+        report = await runAi({
+          input: {
+            project_id: projectId,
+            report_type: reportType,
+            period_start: range.start,
+            period_end: range.end,
+          },
+          user_prompt: userPrompt,
+          status: "draft",
+        });
+      } else {
+        report = await runTemplate({
+          input: {
+            project_id: projectId,
+            report_type: reportType,
+            period_start: range.start,
+            period_end: range.end,
+          },
+          template,
+          status: "draft",
+        });
+      }
       onSuccess?.(report);
     } catch (e) {
       setError((e as Error).message ?? "生成失败");
@@ -87,25 +136,55 @@ export function AutoGenerateButton({
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button
-        type="button"
-        size="sm"
-        variant="default"
-        className="h-7 text-[11px]"
-        onClick={handleClick}
-        disabled={disabled}
-        data-testid="auto-generate"
-        data-state={isPending ? "loading" : errMsg ? "error" : "idle"}
-        data-scope={scope.kind}
-        data-project-id={scope.kind === "project" ? scope.project_id : ""}
-      >
-        {isPending ? (
-          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-        ) : (
-          <Sparkles className="mr-1 h-3 w-3" />
-        )}
-        {isPending ? "生成中…" : "AI 自动生成"}
-      </Button>
+      <div className="flex items-center gap-2">
+        {/* v2.5.6 / T-1039：模板 vs AI 模式切换 */}
+        <Select
+          value={mode}
+          onValueChange={(v) => setMode(v as GenerationMode)}
+        >
+          <SelectTrigger
+            className="h-7 w-[120px] text-[11px]"
+            data-testid="generation-mode"
+            data-mode={mode}
+          >
+            <SelectValue placeholder="生成模式" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="template" data-testid="generation-mode-template">
+              模板生成
+            </SelectItem>
+            <SelectItem value="ai" data-testid="generation-mode-ai">
+              AI 生成
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <Button
+          type="button"
+          size="sm"
+          variant={mode === "ai" ? "default" : "secondary"}
+          className="h-7 text-[11px]"
+          onClick={handleClick}
+          disabled={disabled}
+          data-testid="auto-generate"
+          data-state={isPending ? "loading" : errMsg ? "error" : "idle"}
+          data-scope={scope.kind}
+          data-project-id={scope.kind === "project" ? scope.project_id : ""}
+          data-mode={mode}
+        >
+          {isPending ? (
+            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+          ) : mode === "ai" ? (
+            <Sparkles className="mr-1 h-3 w-3" />
+          ) : (
+            <FileText className="mr-1 h-3 w-3" />
+          )}
+          {isPending
+            ? "生成中…"
+            : mode === "ai"
+              ? "AI 生成"
+              : "模板生成"}
+        </Button>
+      </div>
       {errMsg && (
         <div
           className="max-w-[280px] rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-[10px] text-destructive"

@@ -6,12 +6,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoGenerateButton } from "../AutoGenerateButton";
 
 const mockRun = vi.fn();
+const mockRunAi = vi.fn();
 const mockConfirm = vi.fn();
 const mockUseAutoGenerateReport = vi.fn();
+const mockUseAiGenerateReport = vi.fn();
 const mockUseConfirm = vi.fn();
 
 vi.mock("@/hooks/useReports", () => ({
   useAutoGenerateReport: () => mockUseAutoGenerateReport(),
+  useAiGenerateReport: () => mockUseAiGenerateReport(),
 }));
 
 vi.mock("@/components/ui/ConfirmDialog", () => ({
@@ -37,8 +40,14 @@ describe("AutoGenerateButton", () => {
     mockConfirm.mockResolvedValue(true);
     mockUseConfirm.mockReturnValue(mockConfirm);
     mockRun.mockResolvedValue(SAMPLE_REPORT);
+    mockRunAi.mockResolvedValue(SAMPLE_REPORT);
     mockUseAutoGenerateReport.mockReturnValue({
       run: mockRun,
+      isPending: false,
+      error: null,
+    });
+    mockUseAiGenerateReport.mockReturnValue({
+      run: mockRunAi,
       isPending: false,
       error: null,
     });
