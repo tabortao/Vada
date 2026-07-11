@@ -91,6 +91,72 @@ describe("AutoGenerateButton", () => {
     expect(arg.input.report_type).toBe("weekly");
     expect(arg.input.period_start).toBe("2026-07-06");
     expect(arg.template).toBe("# T");
+    // v2.5.2 / T-1033：默认 scope（未传）走全局 → project_id 必须为 null
+    expect(arg.input.project_id).toBeNull();
+  });
+
+  // v2.5.2 / T-1033：scope 透传到后端 aggregate 的 project_id
+  it("passes scope.kind='project' project_id to run (项目聚合)", async () => {
+    const onSuccess = vi.fn();
+    render(
+      <AutoGenerateButton
+        reportType="weekly"
+        range={{ start: "2026-07-06", end: "2026-07-12" }}
+        template="# T"
+        scope={{ kind: "project", project_id: "p-123" }}
+        onSuccess={onSuccess}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("auto-generate"));
+    await waitFor(() => {
+      expect(mockRun).toHaveBeenCalledTimes(1);
+    });
+    const arg = mockRun.mock.calls[0][0];
+    expect(arg.input.project_id).toBe("p-123");
+    // data-project-id 也带上了（用于集成测试断言）
+    const btn = screen.getByTestId("auto-generate");
+    expect(btn.getAttribute("data-scope")).toBe("project");
+    expect(btn.getAttribute("data-project-id")).toBe("p-123");
+  });
+
+  // v2.5.2 / T-1033：scope.kind='all' 时 project_id 为 null
+  it("passes scope.kind='all' project_id=null to run (全局聚合)", async () => {
+    render(
+      <AutoGenerateButton
+        reportType="monthly"
+        range={{ start: "2026-07-01", end: "2026-07-31" }}
+        template="# T"
+        scope={{ kind: "all" }}
+        onSuccess={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("auto-generate"));
+    await waitFor(() => {
+      expect(mockRun).toHaveBeenCalledTimes(1);
+    });
+    const arg = mockRun.mock.calls[0][0];
+    expect(arg.input.project_id).toBeNull();
+    expect(screen.getByTestId("auto-generate").getAttribute("data-scope")).toBe(
+      "all",
+    );
+  });
+
+  // v2.5.2 / T-1033：scope 为 undefined 时 fallback 到 all（向后兼容）
+  it("scope=undefined falls back to 'all' (backward compat)", async () => {
+    render(
+      <AutoGenerateButton
+        reportType="yearly"
+        range={{ start: "2026-01-01", end: "2026-12-31" }}
+        template="# T"
+        onSuccess={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("auto-generate"));
+    await waitFor(() => {
+      expect(mockRun).toHaveBeenCalledTimes(1);
+    });
+    const arg = mockRun.mock.calls[0][0];
+    expect(arg.input.project_id).toBeNull();
   });
 
   it("does not call run when user cancels", async () => {

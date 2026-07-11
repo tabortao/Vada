@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { useAutoGenerateReport } from "@/hooks/useReports";
-import type { Report, ReportType } from "@/types/report";
+import type { ProjectScope, Report, ReportType } from "@/types/report";
 
 interface AutoGenerateButtonProps {
   /** 报告类型（weekly / monthly / yearly / adhoc） */
@@ -17,12 +17,17 @@ interface AutoGenerateButtonProps {
   template: string;
   /** 成功后回调（弹出预览） */
   onSuccess?: (report: Report) => void;
-  /** 关联项目 ID（v2.4.0 默认 None=全局；项目级报告 v2.5+） */
-  projectId?: string | null;
+  /**
+   * v2.5.2 / T-1033：项目范围（全部项目 / 具体项目）
+   * - 默认 { kind: "all" } → 全局聚合（project_id = null）
+   * - { kind: "project", project_id } → 项目聚合（传 project_id）
+   * - 必须从父组件传入，否则永远走全局（v2.5.0 已知 bug 已修复）
+   */
+  scope?: ProjectScope;
 }
 
 /**
- * AI 一键生成报告按钮（v2.4.0 / T-1027）
+ * AI 一键生成报告按钮（v2.4.0 / T-1027；v2.5.2 / T-1033 接收 scope）
  *
  * - 状态机：idle → confirm → loading → success/error
  * - 点击后弹 `useConfirm` 自定义确认框（v2.3.0 能力）
@@ -35,7 +40,7 @@ export function AutoGenerateButton({
   range,
   template,
   onSuccess,
-  projectId,
+  scope = { kind: "all" },
 }: AutoGenerateButtonProps) {
   const [error, setError] = useState<string | null>(null);
   const confirm = useConfirm();
@@ -61,10 +66,12 @@ export function AutoGenerateButton({
       cancelText: "取消",
     });
     if (!ok) return;
+    // v2.5.2 / T-1033：把 scope 转换为 project_id 传给后端
+    const projectId = scope.kind === "project" ? scope.project_id : null;
     try {
       const report = await run({
         input: {
-          project_id: projectId ?? null,
+          project_id: projectId,
           report_type: reportType,
           period_start: range.start,
           period_end: range.end,
@@ -89,6 +96,8 @@ export function AutoGenerateButton({
         disabled={disabled}
         data-testid="auto-generate"
         data-state={isPending ? "loading" : errMsg ? "error" : "idle"}
+        data-scope={scope.kind}
+        data-project-id={scope.kind === "project" ? scope.project_id : ""}
       >
         {isPending ? (
           <Loader2 className="mr-1 h-3 w-3 animate-spin" />

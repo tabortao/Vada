@@ -57,6 +57,8 @@ const SAMPLE_AGGREGATE: ReportAggregate = {
   energy_max_day: "2026-07-08",
   energy_min_day: "2026-07-06",
   project: null,
+  // v2.5.2 / T-1033：项目集（全局模式返回所有 active 项目）
+  projects: [],
   contract_amount: 0.0,
   received_amount: 0.0,
   pending_amount: 0.0,

@@ -80,8 +80,12 @@ export function useUpdateReport() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: ReportUpdateInput }) =>
       call<Report>("report_update", { id, input }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["reports"] });
+    onSuccess: (r) => {
+      // v2.5.2 / T-1034：同步 ["reports", "get", r.id] 缓存，避免下次 useReportGet 拿到旧数据
+      qc.setQueryData(["reports", "get", r.id], r);
+      // 让 list 列表刷新（status / updated_at 改变）
+      qc.invalidateQueries({ queryKey: ["reports", "list"] });
+      qc.invalidateQueries({ queryKey: ["reports", "stats"] });
     },
   });
 }

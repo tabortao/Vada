@@ -357,6 +357,15 @@ src-tauri/src/
 - **理由**：用户反映任务状态不清晰（待办/进行中/已取消 视觉上无差别）。每行 TaskItem 加彩色状态 Badge（中文 + lucide 图标），一行内与优先级色条 + 截止日期构成三位一体信息密度
 - **影响**：`TASK_STATUS_LABELS` / `TASK_STATUS_COLORS` / `TASK_STATUS_ICONS` 三套视觉元数据新增到 `lib/format.ts`
 
+### D-118：报告 Markdown 预览改用 marked + DOMPurify（v2.5.1 / T-1032）
+- **日期**：2026-07-11
+- **问题**：`ReportPreview` 之前只把 Markdown 文本原样展示在 `<pre>` 里，**所有 `#` / `##` / `-` / `**` 都以字面字符显示**，没有真正渲染
+- **选型**：
+  - `marked` (≈30KB minified)：成熟、社区维护良好、零依赖；输出 HTML 字符串
+  - `dompurify` (≈20KB minified)：XSS 清洗必备；用户报告内容虽然是自产，但模板内的占位符 / 任务标题可能含特殊字符
+- **不用 `react-markdown`**：依赖多、bundle 体积翻倍；本场景只需简单渲染 + 已有 Tailwind 的 `prose` 类可承担排版
+- **影响**：`ReportPreview.tsx` 用 `marked.parse(content)` → `DOMPurify.sanitize(html)` → `dangerouslySetInnerHTML` 注入；包大小增长约 50KB（gzip 后 ≈20KB），可接受
+
 ### D-078：项目内已完成按 completed_at 月份折叠
 - **日期**：2026-07-09
 - **理由**：项目内任务的传统"全部已完成折叠为一个区"不便于复盘。月份分组让用户看到"什么时候集中完成了任务"

@@ -2,6 +2,7 @@
 
 import type {
   PeriodRangeOption,
+  ProjectSummary,
   ReportAggregate,
   ReportType,
   TaskSummary,
@@ -34,6 +35,10 @@ export const defaultTemplates: Record<ReportType, string> = {
 - 专注总时长：{{专注总时长}}
 - 平均能量：{{能量均值}}
 
+## 项目集
+
+{{项目集}}
+
 ## 下周计划
 
 {{下周计划列表}}
@@ -58,7 +63,7 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 ## 项目状态
 
-{{项目名称}} · {{项目阶段}} · 完成率 {{项目完成率}}%
+{{项目集}}
 
 ## 收款
 
@@ -81,7 +86,7 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 ## 项目集
 
-{{项目名称}} · 完成率 {{项目完成率}}%
+{{项目集}}
 
 ## 亮点
 
@@ -107,6 +112,10 @@ export const defaultTemplates: Record<ReportType, string> = {
 
 - 完成任务：{{完成任务数}} / {{总任务数}}
 - 专注总时长：{{专注总时长}}
+
+## 项目集
+
+{{项目集}}
 `,
   risk: `# 风险扫描（{{报告周期}}）
 
@@ -432,12 +441,33 @@ function statusEmoji(status: string): string {
 }
 
 /**
+ * 把项目集序列化为多行 Markdown（v2.5.2 / T-1033）
+ *
+ * - 空数组 → "无"
+ * - 每行格式：`- {name} · {phase} · 完成率 {progress}%`
+ * - 无 phase 时省略 ` · {phase}` 段
+ * - 与 `tasksToMarkdown` 行为对齐（空 → "无"）
+ */
+export function projectsToMarkdown(
+  projects: ProjectSummary[],
+): string {
+  if (!projects || projects.length === 0) return "无";
+  return projects
+    .map((p) => {
+      const phaseSeg = p.phase ? ` · ${p.phase}` : "";
+      return `- ${p.name}${phaseSeg} · 完成率 ${p.progress.toFixed(1)}%`;
+    })
+    .join("\n");
+}
+
+/**
  * 把 `ReportAggregate` 扁平化为 `Record<string, string | number | boolean | null>`，
  * 喂给 `renderTemplate(template, values)` 渲染。
  *
  * - 标量字段（task_total / completion_rate / focus_* / energy_* / 收款四联）直接映射
  * - Vec 字段（5 类任务）通过 `tasksToMarkdown` 序列化为多行 Markdown
  * - `project` Option → 展开为 `项目名称` / `项目阶段` / `项目完成率`（None 时填空字符串）
+ * - `projects` Vec（v2.5.2）→ 序列化为 `项目集`（多行 Markdown 列表）
  * - 空数据兜底：Vec → "无"；数字 → 0；比率 → 0.0；Optional → ""
  *
  * 占位符 key 与 4 套预置模板保持一致，详见 [Reports.tsx] `defaultTemplateFor`。
@@ -482,6 +512,8 @@ export function aggregateToValues(
     项目名称: projectName,
     项目阶段: projectPhase,
     项目完成率: projectProgress.toFixed(1),
+    // v2.5.2：项目集（多项目时列出全部；单项目时也是 1 行）
+    项目集: projectsToMarkdown(agg.projects ?? []),
     合同金额: `${agg.contract_amount.toFixed(2)}`,
     已收款: `${agg.received_amount.toFixed(2)}`,
     待收款: `${agg.pending_amount.toFixed(2)}`,

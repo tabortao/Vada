@@ -174,3 +174,80 @@
     scrollbar-width: thin;
   }
 }
+
+/* =============================================================================
+ * Markdown 报告预览排版（T-1032 / v2.5.1）
+ *
+ * - 不引 @tailwindcss/typography,自己写轻量级样式（节省 ~30KB）
+ * - 用 @layer components 包住,便于主题变量驱动
+ * =============================================================================
+ */
+@layer components {
+  .vada-markdown {
+    @apply text-[13px] leading-relaxed text-foreground;
+  }
+  .vada-markdown h1 {
+    @apply mt-3 mb-2 text-lg font-semibold border-b border-border pb-1;
+  }
+  .vada-markdown h2 {
+    @apply mt-3 mb-1.5 text-base font-semibold;
+  }
+  .vada-markdown h3 {
+    @apply mt-2 mb-1 text-sm font-semibold;
+  }
+  .vada-markdown h4,
+  .vada-markdown h5,
+  .vada-markdown h6 {
+    @apply mt-2 mb-1 text-[13px] font-semibold;
+  }
+  .vada-markdown p {
+    @apply my-2;
+  }
+  .vada-markdown ul,
+  .vada-markdown ol {
+    @apply my-2 pl-6;
+  }
+  .vada-markdown ul { list-style: disc; }
+  .vada-markdown ol { list-style: decimal; }
+  .vada-markdown li {
+    @apply my-0.5;
+  }
+  .vada-markdown li > ul,
+  .vada-markdown li > ol {
+    @apply my-0;
+  }
+  .vada-markdown blockquote {
+    @apply my-2 border-l-4 border-muted-foreground/30 bg-muted/30 pl-3 py-1 italic text-muted-foreground;
+  }
+  .vada-markdown code {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-[12px];
+  }
+  .vada-markdown pre {
+    @apply my-2 overflow-x-auto rounded-md bg-muted p-3;
+  }
+  .vada-markdown pre code {
+    @apply bg-transparent p-0 text-[12px];
+  }
+  .vada-markdown a {
+    @apply text-primary underline underline-offset-2;
+  }
+  .vada-markdown hr {
+    @apply my-3 border-border;
+  }
+  .vada-markdown strong {
+    @apply font-semibold;
+  }
+  .vada-markdown em {
+    @apply italic;
+  }
+  .vada-markdown table {
+    @apply my-2 w-full border-collapse text-[12px];
+  }
+  .vada-markdown th,
+  .vada-markdown td {
+    @apply border border-border px-2 py-1;
+  }
+  .vada-markdown th {
+    @apply bg-muted/50 font-semibold;
+  }
+}

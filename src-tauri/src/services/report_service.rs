@@ -443,11 +443,16 @@ impl ReportService {
             self.aggregate_energy(period_start, period_end).await?;
 
         // 5. 项目 / 收款（仅 project_id 不为 None 时填）
-        let (project, contract_amount, received_amount, pending_amount, received_rate) =
+        let (project, contract_amount, received_amount, pending_amount, received_rate, projects) =
             if let Some(pid) = project_id {
-                self.aggregate_project(pid).await?
+                let (proj, ca, ra, pa, rr) = self.aggregate_project(pid).await?;
+                // 项目模式：把单个项目包装成 1 元素 Vec（模板里 `{{项目集}}` 直接复用）
+                let pvec = proj.clone().into_iter().collect();
+                (proj, ca, ra, pa, rr, pvec)
             } else {
-                (None, 0.0, 0.0, 0.0, 0.0)
+                // 全局模式：拉所有 active 项目，附完成率
+                let pvec = self.aggregate_all_projects().await?;
+                (None, 0.0, 0.0, 0.0, 0.0, pvec)
             };
 
         Ok(ReportAggregate {
@@ -473,6 +478,7 @@ impl ReportService {
             energy_max_day,
             energy_min_day,
             project,
+            projects,
             contract_amount,
             received_amount,
             pending_amount,
@@ -760,6 +766,67 @@ impl ReportService {
             progress,
         };
         Ok((Some(summary), contract, received, pending, received_rate))
+    }
+
+    /// 全局模式：拉取所有 active 项目的摘要 + 完成率（v2.5.2 / T-1033）
+    ///
+    /// - 过滤 `status = 'active'`（不展示 archived）
+    /// - 每个项目按其 `id` 单独统计任务完成率（与单项目 `aggregate_project` 行为一致）
+    /// - 一次性查所有项目 + 任务数（避免 N+1）
+    /// - 返回 `Vec<ProjectSummary>`：前端 `aggregateToValues` 序列化为 Markdown 列表
+    async fn aggregate_all_projects(&self) -> CmdResult<Vec<ProjectSummary>> {
+        use sea_orm::FromQueryResult;
+        let projs = ProjEntity::find()
+            .filter(ProjCol::Status.eq("active".to_string()))
+            .all(self.db.as_ref())
+            .await?;
+        if projs.is_empty() {
+            return Ok(vec![]);
+        }
+
+        // 一次性查所有任务的 (project_id, status)，本地统计
+        // 性能：周期范围内任务很多时仍是 N+1，但项目级 progress 本身就
+        // 是「总完成率」（不是周期内完成率），所以查全表更对。
+        #[derive(FromQueryResult)]
+        struct Row {
+            project_id: Option<String>,
+            status: String,
+        }
+        let rows: Vec<Row> = Row::find_by_statement(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT project_id, status FROM tasks".to_string(),
+        ))
+        .all(self.db.as_ref())
+        .await?;
+        let mut progress_map: HashMap<String, (usize, usize)> = HashMap::new();
+        for r in rows {
+            if let Some(pid) = r.project_id {
+                let entry = progress_map.entry(pid).or_insert((0, 0));
+                entry.1 += 1;
+                if r.status == "done" {
+                    entry.0 += 1;
+                }
+            }
+        }
+
+        let out = projs
+            .into_iter()
+            .map(|p| {
+                let (done, total) = progress_map.get(&p.id).copied().unwrap_or((0, 0));
+                let progress = if total > 0 {
+                    (done as f64) * 100.0 / (total as f64)
+                } else {
+                    0.0
+                };
+                ProjectSummary {
+                    id: p.id,
+                    name: p.name,
+                    phase: Some(p.phase),
+                    progress,
+                }
+            })
+            .collect();
+        Ok(out)
     }
 
     fn validate_input(input: &ReportInput) -> CmdResult<()> {

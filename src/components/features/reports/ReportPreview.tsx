@@ -2,19 +2,24 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { FileText } from "lucide-react";
 
+import { renderMarkdown } from "@/lib/markdown";
+
 interface ReportPreviewProps {
   /** 已渲染的 Markdown 内容（占位符已替换为实际值） */
   content: string;
 }
 
 /**
- * 报告预览面板
+ * 报告预览面板（v2.5.1 / T-1032）
  *
- * - 简单渲染：把 Markdown 文本原样展示在等宽字体区域内
- * - 不做语法高亮 / 解析（保持简单，避免引入额外依赖）
+ * - 用 `marked` 把 Markdown 解析为 HTML,再用 `DOMPurify` 清洗 XSS
+ * - 通过 `dangerouslySetInnerHTML` 注入到 div
+ * - 容器加 `vada-markdown` 自定义类(见 globals.css),实现标题/列表/引用/代码块的简单排版
  * - 空内容时显示占位提示
  */
 export function ReportPreview({ content }: ReportPreviewProps) {
+  const html = renderMarkdown(content);
+
   return (
     <Card className="h-full" data-testid="report-preview">
       <CardHeader className="pb-2">
@@ -24,16 +29,18 @@ export function ReportPreview({ content }: ReportPreviewProps) {
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <ScrollArea className="h-[360px] rounded-md border border-border bg-muted/30 p-3">
-          {content.trim() ? (
-            <pre
-              className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed"
+        <ScrollArea className="h-[500px] rounded-md border border-border bg-card p-4">
+          {html ? (
+            <div
+              className="vada-markdown"
               data-testid="preview-content"
-            >
-              {content}
-            </pre>
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
           ) : (
-            <p className="py-8 text-center text-[11px] text-muted-foreground" data-testid="preview-empty">
+            <p
+              className="py-8 text-center text-[11px] text-muted-foreground"
+              data-testid="preview-empty"
+            >
               （暂无内容）
             </p>
           )}

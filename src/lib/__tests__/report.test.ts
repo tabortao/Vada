@@ -3,9 +3,11 @@ import { describe, it, expect } from "vitest";
 import {
   adhocRange,
   aggregateToValues,
+  defaultTemplates,
   extractPlaceholderKeys,
   monthOptions,
   monthlyPeriodKey,
+  projectsToMarkdown,
   renderTemplate,
   reportPeriodRange,
   shiftMonth,
@@ -17,7 +19,7 @@ import {
   yearOptions,
   yearlyPeriodKey,
 } from "../report";
-import type { ReportAggregate, TaskSummary } from "@/types/report";
+import type { ProjectSummary, ReportAggregate, TaskSummary } from "@/types/report";
 
 describe("renderTemplate", () => {
   it("replaces known keys", () => {
@@ -285,6 +287,8 @@ function makeAggregate(over: Partial<ReportAggregate> = {}): ReportAggregate {
     energy_max_day: null,
     energy_min_day: null,
     project: null,
+    // v2.5.2 / T-1033：项目集（全局模式返回所有 active 项目）
+    projects: [],
     contract_amount: 0,
     received_amount: 0,
     pending_amount: 0,
@@ -363,5 +367,103 @@ describe("aggregateToValues", () => {
     expect(v["报告类型"]).toBe("周报");
     expect(v["生成日期"]).toBe("2026-07-12T10:00:00Z");
     expect(v["作者"]).toBe("我");
+  });
+});
+
+// =============================================================================
+// T-1033 / v2.5.2：项目集占位符（多项目全局模式）
+// =============================================================================
+
+describe("projectsToMarkdown", () => {
+  it("returns '无' for empty array", () => {
+    expect(projectsToMarkdown([])).toBe("无");
+  });
+
+  it("returns '无' for null / undefined input", () => {
+    expect(projectsToMarkdown(null as unknown as ProjectSummary[])).toBe("无");
+    expect(
+      projectsToMarkdown(undefined as unknown as ProjectSummary[]),
+    ).toBe("无");
+  });
+
+  it("formats multiple projects with phase + progress", () => {
+    const projects: ProjectSummary[] = [
+      { id: "p1", name: "海绵城市", phase: "施工配合", progress: 75 },
+      { id: "p2", name: "生活", phase: "日常", progress: 50 },
+    ];
+    expect(projectsToMarkdown(projects)).toBe(
+      "- 海绵城市 · 施工配合 · 完成率 75.0%\n- 生活 · 日常 · 完成率 50.0%",
+    );
+  });
+
+  it("omits phase segment when phase is null", () => {
+    const projects: ProjectSummary[] = [
+      { id: "p1", name: "独行侠", phase: null, progress: 100 },
+    ];
+    expect(projectsToMarkdown(projects)).toBe("- 独行侠 · 完成率 100.0%");
+  });
+
+  it("progress 0.0 renders as '0.0%'", () => {
+    const projects: ProjectSummary[] = [
+      { id: "p1", name: "新项目", phase: "立项", progress: 0 },
+    ];
+    expect(projectsToMarkdown(projects)).toBe("- 新项目 · 立项 · 完成率 0.0%");
+  });
+});
+
+describe("aggregateToValues with projects", () => {
+  it("exposes 项目集 key mapped from projects Vec", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        projects: [
+          { id: "p1", name: "海绵", phase: "施工", progress: 80 },
+          { id: "p2", name: "生活", phase: "日常", progress: 60 },
+        ],
+      }),
+    );
+    expect(v["项目集"]).toBe(
+      "- 海绵 · 施工 · 完成率 80.0%\n- 生活 · 日常 · 完成率 60.0%",
+    );
+  });
+
+  it("exposes 项目集 = '无' when projects is empty (global mode no projects)", () => {
+    const v = aggregateToValues(makeAggregate({ projects: [] }));
+    expect(v["项目集"]).toBe("无");
+  });
+
+  it("exposes 项目集 = '无' when projects is undefined (backward compat)", () => {
+    // 后端旧版本（v2.5.1 之前）没有 projects 字段，类型上是 undefined
+    // v2.5.2 默认值兜底 → "无"
+    const agg = makeAggregate();
+    // @ts-expect-error 模拟老版本后端返回无 projects 字段
+    delete agg.projects;
+    const v = aggregateToValues(agg);
+    expect(v["项目集"]).toBe("无");
+  });
+});
+
+describe("defaultTemplates exposes 项目集 placeholder", () => {
+  it("weekly / monthly / yearly / adhoc 模板都包含 {{项目集}}", () => {
+    expect(extractPlaceholderKeys(defaultTemplates.weekly)).toContain("项目集");
+    expect(extractPlaceholderKeys(defaultTemplates.monthly)).toContain("项目集");
+    expect(extractPlaceholderKeys(defaultTemplates.yearly)).toContain("项目集");
+    expect(extractPlaceholderKeys(defaultTemplates.adhoc)).toContain("项目集");
+  });
+
+  it("risk 模板允许不含 {{项目集}}（v2.5.2 暂不扩展）", () => {
+    // 风险扫描关注逾期任务，不强求项目集；如需可后续扩展
+    expect(extractPlaceholderKeys(defaultTemplates.risk)).not.toContain(
+      "项目集",
+    );
+  });
+
+  it("项目集占位符可被 renderTemplate 替换", () => {
+    const tpl = "## 项目集\n\n{{项目集}}\n";
+    const out = renderTemplate(tpl, {
+      项目集: "- 海绵 · 施工 · 完成率 80.0%\n- 生活 · 日常 · 完成率 60.0%",
+    });
+    expect(out).toBe(
+      "## 项目集\n\n- 海绵 · 施工 · 完成率 80.0%\n- 生活 · 日常 · 完成率 60.0%\n",
+    );
   });
 });

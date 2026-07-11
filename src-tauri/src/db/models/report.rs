@@ -321,6 +321,9 @@ pub struct ReportAggregate {
     pub energy_min_day: Option<String>,
     // 项目 / 收款（仅 project_id 不为 None 时填）
     pub project: Option<ProjectSummary>,
+    /// v2.5.2：项目集（全局模式返回所有 active 项目；项目模式返回单个项目包成 1 元素 Vec）
+    #[serde(default)]
+    pub projects: Vec<ProjectSummary>,
     pub contract_amount: f64,
     pub received_amount: f64,
     pub pending_amount: f64,

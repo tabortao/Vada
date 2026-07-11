@@ -43,6 +43,14 @@ import { formatDateTime } from "@/lib/format";
 interface ReportViewerProps {
   /** 当前查看的报告 */
   report: Report;
+  /**
+   * v2.5.2 / T-1034：报告更新后回调（定稿 / 改状态 / 自动保存后）
+   *
+   * - 父组件 Routes.tsx 用 selectedReport state 持有"快照"，定稿后不会自动刷新
+   * - 把最新 report 通过 onUpdated 传回父组件，让徽章（草稿 / 已定稿）实时反映
+   * - 与 `useUpdateReport` 的 setQueryData 双重保险（get 缓存 + 父 state）
+   */
+  onUpdated?: (report: Report) => void;
   /** 删除后回调（父组件清空选中态） */
   onDeleted?: (id: string) => void;
 }
@@ -50,7 +58,11 @@ interface ReportViewerProps {
 /** 自动保存防抖时长（毫秒） */
 const AUTOSAVE_DEBOUNCE_MS = 2000;
 
-export function ReportViewer({ report, onDeleted }: ReportViewerProps) {
+export function ReportViewer({
+  report,
+  onUpdated,
+  onDeleted,
+}: ReportViewerProps) {
   const [mode, setMode] = useState<"preview" | "edit">("preview");
   const [content, setContent] = useState<string>("");
   const [initialContent, setInitialContent] = useState<string>("");
@@ -115,8 +127,10 @@ export function ReportViewer({ report, onDeleted }: ReportViewerProps) {
     updateReportMut.mutate(
       { id: report.id, input: { status: next } },
       {
-        onSuccess: () => {
+        onSuccess: (updated) => {
           toast.success(next === "final" ? "已定稿" : "已恢复为草稿");
+          // v2.5.2 / T-1034：通知父组件刷新 selectedReport，状态徽章实时更新
+          onUpdated?.(updated);
         },
         onError: (e) => {
           toast.error("更新状态失败：" + (e as Error).message);

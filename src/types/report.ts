@@ -190,6 +190,12 @@ export interface ReportAggregate {
   energy_min_day?: string | null;
   // 项目 / 收款
   project?: ProjectSummary | null;
+  /**
+   * v2.5.2：项目集。
+   * - 全局模式：所有 active 项目 + 完成率（用于 `{{项目集}}` 占位符）
+   * - 项目模式：单个项目包装成 1 元素 Vec
+   */
+  projects: ProjectSummary[];
   contract_amount: number;
   received_amount: number;
   pending_amount: number;

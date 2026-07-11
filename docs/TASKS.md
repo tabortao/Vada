@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-11（v2.5.0：T-1028 报告双栏 UI + T-1029 文件存储 + 版本历史 + 模板管理 + T-1030 项目范围选择 + T-1031 AI 自动生成 bug 修复）
+> 上次更新：2026-07-11（v2.5.2：T-1032 Markdown 预览 + T-1033 项目集 + T-1034 定稿状态同步）
 
 ---
 
@@ -853,6 +853,101 @@
   - `pnpm tsc -b` 0 错误
   - `pnpm build` 成功
   - `pnpm tauri build` 成功生成 `Vada_2.5.0_x64-setup.exe`
+
+### T-1032：报告 Markdown 预览（v2.5.0 bug：AI 生成后只显示原文） ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.2）
+- **工时**：~40 min
+- **前置依赖**：T-1027 / T-1028（报告数据层 + UI）
+- **目标**：用户反馈"报告-周报 AI 自动生成的周边没有进行 Markdown 预览，显示的还是 Markdown 原文。月报、年报、临时也一样。"
+- **根因**：[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 编辑器右侧 `flex-1` 区域是 `ReportEditor`（纯 `<Textarea>`），从未调用 Markdown 解析。点击「AI 自动生成」后只把 `report.content_md` 灌进 Textarea，肉眼看到的是 `# 标题` 之类的字面字符。
+- **修复**：
+  - 新增 [src/lib/markdown.ts](file:///d:/Code/Rust/Vada/src/lib/markdown.ts) `renderMarkdown(content)`：`marked.parse(content, { async: false })` + `DOMPurify.sanitize(rawHtml, { USE_PROFILES: { html: true } })`，失败兜底返回 `<p>...` 段
+  - 新增 [src/components/features/reports/ReportPreview.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportPreview.tsx)：用 `dangerouslySetInnerHTML` 注入 `<div className="vada-markdown">`
+  - [src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 编辑器右侧用 `ReportPreview` 替换 `Textarea`（保留左侧编辑 + 右侧预览的 split view）
+  - [src/styles/globals.css](file:///d:/Code/Rust/Vada/src/styles/globals.css) 新增 `.vada-markdown` 自定义类（h1-h4 / ul/ol / blockquote / code / table / a / strong / em / hr / img），避免引入 `@tailwindcss/typography`
+- **依赖**：
+  - 新增 `marked@^18.0.6`（D-118 决策，体积小 / 零依赖 / API 简单）
+  - 新增 `dompurify@^3.4.11`（自带类型，无需 `@types/dompurify`）
+- **产出**：
+  - [src/lib/markdown.ts](file:///d:/Code/Rust/Vada/src/lib/markdown.ts)（新文件，纯函数）
+  - [src/components/features/reports/ReportPreview.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportPreview.tsx)（新组件）
+  - [src/components/features/reports/__tests__/ReportPreview.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/__tests__/ReportPreview.test.tsx)（11 个组件测试）：
+    - H1/H2 渲染（核心回归断言：v2.5.0 显示字面 `# 标题`）
+    - ul/ol 列表项
+    - blockquote + strong
+    - 行内 code
+    - XSS：`<script>` 被清洗
+    - XSS：`<img onerror>` 被清洗
+    - 完整周报模板
+    - 空内容 / 空白字符串 → 占位提示
+    - 标题「预览」始终存在
+- **关键设计**：
+  - 教训（**JSX 字符串字面量陷阱**）：测试中 `content={"# 标题\n\n## 子标题"}` 在 vitest jsdom 中 `\n` 被当作字面字符，marked 当作单行处理，输出 `<h1>标题\n\n## 子标题</h1>`，导致 h2 消失。**所有含 `\n` 的内容必须先定义为变量再用表达式传入**（`const content = "..."; <C content={content} />`）。这条经验与 project memory 中 Tasks.tsx 早期踩坑一致。
+  - 不引入 `@tailwindcss/typography`（D-118）：会显著增加构建复杂度 + 大量未使用类；自定义 `.vada-markdown` 类只覆盖用到的 10+ 种元素，~80 行 CSS 即可。
+- **验证**：
+  - `pnpm test:run` → ReportPreview 11 个新测试通过（修复前 5 个 fail）
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功
+
+### T-1033：报告「项目范围=全部项目」AI 生成只显示「生活」一个项目 ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.2）
+- **工时**：~45 min
+- **前置依赖**：T-1027（数据层）+ T-1030（ProjectScopePicker）
+- **目标**：用户反馈"报告-周报 AI 自动生成，项目范围选择的是全部项目，但是生成的内容只有「生活」一个项目"
+- **根因**：
+  1. `ReportAggregate` 只有 `project: Option<ProjectSummary>`（单项目），全局模式下 `project = null`，模板里 `{{项目名称}}` 永远空
+  2. `AutoGenerateButton` 没把 `ProjectScopePicker` 的 `scope` prop 透传给后端，导致 `report_aggregate` 始终 `project_id = null` + 单项目走空路径（v2.5.0 已知 bug，v2.5.1 修复 `aggregateToValues` 但没修透传）
+- **修复**：
+  1. **后端 DTO 扩展**：[src-tauri/src/db/models/report.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/report.rs) `ReportAggregate` 新增 `projects: Vec<ProjectSummary>`（`#[serde(default)]` 向后兼容）
+  2. **后端聚合**：[src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs) 新增 `aggregate_all_projects`：
+     - 拉所有 `status = 'active'` 的项目
+     - 一次性 `SELECT project_id, status FROM tasks` 在 Rust 侧用 `HashMap<project_id, (done, total)>` 聚合
+     - 计算每个项目完成率 = done / total * 100.0
+     - 项目模式走单项目包成 1 元素 Vec（与全局统一接口）
+  3. **前端工具**：[src/lib/report.ts](file:///d:/Code/Rust/Vada/src/lib/report.ts) 新增 `projectsToMarkdown(projects)`（`- 海绵 · 施工 · 完成率 75.0%\n- 生活 · 日常 · 完成率 50.0%`），`aggregateToValues` 新增 `项目集: projectsToMarkdown(agg.projects ?? [])` 键
+  4. **前端组件**：[src/components/features/reports/AutoGenerateButton.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/AutoGenerateButton.tsx) 新增 `scope?: ProjectScope` prop，点击确认时 `projectId = scope.kind === "project" ? scope.project_id : null`
+  5. **前端父组件**：[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) `<AutoGenerateButton scope={scope} ... />` 把 `ProjectScopePicker` 当前值传过去
+  6. **模板**：4 个 `defaultTemplates`（weekly / monthly / yearly / adhoc）新增 `## 项目集\n\n{{项目集}}\n` 段。`risk` 模板暂不扩展。
+- **产出**：
+  - [src/lib/__tests__/report.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/report.test.ts) 新增 11 个测试：`projectsToMarkdown` 5 + `aggregateToValues with projects` 3 + `defaultTemplates exposes 项目集 placeholder` 3
+  - [src/components/features/reports/__tests__/AutoGenerateButton.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/__tests__/AutoGenerateButton.test.tsx) 新增 3 个 scope 透传测试
+  - 后端 [src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs) 新增 `aggregate_global_returns_all_active_projects` 集成测试
+- **关键设计**：
+  - **避免 N+1 查询**：一次性 `SELECT project_id, status FROM tasks` 在 Rust 侧哈希聚合，O(N) 不再 N+1（N 个项目 = N 次数据库往返）
+  - **`#[serde(default)]` 向后兼容**：v2.5.1 老 payload 不含 `projects` 字段，反序列化不会 missing field
+  - 风险模板（risk）暂不包含 `{{项目集}}`：风险扫描关注逾期任务，与项目集弱相关，避免 noise
+- **验证**：
+  - `pnpm test:run` → 14 个新测试通过
+  - `cargo test` → 1 个新测试通过
+  - `pnpm tsc -b` 0 错误
+
+### T-1034：报告「点击定稿」左侧显示「已定稿」右侧仍显示「草稿」 ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.2）
+- **工时**：~25 min
+- **前置依赖**：T-1028（双栏 UI）+ ReportViewer 组件
+- **目标**：用户反馈"报告-周报，点击定稿，左侧导航栏显示「已定稿」，但是右侧中间区域还是显示的是「草稿」"
+- **根因**：[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) `selectedReport` 始终是 `useReportList` 历史列表的「快照」，点击「定稿」调 `useUpdateReport` 改了数据库 + 失效 list 缓存，但父组件 `setSelectedReport` 没被通知，徽章一直显示旧状态。
+- **修复**：
+  1. [src/components/features/reports/ReportViewer.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportViewer.tsx) 新增 `onUpdated?: (report: Report) => void` prop，在 `handleToggleStatus` 的 `onSuccess` 回调中 `onUpdated?.(updated)`，把后端返回的最新 report 透传出去
+  2. [src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 新增 `function handleReportUpdated(r: Report) { setSelectedReport(r); }`，传给 `<ReportViewer onUpdated={handleReportUpdated} ... />`
+  3. [src/hooks/useReports.ts](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) `useUpdateReport` 的 `onSuccess` 增加 `qc.setQueryData(["reports", "get", r.id], r)`（双重保险：下次 `useReportGet` 直接拿最新）
+- **产出**：
+  - 新增 [src/components/features/reports/__tests__/ReportViewer.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/__tests__/ReportViewer.test.tsx)（3 个测试）：
+    - 关键回归断言：点击「定稿」后 `onUpdated` 必须被调用一次，参数是 `status: 'final'` 的新 report
+    - 验证 onUpdated 接到的是后端返回的最新 report
+    - 验证错误路径不会触发 onUpdated
+- **关键设计**：
+  - 教训（**父子状态必须双向绑定**）：组件 props 拿到 `report: Report` 渲染徽章，但**父组件的 `setSelectedReport` 必须在子组件更新后被通知**，否则父组件看到的永远是 stale 快照。这条经验与 project memory 中 Tasks.tsx v1.2.0 教训一致（`detailTaskId` state 正确但未渲染 → 功能不生效）。
+  - **双重保险**：`useUpdateReport` 的 `setQueryData` + 父组件 `onUpdated` 回调，任意一个生效都能保证 UI 一致
+- **验证**：
+  - `pnpm test:run` → 3 个新测试通过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功
+
+---
 
 ### T-901：AI 上下文注入（AI 可读取项目 / 任务数据）✅
 
