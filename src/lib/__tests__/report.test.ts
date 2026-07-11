@@ -1,13 +1,23 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  adhocRange,
+  aggregateToValues,
   extractPlaceholderKeys,
+  monthOptions,
   monthlyPeriodKey,
   renderTemplate,
   reportPeriodRange,
+  shiftMonth,
+  shiftWeek,
+  shiftYear,
+  tasksToMarkdown,
+  weekOptions,
   weeklyPeriodKey,
+  yearOptions,
   yearlyPeriodKey,
 } from "../report";
+import type { ReportAggregate, TaskSummary } from "@/types/report";
 
 describe("renderTemplate", () => {
   it("replaces known keys", () => {
@@ -112,5 +122,246 @@ describe("periodKey generators", () => {
 
   it("yearlyPeriodKey returns YYYY", () => {
     expect(yearlyPeriodKey(new Date(2026, 6, 8))).toBe("2026");
+  });
+});
+
+// =============================================================================
+// T-1027 时间范围选项（v2.4.0）
+// =============================================================================
+
+describe("shiftWeek", () => {
+  it("returns same week's Monday when n=0", () => {
+    // 2026-07-08 是周三，所在周 Monday = 2026-07-06
+    const r = shiftWeek(new Date(2026, 6, 8), 0);
+    expect(dateParts(r)).toEqual({ y: 2026, m: 7, d: 6 });
+  });
+
+  it("shifts backward by N weeks", () => {
+    // n=-1 → 上一周 Monday = 2026-06-29
+    const r = shiftWeek(new Date(2026, 6, 8), -1);
+    expect(dateParts(r)).toEqual({ y: 2026, m: 6, d: 29 });
+  });
+});
+
+describe("shiftMonth", () => {
+  it("shifts forward by 1 month", () => {
+    const r = shiftMonth(new Date(2026, 6, 8), 1);
+    expect(dateParts(r)).toEqual({ y: 2026, m: 8, d: 8 });
+  });
+
+  it("shifts backward by 1 month", () => {
+    const r = shiftMonth(new Date(2026, 6, 8), -1);
+    expect(dateParts(r)).toEqual({ y: 2026, m: 6, d: 8 });
+  });
+});
+
+describe("shiftYear", () => {
+  it("shifts forward by 1 year", () => {
+    const r = shiftYear(new Date(2026, 6, 8), 1);
+    expect(dateParts(r)).toEqual({ y: 2027, m: 7, d: 8 });
+  });
+
+  it("shifts backward by 1 year", () => {
+    const r = shiftYear(new Date(2026, 6, 8), -1);
+    expect(dateParts(r)).toEqual({ y: 2025, m: 7, d: 8 });
+  });
+});
+
+/** 提取本地时区的 Y/M/D（避免时区敏感的 ISO 转换） */
+function dateParts(d: Date): { y: number; m: number; d: number } {
+  return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+}
+
+describe("weekOptions", () => {
+  it("returns 12 options by default", () => {
+    expect(weekOptions(new Date(2026, 6, 8)).length).toBe(12);
+  });
+
+  it("first option is current week", () => {
+    const opts = weekOptions(new Date(2026, 6, 8));
+    expect(opts[0].key).toBe("2026-W28");
+    expect(opts[0].start).toBe("2026-07-06");
+    expect(opts[0].end).toBe("2026-07-12");
+  });
+});
+
+describe("monthOptions", () => {
+  it("returns 12 options by default", () => {
+    expect(monthOptions(new Date(2026, 6, 8)).length).toBe(12);
+  });
+
+  it("first option is current month", () => {
+    const opts = monthOptions(new Date(2026, 6, 8));
+    expect(opts[0].key).toBe("2026-07");
+    expect(opts[0].start).toBe("2026-07-01");
+    expect(opts[0].end).toBe("2026-07-31");
+  });
+});
+
+describe("yearOptions", () => {
+  it("returns 7 options by default (radius=3)", () => {
+    expect(yearOptions(new Date(2026, 6, 8)).length).toBe(7);
+  });
+
+  it("includes current year and ±3", () => {
+    const opts = yearOptions(new Date(2026, 6, 8));
+    const keys = opts.map((o) => o.key);
+    expect(keys).toContain("2023");
+    expect(keys).toContain("2026");
+    expect(keys).toContain("2029");
+  });
+});
+
+// =============================================================================
+// T-1027 adhocRange + aggregateToValues（v2.4.0）
+// =============================================================================
+
+describe("adhocRange", () => {
+  it("accepts Date inputs", () => {
+    expect(
+      adhocRange(new Date(2026, 6, 1), new Date(2026, 6, 7)),
+    ).toEqual({ start: "2026-07-01", end: "2026-07-07" });
+  });
+
+  it("accepts string inputs", () => {
+    expect(adhocRange("2026-07-01", "2026-07-07")).toEqual({
+      start: "2026-07-01",
+      end: "2026-07-07",
+    });
+  });
+
+  it("returns null when start > end", () => {
+    expect(adhocRange("2026-07-10", "2026-07-01")).toBeNull();
+  });
+
+  it("returns null when inputs are empty/null", () => {
+    expect(adhocRange(null, "2026-07-01")).toBeNull();
+    expect(adhocRange("2026-07-01", "")).toBeNull();
+  });
+});
+
+describe("tasksToMarkdown", () => {
+  it("returns '无' for empty array", () => {
+    expect(tasksToMarkdown([])).toBe("无");
+  });
+
+  it("formats tasks with emoji and project name", () => {
+    const tasks: TaskSummary[] = [
+      { id: "1", title: "写文档", status: "done", priority: "high", project_name: "Vada" },
+      { id: "2", title: "审代码", status: "doing", priority: "normal" },
+    ];
+    expect(tasksToMarkdown(tasks)).toBe(
+      "1. ✅ 写文档（Vada）\n2. 🔄 审代码",
+    );
+  });
+
+  it("disables emoji when statusEmoji=false", () => {
+    const tasks: TaskSummary[] = [{ id: "1", title: "X", status: "done", priority: "low" }];
+    expect(tasksToMarkdown(tasks, { statusEmoji: false })).toBe("1. X");
+  });
+});
+
+function makeAggregate(over: Partial<ReportAggregate> = {}): ReportAggregate {
+  return {
+    period_start: "2026-07-06",
+    period_end: "2026-07-12",
+    report_type: "weekly",
+    report_type_label: "周报",
+    report_period: "2026-W28",
+    generated_at: "2026-07-12T10:00:00Z",
+    author: "我",
+    completed_tasks: [],
+    in_progress_tasks: [],
+    new_tasks: [],
+    overdue_tasks: [],
+    next_plan_tasks: [],
+    task_total: 0,
+    task_completed: 0,
+    completion_rate: 0,
+    focus_total_minutes: 0,
+    focus_session_count: 0,
+    focus_avg_minutes: 0,
+    energy_avg: 0,
+    energy_max_day: null,
+    energy_min_day: null,
+    project: null,
+    contract_amount: 0,
+    received_amount: 0,
+    pending_amount: 0,
+    received_rate: 0,
+    ...over,
+  };
+}
+
+describe("aggregateToValues", () => {
+  it("maps scalar fields", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        task_total: 10,
+        task_completed: 7,
+        completion_rate: 70,
+        focus_total_minutes: 120,
+        energy_avg: 4.2,
+      }),
+    );
+    expect(v["总任务数"]).toBe(10);
+    expect(v["完成任务数"]).toBe(7);
+    expect(v["完成率"]).toBe("70.0%");
+    expect(v["专注总时长"]).toBe("120 分钟");
+    expect(v["能量均值"]).toBe("4.2");
+  });
+
+  it("serializes Vec tasks to multi-line Markdown", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        completed_tasks: [
+          { id: "1", title: "A", status: "done", priority: "high" },
+          { id: "2", title: "B", status: "done", priority: "normal" },
+        ],
+      }),
+    );
+    expect(v["本周完成任务列表"]).toBe("1. ✅ A\n2. ✅ B");
+  });
+
+  it("uses '无' as empty fallback for Vec", () => {
+    const v = aggregateToValues(makeAggregate());
+    expect(v["本周完成任务列表"]).toBe("无");
+    expect(v["进行中任务列表"]).toBe("无");
+    expect(v["逾期任务列表"]).toBe("无");
+    expect(v["下周计划列表"]).toBe("无");
+  });
+
+  it("expands project Option to project fields", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        project: { id: "p1", name: "Vada 项目", phase: "施工配合", progress: 75 },
+        contract_amount: 10000,
+        received_amount: 6000,
+        pending_amount: 4000,
+        received_rate: 60,
+      }),
+    );
+    expect(v["项目名称"]).toBe("Vada 项目");
+    expect(v["项目阶段"]).toBe("施工配合");
+    expect(v["项目完成率"]).toBe("75.0");
+    expect(v["合同金额"]).toBe("10000.00");
+    expect(v["已收款"]).toBe("6000.00");
+    expect(v["待收款"]).toBe("4000.00");
+    expect(v["收款率"]).toBe("60.0%");
+  });
+
+  it("returns empty strings when project is None", () => {
+    const v = aggregateToValues(makeAggregate({ project: null }));
+    expect(v["项目名称"]).toBe("");
+    expect(v["项目阶段"]).toBe("");
+    expect(v["项目完成率"]).toBe("0.0");
+  });
+
+  it("exposes 报告周期 / 报告类型 / 生成日期 / 作者", () => {
+    const v = aggregateToValues(makeAggregate());
+    expect(v["报告周期"]).toBe("2026-W28");
+    expect(v["报告类型"]).toBe("周报");
+    expect(v["生成日期"]).toBe("2026-07-12T10:00:00Z");
+    expect(v["作者"]).toBe("我");
   });
 });

@@ -1,8 +1,19 @@
-import { Calendar, FileText, Trash2, Sparkles } from "lucide-react";
+/**
+ * ReportList — 报告列表卡片（侧栏 / Dashboard 复用，v2.5.0 / T-1028）
+ *
+ * - 列表按 `generated_at DESC` 排序（由后端 list 保证）
+ * - 每行：类型徽章 + 状态徽章 + 周期 + 创建时间 + 操作（定稿 / 删除）
+ * - AI 已润色显示紫色星标
+ * - 删除 / 定稿 操作均通过 `useConfirm` 二次确认 + `toast` 反馈
+ * - 删除 / 定稿完成后弹 toast 提示成功 / 失败
+ */
+import { Calendar, FileText, Sparkles, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Empty } from "@/components/features/common/Empty";
 import { useDeleteReport, useUpdateReport } from "@/hooks/useReports";
 import { formatDateTime } from "@/lib/format";
@@ -20,16 +31,10 @@ interface ReportListProps {
   onSelect?: (report: Report) => void;
 }
 
-/**
- * 报告列表卡片（侧栏 / Dashboard 复用）
- *
- * - 列表按 `generated_at DESC` 排序（由后端 list 保证）
- * - 每行：类型徽章 + 状态徽章 + 周期 + 创建时间 + 操作（AI 润色 / 定稿 / 删除）
- * - AI 已润色显示紫色星标
- */
 export function ReportList({ reports, onSelect }: ReportListProps) {
   const del = useDeleteReport();
   const update = useUpdateReport();
+  const confirm = useConfirm();
 
   if (reports.length === 0) {
     return (
@@ -45,16 +50,38 @@ export function ReportList({ reports, onSelect }: ReportListProps) {
     );
   }
 
-  function handleDelete(r: Report, e: React.MouseEvent) {
+  async function handleDelete(r: Report, e: React.MouseEvent) {
     e.stopPropagation();
-    if (confirm(`确定删除「${REPORT_TYPE_LABELS[r.report_type] ?? r.report_type}」？`)) {
-      del.mutate(r.id);
-    }
+    const ok = await confirm({
+      title: "删除报告",
+      description: `确定删除「${REPORT_TYPE_LABELS[r.report_type] ?? r.report_type}（${r.period_start} ~ ${r.period_end}）」？`,
+      variant: "danger",
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
+    del.mutate(r.id, {
+      onSuccess: () => {
+        toast.success("报告已删除");
+      },
+      onError: (err) => {
+        toast.error("删除失败：" + (err as Error).message);
+      },
+    });
   }
 
   function handleMarkFinal(r: Report, e: React.MouseEvent) {
     e.stopPropagation();
-    update.mutate({ id: r.id, input: { status: "final" as ReportStatus } });
+    update.mutate(
+      { id: r.id, input: { status: "final" as ReportStatus } },
+      {
+        onSuccess: () => {
+          toast.success("已定稿");
+        },
+        onError: (err) => {
+          toast.error("定稿失败：" + (err as Error).message);
+        },
+      },
+    );
   }
 
   return (

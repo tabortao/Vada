@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-10（v2.3.0：T-1026 自定义确认对话框 + 项目类型/阶段动态管理 + 项目删除确认）
+> 上次更新：2026-07-11（v2.5.0：T-1028 报告双栏 UI + T-1029 文件存储 + 版本历史 + 模板管理 + T-1030 项目范围选择 + T-1031 AI 自动生成 bug 修复）
 
 ---
 
@@ -656,6 +656,203 @@
   - `pnpm test:run` → **213 测试通过**（含 43 个新增）
   - `pnpm tsc -b` → 0 错误
   - `pnpm tauri build` → 成功生成 `Vada_0.1.0_x64-setup.exe`
+
+### T-1027：报告模块 — 时间范围选择 + 数据自动汇总 + AI 一键生成 ✅
+
+- **状态**：✅ 已完成（2026-07-10，v2.4.0）
+- **工时**：~2.5 h（含 a / b / c / d 四阶段）
+- **前置依赖**：T-701（reports 模型）✅ / T-702（报告模板编辑 + AI 润色前端）✅
+- **用户需求**：
+  1. 报告占位符 `{{...}}` 永远为空（`values = {}` 默认空），模板内容空洞
+  2. `periodRange` 写死 `new Date()`，用户无法选择历史时间范围
+  3. 缺少「一键根据所选周期 + AI 自动汇总数据 → 渲染 Markdown」入口
+- **产出**（分 4 个子任务）：
+
+#### T-1027a：后端数据聚合（约 35 min）✅
+  - `src-tauri/src/db/models/report.rs`：新增 4 个 DTO
+    - `ReportAggregateInput`（project_id 可空 + report_type + period_start/end）
+    - `TaskSummary`（id / title / project_id / project_name / status / priority / due_date / completed_at）
+    - `ProjectSummary`（id / name / phase / progress 0-100）
+    - `ReportAggregate`（period_*/report_type(_label/_period) + generated_at + author + 5 任务 Vec + task 三联 + focus 三联 + energy 三联 + project Option + 收款四联）
+  - `src-tauri/src/services/report_service.rs::aggregate`：按周期拉数据
+    - 5 类任务分组（已完成 / 进行中 / 新建 / 逾期 / 下周计划）
+    - 专注 SUM(duration_min) + 能量 AVG/MAX/MIN
+    - 项目 / 收款聚合（仅 project_id 不为空时填）
+    - 周期键计算（ISO 周 `YYYY-Www` / 月 `YYYY-MM` / 年 `YYYY`）
+  - `src-tauri/src/commands/report.rs::report_aggregate`：新增 IPC 命令
+  - 8 个集成测试：aggregate_aggregates_in_range / aggregate_counts_completed_tasks_in_range / aggregate_includes_focus_and_energy / aggregate_project_payment_only_with_project_id / aggregate_rejects_invalid_period / aggregate_rejects_inverted_period / aggregate_handles_empty_database / aggregate_respects_timezone_boundary
+  - `lib.rs` `invoke_handler` 注册 `report_aggregate`
+
+#### T-1027b：前端工具 + 类型 + hooks（约 50 min）✅
+  - `src/types/report.ts`：新增 6 个类型
+    - `TaskSummary` / `ProjectSummary` / `ReportAggregate` / `ReportAggregateInput` / `PeriodRangeOption` / `ReportAutoInput`
+  - `src/lib/report.ts`：新增 8 个工具函数 + `aggregateToValues`
+    - `shiftWeek(date, n)` / `shiftMonth(date, n)` / `shiftYear(date, n)`：前后推 N 周期
+    - `weekOptions(baseDate?)` / `monthOptions(baseDate?)` / `yearOptions(baseDate?)`：下拉选项
+    - `adhocRange(start, end)`：用户起止 → ISO 字符串
+    - `tasksToMarkdown(tasks)`：Vec<TaskSummary> → 多行 Markdown（状态 emoji + 项目名）
+    - `aggregateToValues(agg)`：扁平化 DTO → 模板 `Record<string, string | number | boolean | null>`（含空数据兜底 "无" / 0 / "0.0%"）
+  - `src/hooks/useReports.ts`：新增 2 个 hook
+    - `useReportAggregate(input)`：30s staleTime query
+    - `useAutoGenerateReport()`：组合 mutation（先 aggregate → 再 render）+ onSuccess 自动 invalidate `["reports", "list"]` / `["reports", "stats"]`
+  - `src/lib/__tests__/report.test.ts`：29 个单测（shift / options / aggregateToValues）
+
+#### T-1027c：前端 UI 集成（约 80 min）✅
+  - `src/components/features/reports/PeriodRangePicker.tsx`（新增）：时间范围选择器
+    - weekly → `<select>` ISO 周下拉（最近 12 周）
+    - monthly → `<select>` 月份下拉（12 月）
+    - yearly → `<select>` 年份下拉（当前年 ±3）
+    - adhoc → 2 个 `<input type="date">` + 校验 `start <= end`
+    - 暴露 `data-testid="period-range-picker"` / `data-testid="period-select-{type}"`
+  - `src/components/features/reports/__tests__/PeriodRangePicker.test.tsx`：8 个组件测试
+  - `src/components/features/reports/AutoGenerateButton.tsx`（新增）：AI 自动生成按钮
+    - 内部用 `useAutoGenerateReport` + 全局 `useConfirm` 二次确认（避免误覆盖当前编辑器）
+    - 状态机：idle → confirm → loading → success/error
+    - 显示 `⚡ AI 自动生成` + loading 时 `Loader2` 旋转图标
+    - 暴露 `data-testid="auto-generate"` + 状态 testid
+  - `src/components/features/reports/__tests__/AutoGenerateButton.test.tsx`：6 个组件测试
+  - `src/routes/Reports.tsx`：工具栏 + 联动
+    - 新增 state `selectedRange` + `useReportAggregate` 监听
+    - 顶部工具栏（时间范围选择 + AI 自动生成）+ 当前周期 Badge
+    - `ReportEditor.values` 从 `{}` 改为 `aggregateToValues(aggregate)`（实时联动）
+    - 切 Tab 时 `useEffect` 重置 `selectedRange` 到当前周期
+  - `src/routes/__tests__/Reports.test.tsx`：3 个集成测试（防御 T-906 教训）
+    - `renders PeriodRangePicker and AutoGenerateButton`：`queryByTestId` 断言真实渲染
+    - `changing period range updates selectedRange state`：`fireEvent.change(sel, ...)` + 验证 badge 更新
+    - `clicking auto-generate triggers run + opens preview modal`：`fireEvent.click` + 验证 `mockConfirm` + `mockAutoRun` + 预览 modal 出现
+
+#### T-1027d：文档与版本（约 5 min）✅
+  - `docs/TASKS.md`：本任务卡（本卡片）
+  - `docs/ChangeLog.md`：v2.4.0 段落（中文 Keep a Changelog 风格）
+  - `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` version → 2.4.0
+  - `pnpm tauri build` → 验证可生成 `Vada_2.4.0_x64-setup.exe`
+
+- **关键设计**：
+  - **D-097**：`report_aggregate` 返回扁平 DTO（Vec / 标量），前端 `aggregateToValues` 负责序列化 — 后端单一职责，不关心模板细节
+  - **D-098**：时间范围选择器**不**持久化到 URL — 避免与 Tab 状态混淆
+  - **D-099**：「AI 自动生成」与「AI 润色」并存：前者 = 数据汇总 + 模板渲染；后者 = 文本润色
+  - **D-100**：「AI 自动生成」前用 v2.3.0 全局 `useConfirm` 自定义对话框确认 — 避免误覆盖当前编辑器
+  - **D-101**：v2.4.0 暂不做项目级报告专属 UI（project_id 留接口，v2.5 再加）
+  - **D-102**：「AI 自动生成」不自动保存文件到磁盘（v2.5 + docx 库时再实现）
+  - **D-103**：周报选择器默认从当前周起 12 周回溯（用户可往前选历史周）
+  - **D-104**：adhoc 起止日期无默认值，强制用户手选（避免误生成 1970 年报告）
+- **测试**：
+  - 后端：8 个新增（`report_service` aggregate 模块）
+  - 前端 lib：29 个新增（`src/lib/__tests__/report.test.ts`）
+  - 前端组件：14 个新增（PeriodRangePicker 8 + AutoGenerateButton 6）
+  - 前端路由：3 个集成测试新增（防御 T-906 教训：jsdom 真实点击断言）
+- **验证**：
+  - `pnpm test:run` → **439 测试通过**（v2.3.0 397 + 42 新增）
+  - `cargo test --lib` → 140 个测试全过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功
+  - `pnpm tauri build` → 成功生成 `Vada_2.4.0_x64-setup.exe`
+
+### T-1028：报告中心 — 双栏 UI 重构 + useConfirm/toast 统一 ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.0）
+- **工时**：~95 min（含 T-1029 / T-1030 联动调整）
+- **前置依赖**：T-1027（v2.4.0 报告数据层）
+- **目标**：报告页从单栏「工具栏 + 编辑器」重构为「左 320px 历史列表 + 右 flex-1 主区」两栏响应式布局；同时统一删除 / 定稿 / 恢复等危险操作为全局 `useConfirm` + `toast` 反馈
+- **产出**：
+  - `src/routes/Reports.tsx`：重写为双栏布局 + 5 个 Tab（周 / 月 / 年 / 临时 / 模板管理）
+  - `src/components/features/reports/ProjectScopePicker.tsx`（3 个组件测试）：项目范围选择（全部 / 具体项目），带 invalid project_id 兜底
+  - `src/components/features/reports/ReportHistoryPanel.tsx`：左栏历史列表 + 搜索 + 类型 / 状态双过滤
+  - `src/components/features/reports/ReportList.tsx`：`window.confirm` → `useConfirm`，删除 / 定稿 mutate 挂 onSuccess / onError + toast 反馈；测试 6 个调整后通过
+  - `src/routes/__tests__/Reports.test.tsx`：更新到 v2.5.0 双栏断言（10 个：渲染双栏 + 切 Tab 清空选中 + 点历史切到 viewer + 模板管理 Tab 渲染 + 调起自动生成 + 选中 viewer）
+  - `src/__tests__/App.routes.test.tsx`：12 个集成测试已存在（T-906 防御）
+- **关键设计**：
+  - **D-105**：双栏布局 KISS 方案 —— `grid grid-cols-1 lg:grid-cols-[320px_1fr]`，lg 以下自动单栏堆叠（移动端友好）
+  - **D-106**：切 Tab 主动 `setSelectedReport(null)`，避免选中态跨 Tab 残留
+  - **D-107**：`ProjectScopePicker` 收到 invalid `project_id`（被删）时自动兜底 `"all"`，避免 React `useState` warning
+  - **D-108**：所有危险操作（删除 / 恢复版本）必须走 `useConfirm` 二级确认 —— 即使用户熟练操作也不能省略
+  - **D-109**：mutate 第二个参数（options）必须挂 `onSuccess / onError`，否则无 toast 反馈，用户不知道成功 / 失败
+- **验证**：
+  - `pnpm test:run` → ReportList 8 个测试通过（调整后）
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功
+
+### T-1029：报告内容 — 文件存储迁移 + 版本历史 ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.0）
+- **工时**：~120 min
+- **前置依赖**：T-1027
+- **目标**：报告内容从 SQLite `content_md` 字段迁移到磁盘 `.md` 文件（`D:\VadaData\reports\<scope>\<id>.md`），元数据仍存数据库；新增 `report_versions` 表记录快照历史
+- **产出**：
+  - `src-tauri/migrations/0007_drop_report_content_md_and_versions.sql`：DROP `content_md` + 新建 `report_versions` 表
+  - `src-tauri/src/db/entities/report_version.rs`：SeaORM 实体（Entity / Model / ActiveModel / Column / Relation）
+  - `src-tauri/src/services/report_service.rs`：
+    - 升级 `read_file_content` / `write_file_content`（统一 `&Path` 接口）
+    - 新增 `create_version(report_id, content, reason, created_by)` 方法
+    - 新增 `get_versions(report_id)` 方法
+    - 新增 `restore_version(report_id, version_id)` 方法（写文件 + 新快照）
+    - 修复 `delete(report_id)`：先删 `report_versions` 再删主体（避开 `FOREIGN KEY constraint failed`）
+  - `src-tauri/src/commands/report.rs`：新增 4 个 IPC
+    - `report_get_content(id)` → `{ content_md, file_size, updated_at }`
+    - `report_update_content(id, content_md)` → 写文件 + 创建 `edit` 快照
+    - `report_list_versions(id)` → `Vec<ReportVersion>`
+    - `report_restore_version(id, version_id)` → 写文件 + 创建 `restore` 快照
+  - `src/components/features/reports/ReportViewer.tsx`（6 个组件测试）：默认 Markdown 预览 + 编辑模式 2s 防抖自动保存 + 工具栏（定稿 / 历史 / 复制 / 删除）
+  - `src/components/features/reports/ReportVersionHistory.tsx`（3 个组件测试）：版本快照列表 + 当前标识 + 查看 + 恢复
+  - `src/types/report.ts`：新增 `ReportVersion` / `ReportContent` / `ReportUpdateInput`
+  - `src/hooks/useReports.ts`：新增 4 个 hook（`useReportContent` / `useUpdateReportContent` / `useReportVersions` / `useRestoreReportVersion`）
+- **关键设计**：
+  - **D-110**：报告内容 = 磁盘文件 + 元数据分体存储；元数据可被 SQL 高效查询，内容可被外部编辑器 / git 直接管理
+  - **D-111**：版本历史 = 显式快照（不存增量 diff）—— KISS，存储成本可接受（一份周报 ~2KB × 100 周 = 200KB）
+  - **D-112**：自动保存防抖 2s（`AUTOSAVE_DEBOUNCE_MS`）—— 平衡「实时感」与「磁盘 IO 频率」
+  - **D-113**：删除顺序 = 先 `report_versions` 再 `reports`（硬约束，外键 cascade 暂不开启，留给后续迁移）
+  - **D-114**：`reason` 枚举 = `initial / edit / ai_polish / restore`；`created_by` 枚举 = `user / ai / system` —— 给未来统计 / 过滤留接口
+- **验证**：
+  - `cargo test` → `report_service` 12 个测试通过（含 delete_order 修复 + 版本快照链路）
+  - `pnpm test:run` → ReportViewer 6 + ReportVersionHistory 3 个测试通过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功
+
+### T-1030：模板管理 Tab + 周/月/年/临时/风险 5 类模板编辑 ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.0）
+- **工时**：~50 min
+- **前置依赖**：T-1028
+- **目标**：在 Reports 页新增「模板管理」Tab，让用户能直接编辑 5 类报告模板（周 / 月 / 年 / 临时 / 风险），编辑后保存到 localStorage
+- **产出**：
+  - `src/components/features/reports/TemplateManagerTab.tsx`（4 个组件测试）：
+    - 5 个子 Tab 切换模板
+    - textarea + 占位符 chips + 实时预览
+    - 「保存到 localStorage」+「恢复默认」+「清空」三个动作
+  - `src/lib/__tests__/template.test.ts`：扩展 `renderTemplate` / `extractPlaceholderKeys` 覆盖（5 类模板 × 0/1/N 占位符）
+- **关键设计**：
+  - **D-115**：模板存储 = localStorage（key = `vada-report-templates`），不走后端 —— KISS，用户清浏览器数据不影响业务数据库
+  - **D-116**：默认模板用 `src-tauri/templates/*.md` 同源（已被 `templateManager` 模块管理），前端 `getDefaultTemplate` 与后端默认值完全一致
+  - **D-117**：模板管理 Tab 独立于 4 个报告类型 Tab，不影响 scope 状态（不传递 `selectedRange`）
+- **验证**：
+  - `pnpm test:run` → TemplateManagerTab 4 + template lib 测试通过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功
+
+### T-1031：AI 自动生成报告点击失败 / 模板占位符替换为空 hotfix ✅
+
+- **状态**：✅ 已完成（2026-07-11，v2.5.0）
+- **工时**：~30 min
+- **前置依赖**：T-1027（v2.4.0 报告数据层）
+- **目标**：用户反馈"AI 模型配置正确，AI 小助手可以正常使用，但是报告-周报-AI 自动生成点击生成失败"
+- **根因**：`useAutoGenerateReport.run()` 在 `report_render` 步骤直接传入**原始 `ReportAggregate` 结构体**（含英文字段名 `report_type` / `completed_tasks` / `focus_total_minutes` 等）作为 `values`，但后端 `placeholders::render` 用 `Map<key, Value>` 替换 `{{key}}`。模板里是中文占位符（{{报告周期}} / {{完成率}} / {{本周完成任务列表}}），传过去的却是英文字段名，完全匹配不上；Vec 字段（如 `completed_tasks`）还会被序列化为巨型 JSON 字符串塞到模板里。
+- **修复**：
+  - [src/hooks/useReports.ts](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) `run` 步骤 2 调用 `aggregateToValues(aggregate)` 把 `ReportAggregate` 扁平化成 `{报告周期, 报告类型, 生成日期, 作者, 本周完成任务列表, 完成率, 专注总时长, ...}` 再传给后端，确保模板里的 `{{key}}` 都能命中
+  - [src/components/features/reports/AutoGenerateButton.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/AutoGenerateButton.tsx) 加 `useEffect` + `toast.error` 在失败时弹 sonner 通知（用户反馈按钮下方红字太小看漏）
+- **产出**：
+  - `src/hooks/__tests__/useReports.test.tsx`（5 个集成测试，新文件）：
+    - 完整 `aggregate → flatten → render` 链路
+    - 断言 `report_render` 入参的 `values` **不含**原始 `ReportAggregate` 英文字段名（回归锚点）
+    - aggregate 失败时透传错误
+    - render 失败时透传错误
+    - 成功路径 invalidate `["reports", "list"]` / `["reports", "stats"]` + 缓存新生成的 report
+- **关键设计**：
+  - **教训**：组件存在 + 单元测试通过 + `pnpm tsc` 通过 ≠ 功能生效；**真实数据流的 IPC 集成也得有测试**。AutoGenerateButton 的 6 个组件测试只 mock 了 `useAutoGenerateReport`，没断言 IPC 入参格式，无法捕获这个 bug
+- **验证**：
+  - `pnpm test:run` → 5 个新测试通过
+  - `pnpm tsc -b` 0 错误
+  - `pnpm build` 成功
+  - `pnpm tauri build` 成功生成 `Vada_2.5.0_x64-setup.exe`
 
 ### T-901：AI 上下文注入（AI 可读取项目 / 任务数据）✅
 
@@ -1395,8 +1592,8 @@
 | **合计** | 59  | 59   | 100% |
 
 **测试统计**：
-- 前端 vitest：42 个测试文件，**397 个测试** ✅ 全部通过
-- 后端 cargo test：16 个测试模块，**132 个测试** ✅ 全部通过
+- 前端 vitest：49 个测试文件，**451 个测试** ✅ 全部通过（v2.4.0 新增 7 文件 / 54 测试：report lib 29 + PeriodRangePicker 8 + AutoGenerateButton 6 + Reports 集成 3 + App.routes 12 + 现有调整 -4）
+- 后端 cargo test：17 个测试模块，**140 个测试** ✅ 全部通过（v2.4.0 新增 1 模块 / 8 测试：report_service::aggregate）
 
 ---
 

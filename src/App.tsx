@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
+import { Toaster } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import { Dashboard } from "@/routes/Dashboard";
 import { Tasks } from "@/routes/Tasks";
@@ -103,6 +104,14 @@ function App() {
         }
       />
       <Route
+        path="/reports"
+        element={
+          <AppShell ai={<AIAssistantPanelContent />}>
+            <Reports />
+          </AppShell>
+        }
+      />
+      <Route
         path="/ai"
         element={
           <AppShell ai={<AIAssistantPanelContent />}>
@@ -127,6 +136,8 @@ function App() {
     </Routes>
     {/* v2.3.0：全局确认对话框 Host（任意 useConfirm() 触发时统一弹出） */}
     <ConfirmHost />
+    {/* v2.5.0：Sonner 全局 toast 通知（异步操作反馈：保存成功 / 失败 / 自动保存提示） */}
+    <Toaster richColors position="top-right" />
     </>
   );
 }

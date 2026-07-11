@@ -1,5 +1,6 @@
 //! Vada 应用入口
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Manager;
 
@@ -20,6 +21,8 @@ pub struct AppState {
     /// SeaORM 异步连接（projects 等已迁移模块使用）
     pub sea: Arc<DatabaseConnection>,
     pub settings: Arc<SettingsService>,
+    /// v2.5.0：应用数据目录（${data_dir}/reports 全局报告落盘等场景使用）
+    pub data_dir: PathBuf,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -41,7 +44,7 @@ pub fn run() {
 
             // 初始化 rusqlite 连接池
             let pool = db::init_pool(&db_path).expect("数据库初始化失败");
-            db::migrations::run(&pool).expect("数据库迁移失败");
+            db::migrations::run(&pool, &data_dir).expect("数据库迁移失败");
 
             // 初始化 SeaORM 异步连接（同步上下文用 block_on 启动）
             let sea = tauri::async_runtime::block_on(async {
@@ -58,6 +61,7 @@ pub fn run() {
                 db: pool.clone(),
                 sea: Arc::new(sea),
                 settings: settings_service,
+                data_dir: data_dir.clone(),
             });
 
             tracing::info!("Vada 启动完成 - 数据目录: {}", data_dir.display());
@@ -136,6 +140,11 @@ pub fn run() {
             commands::report::report_mark_polished,
             commands::report::report_stats,
             commands::report::report_placeholders_list,
+            commands::report::report_aggregate,
+            commands::report::report_get_content,
+            commands::report::report_update_content,
+            commands::report::report_versions_list,
+            commands::report::report_restore_version,
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::settings::settings_open_data_dir,

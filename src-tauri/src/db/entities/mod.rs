@@ -12,6 +12,7 @@ pub mod project;
 pub mod project_note;
 pub mod project_review;
 pub mod report;
+pub mod report_version;
 pub mod review;
 pub mod settings;
 pub mod tag;

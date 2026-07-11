@@ -31,35 +31,63 @@ export const REPORT_STATUS_COLORS: Record<string, string> = {
   archived: "bg-slate-100 text-slate-600 border-slate-200",
 };
 
-/** 报告 DTO */
+/** 报告 DTO（v2.5.0 / T-1028：内容迁出 SQLite 到磁盘 .md 文件） */
 export interface Report {
   id: string;
   project_id?: string | null;
   report_type: ReportType | string;
   period_start: string;
   period_end: string;
-  file_path?: string | null;
-  content_md?: string | null;
+  /** v2.5.0：磁盘 .md 文件绝对路径（必填） */
+  file_path: string;
+  /** v2.5.0：文件字节数缓存（列表渲染用，避免 stat） */
+  file_size?: number | null;
+  /** v2.5.0：可读标题 */
+  title?: string | null;
   ai_polished: number;
   generated_at: string;
+  /** v2.5.0：最近一次内容修改时间 */
+  updated_at?: string | null;
   status?: ReportStatus | string | null;
 }
 
-/** 创建报告输入 */
+/** v2.5.0：报告内容 DTO（读 .md 文件返回） */
+export interface ReportContent {
+  report_id: string;
+  content_md: string;
+  file_size: number;
+}
+
+/** v2.5.0：报告版本快照 DTO */
+export interface ReportVersion {
+  id: string;
+  report_id: string;
+  content_md: string;
+  reason: "initial" | "edit" | "ai_polish" | "restore";
+  created_at: string;
+  created_by?: "user" | "ai" | "system" | null;
+}
+
+/** v2.5.0：项目范围选择（全部项目 / 具体项目） */
+export type ProjectScope =
+  | { kind: "all" }
+  | { kind: "project"; project_id: string };
+
+/** 创建报告输入（向后兼容 content_md 字段） */
 export interface ReportInput {
   project_id?: string | null;
   report_type: ReportType | string;
   period_start: string;
   period_end: string;
   file_path?: string | null;
+  /** 向后兼容：create() 时必填；render() 时由 service 内部处理 */
   content_md?: string | null;
   status?: ReportStatus | string | null;
 }
 
-/** 更新报告输入（允许修改 file_path / content_md / status） */
+/** 更新报告输入（v2.5.0：仅允许改 title / status；内容改用 `report_update_content`） */
 export interface ReportUpdateInput {
-  file_path?: string | null;
-  content_md?: string | null;
+  title?: string | null;
   status?: ReportStatus | string | null;
 }
 
@@ -95,4 +123,97 @@ export interface Placeholder {
   key: string;
   label: string;
   category: string;
+}
+
+// =============================================================================
+// T-1027 自动汇总类型（v2.4.0）
+// =============================================================================
+
+/** 任务摘要（与后端 `db::models::report::TaskSummary` 对齐） */
+export interface TaskSummary {
+  id: string;
+  title: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  status: string;
+  priority: string;
+  due_date?: string | null;
+  completed_at?: string | null;
+}
+
+/** 项目摘要（与后端 `db::models::report::ProjectSummary` 对齐） */
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  phase?: string | null;
+  /** 项目完成率（0.0-100.0） */
+  progress: number;
+}
+
+/** 自动汇总输入 */
+export interface ReportAggregateInput {
+  /** 关联项目 ID（None 表示全局） */
+  project_id?: string | null;
+  /** 报告类型（weekly / monthly / yearly / adhoc） */
+  report_type: ReportType | string;
+  /** 周期起始日期（YYYY-MM-DD） */
+  period_start: string;
+  /** 周期结束日期（YYYY-MM-DD） */
+  period_end: string;
+}
+
+/** 自动汇总结果（与后端 `db::models::report::ReportAggregate` 对齐） */
+export interface ReportAggregate {
+  period_start: string;
+  period_end: string;
+  report_type: string;
+  report_type_label: string;
+  report_period: string;
+  generated_at: string;
+  author: string;
+  // 任务统计
+  completed_tasks: TaskSummary[];
+  in_progress_tasks: TaskSummary[];
+  new_tasks: TaskSummary[];
+  overdue_tasks: TaskSummary[];
+  next_plan_tasks: TaskSummary[];
+  task_total: number;
+  task_completed: number;
+  completion_rate: number;
+  // 专注统计
+  focus_total_minutes: number;
+  focus_session_count: number;
+  focus_avg_minutes: number;
+  // 能量统计
+  energy_avg: number;
+  energy_max_day?: string | null;
+  energy_min_day?: string | null;
+  // 项目 / 收款
+  project?: ProjectSummary | null;
+  contract_amount: number;
+  received_amount: number;
+  pending_amount: number;
+  received_rate: number;
+}
+
+/** 时间范围选项（PeriodRangePicker 内部使用） */
+export interface PeriodRangeOption {
+  /** 显示文本 */
+  label: string;
+  /** 周期键（周=W28 / 月=2026-07 / 年=2026） */
+  key: string;
+  /** 周期起始（YYYY-MM-DD） */
+  start: string;
+  /** 周期结束（YYYY-MM-DD） */
+  end: string;
+}
+
+/** AI 自动生成输入（useAutoGenerateReport 用） */
+export interface ReportAutoInput {
+  /** 周期聚合输入 */
+  input: ReportAggregateInput;
+  /** 模板正文（带 {{占位符}}） */
+  template: string;
+  /** 报告状态（默认 draft） */
+  status?: string | null;
 }

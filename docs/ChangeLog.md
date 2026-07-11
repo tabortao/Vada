@@ -16,6 +16,133 @@
 
 ---
 
+## [2.5.1] - 2026-07-11
+
+### 修复（Fixed）
+- **报告「AI 自动生成」点击失败**（T-1031）：
+  - 根因：`useAutoGenerateReport.run()` 在 `report_render` 步骤直接传入**原始 `ReportAggregate` 结构体**（含英文字段名 `report_type` / `completed_tasks` / `focus_total_minutes` 等）作为 `values`，但后端 `placeholders::render` 用 `Map<key, Value>` 替换 `{{key}}`。模板里是中文占位符（{{报告周期}} / {{完成率}} / {{本周完成任务列表}}），传过去的却是英文字段名，完全匹配不上；Vec 字段还会被序列化为巨型 JSON 字符串塞到模板里。
+  - 修复：[src/hooks/useReports.ts](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) `run` 步骤 2 调用 `aggregateToValues(aggregate)` 把 `ReportAggregate` 扁平化成 `{报告周期, 报告类型, 生成日期, 作者, 本周完成任务列表, 完成率, 专注总时长, ...}` 再传给后端。
+  - 错误可见性提升：[src/components/features/reports/AutoGenerateButton.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/AutoGenerateButton.tsx) 加 `useEffect` + `toast.error` 在失败时弹 sonner 通知（用户反馈按钮下方红字太小看漏）。
+  - 防御测试：新增 [src/hooks/__tests__/useReports.test.tsx](file:///d:/Code/Rust/Vada/src/hooks/__tests__/useReports.test.tsx)（5 个集成测试），覆盖完整 `aggregate → flatten → render` 链路 + 失败错误透传 + 缓存失效断言；尤其断言 `report_render` 入参的 `values` **不含**原始 `ReportAggregate` 英文字段名（回归锚点）。
+  - 教训：组件存在 + 单元测试通过 + `pnpm tsc` 通过 ≠ 功能生效；**真实数据流的 IPC 集成也得有测试**。AutoGenerateButton 的 6 个组件测试只 mock 了 `useAutoGenerateReport`，没断言 IPC 入参格式，无法捕获这个 bug。
+
+### 测试
+- 前端 hooks：5 个新增（`useAutoGenerateReport` 集成测试）
+- **测试总数**：475 个（v2.5.0 = 470 + 5 useAutoGenerateReport 集成测试）
+
+---
+
+## [2.4.0] - 2026-07-10
+
+### 重大变更（Changed）
+- **报告模块 — 时间范围选择 + 数据自动汇总 + AI 一键生成（T-1027）**：
+  - 后端：新增 `report_aggregate` IPC 命令（`commands/report.rs`），按周期拉取任务 / 专注 / 能量 / 项目 / 收款数据
+  - 后端：新增 DTO `ReportAggregateInput` / `ReportAggregate` / `TaskSummary` / `ProjectSummary`（`db/models/report.rs`）
+  - 后端：`ReportService::aggregate` 实现 5 类任务分组（已完成 / 进行中 / 新建 / 逾期 / 下周计划）+ 专注 SUM(duration_min) + 能量 AVG/MAX/MIN + 项目 / 收款聚合；8 个集成测试覆盖
+  - 前端：新增 `src/components/features/reports/PeriodRangePicker.tsx`，支持 weekly（ISO 周下拉 12 周）/ monthly（12 月）/ yearly（±3 年）/ adhoc（起止日期）
+  - 前端：新增 `src/components/features/reports/AutoGenerateButton.tsx`，弹全局 `useConfirm` 二次确认后调 `report_aggregate` + `report_render` 幂等 upsert
+  - 前端：新增 `useReportAggregate`（30s staleTime query）+ `useAutoGenerateReport`（组合 mutation）两个 hook
+  - 前端：新增 `aggregateToValues` 工具（Vec → Markdown 序列化，含状态 emoji + 空数据兜底）
+  - 前端：`src/routes/Reports.tsx` 顶部新增工具栏（时间范围选择 + AI 自动生成），`ReportEditor.values` 从 `{}` 改为 `aggregateToValues(aggregate)` 实时联动
+
+### 新增（Added）
+- `src/components/features/reports/PeriodRangePicker.tsx`（8 个组件测试）
+- `src/components/features/reports/AutoGenerateButton.tsx`（6 个组件测试）
+- `src/components/features/reports/__tests__/PeriodRangePicker.test.tsx`
+- `src/components/features/reports/__tests__/AutoGenerateButton.test.tsx`
+- `src/lib/report.ts` 新增 8 个工具函数：`shiftWeek` / `shiftMonth` / `shiftYear` / `weekOptions` / `monthOptions` / `yearOptions` / `adhocRange` / `tasksToMarkdown` / `aggregateToValues`
+- `src/types/report.ts` 新增 6 个类型：`TaskSummary` / `ProjectSummary` / `ReportAggregate` / `ReportAggregateInput` / `PeriodRangeOption` / `ReportAutoInput`
+- `src/hooks/useReports.ts` 新增 2 个 hook：`useReportAggregate` / `useAutoGenerateReport`
+
+### 修复（Fixed）
+- 报告占位符永远为空字符串（`values = {}` 默认空）问题
+- 用户无法选择历史时间范围（`periodRange` 写死 `new Date()`）问题
+- M3-C「报告生成」v1.1.0 模板数据空洞的遗留问题
+- **点击侧栏「报告」显示工作台（v2.4.0 hotfix）**：
+  - 根因：[src/App.tsx](file:///d:/Code/Rust/Vada/src/App.tsx) 中 `Reports` 组件已 import，但 `<Routes>` 缺少 `<Route path="/reports" element={<AppShell><Reports /></AppShell>} />` 路由；用户点击「报告」时被 `*` 通配匹配 → `<Navigate to="/" replace />` → 始终显示工作台（Dashboard）。
+  - 修复：在 `/review` 与 `/ai` 之间注册 `/reports` 路由（与 `PrimaryNav` 的 `to: "/reports"` 对齐）。
+  - 防御测试：新增 `src/__tests__/App.routes.test.tsx`，对 7 个主导航路径 + `/ai` 重定向 + `/floating-ball` 悬浮球 + 未知路径兜底做 MemoryRouter 集成断言（12 个测试），下次再出现"侧栏有入口但 Routes 未注册"会立即 fail。
+  - 教训（T-906 升级版）：不仅组件存在 + 单元测试通过 + `pnpm tsc` 通过 ≠ 功能生效；**路由层也得有测试**。`pnpm tsc -b` 不会发现缺失的 Route（无 import 错误，也无未使用变量警告）。
+
+### 测试统计
+- 后端：8 个新增（`report_service` aggregate 模块）
+- 前端 lib：29 个新增（`src/lib/__tests__/report.test.ts`）
+- 前端组件：14 个新增（PeriodRangePicker 8 + AutoGenerateButton 6）
+- 前端路由：15 个集成测试新增（Reports 3 + App.routes 12）
+- **测试总数**：451 个（v2.3.0 = 397 + 54 个新增）
+
+---
+
+## [2.5.0] - 2026-07-11
+
+### 重大变更（Changed）
+- **报告中心 — 双栏布局 + 文件存储 + 版本历史 + 模板管理（T-1028 / T-1029 / T-1030）**：
+  - **数据层迁移**：报告 `content_md` 从 SQLite 字段改为**磁盘文件存储**（`D:\VadaData\reports\<projectId 或 global>\<report_id>.md`），数据库只保留元数据（id / project_id / report_type / period / file_path / file_size / status / ai_polished / generated_at / updated_at / title / version）。
+  - 新增 `report_versions` 表（`migrations/0007_drop_report_content_md_and_versions.sql`），每次创建 / 编辑 / 恢复 / AI 润色都自动写入快照，结构：`id / report_id / content_md / reason (initial/edit/ai_polish/restore) / created_by (user/ai/system) / created_at`。
+  - **删除顺序修复**：`ReportService::delete` 先 `ReportVersionEntity::delete_many().filter(report_id.eq(id))` 再删 `Report` 主体，避开 `FOREIGN KEY constraint failed`。
+  - **后端 IPC 新增 / 调整**：
+    - `report_get_content` → 返回 `{ content_md, file_size, updated_at }`
+    - `report_update_content` → 写文件 + 创建 `edit` 原因快照
+    - `report_restore_version` → 写文件 + 创建 `restore` 原因快照
+    - `report_ai_polish` → 写文件 + 创建 `ai_polish` 原因快照
+    - `report_list_versions` / `report_delete` 同步调整
+  - `ReportService` 重构：所有内容读写走 `read_file_content` / `write_file_content`（统一 `path` 接口），文件不存在时回退空串。
+- **报告 UI — 双栏布局 + Markdown 预览/编辑/历史（T-1030）**：
+  - `src/routes/Reports.tsx` 重写为「左：历史报告列表（按 scope 过滤） + 右：生成器 / 查看器」的两栏响应式（`lg:grid-cols-[320px_1fr]`）布局。
+  - 5 个一级 Tab：周报 / 月报 / 年报 / 临时 / 模板管理；切换 Tab 时清空选中态。
+  - 新增 `src/components/features/reports/ProjectScopePicker.tsx`：项目范围选择（`全部项目` / `具体项目`），改变 scope 后历史列表自动重新拉取；带 invalid project_id 兜底。
+  - 新增 `src/components/features/reports/ReportHistoryPanel.tsx`：左栏历史列表 + 搜索（标题 / 类型 / 项目名模糊匹配）+ 类型 / 状态双过滤下拉。
+  - 新增 `src/components/features/reports/ReportViewer.tsx`：默认 Markdown 预览，「编辑」模式 Textarea + **2s 防抖自动保存** + Saving 状态指示；工具栏含「定稿 / 恢复草稿 / 历史 / 复制 / 删除」，所有危险操作走 `useConfirm` 二次确认。
+  - 新增 `src/components/features/reports/ReportVersionHistory.tsx`：版本快照列表（`当前` 标识 + `查看` + `恢复`）；恢复时弹 `useConfirm` 二次确认，恢复后自动写入新 `restore` 快照。
+  - 新增 `src/components/features/reports/TemplateManagerTab.tsx`：模板管理 Tab（周 / 月 / 年 / 临时 / 风险 5 类模板），textarea + 占位符 chips + 实时预览 + 「保存到 localStorage」+「恢复默认」+「清空」三个动作。
+  - `ReportList.tsx`：删除 / 定稿从 `window.confirm` 切换为 `useConfirm` + `toast.success/error` 反馈（统一 UI 风格）。
+  - `ReportEditor.tsx` 降级为「新建报告向导」（轻量级，不带渲染逻辑；复杂的查看 / 编辑 / 历史统一到 `ReportViewer`）。
+
+### 新增（Added）
+- **后端 / 数据库**：
+  - `src-tauri/migrations/0007_drop_report_content_md_and_versions.sql`：迁移老 `reports.content_md` → 删除；新建 `report_versions` 表
+  - `src-tauri/src/db/entities/report_version.rs`：SeaORM 实体（`ReportVersionEntity` / `Model` / `ActiveModel` / `Column` / `Relation`）
+  - `src-tauri/src/services/report_service.rs`：升级 `read_file_content` / `write_file_content` 工具，新增 `create_version` / `restore_version` / `get_versions` 三个方法
+  - `src-tauri/src/commands/report.rs`：新增 `report_get_content` / `report_update_content` / `report_list_versions` / `report_restore_version` 四个 IPC
+- **前端**：
+  - `src/components/features/reports/ProjectScopePicker.tsx`（3 个组件测试）
+  - `src/components/features/reports/ReportHistoryPanel.tsx`
+  - `src/components/features/reports/ReportViewer.tsx`（6 个组件测试）
+  - `src/components/features/reports/ReportVersionHistory.tsx`（3 个组件测试）
+  - `src/components/features/reports/TemplateManagerTab.tsx`（4 个组件测试）
+  - `src/types/report.ts`：新增 `ReportVersion` / `ReportContent` / `ReportUpdateInput` 三个类型
+  - `src/hooks/useReports.ts`：新增 `useReportContent` / `useUpdateReportContent` / `useReportVersions` / `useRestoreReportVersion` 四个 hook
+  - `src/lib/__tests__/template.test.ts`：模板工具单测（`renderTemplate` / `extractPlaceholderKeys` 覆盖率提升）
+
+### 修复（Fixed）
+- **报告内容永远为空 / 模板数据空洞**（v2.4.0 留尾）：之前 `report_render` 把渲染后的内容只写到内存，没回写数据库；现在所有修改走 `write_file_content` + 版本快照。
+- **`window.confirm` 在 Tauri webview 中样式简陋 / 偶发静默失效** → 统一为全局 `useConfirm`。
+- **删除报告触发 `FOREIGN KEY constraint failed`**：v2.5.0 显式先删 `report_versions` 再删 `Report`。
+- **项目范围切换时历史列表不刷新** → `useReportList` filter 用 `useMemo` 跟随 `scope` 变化（v2.5.0 hotfix）。
+- **切换 Tab 时选中态残留** → 切 Tab 时 `setSelectedReport(null)` 重置。
+- **AI 自动生成报告点击后失败 / 模板占位符替换为空（v2.5.0 hotfix）**：
+  - 根因：`useAutoGenerateReport.run()` 在 `report_render` 步骤直接传入**原始 `ReportAggregate` 结构体**（含英文字段名 `report_type` / `completed_tasks` / `focus_total_minutes` 等）作为 `values`，但后端 `placeholders::render` 用 `Map<key, Value>` 替换 `{{key}}`。模板里是中文占位符（{{报告周期}} / {{完成率}} / {{本周完成任务列表}}），传过去的却是英文字段名，完全匹配不上；Vec 字段（如 `completed_tasks`）还会被序列化为巨型 JSON 字符串塞到模板里。
+  - 修复：[src/hooks/useReports.ts](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) `run` 步骤 2 调用 `aggregateToValues(aggregate)` 把 `ReportAggregate` 扁平化成 `{报告周期, 报告类型, 生成日期, 作者, 本周完成任务列表, 完成率, 专注总时长, ...}` 再传给后端，确保模板里的 `{{key}}` 都能命中。
+  - 错误可见性提升：[src/components/features/reports/AutoGenerateButton.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/AutoGenerateButton.tsx) 加 `useEffect` + `toast.error` 在失败时弹 sonner 通知（用户反馈按钮下方红字太小看漏）。
+  - 防御测试：新增 [src/hooks/__tests__/useReports.test.tsx](file:///d:/Code/Rust/Vada/src/hooks/__tests__/useReports.test.tsx)（5 个集成测试），覆盖完整 `aggregate → flatten → render` 链路 + 失败错误透传 + 缓存失效断言；尤其断言 `report_render` 入参的 `values` **不含**原始 `ReportAggregate` 英文字段名（回归锚点）。
+  - 教训：组件存在 + 单元测试通过 + `pnpm tsc` 通过 ≠ 功能生效；**真实数据流的 IPC 集成也得有测试**。AutoGenerateButton 的 6 个组件测试只 mock 了 `useAutoGenerateReport`，没断言 IPC 入参格式，无法捕获这个 bug。
+
+### 关键设计
+- **报告内容 = 磁盘 .md 文件 + 数据库元数据**：用户可直接在资源管理器打开 / 编辑 / 版本控制（git），同时元数据可被 SQL 高效查询。
+- **版本历史 = 显式快照**：每次写文件都创建新快照（`initial` / `edit` / `ai_polish` / `restore`），不存增量 diff（KISS，存储成本可接受）。
+- **UI 双栏布局（KISS）**：`左 320px 列表 + 右 flex-1 主区`；`lg` 断点下生效，`md` 及以下自动单栏堆叠（移动端友好）。
+- **模板管理 = localStorage 持久化**：不走后端，KISS；用户清浏览器数据不影响数据库。
+- **报告中间区域不再显示模板预览（v2.5.0 hotfix）**：用户反馈「模板已经在模板管理 Tab 集中处理，右栏不必再展示模板预览/编辑器」。移除 `ReportEditor` 在 Reports 页中的渲染；右栏未选中报告时显示简洁空状态「请选择左侧历史报告 或 选择时间范围后点击 AI 自动生成」，选中后直接进入 `ReportViewer`（已自带预览/编辑/历史/复制/删除）。`ReportEditor` 组件保留（最小改动原则，未来可能复用），但 Routes/Reports.tsx 不再引用。
+
+### 测试
+- **后端**：12 个新增（`report_service` 升级测试：create_version / restore_version / get_versions / delete_order 修复验证 + content 读写路径）
+- **前端组件**：22 个新增（ReportViewer 6 + ReportVersionHistory 3 + TemplateManagerTab 4 + ProjectScopePicker 3 + ReportList 8 个调整后通过）
+- **前端路由**：Reports 集成测试更新到 v2.5.0 双栏断言（10 个：渲染双栏 + 切换 Tab 清空选中 + 点历史切到 viewer + 模板管理 Tab 渲染）
+- **前端 lib**：模板工具单测扩展
+- **测试总数**：470 个（v2.4.0 = 451 + 19 个新增/调整：12 后端 + 22 前端组件 + 10 Reports 路由 + 模板工具扩展）
+
+---
+
 ## [2.3.0] - 2026-07-10
 
 ### 重大变更（Changed）

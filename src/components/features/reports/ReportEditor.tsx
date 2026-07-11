@@ -10,7 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   useRenderReport,
   useMarkReportPolished,
-  useUpdateReport,
+  useUpdateReportContent,
 } from "@/hooks/useReports";
 import { call } from "@/lib/tauri";
 import { extractPlaceholderKeys, renderTemplate } from "@/lib/report";
@@ -54,15 +54,13 @@ export function ReportEditor({
   values = {},
   title,
 }: ReportEditorProps) {
-  const [template, setTemplate] = useState<string>(
-    existing?.content_md ?? defaultTemplate ?? "",
-  );
+  const [template, setTemplate] = useState<string>(defaultTemplate ?? "");
   const [showPreview, setShowPreview] = useState(true);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
   const renderMut = useRenderReport();
-  const updateMut = useUpdateReport();
+  const updateContentMut = useUpdateReportContent();
   const markPolished = useMarkReportPolished();
 
   const usedKeys = extractPlaceholderKeys(template);
@@ -72,7 +70,7 @@ export function ReportEditor({
     setTemplate((t) => `${t}{{${key}}}`);
   }
 
-  async function handleSave() {
+  function handleSave() {
     if (!template.trim()) return;
     renderMut.mutate({
       project_id: existing?.project_id ?? null,
@@ -99,32 +97,41 @@ export function ReportEditor({
           messages: [{ role: "user", content: prompt }],
         },
       });
-      // 把 AI 润色后的内容写回 content_md（覆盖）
+      // 把 AI 润色后的内容写回 content_md
       const polished = res.reply;
       if (existing) {
-        updateMut.mutate(
-          { id: existing.id, input: { content_md: polished } },
+        // 已有报告 → 走 update_content 写 .md + 留版本快照（reason=ai_polish）
+        updateContentMut.mutate(
+          { id: existing.id, content_md: polished },
           {
-            onSuccess: (r) => {
-              markPolished.mutate(r.id);
+            onSuccess: () => {
+              markPolished.mutate(existing.id);
             },
           },
         );
       } else {
-        // 新建 → 先 render 保存，再 update 内容
+        // 新建 → 先 render 保存，再 update_content 覆盖
         renderMut.mutate(
           {
             project_id: null,
             report_type: reportType,
             period_start: periodStart,
             period_end: periodEnd,
-            template: polished,
+            template: "# 草稿",
             values: {},
             status: "draft",
           },
           {
             onSuccess: (r) => {
-              markPolished.mutate(r.id);
+              // render 后再用 update_content 覆盖
+              updateContentMut.mutate(
+                { id: r.id, content_md: polished },
+                {
+                  onSuccess: () => {
+                    markPolished.mutate(r.id);
+                  },
+                },
+              );
             },
           },
         );

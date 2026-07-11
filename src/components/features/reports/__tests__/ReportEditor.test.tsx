@@ -8,12 +8,12 @@ import { ReportEditor } from "../ReportEditor";
 
 // Mock hooks
 const mockRender = vi.fn();
-const mockUpdate = vi.fn();
+const mockUpdateContent = vi.fn();
 const mockMarkPolished = vi.fn();
 
 vi.mock("@/hooks/useReports", () => ({
   useRenderReport: () => ({ mutate: mockRender, isPending: false }),
-  useUpdateReport: () => ({ mutate: mockUpdate, isPending: false }),
+  useUpdateReportContent: () => ({ mutate: mockUpdateContent, isPending: false }),
   useMarkReportPolished: () => ({ mutate: mockMarkPolished, isPending: false }),
 }));
 
@@ -36,7 +36,7 @@ function wrap(ui: React.ReactNode) {
 describe("ReportEditor", () => {
   beforeEach(() => {
     mockRender.mockClear();
-    mockUpdate.mockClear();
+    mockUpdateContent.mockClear();
     mockMarkPolished.mockClear();
   });
 

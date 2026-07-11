@@ -1,4 +1,127 @@
-// 报告相关纯函数：占位符渲染 / 周期键生成
+// 报告相关纯函数：占位符渲染 / 周期键生成 / T-1027 时间范围选项 + aggregateToValues
+
+import type {
+  PeriodRangeOption,
+  ReportAggregate,
+  ReportType,
+  TaskSummary,
+} from "@/types/report";
+
+/**
+ * v2.5.0：4 套默认模板
+ *
+ * - 从 routes/Reports.tsx 抽离，避免组件文件膨胀
+ * - 占位符 key 与 `aggregateToValues` 输出对齐
+ * - 模板支持用户编辑（TemplateManagerTab），存 localStorage；本常量仅作"恢复默认"用
+ */
+export const defaultTemplates: Record<ReportType, string> = {
+  weekly: `# 周报（{{报告周期}}）
+
+> 生成日期：{{生成日期}}
+> 作者：{{作者}}
+
+## 本周完成
+
+{{本周完成任务列表}}
+
+## 进行中
+
+{{进行中任务列表}}
+
+## 数据
+
+- 完成任务：{{完成任务数}} / {{总任务数}}（{{完成率}}）
+- 专注总时长：{{专注总时长}}
+- 平均能量：{{能量均值}}
+
+## 下周计划
+
+{{下周计划列表}}
+
+## 需协调
+
+{{需协调事项}}
+`,
+  monthly: `# 月报（{{报告周期}}）
+
+> 生成日期：{{生成日期}}
+
+## 本月完成
+
+{{本周完成任务列表}}
+
+## 数据
+
+- 完成任务：{{完成任务数}} / {{总任务数}}（{{完成率}}）
+- 专注总时长：{{专注总时长}}
+- 平均能量：{{能量均值}}
+
+## 项目状态
+
+{{项目名称}} · {{项目阶段}} · 完成率 {{项目完成率}}%
+
+## 收款
+
+合同金额 {{合同金额}} · 已收款 {{已收款}} · 待收款 {{待收款}}（收款率 {{收款率}}）
+
+## 下月计划
+
+{{下周计划列表}}
+`,
+  yearly: `# 年报（{{报告周期}}）
+
+> 生成日期：{{生成日期}}
+
+## 全年数据
+
+- 总任务：{{总任务数}}
+- 完成：{{完成任务数}}（{{完成率}}）
+- 专注总时长：{{专注总时长}}
+- 平均能量：{{能量均值}}
+
+## 项目集
+
+{{项目名称}} · 完成率 {{项目完成率}}%
+
+## 亮点
+
+{{本周亮点}}
+
+## 不足
+
+{{遇到的问题}}
+
+## 明年重点
+
+{{下周重点}}
+`,
+  adhoc: `# 报告（{{报告周期}}）
+
+> 生成日期：{{生成日期}}
+
+## 内容
+
+{{本周完成任务列表}}
+
+## 数据
+
+- 完成任务：{{完成任务数}} / {{总任务数}}
+- 专注总时长：{{专注总时长}}
+`,
+  risk: `# 风险扫描（{{报告周期}}）
+
+> 生成日期：{{生成日期}}
+
+## 风险清单
+
+{{逾期任务列表}}
+
+## 数据
+
+- 总任务：{{总任务数}}
+- 完成：{{完成任务数}}（{{完成率}}）
+`,
+};
 
 /**
  * 替换模板中的 `{{key}}` 占位符
@@ -132,4 +255,236 @@ function formatDate(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
+}
+
+// =============================================================================
+// T-1027 时间范围选项 + aggregateToValues（v2.4.0）
+// =============================================================================
+
+/**
+ * 推算 `n` 周后的日期（基于 ISO 周，n 为负数表示回溯）
+ *
+ * @example
+ * shiftWeek(new Date(2026, 6, 8), -1)  // 2026-07-01（上周一）
+ * shiftWeek(new Date(2026, 6, 8), 0)   // 2026-07-08（本周期内任意日期 → 返回该周周一）
+ */
+export function shiftWeek(date: Date, n: number): Date {
+  const r = isoWeekRangeFromDate(date);
+  const mon = new Date(r.start);
+  mon.setDate(mon.getDate() + n * 7);
+  return mon;
+}
+
+/**
+ * 推算 `n` 个月后的日期
+ *
+ * @example
+ * shiftMonth(new Date(2026, 6, 8), -1)  // 2026-06-08
+ * shiftMonth(new Date(2026, 6, 8), 1)   // 2026-08-08
+ */
+export function shiftMonth(date: Date, n: number): Date {
+  const d = new Date(date);
+  d.setMonth(d.getMonth() + n);
+  return d;
+}
+
+/**
+ * 推算 `n` 年后的日期
+ *
+ * @example
+ * shiftYear(new Date(2026, 6, 8), -1)  // 2025-07-08
+ * shiftYear(new Date(2026, 6, 8), 1)   // 2027-07-08
+ */
+export function shiftYear(date: Date, n: number): Date {
+  const d = new Date(date);
+  d.setFullYear(d.getFullYear() + n);
+  return d;
+}
+
+/** 取得 baseDate 所在 ISO 周的 Monday */
+function weekStartOf(date: Date): Date {
+  const r = isoWeekRangeFromDate(date);
+  return new Date(r.start);
+}
+
+/**
+ * 生成最近 N 周的选项（默认 12 周；含 baseDate 所在周；按时间倒序）
+ *
+ * @example
+ * weekOptions(new Date(2026, 6, 8)).length  // 12
+ * weekOptions()[0].key  // "2026-W28"
+ */
+export function weekOptions(baseDate: Date = new Date(), n = 12): PeriodRangeOption[] {
+  const out: PeriodRangeOption[] = [];
+  const cur = weekStartOf(baseDate);
+  for (let i = 0; i < n; i++) {
+    const d = new Date(cur);
+    d.setDate(cur.getDate() - i * 7);
+    const range = isoWeekRangeFromDate(d);
+    out.push({
+      key: isoWeekKey(d),
+      label: `${isoWeekKey(d).slice(0, 4)} 第 ${parseInt(isoWeekKey(d).slice(6), 10)} 周（${range.start.slice(5)} ~ ${range.end.slice(5)}）`,
+      start: range.start,
+      end: range.end,
+    });
+  }
+  return out;
+}
+
+/**
+ * 生成最近 N 个月的选项（默认 12 个月；按时间倒序）
+ *
+ * @example
+ * monthOptions()[0].key  // "2026-07"
+ */
+export function monthOptions(baseDate: Date = new Date(), n = 12): PeriodRangeOption[] {
+  const out: PeriodRangeOption[] = [];
+  for (let i = 0; i < n; i++) {
+    const d = shiftMonth(baseDate, -i);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const last = new Date(y, d.getMonth() + 1, 0).getDate();
+    out.push({
+      key: `${y}-${m}`,
+      label: `${y}-${m}（${m}-01 ~ ${m}-${String(last).padStart(2, "0")}）`,
+      start: `${y}-${m}-01`,
+      end: `${y}-${m}-${String(last).padStart(2, "0")}`,
+    });
+  }
+  return out;
+}
+
+/**
+ * 生成年份选项（默认当前年 ± 3，共 7 年；按时间倒序）
+ *
+ * @example
+ * yearOptions(new Date(2026, 6, 8)).length  // 7
+ */
+export function yearOptions(baseDate: Date = new Date(), radius = 3): PeriodRangeOption[] {
+  const out: PeriodRangeOption[] = [];
+  const y = baseDate.getFullYear();
+  for (let i = radius; i >= -radius; i--) {
+    const year = y + i;
+    out.push({
+      key: String(year),
+      label: `${year}（01-01 ~ 12-31）`,
+      start: `${year}-01-01`,
+      end: `${year}-12-31`,
+    });
+  }
+  return out;
+}
+
+/**
+ * 临时报告起止日期规范化
+ *
+ * - 入参可为 Date / 字符串 / undefined（None）
+ * - 校验 start <= end
+ *
+ * @returns `{start, end}` ISO 字符串；入参无效返回 null
+ */
+export function adhocRange(
+  start: Date | string | null | undefined,
+  end: Date | string | null | undefined,
+): { start: string; end: string } | null {
+  if (!start || !end) return null;
+  const s = typeof start === "string" ? start : formatDate(start);
+  const e = typeof end === "string" ? end : formatDate(end);
+  if (s.trim() === "" || e.trim() === "") return null;
+  if (s > e) return null;
+  return { start: s, end: e };
+}
+
+/**
+ * 将任务摘要数组序列化为多行 Markdown
+ *
+ * - 空数组 → "无"
+ * - 每行格式："- {title}" 或 "- {title}（{project_name}）"（有项目时）
+ * - 状态映射：`done` → ✅ / `doing` → 🔄 / `todo` → ⭕ / `overdue` → ⚠️
+ */
+export function tasksToMarkdown(
+  tasks: TaskSummary[],
+  options: { statusEmoji?: boolean } = {},
+): string {
+  if (!tasks || tasks.length === 0) return "无";
+  const withEmoji = options.statusEmoji !== false;
+  return tasks
+    .map((t, i) => {
+      const idx = `${i + 1}.`;
+      const emoji = withEmoji ? `${statusEmoji(t.status)} ` : "";
+      const project = t.project_name ? `（${t.project_name}）` : "";
+      return `${idx} ${emoji}${t.title}${project}`;
+    })
+    .join("\n");
+}
+
+function statusEmoji(status: string): string {
+  switch (status) {
+    case "done":
+      return "✅";
+    case "doing":
+      return "🔄";
+    case "overdue":
+      return "⚠️";
+    default:
+      return "⭕";
+  }
+}
+
+/**
+ * 把 `ReportAggregate` 扁平化为 `Record<string, string | number | boolean | null>`，
+ * 喂给 `renderTemplate(template, values)` 渲染。
+ *
+ * - 标量字段（task_total / completion_rate / focus_* / energy_* / 收款四联）直接映射
+ * - Vec 字段（5 类任务）通过 `tasksToMarkdown` 序列化为多行 Markdown
+ * - `project` Option → 展开为 `项目名称` / `项目阶段` / `项目完成率`（None 时填空字符串）
+ * - 空数据兜底：Vec → "无"；数字 → 0；比率 → 0.0；Optional → ""
+ *
+ * 占位符 key 与 4 套预置模板保持一致，详见 [Reports.tsx] `defaultTemplateFor`。
+ */
+export function aggregateToValues(
+  agg: ReportAggregate,
+): Record<string, string | number | boolean | null> {
+  // 项目字段（None 时给空字符串兜底）
+  const projectName = agg.project?.name ?? "";
+  const projectPhase = agg.project?.phase ?? "";
+  const projectProgress = agg.project ? agg.project.progress : 0;
+
+  return {
+    // 基础字段
+    报告周期: agg.report_period,
+    报告类型: agg.report_type_label,
+    生成日期: agg.generated_at,
+    作者: agg.author,
+    // 任务列表
+    本周完成任务列表: tasksToMarkdown(agg.completed_tasks),
+    进行中任务列表: tasksToMarkdown(agg.in_progress_tasks),
+    新建任务列表: tasksToMarkdown(agg.new_tasks),
+    逾期任务列表: tasksToMarkdown(agg.overdue_tasks),
+    下周计划列表: tasksToMarkdown(agg.next_plan_tasks),
+    本周亮点: tasksToMarkdown(agg.completed_tasks), // 周报模板兼容别名
+    遇到的问题: tasksToMarkdown(agg.overdue_tasks), // 周报模板兼容别名
+    下周重点: tasksToMarkdown(agg.next_plan_tasks), // 周报模板兼容别名
+    需协调事项: "无", // 无数据源，固定 "无"
+    // 任务统计
+    总任务数: agg.task_total,
+    完成任务数: agg.task_completed,
+    完成率: `${agg.completion_rate.toFixed(1)}%`,
+    // 专注统计
+    专注总时长: `${agg.focus_total_minutes} 分钟`,
+    专注次数: agg.focus_session_count,
+    平均专注时长: `${agg.focus_avg_minutes.toFixed(1)} 分钟`,
+    // 能量统计
+    能量均值: agg.energy_avg.toFixed(1),
+    能量最高日: agg.energy_max_day ?? "无",
+    能量最低日: agg.energy_min_day ?? "无",
+    // 项目 / 收款
+    项目名称: projectName,
+    项目阶段: projectPhase,
+    项目完成率: projectProgress.toFixed(1),
+    合同金额: `${agg.contract_amount.toFixed(2)}`,
+    已收款: `${agg.received_amount.toFixed(2)}`,
+    待收款: `${agg.pending_amount.toFixed(2)}`,
+    收款率: `${agg.received_rate.toFixed(1)}%`,
+  };
 }
