@@ -445,13 +445,16 @@ impl ReportService {
         // 5. 项目 / 收款（仅 project_id 不为 None 时填）
         let (project, contract_amount, received_amount, pending_amount, received_rate, projects) =
             if let Some(pid) = project_id {
-                let (proj, ca, ra, pa, rr) = self.aggregate_project(pid).await?;
+                let (proj, ca, ra, pa, rr) =
+                    self.aggregate_project(pid, period_start, period_end).await?;
                 // 项目模式：把单个项目包装成 1 元素 Vec（模板里 `{{项目集}}` 直接复用）
                 let pvec = proj.clone().into_iter().collect();
                 (proj, ca, ra, pa, rr, pvec)
             } else {
                 // 全局模式：拉所有 active 项目，附完成率
-                let pvec = self.aggregate_all_projects().await?;
+                let pvec = self
+                    .aggregate_all_projects(period_start, period_end)
+                    .await?;
                 (None, 0.0, 0.0, 0.0, 0.0, pvec)
             };
 
@@ -725,16 +728,21 @@ impl ReportService {
     /// 项目 + 收款聚合
     ///
     /// 返回：(Some(ProjectSummary), 合同金额, 已收, 待收, 收款率)
+    ///
+    /// **v2.5.4 (T-1037)**：ProjectSummary 新增 `task_completed` / `task_total` /
+    /// `focus_minutes` / `focus_share` 4 个字段（周期内统计）。
     async fn aggregate_project(
         &self,
         project_id: &str,
+        period_start: &str,
+        period_end: &str,
     ) -> CmdResult<(Option<ProjectSummary>, f64, f64, f64, f64)> {
         let proj = ProjEntity::find_by_id(project_id.to_string())
             .one(self.db.as_ref())
             .await?
             .ok_or_else(|| AppError::NotFound(format!("项目不存在: {project_id}")))?;
 
-        // 任务完成率
+        // 历史完成率（所有时间，不分周期）
         let tasks = TaskEntity::find()
             .filter(TaskCol::ProjectId.eq(project_id.to_string()))
             .all(self.db.as_ref())
@@ -742,6 +750,46 @@ impl ReportService {
         let total = tasks.len() as f64;
         let completed = tasks.iter().filter(|t| t.status == "done").count() as f64;
         let progress = if total > 0.0 { completed * 100.0 / total } else { 0.0 };
+
+        // v2.5.4：周期内完成 / 总数
+        let period_end_inclusive = add_days_to_iso(period_end, 1);
+        let period_tasks: Vec<_> = tasks
+            .iter()
+            .filter(|t| {
+                // 周期内有活动的任务：completed_at 落在周期内 OR status=doing
+                let in_done = t.status == "done"
+                    && t.completed_at.is_some()
+                    && t.completed_at.as_deref().unwrap_or("") >= period_start
+                    && t.completed_at.as_deref().unwrap_or("") < period_end_inclusive.as_str();
+                let in_doing = t.status == "doing";
+                in_done || in_doing
+            })
+            .collect();
+        let task_completed = period_tasks.iter().filter(|t| t.status == "done").count() as i32;
+        let task_total = period_tasks.len() as i32;
+
+        // v2.5.4：周期内专注分钟
+        let safe_start = period_start.replace('\'', "''");
+        let safe_end = period_end_inclusive.replace('\'', "''");
+        let safe_pid = project_id.replace('\'', "''");
+        let focus_sql = format!(
+            "SELECT COALESCE(SUM(duration_min), 0) AS total_min \
+             FROM focus_sessions \
+             WHERE project_id = '{pid}' AND started_at >= '{start}' AND started_at < '{end}'",
+            pid = safe_pid,
+            start = safe_start,
+            end = safe_end,
+        );
+        let focus_minutes: i32 = self
+            .db
+            .as_ref()
+            .query_one(Statement::from_string(DbBackend::Sqlite, focus_sql))
+            .await?
+            .map(|r| r.try_get_by("total_min").unwrap_or(0))
+            .unwrap_or(0);
+
+        // 单项目模式：focus_share 恒为 100.0（占比的"分子即分母"）
+        let focus_share = 100.0;
 
         // 收款汇总
         let nodes = PayEntity::find()
@@ -764,6 +812,10 @@ impl ReportService {
             name: proj.name,
             phase: Some(proj.phase),
             progress,
+            task_completed,
+            task_total,
+            focus_minutes,
+            focus_share,
         };
         Ok((Some(summary), contract, received, pending, received_rate))
     }
@@ -774,7 +826,16 @@ impl ReportService {
     /// - 每个项目按其 `id` 单独统计任务完成率（与单项目 `aggregate_project` 行为一致）
     /// - 一次性查所有项目 + 任务数（避免 N+1）
     /// - 返回 `Vec<ProjectSummary>`：前端 `aggregateToValues` 序列化为 Markdown 列表
-    async fn aggregate_all_projects(&self) -> CmdResult<Vec<ProjectSummary>> {
+    ///
+    /// **v2.5.4 (T-1037) 扩展**：每个项目新增周期内统计
+    /// - `task_completed` / `task_total`：周期内完成 / 总数
+    /// - `focus_minutes`：周期内专注分钟
+    /// - `focus_share`：相对所有项目专注总和的占比（0.0-100.0）
+    async fn aggregate_all_projects(
+        &self,
+        period_start: &str,
+        period_end: &str,
+    ) -> CmdResult<Vec<ProjectSummary>> {
         use sea_orm::FromQueryResult;
         let projs = ProjEntity::find()
             .filter(ProjCol::Status.eq("active".to_string()))
@@ -784,28 +845,79 @@ impl ReportService {
             return Ok(vec![]);
         }
 
-        // 一次性查所有任务的 (project_id, status)，本地统计
+        // 一次性查所有任务的 (project_id, status, completed_at)，本地统计
         // 性能：周期范围内任务很多时仍是 N+1，但项目级 progress 本身就
         // 是「总完成率」（不是周期内完成率），所以查全表更对。
         #[derive(FromQueryResult)]
         struct Row {
             project_id: Option<String>,
             status: String,
+            completed_at: Option<String>,
         }
         let rows: Vec<Row> = Row::find_by_statement(Statement::from_string(
             DbBackend::Sqlite,
-            "SELECT project_id, status FROM tasks".to_string(),
+            "SELECT project_id, status, completed_at FROM tasks".to_string(),
         ))
         .all(self.db.as_ref())
         .await?;
+
+        // 1) 历史 progress（不区分周期）
         let mut progress_map: HashMap<String, (usize, usize)> = HashMap::new();
+        // 2) 周期内 task_completed / task_total
+        let mut period_task_map: HashMap<String, (i32, i32)> = HashMap::new();
+        let period_end_inclusive = add_days_to_iso(period_end, 1);
         for r in rows {
-            if let Some(pid) = r.project_id {
-                let entry = progress_map.entry(pid).or_insert((0, 0));
-                entry.1 += 1;
-                if r.status == "done" {
-                    entry.0 += 1;
+            let Some(pid) = r.project_id else { continue };
+
+            // progress
+            let entry = progress_map.entry(pid.clone()).or_insert((0, 0));
+            entry.1 += 1;
+            if r.status == "done" {
+                entry.0 += 1;
+            }
+
+            // 周期内：完成 OR 进行中
+            let in_done = r.status == "done"
+                && r.completed_at.is_some()
+                && r.completed_at.as_deref().unwrap_or("") >= period_start
+                && r.completed_at.as_deref().unwrap_or("") < period_end_inclusive.as_str();
+            let in_doing = r.status == "doing";
+            if in_done || in_doing {
+                let tentry = period_task_map.entry(pid.clone()).or_insert((0, 0));
+                tentry.1 += 1;
+                if in_done {
+                    tentry.0 += 1;
                 }
+            }
+        }
+
+        // v2.5.4：周期内专注分钟（按 project_id 聚合）
+        let safe_start = period_start.replace('\'', "''");
+        let safe_end = period_end_inclusive.replace('\'', "''");
+        let focus_sql = format!(
+            "SELECT project_id, COALESCE(SUM(duration_min), 0) AS total_min \
+             FROM focus_sessions \
+             WHERE started_at >= '{start}' AND started_at < '{end}' \
+             GROUP BY project_id",
+            start = safe_start,
+            end = safe_end,
+        );
+        let mut focus_map: HashMap<String, i32> = HashMap::new();
+        let mut total_focus: i32 = 0;
+        let focus_rows = self
+            .db
+            .as_ref()
+            .query_all(Statement::from_string(DbBackend::Sqlite, focus_sql))
+            .await?;
+        for r in focus_rows {
+            let pid: Option<String> = r.try_get_by("project_id").ok();
+            let mins: i32 = r.try_get_by("total_min").unwrap_or(0);
+            if let Some(p) = pid {
+                focus_map.insert(p, mins);
+                total_focus += mins;
+            } else {
+                // 收件箱专注（project_id = NULL）也算入分母
+                total_focus += mins;
             }
         }
 
@@ -818,11 +930,23 @@ impl ReportService {
                 } else {
                     0.0
                 };
+                let (task_completed, task_total) =
+                    period_task_map.get(&p.id).copied().unwrap_or((0, 0));
+                let focus_minutes = focus_map.get(&p.id).copied().unwrap_or(0);
+                let focus_share = if total_focus > 0 {
+                    (focus_minutes as f64) * 100.0 / (total_focus as f64)
+                } else {
+                    0.0
+                };
                 ProjectSummary {
                     id: p.id,
                     name: p.name,
                     phase: Some(p.phase),
                     progress,
+                    task_completed,
+                    task_total,
+                    focus_minutes,
+                    focus_share,
                 }
             })
             .collect();

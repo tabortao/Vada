@@ -268,13 +268,33 @@ pub struct TaskSummary {
 }
 
 /// 项目摘要（聚合结果用）
+///
+/// **v2.5.4 (T-1037) 扩展**：每个项目新增 4 个周期内统计字段：
+/// - `task_completed`：周期内完成任务数
+/// - `task_total`：周期内任务总数（已完成 + 进行中）
+/// - `focus_minutes`：周期内专注分钟数
+/// - `focus_share`：专注占比 0.0-100.0（相对所有项目的总专注）
+///
+/// 新增字段均 `#[serde(default)]` 向后兼容（v2.5.2 / v2.5.3 老 payload 仍能反序列化）。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProjectSummary {
     pub id: String,
     pub name: String,
     pub phase: Option<String>,
-    /// 项目完成率（0.0-100.0）
+    /// 项目完成率（0.0-100.0，全局历史完成率）
     pub progress: f64,
+    /// v2.5.4：周期内完成的任务数
+    #[serde(default)]
+    pub task_completed: i32,
+    /// v2.5.4：周期内任务总数（已完成 + 进行中）
+    #[serde(default)]
+    pub task_total: i32,
+    /// v2.5.4：周期内专注分钟数
+    #[serde(default)]
+    pub focus_minutes: i32,
+    /// v2.5.4：专注占比 0.0-100.0（相对所有项目的总专注分钟）
+    #[serde(default)]
+    pub focus_share: f64,
 }
 
 /// 自动汇总结果（与 `src/types/report.ts` 的 `ReportAggregate` 对齐）

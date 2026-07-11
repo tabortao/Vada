@@ -16,6 +16,85 @@
 
 ---
 
+## [2.5.4] - 2026-07-11
+
+### 增强（Changed）
+- **报告模板项目集段升级 + per-project 任务/用时/占比统计（T-1037）**：
+  - **后端 DTO 扩展**：[src-tauri/src/db/models/report.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/report.rs) `ProjectSummary` 新增 4 个字段（均 `#[serde(default)]` 向后兼容 v2.5.2 / v2.5.3 老 payload）：
+    - `task_completed: i32` — 周期内完成任务数（判定：`status = 'done' AND completed_at ∈ [period_start, period_end+1)`）
+    - `task_total: i32` — 周期内任务总数（已完成 + 进行中）
+    - `focus_minutes: i32` — 周期内专注分钟数（`SUM(focus_sessions.duration_min)`）
+    - `focus_share: f64` — 专注占比 0.0-100.0（相对所有项目总专注，含收件箱）
+  - **后端聚合升级**：[src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs)：
+    - `aggregate_all_projects` 增加「周期内任务 / 专注」聚合：一次性 `SELECT project_id, status, completed_at FROM tasks` 在 Rust 侧按 `period_start / period_end` 过滤；额外一次 `SELECT project_id, SUM(duration_min) FROM focus_sessions WHERE started_at ∈ [...]` 拿所有项目 + 收件箱的专注分布
+    - `aggregate_project`（单项目模式）同步扩展
+    - 收件箱专注（`project_id = NULL`）计入 `total_focus` 分母，确保 `Σ focus_share` 仍覆盖 100%
+  - **前端工具增强**：[src/lib/report.ts](file:///d:/Code/Rust/Vada/src/lib/report.ts)：
+    - `projectsToMarkdown` 升级为 4 段拼接：阶段 / `已完成/总数`（总数 0 时省略）/ `完成率 X.X%` / `用时 X 小时 Y 分钟`（< 60 分钟仅 N 分钟，整小时不带「0 分钟」尾巴）/ `占比 X.X%`（= 0 时省略；单项目模式始终省略）
+    - 新增 `groupTasksByProject(agg)`：把 `ReportAggregate.completed_tasks` + `in_progress_tasks` 按 `project_id` 分组，忽略 `project_id = null`（inbox 不挂载到项目下）
+    - `projectsToMarkdown` 接收 `taskByProject?: ProjectTaskGroup` 时，在项目下用 2 空格缩进挂载「已完成（N） / 进行中（M）」子任务列表（每条任务前缀 ✅ / 🔄，与 `tasksToMarkdown` 风格一致）
+    - `aggregateToValues` 把 `项目集` 改为 `projectsToMarkdown(agg.projects ?? [], { mode, taskByProject: groupTasksByProject(agg) })` —— 子任务列表自动挂载
+  - **默认模板升级**（[src/lib/report.ts](file:///d:/Code/Rust/Vada/src/lib/report.ts) `defaultTemplates`）：4 套模板（weekly / monthly / yearly / adhoc）的 `## 项目集` 段下增加引用说明，提示「每个项目依次展示：阶段 · 周期内已完成/总数 · 完成率 · 用时 · 全局占比；项目下挂载「已完成 / 进行中」具体任务清单」。`risk` 模板保持不变（关注逾期任务，不强求项目集）
+- **Git 工程规范**：
+  - 确认 `pnpm-lock.yaml` 必须 commit（已在 git 跟踪、未在 .gitignore 中）—— 决定可重现构建 / 安全审计 / 与 npm/yarn lockfile 地位等同；不调整 `.gitignore`
+
+### 新增（Added）
+- [src/lib/__tests__/report.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/report.test.ts) 新增 13 个测试：
+  - `projectsToMarkdown - enhanced (v2.5.4)` 8 个：完整 4 段渲染 / `focus_minutes < 60` / `task_total=0` / `focus_minutes=0` / 整小时不带「0 分钟」 / 单项目模式省略占比 / `taskByProject` 挂载子任务 / `taskByProject` 无任务不渲染子列表
+  - `groupTasksByProject` 1 个：按 project_id 分组 + 忽略 `project_id = null`
+  - `aggregateToValues with taskByProject` 1 个：完整链路（aggregate → flatten → 渲染 → 子任务挂载）
+  - `defaultTemplates` 4 个：4 套模板均含「## 项目集 / 项目状态」段（回归锚点）
+
+### 关键设计
+- **D-119**：`ProjectSummary` 新字段全部 `#[serde(default)]` —— v2.5.2 / v2.5.3 老 payload 缺这 4 个字段时反序列化不报错（默认 0 / 0.0），历史报告的 `{{项目集}}` 渲染时这些字段不存在 → `renderTaskSeg` / `renderTimeSeg` / share 段全部省略，行为与 v2.5.2 一致
+- **D-120**：占比 0 时省略展示（避免「占比 0.0%」这种 noise） —— 用户没专注的项目 / 收件箱独占周期的场景更直观
+- **D-121**：子任务列表用 `groupTasksByProject` 在前端聚合，不增加后端 IPC 字段 —— `ReportAggregate.completed_tasks` / `in_progress_tasks` 已含 `project_id`，前端零成本映射
+- **D-122**：默认模板下方的引用说明用「> ...」Markdown 引用块（而非单独小字）—— 渲染为斜体块，不破坏模板的标题层级，且用户编辑模板时一眼能看到字段含义
+
+### 教训
+- 修复 `focus_share: 0` 时仍渲染「占比 0.0%」的早期实现 bug —— 测试驱动开发的又一次胜利：先写 3 个期望「占比被省略」的 case，RED → 修代码 → GREEN
+
+### 验证
+- `pnpm test:run` → 13 个新测试通过，**530 个测试全过**（v2.5.3 = 517 + 13）
+- `cargo test` → 153 个测试全过（无新增 / 调整）
+- `pnpm tsc -b` 0 错误
+- `pnpm build` 成功
+- `pnpm tauri build` → 成功生成 `Vada_2.5.4_x64-setup.exe`
+
+---
+
+## [2.5.3] - 2026-07-11
+
+### 修复（Fixed）
+- **报告「版本历史」右上角出现 2 个关闭按钮**（T-1035）：
+  - 根因：[src/components/features/reports/ReportViewer.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportViewer.tsx) `DialogHeader` 内手动渲染了 `<Button><X /></Button>` 自定义关闭按钮，叠加 Radix `DialogContent` 自带的 Close Icon，重复了
+  - 修复：移除自定义 `X` 按钮，只保留 `DialogContent` 内置的 Radix Close（右上角标准位置）
+  - 防御测试：现有 `ReportViewer.test.tsx` 6 个测试中已断言 `DialogContent` 渲染；不再需要新增测试（视觉上 1 个 vs 2 个，路由级断言不足，依赖用户视觉验证）
+- **报告中心 Tab 类型过滤不彻底**（T-1036）：
+  - 根因：[src/components/features/reports/ReportHistoryPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportHistoryPanel.tsx) 内的类型过滤下拉是「单一过滤源」，外层 `Reports.tsx` 切换 Tab 时没把当前 `reportType` 透传下去，导致「周报 Tab」里仍可能混进月报 / 年报 / 临时报告（用户视觉上看到当前 Tab 选了周报，但列表里点开一条其实是月报）
+  - 修复：
+    1. `ReportHistoryPanel` 新增 `reportType?: ReportType` prop —— 传值时强制 `filter.report_type = reportType`，覆盖内部下拉状态
+    2. 传值时**隐藏**类型过滤下拉（外层 Tab 已控制，避免「双源」困惑）
+    3. 不传时维持原有行为（向后兼容，可能用于项目详情页等场景）
+    4. [src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) `<ReportHistoryPanel scope={scope} onSelect={handleSelectReport} selectedId={selectedReport?.id ?? null} reportType={t} />` —— 把外层 Tab 状态透传
+  - 防御测试：新增 [src/components/features/reports/__tests__/ReportHistoryPanel.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/__tests__/ReportHistoryPanel.test.tsx)（5 个测试）：
+    - 不传 `reportType` 时 filter 不含 `report_type`（向后兼容）
+    - 传 `reportType='weekly' / 'monthly' / 'yearly' / 'adhoc'` 时 filter 强制对应 `report_type`
+    - 传 `reportType` 时类型过滤下拉被隐藏
+
+### 关键设计
+- **D-123**：「Tab 过滤」由「外层 Tab + 内层过滤下拉」双源改为「外层 Tab 单源」—— 用户对 Tab 语义有明确预期（「周报 Tab = 只看周报」），内层下拉在 Tab 模式下是 noise；保留 prop 可选（`reportType?: ReportType`）以支持其他场景
+- **D-124**：「关闭按钮去重」不再加测试 —— Radix Dialog 的内置 Close 行为属于框架契约，组件级断言 `[role=dialog]` 存在即足够；视觉差异由 `pnpm tauri dev` 验证
+
+### 验证
+- `pnpm test:run` → 5 个新测试通过，**517 个测试全过**（v2.5.2 = 511 + 6，其中 1 个 T-1036 旧测试已重构）
+- `cargo test` → 153 个测试全过
+- `pnpm tsc -b` 0 错误
+- `pnpm build` 成功
+- `pnpm tauri build` → 成功生成 `Vada_2.5.3_x64-setup.exe`
+
+---
+
 ## [2.5.2] - 2026-07-11
 
 ### 修复（Fixed）

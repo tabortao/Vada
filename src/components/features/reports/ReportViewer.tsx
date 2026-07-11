@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, Edit3, Eye, History, Loader2, Save, Trash2, X } from "lucide-react";
+import { Copy, Edit3, Eye, History, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -339,19 +339,8 @@ export function ReportViewer({
           data-testid="history-dialog"
         >
           <DialogHeader>
-            <div className="flex items-center justify-between">
-              <DialogTitle className="text-base">版本历史</DialogTitle>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={() => setHistoryOpen(false)}
-                aria-label="关闭"
-                data-testid="close-history"
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
+            {/* v2.5.3 / T-1035：去掉自定义 X 按钮，DialogContent 自带 Radix Close 按钮 */}
+            <DialogTitle className="text-base">版本历史</DialogTitle>
           </DialogHeader>
           <ReportVersionHistory
             reportId={report.id}

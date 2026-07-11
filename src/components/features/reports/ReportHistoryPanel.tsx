@@ -29,6 +29,13 @@ interface ReportHistoryPanelProps {
   onSelect: (r: Report) => void;
   /** 当前选中的报告 ID（用于高亮） */
   selectedId?: string | null;
+  /**
+   * v2.5.3 / T-1036：报告类型强制过滤（外层 Tab 传入）
+   *
+   * - 传值时：filter 强制带 `report_type`，类型过滤下拉隐藏（外层 Tab 已控制）
+   * - 不传：维持原有行为，向后兼容（如项目详情页等场景可能用）
+   */
+  reportType?: ReportType;
 }
 
 /**
@@ -46,19 +53,26 @@ export function ReportHistoryPanel({
   scope,
   onSelect,
   selectedId,
+  reportType,
 }: ReportHistoryPanelProps) {
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<ReportType | "all">("all");
   const [statusFilter, setStatusFilter] = useState<ReportStatus | "all">("all");
 
   // 拉历史列表（按 scope 过滤）
+  // v2.5.3 / T-1036：reportType 强制覆盖（外层 Tab 控制）
   const filter = useMemo(() => {
     const f: Record<string, unknown> = { limit: 100 };
     if (scope.kind === "project") f.project_id = scope.project_id;
-    if (typeFilter !== "all") f.report_type = typeFilter;
+    // v2.5.3 / T-1036：外层 Tab 传入时强制覆盖 typeFilter
+    if (reportType) {
+      f.report_type = reportType;
+    } else if (typeFilter !== "all") {
+      f.report_type = typeFilter;
+    }
     if (statusFilter !== "all") f.status = statusFilter;
     return f;
-  }, [scope, typeFilter, statusFilter]);
+  }, [scope, typeFilter, statusFilter, reportType]);
 
   const { data: list = [], isLoading } = useReportList(filter);
   const { data: projects = [] } = useProjects();
@@ -93,27 +107,30 @@ export function ReportHistoryPanel({
 
         {/* 类型 + 状态过滤 */}
         <div className="flex items-center gap-2">
-          <Select
-            value={typeFilter}
-            onValueChange={(v) => setTypeFilter(v as ReportType | "all")}
-          >
-            <SelectTrigger
-              className="h-7 flex-1 text-[11px]"
-              data-testid="history-type-filter"
+          {/* v2.5.3 / T-1036：外层 Tab 传入 reportType 时隐藏类型下拉（外层 Tab 已控制） */}
+          {reportType ? null : (
+            <Select
+              value={typeFilter}
+              onValueChange={(v) => setTypeFilter(v as ReportType | "all")}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部类型</SelectItem>
-              {(["weekly", "monthly", "yearly", "adhoc", "risk"] as const).map(
-                (t) => (
-                  <SelectItem key={t} value={t}>
-                    {REPORT_TYPE_LABELS[t] ?? t}
-                  </SelectItem>
-                ),
-              )}
-            </SelectContent>
-          </Select>
+              <SelectTrigger
+                className="h-7 flex-1 text-[11px]"
+                data-testid="history-type-filter"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部类型</SelectItem>
+                {(["weekly", "monthly", "yearly", "adhoc", "risk"] as const).map(
+                  (t) => (
+                    <SelectItem key={t} value={t}>
+                      {REPORT_TYPE_LABELS[t] ?? t}
+                    </SelectItem>
+                  ),
+                )}
+              </SelectContent>
+            </Select>
+          )}
           <Select
             value={statusFilter}
             onValueChange={(v) => setStatusFilter(v as ReportStatus | "all")}

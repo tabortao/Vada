@@ -146,8 +146,29 @@ export interface ProjectSummary {
   id: string;
   name: string;
   phase?: string | null;
-  /** 项目完成率（0.0-100.0） */
+  /** 项目完成率（0.0-100.0，全局历史完成率） */
   progress: number;
+  /**
+   * v2.5.4 (T-1037)：周期内完成的任务数
+   *
+   * 判定：status=done AND completed_at ∈ [period_start, period_end+1)
+   */
+  task_completed?: number;
+  /**
+   * v2.5.4 (T-1037)：周期内任务总数（已完成 + 进行中）
+   */
+  task_total?: number;
+  /**
+   * v2.5.4 (T-1037)：周期内专注分钟数（focus_sessions.duration_min SUM）
+   */
+  focus_minutes?: number;
+  /**
+   * v2.5.4 (T-1037)：专注占比 0.0-100.0
+   *
+   * - 全局模式：相对所有项目总专注（含收件箱）
+   * - 单项目模式：恒为 100.0
+   */
+  focus_share?: number;
 }
 
 /** 自动汇总输入 */

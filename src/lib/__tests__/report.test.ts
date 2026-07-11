@@ -5,6 +5,7 @@ import {
   aggregateToValues,
   defaultTemplates,
   extractPlaceholderKeys,
+  groupTasksByProject,
   monthOptions,
   monthlyPeriodKey,
   projectsToMarkdown,
@@ -465,5 +466,256 @@ describe("defaultTemplates exposes 项目集 placeholder", () => {
     expect(out).toBe(
       "## 项目集\n\n- 海绵 · 施工 · 完成率 80.0%\n- 生活 · 日常 · 完成率 60.0%\n",
     );
+  });
+
+  /**
+   * v2.5.4 (T-1037)：4 套模板必须提供「项目集」段
+   * 用户的诉求是"项目完成情况/完成率/用时/占比"在模板里有显著位置。
+   * 这里只断言段名（中文标题）出现即可，避免模板正文小改后频繁调整测试。
+   */
+  it("weekly 模板含「## 项目集」段", () => {
+    expect(defaultTemplates.weekly).toContain("## 项目集");
+  });
+  it("monthly 模板含「## 项目状态」段（项目集别名）", () => {
+    expect(defaultTemplates.monthly).toContain("## 项目状态");
+  });
+  it("yearly 模板含「## 项目集」段", () => {
+    expect(defaultTemplates.yearly).toContain("## 项目集");
+  });
+  it("adhoc 模板含「## 项目集」段", () => {
+    expect(defaultTemplates.adhoc).toContain("## 项目集");
+  });
+});
+
+// =============================================================================
+// T-1037 / v2.5.4：projectsToMarkdown 增强格式（任务数 / 用时 / 占比 / 子任务）
+// =============================================================================
+
+describe("projectsToMarkdown - enhanced (v2.5.4)", () => {
+  it("全局模式渲染 task_completed / task_total / focus_minutes / focus_share", () => {
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "海绵",
+        phase: "施工",
+        progress: 62.5,
+        task_completed: 5,
+        task_total: 8,
+        focus_minutes: 90,
+        focus_share: 35.0,
+      },
+    ];
+    expect(projectsToMarkdown(projects)).toBe(
+      "- 海绵 · 施工 · 5/8 · 完成率 62.5% · 用时 1 小时 30 分钟 · 占比 35.0%",
+    );
+  });
+
+  it("全局模式 focus_minutes < 60 渲染为「N 分钟」", () => {
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "小项目",
+        phase: "立项",
+        progress: 50,
+        task_completed: 1,
+        task_total: 2,
+        focus_minutes: 30,
+        focus_share: 100,
+      },
+    ];
+    expect(projectsToMarkdown(projects)).toBe(
+      "- 小项目 · 立项 · 1/2 · 完成率 50.0% · 用时 30 分钟 · 占比 100.0%",
+    );
+  });
+
+  it("task_total=0 时省略「已完成/总数」段", () => {
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "冷项目",
+        phase: "归档",
+        progress: 100,
+        task_completed: 0,
+        task_total: 0,
+        focus_minutes: 0,
+        focus_share: 0,
+      },
+    ];
+    // 无 task 段 + 无 time 段
+    expect(projectsToMarkdown(projects)).toBe("- 冷项目 · 归档 · 完成率 100.0%");
+  });
+
+  it("focus_minutes=0 时省略「用时」段", () => {
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "新项目",
+        phase: "立项",
+        progress: 0,
+        task_completed: 0,
+        task_total: 1,
+        focus_minutes: 0,
+        focus_share: 0,
+      },
+    ];
+    expect(projectsToMarkdown(projects)).toBe(
+      "- 新项目 · 立项 · 0/1 · 完成率 0.0%",
+    );
+  });
+
+  it("focus_minutes 整小时不带「0 分钟」尾巴", () => {
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "大块",
+        phase: null,
+        progress: 100,
+        task_completed: 2,
+        task_total: 2,
+        focus_minutes: 120,
+        focus_share: 100,
+      },
+    ];
+    expect(projectsToMarkdown(projects)).toBe(
+      "- 大块 · 2/2 · 完成率 100.0% · 用时 2 小时 · 占比 100.0%",
+    );
+  });
+
+  it("单项目模式省略「占比」段", () => {
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "单项目",
+        phase: "施工",
+        progress: 80,
+        task_completed: 4,
+        task_total: 5,
+        focus_minutes: 60,
+        focus_share: 100, // 100 也省略
+      },
+    ];
+    expect(projectsToMarkdown(projects, { mode: "single" })).toBe(
+      "- 单项目 · 施工 · 4/5 · 完成率 80.0% · 用时 1 小时",
+    );
+  });
+
+  it("传入 taskByProject 时在项目下挂载「已完成 / 进行中」子任务列表", () => {
+    const completed: TaskSummary[] = [
+      { id: "t1", title: "画图", status: "done", priority: "high" },
+      { id: "t2", title: "出图", status: "done", priority: "normal" },
+    ];
+    const inProgress: TaskSummary[] = [
+      { id: "t3", title: "校对", status: "doing", priority: "low" },
+    ];
+    const taskByProject = {
+      get: (pid: string) =>
+        pid === "p1" ? { completed, in_progress: inProgress } : undefined,
+    };
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "海绵",
+        phase: "施工",
+        progress: 60,
+        task_completed: 2,
+        task_total: 3,
+        focus_minutes: 90,
+        focus_share: 100,
+      },
+    ];
+    const out = projectsToMarkdown(projects, {
+      mode: "single",
+      taskByProject,
+    });
+    // 期望：第一行是项目头，后续缩进列出子任务
+    expect(out).toContain("- 海绵 · 施工 · 2/3 · 完成率 60.0% · 用时 1 小时 30 分钟");
+    expect(out).toContain("  - 已完成（2）：");
+    expect(out).toContain("    - ✅ 画图");
+    expect(out).toContain("    - ✅ 出图");
+    expect(out).toContain("  - 进行中（1）：");
+    expect(out).toContain("    - 🔄 校对");
+  });
+
+  it("taskByProject 对应项目无任务时不渲染子列表", () => {
+    const taskByProject = {
+      get: () => undefined,
+    };
+    const projects: ProjectSummary[] = [
+      {
+        id: "p1",
+        name: "空项目",
+        phase: "立项",
+        progress: 0,
+        task_completed: 0,
+        task_total: 0,
+        focus_minutes: 0,
+        focus_share: 0,
+      },
+    ];
+    expect(projectsToMarkdown(projects, { taskByProject })).toBe(
+      "- 空项目 · 立项 · 完成率 0.0%",
+    );
+  });
+});
+
+describe("groupTasksByProject (v2.5.4)", () => {
+  it("按 project_id 分组 completed / in_progress，忽略 project_id=null", () => {
+    const agg = makeAggregate({
+      completed_tasks: [
+        { id: "t1", title: "A", status: "done", priority: "high", project_id: "p1" },
+        { id: "t2", title: "B", status: "done", priority: "high", project_id: "p2" },
+        { id: "t3", title: "inbox 完成", status: "done", priority: "low", project_id: null },
+      ],
+      in_progress_tasks: [
+        { id: "t4", title: "C", status: "doing", priority: "normal", project_id: "p1" },
+        { id: "t5", title: "inbox 进行中", status: "doing", priority: "low", project_id: null },
+      ],
+    });
+    // groupTasksByProject 已通过顶部 import 引入
+    const grp = groupTasksByProject(agg);
+    const p1 = grp.get("p1");
+    const p2 = grp.get("p2");
+    const pInbox = grp.get("");
+    expect(p1?.completed.map((t) => t.title)).toEqual(["A"]);
+    expect(p1?.in_progress.map((t) => t.title)).toEqual(["C"]);
+    expect(p2?.completed.map((t) => t.title)).toEqual(["B"]);
+    expect(p2?.in_progress).toEqual([]);
+    expect(pInbox).toBeUndefined();
+  });
+});
+
+describe("aggregateToValues with taskByProject (v2.5.4)", () => {
+  it("项目集渲染时挂载子任务列表", () => {
+    const v = aggregateToValues(
+      makeAggregate({
+        project: { id: "p1", name: "海绵", phase: "施工", progress: 60 },
+        projects: [
+          {
+            id: "p1",
+            name: "海绵",
+            phase: "施工",
+            progress: 60,
+            task_completed: 2,
+            task_total: 3,
+            focus_minutes: 90,
+            focus_share: 100,
+          },
+        ],
+        completed_tasks: [
+          { id: "t1", title: "画图", status: "done", priority: "high", project_id: "p1" },
+          { id: "t2", title: "出图", status: "done", priority: "high", project_id: "p1" },
+        ],
+        in_progress_tasks: [
+          { id: "t3", title: "校对", status: "doing", priority: "normal", project_id: "p1" },
+        ],
+      }),
+    );
+    const projMd = v["项目集"] as string;
+    expect(projMd).toContain("- 海绵 · 施工 · 2/3 · 完成率 60.0% · 用时 1 小时 30 分钟");
+    expect(projMd).toContain("  - 已完成（2）：");
+    expect(projMd).toContain("    - ✅ 画图");
+    expect(projMd).toContain("    - ✅ 出图");
+    expect(projMd).toContain("  - 进行中（1）：");
+    expect(projMd).toContain("    - 🔄 校对");
   });
 });

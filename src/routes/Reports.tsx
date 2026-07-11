@@ -151,11 +151,12 @@ export function Reports() {
                   className="grid grid-cols-1 gap-3 lg:grid-cols-[320px_1fr]"
                   data-testid={`report-dual-panel-${t}`}
                 >
-                  {/* 左栏：历史报告 */}
+                  {/* 左栏：历史报告（v2.5.3 / T-1036：传 reportType 强制按 Tab 类型过滤） */}
                   <ReportHistoryPanel
                     scope={scope}
                     onSelect={handleSelectReport}
                     selectedId={selectedReport?.id ?? null}
+                    reportType={t}
                   />
 
                   {/* 右栏：工具栏 + 选中态/空状态 */}
