@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/select";
 import { useAiGenerateReport, useAutoGenerateReport } from "@/hooks/useReports";
 import { loadAiPrompt } from "@/lib/report";
+import { cn } from "@/lib/cn";
 import type { ProjectScope, Report, ReportType } from "@/types/report";
 
 /**
@@ -21,6 +22,9 @@ import type { ProjectScope, Report, ReportType } from "@/types/report";
  *
  * - `template`：模板生成（后端做占位符替换，不调 LLM；快、确定性强）
  * - `ai`：AI 真生成（后端调 LLM；慢、依赖 AI 供应商配置 + 网络）
+ *
+ * v2.5.7 / T-1042：两种模式**统一使用同色**按钮（variant="default"），
+ * 仅靠图标 + 文案区分；AI 模式额外加渐变背景高亮，避免视觉权重误导。
  */
 export type GenerationMode = "template" | "ai";
 
@@ -44,7 +48,7 @@ interface AutoGenerateButtonProps {
 
 /**
  * AI 一键生成报告按钮（v2.4.0 / T-1027；v2.5.2 / T-1033 接收 scope；
- * v2.5.6 / T-1039 加 AI/模板模式切换）
+ * v2.5.6 / T-1039 加 AI/模板模式切换；v2.5.7 / T-1042 按钮统一同色）
  *
  * - 状态机：idle → confirm → loading → success/error
  * - 点击后弹 `useConfirm` 自定义确认框（v2.3.0 能力）
@@ -93,8 +97,18 @@ export function AutoGenerateButton({
       title: modeLabel,
       description:
         mode === "ai"
-          ? `将根据 ${range.start} ~ ${range.end} 周期内数据，调用 LLM 生成${labelOf(reportType)}，并覆盖当前编辑器内容。\n\n⚠️ AI 生成依赖网络 + AI 供应商配置，可能耗时数秒到数分钟。\n\n确认继续？`
-          : `将根据 ${range.start} ~ ${range.end} 周期内数据，按模板生成${labelOf(reportType)}，并覆盖当前编辑器内容。\n\n确认继续？`,
+          ? `将根据 ${range.start} ~ ${range.end} 周期内数据，调用 LLM 生成${labelOf(reportType)}。\n\n` +
+            `AI 真生成 vs 模板生成：\n` +
+            `• LLM 基于真实数据自由发挥，重点提炼、洞察总结\n` +
+            `• 适合需要自然语言表达的场景（客户汇报 / 领导沟通）\n` +
+            `• 依赖网络 + AI 供应商配置，可能耗时数秒到数分钟\n\n` +
+            `确认继续？`
+          : `将根据 ${range.start} ~ ${range.end} 周期内数据，按模板生成${labelOf(reportType)}。\n\n` +
+            `模板生成 vs AI 真生成：\n` +
+            `• 模板生成：按预设结构 + 占位符机械替换\n` +
+            `• 数据准确、结构稳定，但缺乏总结性\n` +
+            `• 适合结构化归档（数据库、索引）\n\n` +
+            `确认继续？`,
       confirmText: mode === "ai" ? "开始 AI 生成" : "开始生成",
       cancelText: "取消",
     });
@@ -158,11 +172,20 @@ export function AutoGenerateButton({
             </SelectItem>
           </SelectContent>
         </Select>
+        {/*
+         * v2.5.7 / T-1042：两种模式统一用 default variant（v2.5.6 模板用 secondary 更弱，AI 用 default 更亮，
+         * 视觉权重不一致；用户反馈希望颜色一致 — 区分靠图标 + 文案）
+         * AI 模式额外加渐变背景高亮（不破坏同色但有 AI 标识）
+         */}
         <Button
           type="button"
           size="sm"
-          variant={mode === "ai" ? "default" : "secondary"}
-          className="h-7 text-[11px]"
+          variant="default"
+          className={cn(
+            "h-7 text-[11px] font-medium",
+            mode === "ai" &&
+              "bg-gradient-to-r from-violet-500 via-purple-500 to-fuchsia-500 text-white shadow-sm hover:from-violet-600 hover:via-purple-600 hover:to-fuchsia-600",
+          )}
           onClick={handleClick}
           disabled={disabled}
           data-testid="auto-generate"

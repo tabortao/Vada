@@ -1,26 +1,39 @@
 /**
- * ReportViewer — 报告查看/编辑/历史/复制/删除（v2.5.0 / T-1029）
+ * ReportViewer — 报告查看/编辑/历史/复制/删除（v2.5.0 / T-1029 → v2.5.7 / T-1044）
  *
  * - 默认 Markdown **预览**（复用 `ReportPreview`）
  * - 「编辑」模式：Textarea + 2s 防抖自动保存
  * - 「历史」→ 弹 Dialog 显示 `ReportVersionHistory`
  * - 「复制内容」→ `navigator.clipboard.writeText` + toast
  * - 「删除」→ `useConfirm` 二次确认 → 调 `useDeleteReport` + 触发 `onDeleted?` 回调
+ *
+ * **v2.5.7 / T-1044 高度适配**：
+ * - 旧版用 `Card h-full` 期望父容器有高度——但父是 TabsContent 无固定高度
+ * - 新版：外层 Card 自身用 `flex flex-col h-full` 接管剩余空间
+ *   - CardHeader 固定
+ *   - CardContent 用 `flex-1 overflow-hidden` 包裹 ScrollArea
+ *   - ScrollArea 用 `h-full` 接管滚动
+ *
+ * **v2.5.7 / T-1044 编辑风**：
+ * - 标题用衬线 + 字母间距 tight
+ * - 状态徽章用 `.vada-status-chip` 编辑感样式
+ * - 工具栏按钮统一用 ghost / outline + 极简风格
+ * - 元数据用 tabular-nums + 细线分隔
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, Edit3, Eye, History, Loader2, Save, Trash2 } from "lucide-react";
+import { Copy, Edit3, Eye, FileText, History, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ReportPreview } from "./ReportPreview";
@@ -33,7 +46,6 @@ import {
 } from "@/hooks/useReports";
 import { useProjects } from "@/hooks/useProjects";
 import {
-  REPORT_STATUS_COLORS,
   REPORT_STATUS_LABELS,
   REPORT_TYPE_LABELS,
   type Report,
@@ -178,29 +190,49 @@ export function ReportViewer({
   const project = projects.find((p) => p.id === report.project_id);
   const status = report.status ?? "draft";
   const statusLabel = REPORT_STATUS_LABELS[status] ?? status;
-  const statusCls = REPORT_STATUS_COLORS[status] ?? REPORT_STATUS_COLORS.draft;
   const isFinal = status === "final";
 
   return (
     <>
-      <Card className="h-full" data-testid="report-viewer">
-        <CardHeader className="pb-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1 space-y-1">
-              <CardTitle
-                className="text-sm font-medium"
-                data-testid="viewer-title"
-              >
-                {titleText}
-              </CardTitle>
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-                <Badge
-                  variant="outline"
-                  className={`text-[10px] ${statusCls}`}
+      <Card
+        className="vada-report-paper flex h-full min-h-0 flex-col overflow-hidden"
+        data-testid="report-viewer"
+      >
+        <CardContent className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+          {/* 标题区：编辑风 — 衬线大标题 + 状态徽章 + 元数据 */}
+          <div className="flex items-start justify-between gap-3 border-b border-border/40 pb-3">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex items-baseline gap-2">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <h2
+                  className="vada-report-title truncate"
+                  data-testid="viewer-title"
+                >
+                  {titleText}
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground tabular-nums">
+                <span
+                  className="vada-status-chip"
+                  data-status={status}
                   data-testid="viewer-status"
                 >
                   {statusLabel}
-                </Badge>
+                </span>
+                {report.ai_polished ? (
+                  <span
+                    className="vada-status-chip"
+                    data-status="ai"
+                    data-testid="viewer-ai-polished"
+                    style={{
+                      borderColor: "hsl(250 70% 60% / 0.4)",
+                      color: "hsl(250 70% 60%)",
+                      background: "hsl(250 70% 60% / 0.08)",
+                    }}
+                  >
+                    ✨ AI
+                  </span>
+                ) : null}
                 <span data-testid="viewer-period">
                   {report.period_start} ~ {report.period_end}
                 </span>
@@ -220,13 +252,15 @@ export function ReportViewer({
               </div>
             </div>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-3 p-3">
+
           {/* 工具栏 */}
-          <div className="flex flex-wrap items-center gap-1.5" data-testid="viewer-toolbar">
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            data-testid="viewer-toolbar"
+          >
             <Button
               type="button"
-              variant={mode === "preview" ? "default" : "outline"}
+              variant={mode === "preview" ? "default" : "ghost"}
               size="sm"
               className="h-7 text-[11px]"
               onClick={() => setMode("preview")}
@@ -237,7 +271,7 @@ export function ReportViewer({
             </Button>
             <Button
               type="button"
-              variant={mode === "edit" ? "default" : "outline"}
+              variant={mode === "edit" ? "default" : "ghost"}
               size="sm"
               className="h-7 text-[11px]"
               onClick={() => setMode("edit")}
@@ -246,6 +280,7 @@ export function ReportViewer({
               <Edit3 className="mr-1 h-3 w-3" />
               编辑
             </Button>
+            <span className="vada-divider-dot" />
             <div className="ml-auto flex items-center gap-1.5">
               {mode === "edit" && (saving || content !== initialContent) ? (
                 <span
@@ -296,7 +331,7 @@ export function ReportViewer({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 w-7 p-0 text-destructive"
+                className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
                 onClick={handleDelete}
                 data-testid="delete-viewer"
                 aria-label="删除报告"
@@ -306,29 +341,32 @@ export function ReportViewer({
             </div>
           </div>
 
-          {/* 主体：预览 / 编辑 */}
-          {isLoading ? (
-            <div
-              className="flex h-[400px] items-center justify-center text-[11px] text-muted-foreground"
-              data-testid="viewer-loading"
-            >
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              加载中…
-            </div>
-          ) : mode === "preview" ? (
-            <div data-testid="viewer-preview">
-              <ReportPreview content={content} />
-            </div>
-          ) : (
-            <Textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="在此编辑 Markdown…"
-              rows={20}
-              className="font-mono text-[11px] leading-relaxed"
-              data-testid="viewer-textarea"
-            />
-          )}
+          {/* 主体：预览 / 编辑 — 接管剩余高度 */}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {isLoading ? (
+              <div
+                className="flex h-full items-center justify-center text-[11px] text-muted-foreground"
+                data-testid="viewer-loading"
+              >
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                加载中…
+              </div>
+            ) : mode === "preview" ? (
+              <ScrollArea className="h-full rounded-md border border-border/40 bg-background/30">
+                <div className="px-8 py-6" data-testid="viewer-preview">
+                  <ReportPreview content={content} embedded />
+                </div>
+              </ScrollArea>
+            ) : (
+              <Textarea
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                placeholder="在此编辑 Markdown…"
+                className="h-full w-full resize-none rounded-md border border-border/40 bg-background/30 p-4 font-mono text-[12px] leading-relaxed focus-visible:ring-1 focus-visible:ring-primary/40"
+                data-testid="viewer-textarea"
+              />
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -339,8 +377,9 @@ export function ReportViewer({
           data-testid="history-dialog"
         >
           <DialogHeader>
-            {/* v2.5.3 / T-1035：去掉自定义 X 按钮，DialogContent 自带 Radix Close 按钮 */}
-            <DialogTitle className="text-base">版本历史</DialogTitle>
+            <DialogTitle className="vada-report-title text-base">
+              版本历史 · {titleText}
+            </DialogTitle>
           </DialogHeader>
           <ReportVersionHistory
             reportId={report.id}

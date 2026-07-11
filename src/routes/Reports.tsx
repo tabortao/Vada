@@ -5,7 +5,6 @@ import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { Empty } from "@/components/features/common/Empty";
 import { ReportViewer } from "@/components/features/reports/ReportViewer";
 import { ReportHistoryPanel } from "@/components/features/reports/ReportHistoryPanel";
 import { ProjectScopePicker } from "@/components/features/reports/ProjectScopePicker";
@@ -33,16 +32,30 @@ type ReportTab = ReportType | "templates";
 const REPORT_TYPE_TABS: ReportType[] = ["weekly", "monthly", "yearly", "adhoc"];
 
 /**
- * 报告中心（v2.5.0 / T-1029 重写双栏布局）
+ * 报告中心（v2.5.7 / T-1044 编辑杂志风重写）
  *
- * - **左栏**：ReportHistoryPanel 历史报告列表（按 scope + 类型 + 状态过滤 + 搜索）
- * - **右栏**：
- *   - 顶部工具栏：PeriodRangePicker + AI 自动生成（用于新建）
- *   - 选中历史项 → ReportViewer（自带预览/编辑/历史/复制/删除）
- *   - 未选中 → 简洁空状态（提示选择或新建）
- * - **顶部 Tab**：周 / 月 / 年 / 临时 / 模板管理
- * - 选中历史报告时，自动切换顶部 Tab 为该报告类型
- * - **不再显示模板预览**：模板编辑统一在「模板管理」Tab
+ * **高度适配**：
+ * - 旧版：外层 `ScrollArea flex-1` 包裹 `Tabs`，导致 `h-full` 无效
+ * - 新版：去掉外层 ScrollArea；用 `flex flex-1 flex-col overflow-hidden` 链路
+ *   - TopBar（固定高）
+ *   - 内层容器 `flex flex-1 flex-col overflow-hidden`
+ *     - Tabs `flex flex-1 flex-col`
+ *     - TabsContent `flex flex-1 outline-none`
+ *       - 双栏 grid `h-full`，左右各自 flex
+ *       - 左栏 Card 内用 `ScrollArea flex-1` 接管历史项滚动
+ *       - 右栏 toolbar 固定，主体 Card 用 `flex-1` + 内 ScrollArea
+ *
+ * **视觉设计**：编辑杂志（editorial）风
+ * - 衬线字体（Source Serif Pro → Georgia → 宋体）用在标题
+ * - 左栏「书脊」渐变 + 右栏「纸张」内阴影
+ * - 状态徽章用边框 + 文字（不是纯色填充）
+ * - 历史项选中态：左侧细条（编辑杂志感）
+ *
+ * **保留行为**（向后兼容）：
+ * - 所有 data-testid 保持原样
+ * - 选中历史报告自动切到对应 Tab
+ * - 切 Tab 时清空选中 + 重置时间范围
+ * - 模板生成 vs AI 生成的文案分别清楚
  */
 export function Reports() {
   const [activeTab, setActiveTab] = useState<ReportTab>("weekly");
@@ -59,7 +72,6 @@ export function Reports() {
 
   const { data: stats } = useReportStats();
   // v2.5.6 / T-1039：占位符列表（来自后端 `available_placeholders`）
-  // 之前 v2.5.5 写死 `placeholders={[]}` → 占位符 Tab 永远显示 Loading
   const { data: placeholders = [] } = useReportPlaceholders();
 
   // 切顶部 Tab 时，重置时间范围到当前周期 + 清空选中的报告
@@ -84,7 +96,6 @@ export function Reports() {
   }
 
   // v2.5.2 / T-1034：ReportViewer 更新后（定稿 / 改状态 / 自动保存）通知父组件刷新
-  // 之前是父组件 selectedReport 永远是历史列表里的"快照"，状态徽章不刷新
   function handleReportUpdated(r: Report) {
     setSelectedReport(r);
   }
@@ -93,17 +104,24 @@ export function Reports() {
     <>
       <TopBar
         title="报告中心"
-        subtitle="AI 自动汇总 + Markdown 预览 + 版本历史"
+        subtitle="AI 自动汇总 · Markdown 预览 · 版本历史"
         right={
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
             <FileText className="h-3 w-3" />
             {stats ? (
               <>
-                <Badge variant="secondary" className="text-[10px]">
+                <Badge
+                  variant="secondary"
+                  className="h-5 px-1.5 text-[10px] tabular-nums"
+                >
                   共 {stats.total} 份
                 </Badge>
                 {Object.entries(stats.by_type).map(([t, n]) => (
-                  <Badge key={t} variant="outline" className="text-[10px]">
+                  <Badge
+                    key={t}
+                    variant="outline"
+                    className="h-5 px-1.5 text-[10px] tabular-nums"
+                  >
                     {REPORT_TYPE_LABELS[t] ?? t}: {n}
                   </Badge>
                 ))}
@@ -112,18 +130,31 @@ export function Reports() {
           </div>
         }
       />
-      <ScrollArea className="flex-1">
-        <div className="mx-auto max-w-7xl space-y-3 p-4">
+
+      {/* v2.5.7 / T-1044：主内容容器 — flex 链路确保子元素可 h-full
+       *
+       * 旧版 bug：外层 ScrollArea 的高度永远等于内容高度，导致 TabsContent / Card
+       * 的 h-full 都失效 → 左侧历史列表 max-h-[calc(100vh-360px)] 用魔数兜底
+       * 新版：去掉 ScrollArea，主容器用 flex+overflow-hidden，让内层 grid h-full
+       * 工作；左/右两栏的滚动由各自的 ScrollArea 接管。
+       */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4">
           <Tabs
             value={activeTab}
             onValueChange={(v) => setActiveTab(v as ReportTab)}
+            className="flex flex-1 flex-col"
           >
-            <div className="flex items-center justify-between gap-2">
-              <TabsList data-testid="reports-tab-list">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <TabsList
+                className="vada-tabs-list"
+                data-testid="reports-tab-list"
+              >
                 {REPORT_TYPE_TABS.map((t) => (
                   <TabsTrigger
                     key={t}
                     value={t}
+                    className="vada-tabs-trigger"
                     data-testid={`report-tab-${t}`}
                   >
                     {REPORT_TYPE_LABELS[t]}
@@ -131,6 +162,7 @@ export function Reports() {
                 ))}
                 <TabsTrigger
                   value="templates"
+                  className="vada-tabs-trigger"
                   data-testid="report-tab-templates"
                 >
                   模板管理
@@ -148,11 +180,11 @@ export function Reports() {
               <TabsContent
                 key={t}
                 value={t}
-                className="mt-3"
+                className="vada-fade-in mt-3 flex flex-1 flex-col outline-none"
                 data-testid={`report-tab-content-${t}`}
               >
                 <div
-                  className="grid grid-cols-1 gap-3 lg:grid-cols-[320px_1fr]"
+                  className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[320px_minmax(0,1fr)]"
                   data-testid={`report-dual-panel-${t}`}
                 >
                   {/* 左栏：历史报告（v2.5.3 / T-1036：传 reportType 强制按 Tab 类型过滤） */}
@@ -165,16 +197,16 @@ export function Reports() {
 
                   {/* 右栏：工具栏 + 选中态/空状态 */}
                   <div
-                    className="space-y-3"
+                    className="flex min-h-0 flex-col gap-3"
                     data-testid={`report-generator-${t}`}
                   >
-                    {/* 工具栏：时间范围 + AI 自动生成 */}
+                    {/* 工具栏：时间范围 + 生成模式 + AI 自动生成 */}
                     <div
-                      className="flex items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2"
                       data-testid={`report-toolbar-${t}`}
                     >
-                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                        <span>时间范围：</span>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                        <span className="vada-report-subtitle">周期</span>
                         <PeriodRangePicker
                           reportType={t}
                           value={selectedRange}
@@ -182,11 +214,15 @@ export function Reports() {
                             if (r) setSelectedRange(r);
                           }}
                         />
-                        <Badge variant="outline" className="text-[10px]">
+                        <span className="vada-divider-dot" />
+                        <Badge
+                          variant="outline"
+                          className="h-5 px-1.5 text-[10px] tabular-nums"
+                        >
                           {selectedRange.start} ~ {selectedRange.end}
                         </Badge>
                       </div>
-                      {/* v2.5.2 / T-1033：传 scope（全部 / 具体项目）→ AutoGenerateButton 透传到后端 aggregate */}
+                      {/* v2.5.2 / T-1033：传 scope → 透传到后端 aggregate */}
                       <AutoGenerateButton
                         reportType={t}
                         range={selectedRange}
@@ -196,25 +232,48 @@ export function Reports() {
                       />
                     </div>
 
-                    {/* 选中 → ReportViewer；未选中 → 空状态 */}
-                    {selectedReport ? (
-                      <ReportViewer
-                        report={selectedReport}
-                        onUpdated={handleReportUpdated}
-                        onDeleted={() => setSelectedReport(null)}
-                      />
-                    ) : (
-                      <div
-                        className="flex h-[400px] items-center justify-center rounded-md border border-dashed border-border bg-muted/10"
-                        data-testid="report-empty"
-                      >
-                        <Empty
-                          icon={<Sparkles className="h-6 w-6" />}
-                          title="请选择左侧历史报告"
-                          desc="或在工具栏选择时间范围后点击「AI 自动生成」新建报告"
+                    {/* 选中 → ReportViewer；未选中 → 空状态
+                     *
+                     * 关键：右栏主体 Card 必须填满剩余高度
+                     * - 选中：ReportViewer 本身就是 Card，flex-1 即可
+                     * - 未选中：空状态 div 用 vada-empty 渐变背景 + 衬线大字
+                     */}
+                    <div className="flex min-h-0 flex-1 flex-col">
+                      {selectedReport ? (
+                        <ReportViewer
+                          report={selectedReport}
+                          onUpdated={handleReportUpdated}
+                          onDeleted={() => setSelectedReport(null)}
                         />
-                      </div>
-                    )}
+                      ) : (
+                        <div
+                          className="vada-empty flex flex-1 items-center justify-center rounded-md border border-dashed"
+                          data-testid="report-empty"
+                        >
+                          <div className="flex flex-col items-center gap-3 px-8 text-center">
+                            <div className="flex h-12 w-12 items-center justify-center rounded-full border border-primary/30 bg-primary/5">
+                              <Sparkles className="h-5 w-5 text-primary" />
+                            </div>
+                            <div className="space-y-1">
+                              <h3
+                                className="vada-report-title"
+                                style={{ fontSize: "15px" }}
+                              >
+                                选择一份历史报告开始阅读
+                              </h3>
+                              <p className="max-w-md text-[11px] leading-relaxed text-muted-foreground">
+                                {/*
+                                 * v2.5.7 / T-1044：与项目实际功能对齐的描述
+                                 * 旧版说"点击 AI 自动生成"——但实际有「模板生成 / AI 生成」两种
+                                 */}
+                                在工具栏选定时间范围后，点击「模板生成」快速产出结构化报告，
+                                或切换为「AI 生成」获得带总结洞察的版本。
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </TabsContent>
@@ -223,16 +282,19 @@ export function Reports() {
             {/* 模板管理 Tab */}
             <TabsContent
               value="templates"
-              className="mt-3"
+              className="vada-fade-in mt-3 flex flex-1 flex-col outline-none"
               data-testid="report-tab-content-templates"
             >
-              {/* v2.5.6 / T-1039：把 useReportPlaceholders() 拉到的占位符列表传下去
-                  （之前 hard-code placeholders={[]} 导致占位符 Tab 永远 Loading） */}
-              <TemplateManagerTab placeholders={placeholders} />
+              {/* v2.5.6 / T-1039：把 useReportPlaceholders() 拉到的占位符列表传下去 */}
+              <div className="flex min-h-0 flex-1 flex-col">
+                <ScrollArea className="flex-1 rounded-md border bg-card p-4">
+                  <TemplateManagerTab placeholders={placeholders} />
+                </ScrollArea>
+              </div>
             </TabsContent>
           </Tabs>
         </div>
-      </ScrollArea>
+      </div>
     </>
   );
 }

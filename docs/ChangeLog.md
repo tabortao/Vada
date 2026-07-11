@@ -16,6 +16,72 @@
 
 ---
 
+## [2.5.7] - 2026-07-11
+
+### 修复（Fixed）
+- **报告-历史：恢复历史版本失败（T-1040）**：
+  - **症状**：「历史」Dialog 中点「恢复」→ IPC 报错（`AppError::Other("报告文件路径为空（可能是迁移遗留）")`），老数据 / 迁移残留的 `reports.file_path = ''` 无法恢复
+  - **根因**：[src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs) `restore_version` 第一步就 `read_file_content(&m.file_path)`，空路径直接报错返回
+  - **修复**：
+    1. `file_path.is_empty()` 时自动用 `${data_dir}/reports/restored_<id>_<ts>.md` 作新路径（不会覆盖老文件）
+    2. 读老内容失败时用 `String::new()` 兜底（不阻断主流程）
+    3. `read_file_content` 本身保留空路径报错（防止其他地方误调）
+    4. 新增 `restore_version_with_empty_file_path` 集成测试：模拟迁移遗留的空 file_path → 断言恢复成功 + 新 .md 文件被创建
+- **模板生成按钮与 AI 生成按钮颜色不一致（T-1042）**：
+  - **症状**：v2.5.6 「模板生成」用 `variant="secondary"`（灰底），「AI 生成」用 `variant="default"`（亮底），视觉权重不一致 → 用户觉得 AI 更"正式"、模板是"凑合用"
+  - **修复**：[src/components/features/reports/AutoGenerateButton.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/AutoGenerateButton.tsx) 两个模式统一用 `variant="default"`（同色），AI 模式额外加 `bg-gradient-to-r from-violet-500 via-purple-500 to-fuchsia-500` 渐变高亮，区分靠图标（`FileText` / `Sparkles`） + 文案
+- **AI 生成与模板生成几乎无差别（T-1042 续）**：
+  - **症状**：用户反馈"AI 生成和模板生成基本没啥区别" —— AI 没读懂数据，缺乏总结
+  - **根因**：v2.5.6 的 `REPORT_AI_SYSTEM_PROMPT` 6 条约束只要求"不编造 / Markdown / 第一人称 / 专业简洁 / 数据可追溯 / 输出纯净"，没强制"消化数据"
+  - **修复**：[src-tauri/src/ai/prompts.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs) 系统提示扩展为 10 条约束，新增 3 条关键要求：
+    - **总结性**：每个章节末尾必须有一段「💡 总结」（从该章节数据中提炼 1-2 句洞察，不是复述数据）
+    - **洞察性**：用 `> 💡` 引用块标注 3-5 个真正值得说的发现（不要每条都加）
+    - **可执行建议**：「下周计划」「需协调」给具体可执行建议（"周三前联系 X"），不要"加快推进"等空话
+    - **风险预警**：数据中可见的逾期 / 长时间低能量 / 收件箱占比过高 → 在「需协调」标 ⚠️
+- **报告页面文案与项目实际不符（T-1041）**：
+  - **症状**：[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 空状态文案是"在工具栏选择时间范围后点击「AI自动生成」新建报告"，但 v2.5.6 起实际按钮是「模板生成 / AI 生成」两个
+  - **修复**：改为"在工具栏选定时间范围后，点击「模板生成」快速产出结构化报告，或切换为「AI 生成」获得带总结洞察的版本。"
+- **模板生成后再 AI 生成，Markdown 预览仍显示模板内容（T-1045）**：
+  - **症状**：「模板生成」后立即点「AI 生成」同一周期 → ReportViewer 预览区还是显示模板内容；必须切到别的页面再切回来，或者重新选中报告才更新
+  - **根因**：[src/hooks/useReports.ts](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) `useRenderReport` / `useAiGenerateReport` 的 `onSuccess` 没让 `["reports", "content", report.id]` 缓存失效 —— `useReportContent` 有 30s `staleTime`，不显式 invalidate 不会重新拉
+  - **修复**：
+    1. `useRenderReport.onSuccess` → `qc.invalidateQueries({ queryKey: ["reports", "content", r.id] })`
+    2. `useAiGenerateReport.onSuccess` → 同样加 content 失效
+    3. `useReportContent` 的 `staleTime: 30s` 保留（防频繁拉取），但**用户主动触发**的 mutation 必须显式 invalidate（区别于"读多了浪费"）
+
+### 增强（Changed）
+- **报告页面编辑杂志风重写 + 高度适配（T-1044 / frontend-design skill）**：
+  - **痛点 1（高度）**：左/右两栏高度不与软件高度同步；旧版用 `max-h-[calc(100vh-360px)]` 魔数（窗口尺寸 / TopBar 高度一变就错位）
+  - **痛点 2（视觉）**：通用 Card / Button 风格偏"工具化"，报告这种长文本场景更适合"编辑杂志"感（衬线字体、纸张质感、书脊渐变）
+  - **修复**：
+    - **布局**：[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 去掉外层 `ScrollArea`；用 `flex flex-1 flex-col overflow-hidden` 链路让内层 grid `h-full` 工作
+    - **左栏**：[src/components/features/reports/ReportHistoryPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportHistoryPanel.tsx) Card 用 `flex flex-col h-full`，内层 ScrollArea `flex-1` 接管滚动；历史项用 `.vada-history-item`（hover 边框高亮 + 选中态左侧细条）
+    - **右栏**：[src/components/features/reports/ReportViewer.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportViewer.tsx) 标题衬线 `Source Serif Pro`；主体用 `vada-report-paper`（纸张内阴影 + 渐变）；工具栏按钮统一 ghost / outline 极简风格；状态徽章用 `vada-status-chip`（边框 + 文字编辑感）
+    - **预览**：[src/components/features/reports/ReportPreview.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportPreview.tsx) 加 `embedded` prop，嵌入模式去掉外层 Card / ScrollArea（避免双重滚动冲突）
+    - **样式**：[src/styles/globals.css](file:///d:/Code/Rust/Vada/src/styles/globals.css) 新增 `--font-serif / --font-display` CSS 变量 + `.vada-report-paper / .vada-report-spine / .vada-history-item / .vada-status-chip / .vada-markdown` 5 个编辑感组件类
+    - **字体**：[tailwind.config.ts](file:///d:/Code/Rust/Vada/tailwind.config.ts) `fontFamily.serif` 数组加 `Source Serif Pro / Iowan Old Style / Apple Garamond / Baskerville / Georgia / 宋体` 多层 fallback
+
+### 关键设计
+- **D-137**：报告页面布局**单一职责** —— TopBar 固定高、网格用 `min-h-0 flex-1`、子 Card / ScrollArea 各自用 `h-full` / `flex-1` 接管剩余空间。**禁止再写 `max-h-[calc(100vh-XXX)]` 魔数**
+- **D-138**：编辑风样式**全部走 CSS 变量 + 自定义类**（`vada-*` 前缀），不在组件层写硬编码 hex / 字号。方便后续 M5 阶段切主题（如深色 / 印刷风）
+- **D-139**：AI 报告与模板报告的**视觉差异**只在两个地方体现：① 标题旁的「✨ AI」徽章（`vada-status-chip data-status="ai"`）；② `ai_polished: 1` 字段（数据库标记）—— 不做内容高亮（避免"AI 写的"标签割裂阅读体验）
+- **D-140**：前端 `useReportContent` `staleTime: 30s` 保留，但**所有 mutation（render / ai_generate / update_content / restore_version）必须显式 invalidate content 缓存** —— staleTime 是"无操作时"的优化，不是"显式操作后"的省优化
+
+### 教训
+- **报告 .md 文件路径为空 ≠ 不存在**：v2.5.6 之前 `restore_version` 把 `file_path == ''` 当成 fatal 错误；实际可能是迁移老数据、用户手动删 .md 文件等场景。**任何"读到空路径"都要先回退到兜底策略，不要直接 return Err**
+- **AI 系统提示要"反人性"**：人类写系统提示习惯"温和 + 模糊"（"请尽量…"），LLM 反而当成可选项。v2.5.7 起所有 AI 报告约束都改成"必须 / 不要"祈使句 + 给出反例（"不要"加快推进""持续优化"等空话"）
+- **staleTime 是优化不是保险**：`useQuery({ staleTime: 30_000 })` 防止高频拉取，但用户**主动触发**的 mutation 完成后必须显式 invalidate 对应 cache key。永远不要假设"30s 后会自动刷新"——用户期待的是"点完按钮立即看到新内容"
+- **前端 C 端组件 + B 端组件需要视觉分层**：报告页面是"阅读为主"（编辑杂志感衬线 + 留白），任务台 / 看板是"操作为主"（紧凑 + 高对比按钮）。**不要为了一套组件库强行统一**
+- **flex 布局的高度传递要"逐级声明"**：父 `flex h-full` → 子 `flex-1`（min-h-0）→ 孙 `h-full`（外层有明确高度时）。任何一环漏掉 `min-h-0` 都会让 ScrollArea 撑爆父容器
+
+### 验证
+- `pnpm tsc -b` 0 错误
+- `pnpm test:run` → 544 个测试通过（v2.5.6 同基线；本次修复走的就是已有 hook / 组件测试覆盖路径，无新增测试）
+- `cargo test` → 159 个测试通过（含 1 个新增 `restore_version_with_empty_file_path` 集成测试）
+- `pnpm tauri build` → 成功生成 `Vada_2.5.7_x64-setup.exe`
+
+---
+
 ## [2.5.6] - 2026-07-11
 
 ### 新增（Added）

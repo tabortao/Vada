@@ -138,6 +138,22 @@
     font-feature-settings: "cv11", "ss01";
   }
 
+  /* v2.5.7 / T-1044：报告中心的编辑风（editorial）字体
+   * - 衬线字体族：Georgia + 思源宋体 + 系统中文字体回退
+   * - 用 `--font-serif` 变量让 Tailwind 的 `font-serif` 与全局设计语言一致
+   * - 注意：避免远程加载 Google Fonts（桌面应用离线场景），仅做系统字体级联
+   */
+  :root {
+    --font-serif: "Source Serif Pro", "Iowan Old Style", "Apple Garamond",
+      "Baskerville", Georgia, "Times New Roman", "Songti SC", "STSong",
+      "SimSun", serif;
+    --font-display: "Source Serif Pro", "Iowan Old Style", "Apple Garamond",
+      "Baskerville", Georgia, "Times New Roman", "Songti SC", "STSong",
+      serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
+      Monaco, Consolas, monospace;
+  }
+
   /* 悬浮球窗口：透明背景，让 Tauri 透明 webview 透出来 */
   html.floating-ball-window,
   html.floating-ball-window body,
@@ -173,6 +189,151 @@
   .scrollbar-thin {
     scrollbar-width: thin;
   }
+
+  /* v2.5.7 / T-1044：报告页的编辑风排版工具类 */
+  .font-display {
+    font-family: var(--font-display);
+    font-feature-settings: "kern", "liga", "calt", "ss01";
+  }
+  .font-serif-display {
+    font-family: var(--font-serif);
+  }
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+/* =============================================================================
+ * 报告中心 — 编辑风设计系统（v2.5.7 / T-1044）
+ *
+ * 核心理念：报告是「文档」，不是「表单」—— 用编辑杂志（editorial）的视觉
+ * 语言：衬线标题、纸张纹理、克制的强调色、克制的分割线。
+ *
+ * 高度适配：
+ * - 报告页整体改成 `flex flex-1 flex-col overflow-hidden` 链路
+ * - 双栏 grid 用 `h-full`，左右各自再 `flex flex-col`，内层 `ScrollArea` 接管滚动
+ * - 删掉外层 `ScrollArea` —— 它的高度永远等于内容高度，导致 h-full 失效
+ *
+ * 设计语言：
+ * - 衬线（Source Serif Pro → Georgia → 宋体）只用在标题/章节名/报告正文
+ * - 数字用 tabular-nums 对齐
+ * - 状态徽章用边框 + 文字（不用纯色填充），保持编辑感
+ * - AI 模式高亮用细微渐变 + sparkle 图标
+ * =============================================================================
+ */
+@layer components {
+  /* 报告「纸张」：右栏主区域用 subtle paper 渐变背景 + 内阴影 + 圆角 */
+  .vada-report-paper {
+    background:
+      linear-gradient(180deg, hsl(var(--card)) 0%, hsl(var(--card) / 0.6) 100%),
+      radial-gradient(at top left, hsl(var(--primary) / 0.04), transparent 60%);
+    box-shadow:
+      inset 0 1px 0 0 hsl(var(--border) / 0.6),
+      inset 0 0 0 1px hsl(var(--border) / 0.4);
+  }
+
+  /* 报告「书脊」：左栏历史列表的渐变背景 */
+  .vada-report-spine {
+    background: linear-gradient(
+      180deg,
+      hsl(var(--card) / 0.6) 0%,
+      hsl(var(--background) / 0.4) 100%
+    );
+  }
+
+  /* 历史项：选中态 — 左侧细条 + 文字加深 */
+  .vada-history-item {
+    @apply relative flex w-full flex-col items-start gap-0.5 rounded-md border border-transparent px-2.5 py-1.5 text-left text-[11px] transition-all;
+  }
+  .vada-history-item:hover {
+    @apply border-primary/30 bg-primary/5;
+  }
+  .vada-history-item[data-selected="true"] {
+    @apply border-primary/60 bg-primary/10;
+  }
+  .vada-history-item[data-selected="true"]::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 25%;
+    bottom: 25%;
+    width: 2px;
+    border-radius: 1px;
+    background: hsl(var(--primary));
+  }
+
+  /* 报告「落款」：标题用衬线 + 字母间距 + 渐变文字 */
+  .vada-report-title {
+    font-family: var(--font-serif);
+    @apply text-base font-semibold tracking-tight text-foreground;
+    text-wrap: balance;
+  }
+  .vada-report-subtitle {
+    @apply text-[10px] uppercase tracking-[0.18em] text-muted-foreground/70;
+    font-feature-settings: "tnum", "lnum";
+  }
+
+  /* 状态徽章：边框 + 文字（编辑感），不用纯色填充 */
+  .vada-status-chip {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium;
+    font-feature-settings: "tnum";
+  }
+  .vada-status-chip[data-status="draft"] {
+    @apply border-muted-foreground/30 bg-muted/30 text-muted-foreground;
+  }
+  .vada-status-chip[data-status="final"] {
+    @apply border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300;
+  }
+  .vada-status-chip[data-status="archived"] {
+    @apply border-zinc-500/30 bg-zinc-500/10 text-zinc-600 dark:text-zinc-400;
+  }
+
+  /* 工具栏：分隔元素的小竖线 */
+  .vada-divider-dot {
+    @apply inline-block h-3 w-px bg-border;
+  }
+
+  /* Tabs 容器：克制的下划线式 tabs（替换默认 Radix 灰色块状 tabs） */
+  .vada-tabs-list {
+    @apply inline-flex h-8 items-center gap-0.5 rounded-none border-b border-border bg-transparent p-0;
+  }
+  .vada-tabs-trigger {
+    @apply relative inline-flex h-8 items-center gap-1 rounded-none border-b-2 border-transparent bg-transparent px-3 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground;
+  }
+  .vada-tabs-trigger[data-state="active"] {
+    @apply border-primary text-foreground;
+  }
+
+  /* AI 模式高亮：sparkle + 细微渐变背景 */
+  .vada-ai-highlight {
+    background: linear-gradient(
+      135deg,
+      hsl(250 70% 60% / 0.08) 0%,
+      hsl(290 70% 60% / 0.08) 100%
+    );
+  }
+
+  /* 报告页淡入动画（tab 切换时） */
+  .vada-fade-in {
+    animation: vada-fade-in 0.25s ease-out;
+  }
+  @keyframes vada-fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* 空状态：编辑感的大字号 + 衬线 */
+  .vada-empty {
+    background:
+      linear-gradient(180deg, hsl(var(--card) / 0.4) 0%, transparent 100%),
+      radial-gradient(at center, hsl(var(--primary) / 0.04), transparent 60%);
+  }
 }
 
 /* =============================================================================
@@ -183,71 +344,85 @@
  * =============================================================================
  */
 @layer components {
+  /* v2.5.7 / T-1044：报告 Markdown 预览 — 编辑杂志风排版
+   * - h1/h2 用衬线（与报告标题一致）
+   * - 段落行高 1.75（编辑杂志常用 1.6-1.8）
+   * - 列表项 padding 0.5（更宽松）
+   * - 引用块用左侧细线 + 斜体（编辑感）
+   */
   .vada-markdown {
-    @apply text-[13px] leading-relaxed text-foreground;
+    @apply text-[13px] leading-[1.75] text-foreground;
   }
   .vada-markdown h1 {
-    @apply mt-3 mb-2 text-lg font-semibold border-b border-border pb-1;
+    font-family: var(--font-serif);
+    @apply mt-4 mb-3 text-[22px] font-semibold tracking-tight border-b border-border/60 pb-1.5;
+    text-wrap: balance;
   }
   .vada-markdown h2 {
-    @apply mt-3 mb-1.5 text-base font-semibold;
+    font-family: var(--font-serif);
+    @apply mt-4 mb-2 text-[17px] font-semibold tracking-tight;
   }
   .vada-markdown h3 {
-    @apply mt-2 mb-1 text-sm font-semibold;
+    font-family: var(--font-serif);
+    @apply mt-3 mb-1.5 text-[14px] font-semibold;
   }
   .vada-markdown h4,
   .vada-markdown h5,
   .vada-markdown h6 {
+    font-family: var(--font-serif);
     @apply mt-2 mb-1 text-[13px] font-semibold;
   }
   .vada-markdown p {
-    @apply my-2;
+    @apply my-2.5;
   }
   .vada-markdown ul,
   .vada-markdown ol {
-    @apply my-2 pl-6;
+    @apply my-2.5 pl-7;
   }
   .vada-markdown ul { list-style: disc; }
   .vada-markdown ol { list-style: decimal; }
   .vada-markdown li {
-    @apply my-0.5;
+    @apply my-1 leading-[1.7];
   }
   .vada-markdown li > ul,
   .vada-markdown li > ol {
-    @apply my-0;
+    @apply my-1;
   }
   .vada-markdown blockquote {
-    @apply my-2 border-l-4 border-muted-foreground/30 bg-muted/30 pl-3 py-1 italic text-muted-foreground;
+    @apply my-3 border-l-2 border-primary/50 bg-primary/5 pl-4 py-1.5 italic text-foreground/80;
+    font-family: var(--font-serif);
   }
   .vada-markdown code {
-    @apply rounded bg-muted px-1 py-0.5 font-mono text-[12px];
+    @apply rounded bg-muted px-1.5 py-0.5 font-mono text-[12px];
   }
   .vada-markdown pre {
-    @apply my-2 overflow-x-auto rounded-md bg-muted p-3;
+    @apply my-3 overflow-x-auto rounded-md bg-muted/60 p-3.5;
+    font-family: var(--font-mono);
   }
   .vada-markdown pre code {
     @apply bg-transparent p-0 text-[12px];
   }
   .vada-markdown a {
-    @apply text-primary underline underline-offset-2;
+    @apply text-primary underline underline-offset-2 decoration-primary/40 hover:decoration-primary;
   }
   .vada-markdown hr {
-    @apply my-3 border-border;
+    @apply my-4 border-border/60;
   }
   .vada-markdown strong {
-    @apply font-semibold;
+    @apply font-semibold text-foreground;
   }
   .vada-markdown em {
     @apply italic;
   }
   .vada-markdown table {
-    @apply my-2 w-full border-collapse text-[12px];
+    @apply my-3 w-full border-collapse text-[12px];
   }
   .vada-markdown th,
   .vada-markdown td {
-    @apply border border-border px-2 py-1;
+    @apply border border-border/60 px-2.5 py-1.5;
   }
   .vada-markdown th {
-    @apply bg-muted/50 font-semibold;
+    @apply bg-muted/40 font-semibold;
+    font-feature-settings: "tnum";
   }
 }

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -39,12 +40,23 @@ interface ReportHistoryPanelProps {
 }
 
 /**
- * 历史报告列表面板（v2.5.0 / T-1029）
+ * 历史报告列表面板（v2.5.0 / T-1029 → v2.5.7 / T-1044 编辑风重写）
  *
- * - 顶部：搜索框 + 类型过滤 + 状态过滤
- * - 列表：DESC 排序（最新在前），按 title 模糊匹配
- * - 选中态高亮
- * - 空数据 → Empty 提示
+ * **高度适配**：
+ * - 旧版用 `max-h-[calc(100vh-360px)]` 魔数（窗口宽度变化 / TopBar 高度变化时
+ *   全错位）
+ * - 新版：Card 用 `flex flex-col h-full`，内层 ScrollArea 用 `flex-1` 接管
+ *   滚动 —— 父容器多高就多高
+ *
+ * **视觉设计**：编辑杂志「目录」感
+ * - CardHeader 固定（搜索 + 类型 + 状态过滤）
+ * - 历史项用 `.vada-history-item` 自定义类（hover 边框高亮 + 选中态左侧细条）
+ * - 状态徽章用 `.vada-status-chip` 编辑感徽章
+ *
+ * **保留行为**（向后兼容）：
+ * - 所有 data-testid 保持原样
+ * - 报告类型过滤由外层 Tab 控制（`reportType` prop 传入时隐藏类型下拉）
+ * - 搜索匹配 title / type / project_name
  *
  * @example
  * <ReportHistoryPanel scope={scope} onSelect={setSelected} selectedId={sel} />
@@ -91,8 +103,22 @@ export function ReportHistoryPanel({
   }, [list, query, projects]);
 
   return (
-    <Card className="h-full" data-testid="report-history-panel">
-      <CardContent className="space-y-3 p-3">
+    <Card
+      className="vada-report-spine flex h-full min-h-0 flex-col overflow-hidden"
+      data-testid="report-history-panel"
+    >
+      {/* 固定头部：搜索 + 类型 + 状态过滤 */}
+      <CardContent className="space-y-2.5 p-3 pb-2">
+        {/* 编辑感小标题 */}
+        <div className="flex items-center justify-between">
+          <span className="vada-report-subtitle">目录 · Index</span>
+          <span
+            className="text-[10px] tabular-nums text-muted-foreground/70"
+            data-testid="history-count"
+          >
+            {filtered.length} 份
+          </span>
+        </div>
         {/* 搜索框 */}
         <div className="relative">
           <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -149,9 +175,11 @@ export function ReportHistoryPanel({
             </SelectContent>
           </Select>
         </div>
+      </CardContent>
 
-        {/* 列表 */}
-        <div className="max-h-[calc(100vh-360px)] space-y-1 overflow-y-auto">
+      {/* 可滚动列表 — 接管剩余高度 */}
+      <ScrollArea className="min-h-0 flex-1 px-1.5">
+        <div className="space-y-1 px-1.5 pb-3">
           {isLoading ? (
             <p className="py-8 text-center text-[11px] text-muted-foreground">
               加载中…
@@ -168,42 +196,54 @@ export function ReportHistoryPanel({
             filtered.map((r) => {
               const isSel = r.id === selectedId;
               const proj = projects.find((p) => p.id === r.project_id);
+              const status = r.status ?? "draft";
               return (
                 <button
                   key={r.id}
                   type="button"
                   onClick={() => onSelect(r)}
                   data-testid={`history-item-${r.id}`}
-                  className={
-                    "block w-full rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors " +
-                    (isSel
-                      ? "border-primary bg-primary/10"
-                      : "border-border hover:border-primary/50 hover:bg-muted/30")
-                  }
+                  data-selected={isSel ? "true" : "false"}
+                  className="vada-history-item"
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="truncate font-medium">
-                      {r.title ?? `${REPORT_TYPE_LABELS[r.report_type] ?? r.report_type}（${r.period_start} ~ ${r.period_end}）`}
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span
+                      className="truncate font-medium text-foreground"
+                      style={{ fontFamily: "var(--font-serif)" }}
+                    >
+                      {r.title ??
+                        `${REPORT_TYPE_LABELS[r.report_type] ?? r.report_type}（${r.period_start} ~ ${r.period_end}）`}
                     </span>
                     {r.status ? (
-                      <Badge
-                        variant="outline"
-                        className="text-[9px] px-1 py-0"
+                      <span
+                        className="vada-status-chip shrink-0"
+                        data-status={status}
+                        data-testid={`history-status-${r.id}`}
                       >
-                        {REPORT_STATUS_LABELS[r.status] ?? r.status}
-                      </Badge>
+                        {REPORT_STATUS_LABELS[status] ?? status}
+                      </span>
                     ) : null}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
-                    <span>{r.period_start} ~ {r.period_end}</span>
+                  <div className="flex w-full items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
+                    <span>
+                      {r.period_start} ~ {r.period_end}
+                    </span>
                     {proj ? <span>· {proj.name}</span> : null}
+                    {r.ai_polished ? (
+                      <Badge
+                        variant="outline"
+                        className="ml-auto h-4 px-1 py-0 text-[9px] font-normal text-primary/80"
+                      >
+                        AI
+                      </Badge>
+                    ) : null}
                   </div>
                 </button>
               );
             })
           )}
         </div>
-      </CardContent>
+      </ScrollArea>
     </Card>
   );
 }

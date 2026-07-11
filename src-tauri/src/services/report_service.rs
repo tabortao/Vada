@@ -244,8 +244,29 @@ impl ReportService {
             )));
         }
 
-        // 1) 读当前磁盘内容（用于快照）
-        let current_content = self.read_file_content(&m.file_path).unwrap_or_default();
+        // v2.5.7 / T-1040：file_path 兜底 — 老数据 / 迁移残留可能 file_path 为空
+        // 这种情况直接用 ${data_dir}/reports/restored_<id>_<ts>.md 重新建文件
+        let file_path = if m.file_path.is_empty() {
+            let ts = now_iso().replace([':', '.', 'T', '-'], "");
+            let restored = self
+                .data_dir
+                .join("reports")
+                .join(format!("restored_{}_{}.md", &m.id, &ts));
+            tracing::warn!(
+                "恢复版本时 file_path 为空，使用临时路径: {}",
+                restored.display()
+            );
+            restored.to_string_lossy().to_string()
+        } else {
+            m.file_path.clone()
+        };
+
+        // 1) 读当前磁盘内容（用于快照）— file_path 为空时拿不到内容，用空字符串
+        let current_content = if m.file_path.is_empty() {
+            String::new()
+        } else {
+            self.read_file_content(&m.file_path).unwrap_or_default()
+        };
 
         // 2) 写快照（reason=restore，记录「被恢复前的状态」）
         snapshot_version(
@@ -258,14 +279,17 @@ impl ReportService {
         .await?;
 
         // 3) 写恢复内容到磁盘
-        self.write_file_content(Path::new(&m.file_path), &v.content_md)?;
+        self.write_file_content(Path::new(&file_path), &v.content_md)?;
 
-        // 4) 更新 DB 元数据
+        // 4) 更新 DB 元数据（file_path 可能要更新；status 重置为 draft 因为是恢复旧版）
         let now = now_iso();
         let new_size = v.content_md.as_bytes().len() as i32;
         let mut active: ReportActive = m.into();
+        active.file_path = Set(file_path);
         active.file_size = Set(Some(new_size));
         active.updated_at = Set(Some(now));
+        active.ai_polished = Set(0);
+        active.status = Set(Some("draft".to_string()));
         active.update(self.db.as_ref()).await?;
         self.get(id).await
     }

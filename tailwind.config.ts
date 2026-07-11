@@ -75,6 +75,18 @@ const config: Config = {
           "Microsoft YaHei",
           "sans-serif",
         ],
+        serif: [
+          "Source Serif Pro",
+          "Iowan Old Style",
+          "Apple Garamond",
+          "Baskerville",
+          "Georgia",
+          "Times New Roman",
+          "Songti SC",
+          "STSong",
+          "SimSun",
+          "serif",
+        ],
         mono: [
           "JetBrains Mono",
           "ui-monospace",

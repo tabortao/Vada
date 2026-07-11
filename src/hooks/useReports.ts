@@ -70,7 +70,10 @@ export function useRenderReport() {
   return useMutation({
     mutationFn: (input: ReportRenderInput) =>
       call<Report>("report_render", { input }),
-    onSuccess: () => {
+    onSuccess: (r) => {
+      // v2.5.7 / T-1045：渲染完成后立刻让 content 缓存失效，
+      // 避免 ReportViewer 拿到老 .md 内容（之前必须切走再回来才更新）
+      qc.invalidateQueries({ queryKey: ["reports", "content", r.id] });
       qc.invalidateQueries({ queryKey: ["reports"] });
     },
   });
@@ -275,6 +278,10 @@ export function useAiGenerateReport() {
     mutationFn: (input: ReportAiInput) =>
       call<Report>("report_ai_generate", { input }),
     onSuccess: (report) => {
+      // v2.5.7 / T-1045：AI 生成后立刻让 content 缓存失效，
+      // 避免「模板生成后再 AI 生成但 ReportViewer 还显示模板生成的旧内容」
+      // 这个 bug 的根因是 useReportContent 有 30s staleTime，没显式 invalidate 就不会重新拉
+      qc.invalidateQueries({ queryKey: ["reports", "content", report.id] });
       // 跟 useAutoGenerateReport 一致：刷历史列表 + 统计 + 缓存当前报告
       qc.invalidateQueries({ queryKey: ["reports", "list"] });
       qc.invalidateQueries({ queryKey: ["reports", "stats"] });
