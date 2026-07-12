@@ -22,8 +22,6 @@ vi.mock("@/hooks/useReports", () => ({
   useReportAggregate: () => ({ data: mockAggregate() }),
   useReportContent: () => ({ data: null, isLoading: false }),
   useUpdateReportContent: () => ({ mutate: vi.fn(), isPending: false }),
-  useReportVersions: () => ({ data: [], isLoading: false }),
-  useRestoreReportVersion: () => ({ mutate: vi.fn(), isPending: false }),
   useAutoGenerateReport: () => ({
     run: mockAutoRun,
     isPending: false,

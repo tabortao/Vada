@@ -10,8 +10,12 @@
 //! **v2.5.0 重大变更**（T-1028）：
 //! - 报告内容**迁出 SQLite**，改存磁盘 .md 文件
 //! - DB 仅保留元数据（id / project_id / report_type / period / file_path / file_size / title / status）
-//! - 新增 `get_content` / `update_content` / `list_versions` / `restore_version` 4 个方法
-//! - 每次 render / update_content / restore_version 自动写入 `report_versions` 快照
+//! - 新增 `get_content` / `update_content` 方法
+//!
+//! **v2.5.8 重大变更**（任务 37）：
+//! - 取消历史版本功能：不再写入 `report_versions` 快照（表保留但不再写入）
+//! - 移除 `list_versions` / `restore_version` 方法
+//! - 报告存储路径改为「报告」文件夹下按类型分子目录（周报/月报/年报/临时）
 //!
 //! 报告不强制关联 project（None = 全局报告）。
 //! 同一 (project_id, report_type, period_start, period_end) 视为唯一
@@ -38,16 +42,12 @@ use crate::db::entities::project::{
 use crate::db::entities::report::{
     ActiveModel as ReportActive, Column as ReportCol, Entity as ReportEntity, Model as ReportModel,
 };
-use crate::db::entities::report_version::{
-    ActiveModel as ReportVersionActive, Column as ReportVersionCol, Entity as ReportVersionEntity,
-    Model as ReportVersionModel,
-};
 use crate::db::entities::task::{
     Column as TaskCol, Entity as TaskEntity,
 };
 use crate::db::models::report::{
     ProjectSummary, Report, ReportAggregate, ReportAiInput, ReportContent, ReportFilter, ReportInput, ReportRenderInput,
-    ReportStats, ReportStatus, ReportType, ReportUpdateInput, ReportVersion, TaskSummary,
+    ReportStats, ReportStatus, ReportType, ReportUpdateInput, TaskSummary,
 };
 use crate::db::models::settings::Settings;
 use crate::utils::error::{AppError, CmdResult};
@@ -57,7 +57,7 @@ use crate::utils::id::{new_uuid, now_iso};
 #[derive(Clone)]
 pub struct ReportService {
     db: Arc<DatabaseConnection>,
-    /// v2.5.0：数据目录（用于 ${data_dir}/reports/ 全局报告落盘）
+    /// 数据目录（v2.5.8：全局报告落盘于 `${data_dir}/报告/{周报|月报|年报|临时}/`）
     data_dir: PathBuf,
 }
 
@@ -73,7 +73,7 @@ impl ReportService {
             .content_md
             .clone()
             .ok_or_else(|| AppError::Invalid("v2.5.0: 创建报告必须提供 content_md".into()))?;
-        self.create_inner(input, &content, "initial", Some("user")).await
+        self.create_inner(input, &content).await
     }
 
     /// 按 ID 查询（仅元数据，不含 content）
@@ -133,40 +133,9 @@ impl ReportService {
         self.get(id).await
     }
 
-    /// v2.5.0：更新报告内容（写 .md 文件 + 留版本快照）
-    pub async fn update_content(&self, id: &str, new_content: &str) -> CmdResult<Report> {
-        let m = ReportEntity::find_by_id(id.to_string())
-            .one(self.db.as_ref())
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("报告不存在: {id}")))?;
-
-        // 1) 读旧内容（用于快照）
-        let old_content = self.read_file_content(&m.file_path).unwrap_or_default();
-
-        // 2) 写新内容到磁盘
-        self.write_file_content(Path::new(&m.file_path), new_content)?;
-
-        // 3) 写版本快照（reason=edit, created_by=user）
-        snapshot_version(
-            self.db.as_ref(),
-            &m.id,
-            &old_content,
-            "edit",
-            Some("user"),
-        )
-        .await?;
-
-        // 4) 更新 DB 元数据
-        let now = now_iso();
-        let new_size = new_content.as_bytes().len() as i32;
-        let mut active: ReportActive = m.into();
-        active.file_size = Set(Some(new_size));
-        active.updated_at = Set(Some(now));
-        active.update(self.db.as_ref()).await?;
-        self.get(id).await
-    }
-
     /// 删除（同步删磁盘文件）
+    ///
+    /// v2.5.8 / 任务 37：取消历史版本功能后，不再级联删除 `report_versions`（表保留但不再写入）
     pub async fn delete(&self, id: &str) -> CmdResult<()> {
         let m = ReportEntity::find_by_id(id.to_string())
             .one(self.db.as_ref())
@@ -174,15 +143,7 @@ impl ReportService {
             .ok_or_else(|| AppError::NotFound(format!("报告不存在: {id}")))?;
         let file_path = m.file_path.clone();
 
-        // 先删 report_versions（FK 约束：report_versions.report_id → reports.id）
-        // 注意：即便 migration 加了 ON DELETE CASCADE，SeaORM 自动建表不会带 cascade；
-        //       显式删除更稳妥
-        ReportVersionEntity::delete_many()
-            .filter(ReportVersionCol::ReportId.eq(id.to_string()))
-            .exec(self.db.as_ref())
-            .await?;
-
-        // 再删 reports
+        // 删 reports
         let active: ReportActive = m.into();
         active.delete(self.db.as_ref()).await?;
 
@@ -216,90 +177,31 @@ impl ReportService {
         })
     }
 
-    /// v2.5.0：列出报告版本历史（DESC 按 created_at）
-    pub async fn list_versions(&self, id: &str) -> CmdResult<Vec<ReportVersion>> {
-        // 确认报告存在（避免无效查询）
-        let _ = self.get(id).await?;
-        let rows: Vec<ReportVersionModel> = ReportVersionEntity::find()
-            .filter(ReportVersionCol::ReportId.eq(id.to_string()))
-            .order_by_desc(ReportVersionCol::CreatedAt)
-            .all(self.db.as_ref())
-            .await?;
-        Ok(rows.into_iter().map(version_model_to_dto).collect())
-    }
-
-    /// v2.5.0：恢复指定版本（写 .md + 新增 reason=restore 快照）
-    pub async fn restore_version(&self, id: &str, version_id: &str) -> CmdResult<Report> {
+    /// v2.5.0：更新报告内容（写 .md 文件）
+    ///
+    /// v2.5.8 / 任务 37：取消历史版本功能后，不再写入 `report_versions` 快照
+    pub async fn update_content(&self, id: &str, new_content: &str) -> CmdResult<Report> {
         let m = ReportEntity::find_by_id(id.to_string())
             .one(self.db.as_ref())
             .await?
             .ok_or_else(|| AppError::NotFound(format!("报告不存在: {id}")))?;
-        let v = ReportVersionEntity::find_by_id(version_id.to_string())
-            .one(self.db.as_ref())
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("版本不存在: {version_id}")))?;
-        if v.report_id != id {
-            return Err(AppError::Invalid(format!(
-                "版本 {version_id} 不属于报告 {id}"
-            )));
-        }
 
-        // v2.5.7 / T-1040：file_path 兜底 — 老数据 / 迁移残留可能 file_path 为空
-        // 这种情况直接用 ${data_dir}/reports/restored_<id>_<ts>.md 重新建文件
-        let file_path = if m.file_path.is_empty() {
-            let ts = now_iso().replace([':', '.', 'T', '-'], "");
-            let restored = self
-                .data_dir
-                .join("reports")
-                .join(format!("restored_{}_{}.md", &m.id, &ts));
-            tracing::warn!(
-                "恢复版本时 file_path 为空，使用临时路径: {}",
-                restored.display()
-            );
-            restored.to_string_lossy().to_string()
-        } else {
-            m.file_path.clone()
-        };
+        // 写新内容到磁盘（v2.5.8：不再保留旧内容快照）
+        self.write_file_content(Path::new(&m.file_path), new_content)?;
 
-        // 1) 读当前磁盘内容（用于快照）— file_path 为空时拿不到内容，用空字符串
-        let current_content = if m.file_path.is_empty() {
-            String::new()
-        } else {
-            self.read_file_content(&m.file_path).unwrap_or_default()
-        };
-
-        // 2) 写快照（reason=restore，记录「被恢复前的状态」）
-        snapshot_version(
-            self.db.as_ref(),
-            id,
-            &current_content,
-            "restore",
-            Some("user"),
-        )
-        .await?;
-
-        // 3) 写恢复内容到磁盘
-        self.write_file_content(Path::new(&file_path), &v.content_md)?;
-
-        // 4) 更新 DB 元数据（file_path 可能要更新；status 重置为 draft 因为是恢复旧版）
+        // 更新 DB 元数据
         let now = now_iso();
-        let new_size = v.content_md.as_bytes().len() as i32;
+        let new_size = new_content.as_bytes().len() as i32;
         let mut active: ReportActive = m.into();
-        active.file_path = Set(file_path);
         active.file_size = Set(Some(new_size));
         active.updated_at = Set(Some(now));
-        active.ai_polished = Set(0);
-        active.status = Set(Some("draft".to_string()));
         active.update(self.db.as_ref()).await?;
         self.get(id).await
     }
 
     /// 渲染模板 + 写 .md 文件 + 入库（按 period 幂等 upsert）
     ///
-    /// v2.5.0：
-    /// - 渲染占位符
-    /// - 已有记录：snapshot 老内容 → 覆盖写盘 → 留 version (reason=edit)
-    /// - 新建：写盘 + INSERT version (reason=initial)
+    /// v2.5.8 / 任务 37：取消历史版本功能后，不再写入 `report_versions` 快照
     pub async fn render(&self, input: ReportRenderInput) -> CmdResult<Report> {
         if input.template.trim().is_empty() {
             return Err(AppError::Invalid("报告模板不能为空".into()));
@@ -333,18 +235,9 @@ impl ReportService {
         let existing = q.one(self.db.as_ref()).await?;
 
         if let Some(m) = existing {
-            // ---- 已有记录：snapshot 老内容 + 覆盖写盘 ----
+            // ---- 已有记录：覆盖写盘（v2.5.8：不再 snapshot 老内容） ----
             let report_id = m.id.clone();
-            let old_content = self.read_file_content(&m.file_path).unwrap_or_default();
             self.write_file_content(Path::new(&m.file_path), &rendered)?;
-            snapshot_version(
-                self.db.as_ref(),
-                &m.id,
-                &old_content,
-                "edit",
-                Some("ai"), // AI 渲染视为 AI 操作
-            )
-            .await?;
 
             let now = now_iso();
             let new_size = rendered.as_bytes().len() as i32;
@@ -355,7 +248,7 @@ impl ReportService {
             active.update(self.db.as_ref()).await?;
             self.get(&report_id).await
         } else {
-            // ---- 新建：写盘 + INSERT version (initial, created_by=ai) ----
+            // ---- 新建：写盘 + INSERT report ----
             // 直接调 create_inner，绕开 create() 强制 "user" 的语义
             let create_input = ReportInput {
                 project_id: input.project_id,
@@ -366,7 +259,7 @@ impl ReportService {
                 content_md: None, // 占位，create_inner 不需要
                 status: input.status,
             };
-            self.create_inner(create_input, &rendered, "initial", Some("ai")).await
+            self.create_inner(create_input, &rendered).await
         }
     }
 
@@ -456,18 +349,9 @@ impl ReportService {
         let existing = q.one(self.db.as_ref()).await?;
 
         if let Some(m) = existing {
-            // ---- 已有记录：snapshot 老内容 + 覆盖写盘 ----
+            // ---- 已有记录：覆盖写盘（v2.5.8：不再 snapshot 老内容） ----
             let report_id = m.id.clone();
-            let old_content = self.read_file_content(&m.file_path).unwrap_or_default();
             self.write_file_content(Path::new(&m.file_path), &rendered)?;
-            snapshot_version(
-                self.db.as_ref(),
-                &m.id,
-                &old_content,
-                "ai_polish",
-                Some("ai"),
-            )
-            .await?;
 
             let now = now_iso();
             let new_size = rendered.as_bytes().len() as i32;
@@ -479,7 +363,7 @@ impl ReportService {
             active.update(self.db.as_ref()).await?;
             self.get(&report_id).await
         } else {
-            // ---- 新建：写盘 + INSERT version (initial, created_by=ai) ----
+            // ---- 新建：写盘 + INSERT report ----
             let create_input = ReportInput {
                 project_id: input.project_id,
                 report_type: input.report_type,
@@ -489,7 +373,7 @@ impl ReportService {
                 content_md: None,
                 status: input.status,
             };
-            self.create_inner(create_input, &rendered, "initial", Some("ai"))
+            self.create_inner(create_input, &rendered)
                 .await
                 .and_then(|r| {
                     // 新建时把 ai_polished 设为 1
@@ -1235,16 +1119,17 @@ impl ReportService {
         Ok(())
     }
 
-    /// 创建报告核心逻辑（v2.5.0：写 .md 文件 + INSERT version）
+    /// 创建报告核心逻辑（v2.5.0：写 .md 文件）
+    ///
+    /// v2.5.8 / 任务 37：取消历史版本功能后，不再 INSERT `report_versions` 快照；
+    /// 同时简化函数签名，删除 `version_reason` / `version_created_by` 参数
     async fn create_inner(
         &self,
         input: ReportInput,
         content: &str,
-        version_reason: &str,
-        version_created_by: Option<&str>,
     ) -> CmdResult<Report> {
         // 1) 决定 file_path
-        let dir = self.resolve_report_dir(input.project_id.as_deref()).await?;
+        let dir = self.resolve_report_dir(input.project_id.as_deref(), &input.report_type).await?;
         let project_name = if let Some(pid) = &input.project_id {
             self.lookup_project_name(pid).await.ok()
         } else {
@@ -1280,16 +1165,6 @@ impl ReportService {
         };
         active.insert(self.db.as_ref()).await?;
 
-        // 4) INSERT report_version (initial)
-        snapshot_version(
-            self.db.as_ref(),
-            &id,
-            content,
-            version_reason,
-            version_created_by,
-        )
-        .await?;
-
         self.get(&id).await
     }
 
@@ -1318,14 +1193,27 @@ impl ReportService {
         )))
     }
 
-    /// 解析报告目录：
-    /// - `project_id == None` → `${data_dir}/reports/`
-    /// - `project_id == Some(id)` → `${project.folder_path}/周报|月报|年报|临时/`
-    async fn resolve_report_dir(&self, project_id: Option<&str>) -> CmdResult<PathBuf> {
+    /// 解析报告目录（v2.5.8 / 任务 37：改为「报告」文件夹下按类型分子目录）
+    ///
+    /// - `project_id == None` → `${data_dir}/报告/{周报|月报|年报|临时}/`
+    /// - `project_id == Some(id)` → `${project.folder_path}/报告/{周报|月报|年报|临时}/`
+    ///
+    /// report_type 与子目录名映射：
+    /// - weekly  → 周报
+    /// - monthly → 月报
+    /// - yearly  → 年报
+    /// - adhoc   → 临时
+    /// - 其他    → 临时（兜底）
+    async fn resolve_report_dir(
+        &self,
+        project_id: Option<&str>,
+        report_type: &str,
+    ) -> CmdResult<PathBuf> {
+        let type_subfolder = report_type_subfolder(report_type);
         match project_id {
             None => {
-                // 全局报告 → ${data_dir}/reports/
-                let dir = self.data_dir.join("reports");
+                // 全局报告 → ${data_dir}/报告/{type}/
+                let dir = self.data_dir.join("报告").join(type_subfolder);
                 std::fs::create_dir_all(&dir).map_err(|e| AppError::Other(format!(
                     "创建全局报告目录失败 {}: {e}",
                     dir.display()
@@ -1338,9 +1226,13 @@ impl ReportService {
                     .await?
                     .ok_or_else(|| AppError::NotFound(format!("项目不存在: {pid}")))?;
                 let folder = PathBuf::from(&proj.folder_path);
-                // report_type 在 create 时已知，但 resolve_report_dir 不传；用默认周报目录
-                // 真正的 report_type 目录在 build_file_name 之后由 write_file_content 创建
-                Ok(folder)
+                // 项目报告 → ${project.folder_path}/报告/{type}/
+                let dir = folder.join("报告").join(type_subfolder);
+                std::fs::create_dir_all(&dir).map_err(|e| AppError::Other(format!(
+                    "创建项目报告目录失败 {}: {e}",
+                    dir.display()
+                )))?;
+                Ok(dir)
             }
         }
     }
@@ -1373,36 +1265,18 @@ fn model_to_dto(m: ReportModel) -> Report {
     }
 }
 
-/// 把 ReportVersionModel 转为 DTO
-fn version_model_to_dto(m: ReportVersionModel) -> ReportVersion {
-    ReportVersion {
-        id: m.id,
-        report_id: m.report_id,
-        content_md: m.content_md,
-        reason: m.reason,
-        created_at: m.created_at,
-        created_by: m.created_by,
+/// v2.5.8 / 任务 37：report_type → 中文子目录名
+///
+/// 用于 `resolve_report_dir` 拼接 `${root}/报告/{子目录}/` 路径。
+/// 未知类型兜底为「临时」（与 `build_file_name` 的兜底语义一致）。
+fn report_type_subfolder(report_type: &str) -> &str {
+    match report_type {
+        "weekly" => "周报",
+        "monthly" => "月报",
+        "yearly" => "年报",
+        "adhoc" => "临时",
+        _ => "临时",
     }
-}
-
-/// 写一条版本快照到 `report_versions` 表
-async fn snapshot_version(
-    db: &DatabaseConnection,
-    report_id: &str,
-    content: &str,
-    reason: &str,
-    created_by: Option<&str>,
-) -> CmdResult<()> {
-    let active = ReportVersionActive {
-        id: Set(new_uuid()),
-        report_id: Set(report_id.to_string()),
-        content_md: Set(content.to_string()),
-        reason: Set(reason.to_string()),
-        created_at: Set(now_iso()),
-        created_by: Set(created_by.map(|s| s.to_string())),
-    };
-    active.insert(db).await?;
-    Ok(())
 }
 
 /// 生成报告文件名
@@ -2104,7 +1978,7 @@ mod tests {
     // T-1028 新增测试（v2.5.0，共 12 个）
     // =================================================================
 
-    /// 文件 IO 1：render 全局报告 → 写入 ${data_dir}/reports/*.md
+    /// 文件 IO 1：render 全局报告 → 写入 ${data_dir}/报告/周报/*.md
     #[tokio::test]
     async fn render_writes_markdown_file_to_disk() {
         let db = build_test_db().await;
@@ -2122,12 +1996,18 @@ mod tests {
         assert!(!r.file_path.is_empty());
         let p = std::path::Path::new(&r.file_path);
         assert!(p.exists(), ".md 文件应存在: {}", r.file_path);
-        // 路径应在 ${data_dir}/reports/ 下
-        let prefix = dir.path().to_string_lossy().into_owned();
-        assert!(r.file_path.starts_with(&prefix));
+        // v2.5.8：路径应在 ${data_dir}/报告/周报/ 下
+        let expected_dir = dir.path().join("报告").join("周报");
+        let prefix = expected_dir.to_string_lossy().into_owned();
+        assert!(
+            r.file_path.starts_with(&prefix),
+            "期望路径前缀 {}，实际 {}",
+            prefix,
+            r.file_path
+        );
     }
 
-    /// 文件 IO 2：render 项目报告 → 写入 ${project.folder_path}/周报/*.md
+    /// 文件 IO 2：render 项目报告 → 写入 ${project.folder_path}/报告/周报/*.md
     #[tokio::test]
     async fn render_writes_project_reports_to_project_folder() {
         let db = build_test_db().await;
@@ -2146,11 +2026,19 @@ mod tests {
             status: None,
         };
         let r = svc.render(input).await.unwrap();
-        assert!(r.file_path.starts_with(&project_folder.to_string_lossy().into_owned()));
+        // v2.5.8：路径应在 ${project_folder}/报告/周报/ 下
+        let expected_dir = project_folder.join("报告").join("周报");
+        let prefix = expected_dir.to_string_lossy().into_owned();
+        assert!(
+            r.file_path.starts_with(&prefix),
+            "期望路径前缀 {}，实际 {}",
+            prefix,
+            r.file_path
+        );
         assert!(std::path::Path::new(&r.file_path).exists());
     }
 
-    /// 文件 IO 3：全局报告走 ${data_dir}/reports/，与项目报告不同
+    /// 文件 IO 3：全局月报 → ${data_dir}/报告/月报/*.md
     #[tokio::test]
     async fn render_writes_global_reports_to_data_dir() {
         let db = build_test_db().await;
@@ -2165,10 +2053,15 @@ mod tests {
             status: None,
         };
         let r = svc.render(input).await.unwrap();
-        // 全局报告 → ${data_dir}/reports/*.md
-        let expected_dir = dir.path().join("reports");
+        // v2.5.8：全局报告 → ${data_dir}/报告/月报/*.md
+        let expected_dir = dir.path().join("报告").join("月报");
         let prefix = expected_dir.to_string_lossy().into_owned();
-        assert!(r.file_path.starts_with(&prefix));
+        assert!(
+            r.file_path.starts_with(&prefix),
+            "期望路径前缀 {}，实际 {}",
+            prefix,
+            r.file_path
+        );
     }
 
     /// 文件 IO 4：update_content 写入新内容到现有 .md
@@ -2423,9 +2316,7 @@ mod tests_ai {
     //! T-1039 / v2.5.6：AI 真生成相关测试
     //!
     //! 把 AI 生成的测试放在独立子模块，避免和上面的 `tests` 模块混在一起导致孤儿代码。
-    use super::*;
     use super::tests::{build_test_db, make_service, sample_input};
-    use std::collections::HashMap;
 
     /// 文件 IO 6：get_content 从磁盘读
     #[tokio::test]
@@ -2436,87 +2327,6 @@ mod tests_ai {
         let content = svc.get_content(&r.id).await.unwrap();
         assert_eq!(content.content_md, "# 周报\n\n- 完成 5 个任务");
         assert!(content.file_size > 0);
-    }
-
-    /// 版本 1：render 创建 initial 快照
-    #[tokio::test]
-    async fn render_creates_initial_version_snapshot() {
-        let db = build_test_db().await;
-        let (svc, _dir) = make_service(db);
-        let input = ReportRenderInput {
-            project_id: None,
-            report_type: "weekly".to_string(),
-            period_start: "2026-07-06".to_string(),
-            period_end: "2026-07-12".to_string(),
-            template: "# 初始内容".to_string(),
-            values: HashMap::new(),
-            status: None,
-        };
-        let r = svc.render(input).await.unwrap();
-        let versions = svc.list_versions(&r.id).await.unwrap();
-        assert_eq!(versions.len(), 1);
-        assert_eq!(versions[0].reason, "initial");
-        assert_eq!(versions[0].created_by.as_deref(), Some("ai"));
-    }
-
-    /// 版本 2：update_content 留 edit 快照
-    #[tokio::test]
-    async fn update_content_creates_edit_version_snapshot() {
-        let db = build_test_db().await;
-        let (svc, _dir) = make_service(db);
-        let r = svc.create(sample_input("weekly")).await.unwrap();
-        svc.update_content(&r.id, "# 第一次更新").await.unwrap();
-        svc.update_content(&r.id, "# 第二次更新").await.unwrap();
-        let versions = svc.list_versions(&r.id).await.unwrap();
-        // 应当有 initial + 2 次 edit
-        assert_eq!(versions.len(), 3);
-        // 倒序：最新 = 第 2 次 edit
-        assert_eq!(versions[0].reason, "edit");
-        assert_eq!(versions[0].created_by.as_deref(), Some("user"));
-        // 中间：第 1 次 edit
-        assert_eq!(versions[1].reason, "edit");
-        // 最早：initial
-        assert_eq!(versions[2].reason, "initial");
-    }
-
-    /// 版本 3：list_versions DESC（最新在前）
-    #[tokio::test]
-    async fn list_versions_returns_newest_first() {
-        let db = build_test_db().await;
-        let (svc, _dir) = make_service(db);
-        let r = svc.create(sample_input("weekly")).await.unwrap();
-        svc.update_content(&r.id, "A").await.unwrap();
-        svc.update_content(&r.id, "B").await.unwrap();
-        let versions = svc.list_versions(&r.id).await.unwrap();
-        // 验证时间倒序
-        for w in versions.windows(2) {
-            assert!(w[0].created_at >= w[1].created_at);
-        }
-    }
-
-    /// 版本 4：restore_version 写 restore 快照 + 把老内容放回去
-    #[tokio::test]
-    async fn restore_version_creates_new_version_with_restored_content() {
-        let db = build_test_db().await;
-        let (svc, _dir) = make_service(db);
-        let r = svc.create(sample_input("weekly")).await.unwrap();
-        // initial: "# 周报\n\n- 完成 5 个任务"
-        svc.update_content(&r.id, "# 改成了别的").await.unwrap();
-        // 拿到 initial version id（DESC 排序下最老的就是 initial，即最后一个）
-        let versions = svc.list_versions(&r.id).await.unwrap();
-        assert_eq!(versions.len(), 2);
-        let initial_id = versions[1].id.clone(); // 索引 1 = 初始版本
-
-        // 恢复 initial
-        svc.restore_version(&r.id, &initial_id).await.unwrap();
-        let content = svc.get_content(&r.id).await.unwrap();
-        assert_eq!(content.content_md, "# 周报\n\n- 完成 5 个任务");
-
-        // 应当新增 restore 快照（记录「恢复前的状态」）
-        // 期望 3 条：restore / edit(老=A) / initial
-        let versions_after = svc.list_versions(&r.id).await.unwrap();
-        assert_eq!(versions_after.len(), 3);
-        assert_eq!(versions_after[0].reason, "restore");
     }
 
     /// 错误 1：get_content 文件不存在 → AppError::Io

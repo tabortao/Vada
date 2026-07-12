@@ -129,7 +129,11 @@ pub struct ReportContent {
 }
 
 /// v2.5.0：报告版本快照 DTO
+///
+/// v2.5.8 / 任务 37：历史版本功能已取消，此结构体保留仅供老数据反序列化兼容，
+/// 不再产生新数据。数据库 `report_versions` 表保留但不再写入。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct ReportVersion {
     pub id: String,
     pub report_id: String,

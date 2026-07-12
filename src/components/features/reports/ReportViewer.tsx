@@ -1,11 +1,12 @@
 /**
- * ReportViewer — 报告查看/编辑/历史/复制/删除（v2.5.0 / T-1029 → v2.5.7 / T-1044）
+ * ReportViewer — 报告查看/编辑/复制/删除（v2.5.0 / T-1029 → v2.5.8 / 任务 37）
  *
  * - 默认 Markdown **预览**（复用 `ReportPreview`）
  * - 「编辑」模式：Textarea + 2s 防抖自动保存
- * - 「历史」→ 弹 Dialog 显示 `ReportVersionHistory`
  * - 「复制内容」→ `navigator.clipboard.writeText` + toast
  * - 「删除」→ `useConfirm` 二次确认 → 调 `useDeleteReport` + 触发 `onDeleted?` 回调
+ *
+ * **v2.5.8 / 任务 37**：取消历史版本功能，移除「历史」按钮与 Dialog。
  *
  * **v2.5.7 / T-1044 高度适配**：
  * - 旧版用 `Card h-full` 期望父容器有高度——但父是 TabsContent 无固定高度
@@ -22,22 +23,15 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, Edit3, Eye, FileText, History, Loader2, Save, Trash2 } from "lucide-react";
+import { Copy, Edit3, Eye, FileText, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ReportPreview } from "./ReportPreview";
-import { ReportVersionHistory } from "./ReportVersionHistory";
 import {
   useDeleteReport,
   useReportContent,
@@ -78,7 +72,6 @@ export function ReportViewer({
   const [mode, setMode] = useState<"preview" | "edit">("preview");
   const [content, setContent] = useState<string>("");
   const [initialContent, setInitialContent] = useState<string>("");
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // 用 ref 防止 useEffect 闭包陷阱
@@ -165,7 +158,7 @@ export function ReportViewer({
   async function handleDelete() {
     const ok = await confirm({
       title: "删除报告",
-      description: `确定删除「${REPORT_TYPE_LABELS[report.report_type] ?? report.report_type}（${report.period_start} ~ ${report.period_end}）」？\n磁盘上的 .md 文件与版本历史将一并删除。`,
+      description: `确定删除「${REPORT_TYPE_LABELS[report.report_type] ?? report.report_type}（${report.period_start} ~ ${report.period_end}）」？\n磁盘上的 .md 文件将一并删除。`,
       variant: "danger",
       confirmText: "确认删除",
     });
@@ -193,11 +186,10 @@ export function ReportViewer({
   const isFinal = status === "final";
 
   return (
-    <>
-      <Card
-        className="vada-report-paper flex h-full min-h-0 flex-col overflow-hidden"
-        data-testid="report-viewer"
-      >
+    <Card
+      className="vada-report-paper flex h-full min-h-0 flex-col overflow-hidden"
+      data-testid="report-viewer"
+    >
         <CardContent className="flex min-h-0 flex-1 flex-col gap-3 p-3">
           {/* 标题区：编辑风 — 衬线大标题 + 状态徽章 + 元数据 */}
           <div className="flex items-start justify-between gap-3 border-b border-border/40 pb-3">
@@ -310,17 +302,6 @@ export function ReportViewer({
                 variant="ghost"
                 size="sm"
                 className="h-7 text-[11px]"
-                onClick={() => setHistoryOpen(true)}
-                data-testid="open-history"
-              >
-                <History className="mr-1 h-3 w-3" />
-                历史
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 text-[11px]"
                 onClick={handleCopy}
                 data-testid="copy-content"
               >
@@ -368,25 +349,6 @@ export function ReportViewer({
             )}
           </div>
         </CardContent>
-      </Card>
-
-      {/* 历史版本 Dialog */}
-      <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
-        <DialogContent
-          className="max-w-2xl"
-          data-testid="history-dialog"
-        >
-          <DialogHeader>
-            <DialogTitle className="vada-report-title text-base">
-              版本历史 · {titleText}
-            </DialogTitle>
-          </DialogHeader>
-          <ReportVersionHistory
-            reportId={report.id}
-            onClose={() => setHistoryOpen(false)}
-          />
-        </DialogContent>
-      </Dialog>
-    </>
+    </Card>
   );
 }

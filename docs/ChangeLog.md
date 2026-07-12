@@ -16,6 +16,61 @@
 
 ---
 
+## [2.5.8] - 2026-07-12
+
+### 变更（Changed）
+
+- **报告-取消历史版本功能（任务 37a）**：
+  - **背景**：v2.5.0 引入的报告历史版本（`report_versions` 表）恢复功能一直不可靠，用户反馈"历史版本还是不能恢复"
+  - **决策**：直接取消历史功能，不再写入版本快照（`report_versions` 表保留但不再写入，仅供老数据反序列化兼容）
+  - **后端移除**：
+    - [src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs)：删除 `list_versions` / `restore_version` 方法、`snapshot_version` / `version_model_to_dto` 函数、4 个版本相关集成测试
+    - [src-tauri/src/commands/report.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/report.rs)：删除 `report_versions_list` / `report_restore_version` 两个 IPC 命令
+    - [src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs)：移除 2 个 handler 注册
+    - [src-tauri/src/db/models/report.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/report.rs)：`ReportVersion` 结构体加 `#[allow(dead_code)]` + 注释说明保留原因
+  - **前端移除**：
+    - 删除 [src/components/features/reports/ReportVersionHistory.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportVersionHistory.tsx) 组件及其测试
+    - [src/hooks/useReports.ts](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts)：删除 `useReportVersions` / `useRestoreReportVersion` 两个 hook
+    - [src/components/features/reports/ReportViewer.tsx](file:///d:/Code/Rust/Vada/src/components/features/reports/ReportViewer.tsx)：移除「历史」按钮 + Dialog + 相关导入
+    - [src/routes/__tests__/Reports.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/Reports.test.tsx)：清理 mock 中已删除的 hook
+- **报告-存储路径重构为「报告」文件夹按类型分子目录（任务 37b）**：
+  - **背景**：原路径 `${data_dir}/reports/` 与项目文件夹根目录的「周报」「年报」文件夹混杂，不符合用户期望的「报告」统一归档
+  - **新规则**：
+    - 全局报告 → `${data_dir}/报告/{周报|月报|年报|临时}/`
+    - 项目报告 → `${project.folder_path}/报告/{周报|月报|年报|临时}/`
+  - **实现**：
+    - [src-tauri/src/services/report_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/report_service.rs)：重写 `resolve_report_dir` 方法；新增 `report_type_subfolder` 辅助函数（`weekly→周报 / monthly→月报 / yearly→年报 / adhoc→临时`）
+    - 更新 3 个文件 IO 测试断言新路径
+
+### 修复（Fixed）
+
+- **报告-月报/年报/临时 Tab 内容向下串行（任务 38 + 任务 39 彻底修复）**：
+  - **症状**：[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 周报 Tab 显示正常，但月报 / 年报 / 临时 Tab 内容全部向下串行堆叠
+  - **根因**：4 个 `TabsContent` 都用 `className="flex flex-1 flex-col ..."`。Tailwind 的 `.flex` 类（utilities 层）与 Radix Tabs 未激活时的 `[hidden]` 属性选择器 specificity 相同，但 utilities 层在 base 层之后加载，导致 `.flex` 覆盖了 `[hidden]` 的 `display:none` —— 4 个 Tab 内容全部显示
+  - **第一次修复（任务 38）**：把 `flex flex-1 flex-col` 改为 `data-[state=active]:flex data-[state=active]:flex-1 data-[state=active]:flex-col`，只在激活状态下生效；未激活时 `[hidden]` 正确隐藏。同时应用到「模板管理」Tab
+  - **第二次修复（任务 39 彻底修复）**：用户反馈"还是没有解决"（HMR 状态卡住 + `[hidden]` 属性在某些场景不可靠）。在 [src/styles/globals.css](file:///d:/Code/Rust/Vada/src/styles/globals.css) `@layer utilities` 中添加明确 CSS 规则：`[data-testid^="report-tab-content-"][data-state="inactive"] { display: none; }`。用属性选择器组合，specificity (0,2,0) 高于 `.flex` (0,1,0)，不依赖 `[hidden]` 属性，确保未激活 Tab 被隐藏
+
+### 关键设计
+
+- **D-144**：**历史版本功能取消后，`report_versions` 表保留但不再写入** —— 避免迁移脚本风险；`ReportVersion` 结构体加 `#[allow(dead_code)]` 仅供老数据反序列化兼容
+- **D-145**：**报告存储路径统一走「报告」文件夹 + 类型子目录** —— 全局与项目报告用同一套目录结构（`报告/{周报|月报|年报|临时}/`），区别只在父目录（`data_dir` vs `project.folder_path`）
+- **D-146**：**Radix Tabs 的 `TabsContent` 不要直接用 `flex` 类** —— 必须用 `data-[state=active]:flex` 条件变体，否则未激活 Tab 的 `[hidden]` 属性会被 utilities 层覆盖
+
+### 教训
+
+- **CSS 层级冲突是 Radix UI 常见坑**：Tailwind utilities 层在 base 层之后加载，同 specificity 下后者胜出。`[hidden]` 属性选择器（`[hidden] { display: none }`）在 base 层，`.flex` 在 utilities 层 → `.flex` 覆盖 `[hidden]`。解决方案：用 Tailwind 的 `data-[state=active]:` 变体前缀，让 flex 只在激活态生效
+- **取消功能比修复功能更省成本**：历史版本恢复功能在 v2.5.7（T-1040）尝试修复空路径问题，但用户反馈仍不可靠。v2.5.8 直接取消整个功能 —— 删除代码 + 测试 + UI，比持续修补更稳定
+
+### 验证
+
+- `pnpm tsc -b` 0 错误
+- `pnpm build` 通过
+- `pnpm test:run` → 541 个测试通过（删除 4 个版本测试 + 1 个组件测试后净减）
+- `cargo check` → 0 警告
+- `cargo test` → 155 个测试通过（删除 4 个版本测试后净减）
+
+---
+
 ## [2.5.7] - 2026-07-11
 
 ### 修复（Fixed）

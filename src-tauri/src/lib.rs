@@ -21,7 +21,7 @@ pub struct AppState {
     /// SeaORM 异步连接（projects 等已迁移模块使用）
     pub sea: Arc<DatabaseConnection>,
     pub settings: Arc<SettingsService>,
-    /// v2.5.0：应用数据目录（${data_dir}/reports 全局报告落盘等场景使用）
+    /// v2.5.0：应用数据目录（v2.5.8：全局报告落盘于 ${data_dir}/报告/{周报|月报|年报|临时}/）
     pub data_dir: PathBuf,
 }
 
@@ -144,8 +144,6 @@ pub fn run() {
             commands::report::report_ai_generate,
             commands::report::report_get_content,
             commands::report::report_update_content,
-            commands::report::report_versions_list,
-            commands::report::report_restore_version,
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::settings::settings_open_data_dir,

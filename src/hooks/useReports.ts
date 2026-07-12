@@ -16,7 +16,6 @@ import type {
   ReportRenderInput,
   ReportStats,
   ReportUpdateInput,
-  ReportVersion,
 } from "@/types/report";
 
 /** 列出报告 */
@@ -118,7 +117,7 @@ export function useDeleteReport() {
 }
 
 // =============================================================================
-// T-1028 报告内容管理（v2.5.0：内容从 .md 文件读写 + 版本历史）
+// T-1028 报告内容管理（v2.5.0：内容从 .md 文件读写）
 // =============================================================================
 
 /** 读报告 .md 内容 */
@@ -132,7 +131,7 @@ export function useReportContent(id: string | undefined) {
 }
 
 /**
- * 自动保存：写 .md 文件 + 留版本快照（reason=edit）
+ * 自动保存：写 .md 文件（v2.5.8：不再留版本快照）
  *
  * 用于 ReportViewer 的 2s 防抖自动保存场景。
  */
@@ -146,31 +145,8 @@ export function useUpdateReportContent() {
       qc.setQueryData(["reports", "get", r.id], r);
       // 让 content 重新拉（清缓存拿最新）
       qc.invalidateQueries({ queryKey: ["reports", "content", r.id] });
-      // 让历史列表刷新（updated_at 改变）
+      // 让列表刷新（updated_at 改变）
       qc.invalidateQueries({ queryKey: ["reports", "list"] });
-    },
-  });
-}
-
-/** 版本历史列表（DESC） */
-export function useReportVersions(id: string | undefined) {
-  return useQuery({
-    queryKey: ["reports", "versions", id],
-    queryFn: () => call<ReportVersion[]>("report_versions_list", { id: id! }),
-    enabled: !!id,
-  });
-}
-
-/** 恢复指定版本 */
-export function useRestoreReportVersion() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, version_id }: { id: string; version_id: string }) =>
-      call<Report>("report_restore_version", { id, version_id }),
-    onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ["reports", "content", r.id] });
-      qc.invalidateQueries({ queryKey: ["reports", "versions", r.id] });
-      qc.setQueryData(["reports", "get", r.id], r);
     },
   });
 }

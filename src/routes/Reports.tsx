@@ -175,12 +175,21 @@ export function Reports() {
               />
             </div>
 
-            {/* 周 / 月 / 年 / 临时 Tab 内容 */}
+            {/* 周 / 月 / 年 / 临时 Tab 内容
+             *
+             * v2.5.8 / 任务 38 修复：原先 4 个 TabsContent 都用 `flex flex-1 flex-col`，
+             * Tailwind 的 `.flex` 类（utilities 层）specificity 与 `[hidden]` 属性选择器相同，
+             * 但 utilities 层在 base 层之后加载，导致 `.flex` 覆盖了 Radix Tabs 未激活时
+             * `[hidden]` 属性的默认 `display:none` —— 4 个 Tab 内容全部显示并向下串行。
+             *
+             * 修复：把 `flex flex-1 flex-col` 改为 `data-[state=active]:flex ...`，
+             * 只在激活状态下生效；未激活时 `[hidden]` 生效，Tab 内容正确隐藏。
+             */}
             {REPORT_TYPE_TABS.map((t) => (
               <TabsContent
                 key={t}
                 value={t}
-                className="vada-fade-in mt-3 flex flex-1 flex-col outline-none"
+                className="vada-fade-in mt-3 outline-none data-[state=active]:flex data-[state=active]:flex-1 data-[state=active]:flex-col"
                 data-testid={`report-tab-content-${t}`}
               >
                 <div
@@ -279,10 +288,10 @@ export function Reports() {
               </TabsContent>
             ))}
 
-            {/* 模板管理 Tab */}
+            {/* 模板管理 Tab（v2.5.8 / 任务 38：同样用条件 flex 类） */}
             <TabsContent
               value="templates"
-              className="vada-fade-in mt-3 flex flex-1 flex-col outline-none"
+              className="vada-fade-in mt-3 outline-none data-[state=active]:flex data-[state=active]:flex-1 data-[state=active]:flex-col"
               data-testid="report-tab-content-templates"
             >
               {/* v2.5.6 / T-1039：把 useReportPlaceholders() 拉到的占位符列表传下去 */}

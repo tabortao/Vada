@@ -304,6 +304,14 @@
     @apply border-primary text-foreground;
   }
 
+  /* v2.5.8 / 任务 39：强制隐藏未激活的报告 Tab 内容
+   * 不依赖 [hidden] 属性（Tailwind utilities 层的 .flex 会覆盖 base 层的 [hidden] { display: none }）
+   * 用属性选择器组合，specificity (0,2,0) 高于 .flex (0,1,0)，确保未激活 Tab 被隐藏
+   */
+  [data-testid^="report-tab-content-"][data-state="inactive"] {
+    display: none;
+  }
+
   /* AI 模式高亮：sparkle + 细微渐变背景 */
   .vada-ai-highlight {
     background: linear-gradient(

@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::db::models::report::{
     Report, ReportAggregate, ReportAggregateInput, ReportAiInput, ReportContent, ReportFilter, ReportInput,
-    ReportRenderInput, ReportStats, ReportUpdateInput, ReportVersion,
+    ReportRenderInput, ReportStats, ReportUpdateInput,
 };
 use crate::services::report_service::ReportService;
 use crate::utils::error::CmdResult;
@@ -143,7 +143,9 @@ pub async fn report_get_content(
         .await
 }
 
-/// 更新报告内容（写 .md 文件 + 留版本快照）
+/// 更新报告内容（写 .md 文件）
+///
+/// v2.5.8 / 任务 37：取消历史版本功能后，不再写入 `report_versions` 快照
 #[tauri::command]
 pub async fn report_update_content(
     state: State<'_, AppState>,
@@ -152,28 +154,5 @@ pub async fn report_update_content(
 ) -> CmdResult<Report> {
     ReportService::new(state.sea.clone(), state.data_dir.clone())
         .update_content(&id, &content_md)
-        .await
-}
-
-/// 列出版本历史（DESC）
-#[tauri::command]
-pub async fn report_versions_list(
-    state: State<'_, AppState>,
-    id: String,
-) -> CmdResult<Vec<ReportVersion>> {
-    ReportService::new(state.sea.clone(), state.data_dir.clone())
-        .list_versions(&id)
-        .await
-}
-
-/// 恢复指定版本
-#[tauri::command]
-pub async fn report_restore_version(
-    state: State<'_, AppState>,
-    id: String,
-    version_id: String,
-) -> CmdResult<Report> {
-    ReportService::new(state.sea.clone(), state.data_dir.clone())
-        .restore_version(&id, &version_id)
         .await
 }
