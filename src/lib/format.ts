@@ -70,6 +70,12 @@ export function todayLocalDate(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** 将 Date 转为本地时间的 datetime-local 输入格式 (YYYY-MM-DDTHH:mm) */
+export function toLocalDatetimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /**
  * v2.3.0：项目类型 / 阶段字典从 `lib/format.ts` 迁移到 `stores/taxonomy.ts`，
  * 改为可在「新建/编辑项目」对话框内由用户增删改。

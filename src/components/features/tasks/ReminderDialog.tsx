@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useReminder, useSetReminder, useRemoveReminder } from "@/hooks/useReminder";
-import { formatDate } from "@/lib/format";
+import { formatDate, toLocalDatetimeInput } from "@/lib/format";
 import type { Task } from "@/types/task";
 
 /** 快速选择预设 */
@@ -49,10 +49,11 @@ export function ReminderDialog({ open, onOpenChange, task }: Props) {
   useEffect(() => {
     if (open) {
       if (reminder) {
-        setRemindAt(reminder.remind_at.slice(0, 16));
+        // 提醒时间已是 ISO-8601 格式，转为本地时间显示
+        setRemindAt(toLocalDatetimeInput(new Date(reminder.remind_at)));
       } else {
         const d = new Date(Date.now() + 30 * 60 * 1000);
-        setRemindAt(d.toISOString().slice(0, 16));
+        setRemindAt(toLocalDatetimeInput(d));
       }
     }
   }, [open, reminder]);
@@ -60,7 +61,7 @@ export function ReminderDialog({ open, onOpenChange, task }: Props) {
   /** 快速选择：设置 remindAt 为 now + minutes */
   const handleQuickSelect = useCallback((minutes: number) => {
     const d = new Date(Date.now() + minutes * 60 * 1000);
-    setRemindAt(d.toISOString().slice(0, 16));
+    setRemindAt(toLocalDatetimeInput(d));
   }, []);
 
   const handleSave = async () => {

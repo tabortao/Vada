@@ -22,6 +22,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Bell, Check, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { call } from "@/lib/tauri";
+import { toLocalDatetimeInput } from "@/lib/format";
 import type { DueReminder } from "@/types/reminder";
 
 export function ReminderPopup() {
@@ -71,35 +72,46 @@ export function ReminderPopup() {
     setCompleting(true);
     try {
       await call("task_complete", { id: data.task_id });
-      await call("reminder_dismiss");
     } catch (e) {
       console.error("完成任务失败:", e);
+    } finally {
+      // 无论成功与否，关闭弹窗
+      try {
+        await call("reminder_dismiss");
+      } catch {
+        // 忽略
+      }
       setCompleting(false);
     }
   };
 
-  /** 稍后提醒：显示时间选择器让用户选择具体时间 */
+  /** 稍后提醒：根据用户选择的时间设置新提醒 */
   const handleSnooze = async () => {
     if (!data || snoozing || !snoozeTime) return;
     setSnoozing(true);
     try {
-      const target = new Date(snoozeTime).getTime();
-      const now = Date.now();
-      const delayMinutes = Math.max(1, Math.round((target - now) / 60000));
+      // snoozeTime 是本地时间字符串，new Date() 会按本地时区解析
+      const target = new Date(snoozeTime);
+      const delayMinutes = Math.max(1, Math.round((target.getTime() - Date.now()) / 60000));
       await call("reminder_snooze", {
         input: { task_id: data.task_id, delay_minutes: delayMinutes },
       });
-      await call("reminder_dismiss");
     } catch (e) {
       console.error("稍后提醒失败:", e);
+    } finally {
+      try {
+        await call("reminder_dismiss");
+      } catch {
+        // 忽略
+      }
       setSnoozing(false);
     }
   };
 
-  // 打开稍后提醒时初始化默认时间为当前 + 30 分钟
+  // 打开稍后提醒时初始化默认时间为当前 + 30 分钟（本地时间）
   const openSnooze = () => {
     const d = new Date(Date.now() + 30 * 60 * 1000);
-    setSnoozeTime(d.toISOString().slice(0, 16));
+    setSnoozeTime(toLocalDatetimeInput(d));
     setSnoozeOpen(true);
   };
 
@@ -156,13 +168,12 @@ export function ReminderPopup() {
         {/* 底部按钮 */}
         <div className="flex items-center gap-2 p-3">
           <Button
-            variant="outline"
             size="sm"
-            className="flex-1"
+            className="flex-1 bg-primary hover:bg-primary/90"
             onClick={handleComplete}
             disabled={completing}
           >
-            <Check className="mr-1.5 h-3.5 w-3.5" />
+            <Check className="mr-1 h-3 w-3" />
             {completing ? "处理中…" : "完成"}
           </Button>
 

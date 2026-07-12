@@ -30,10 +30,18 @@
     - [src/routes/ReminderPopup.tsx](file:///d:/Code/Rust/Vada/src/routes/ReminderPopup.tsx) — 自定义提醒弹窗（透明背景、置顶、含"完成"/"稍后提醒"按钮）
     - [src/components/features/tasks/TaskItem.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) — 任务项新增闹钟图标
   - **音效**：提醒时播放 `public/Task-Reminder.mp3`
+- **任务行快捷操作（任务 41-4/5/6）**：
+  - [src/components/features/tasks/TaskItem.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) — 每个任务右侧新增自由计时图标（Hourglass）、优先级下拉图标（Flag）、状态下拉图标（StatusIcon），hover 时显示，点击可快速操作
 
 ### 修复（Fixed）
 
 - **测试**：修复 `CompletedTaskSection.test.tsx` 中因 `TaskItem` 新增 `useReminder` hook 导致的 `QueryClient` 缺失问题（12 个测试用例全部通过）
+- **提醒默认时间时区错误**：`toISOString()` 返回 UTC 时间导致 `datetime-local` 输入框显示错误（如 13:39 显示为 06:09），改为 `toLocalDatetimeInput()` 使用本地时间
+- **到期弹窗优化**：
+  - 完成按钮改为主题色（`bg-primary`），图标缩小
+  - 完成/稍后提醒操作后使用 `finally` 确保弹窗关闭
+  - 稍后提醒时间选择器使用本地时间初始化
+- **稍后提醒失效**：`check_due` 触发提醒后会删除数据库记录，`snooze` 改为找不到记录时自动新建
 
 ---
 

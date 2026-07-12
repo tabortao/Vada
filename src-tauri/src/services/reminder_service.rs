@@ -20,7 +20,7 @@ use crate::db::entities::task::{Column as TaskColumn, Entity as TaskEntity};
 use crate::db::models::reminder::{
     DueReminder, ReminderInput, ReminderSnoozeInput, TaskReminder,
 };
-use crate::utils::error::{AppError, CmdResult};
+use crate::utils::error::CmdResult;
 use crate::utils::id::{new_uuid, now_iso};
 
 /// 任务提醒服务
@@ -124,24 +124,39 @@ impl ReminderService {
         Ok(result)
     }
 
-    /// 稍后提醒（更新 remind_at = now + delay_minutes）
+    /// 稍后提醒（更新 remind_at = now + delay_minutes；若提醒已被 check_due 删除则新建）
     pub async fn snooze(&self, input: ReminderSnoozeInput) -> CmdResult<TaskReminder> {
-        let existing = ReminderEntity::find()
-            .filter(ReminderColumn::TaskId.eq(&input.task_id))
-            .one(self.db.as_ref())
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("未找到任务 {} 的提醒", input.task_id)))?;
-
         let new_remind_at = Utc::now()
             .checked_add_signed(chrono::Duration::minutes(input.delay_minutes as i64))
             .map(|t| t.to_rfc3339())
             .unwrap_or_else(now_iso);
 
-        let mut active: ReminderActive = existing.into_active_model();
-        active.remind_at = Set(new_remind_at);
-        active.updated_at = Set(now_iso());
-        let updated = active.update(self.db.as_ref()).await?;
-        Ok(model_to_dto(&updated))
+        let existing = ReminderEntity::find()
+            .filter(ReminderColumn::TaskId.eq(&input.task_id))
+            .one(self.db.as_ref())
+            .await?;
+
+        if let Some(model) = existing {
+            // 更新已有提醒
+            let mut active: ReminderActive = model.into_active_model();
+            active.remind_at = Set(new_remind_at);
+            active.updated_at = Set(now_iso());
+            let updated = active.update(self.db.as_ref()).await?;
+            Ok(model_to_dto(&updated))
+        } else {
+            // check_due 已删除旧提醒，新建一个
+            let now = now_iso();
+            let model = ReminderModel {
+                id: new_uuid(),
+                task_id: input.task_id.clone(),
+                remind_at: new_remind_at,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            let active: ReminderActive = model.into_active_model();
+            let inserted = active.insert(self.db.as_ref()).await?;
+            Ok(model_to_dto(&inserted))
+        }
     }
 }
 

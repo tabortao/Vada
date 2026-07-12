@@ -21,6 +21,7 @@ import {
   XCircle,
   Bell,
   BellRing,
+  Hourglass,
 } from "lucide-react";
 import {
   formatDate,
@@ -34,8 +35,11 @@ import {
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { useReminder } from "@/hooks/useReminder";
+import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { useStartFocus, useStopFocus, useFocusStats } from "@/hooks/useFocus";
+import { sendFloatingBallState } from "@/lib/floatingBall";
 import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
 
 interface Props {
@@ -71,6 +75,61 @@ export function TaskItem({
   const [reminderOpen, setReminderOpen] = useState(false);
   const { data: reminder } = useReminder(task.id);
   const hasReminder = !!reminder;
+
+  // 更新任务（优先级）
+  const updateTask = useUpdateTask();
+
+  // 状态切换
+  const setStatus = useSetTaskStatus();
+
+  // 自由计时
+  const { data: stats } = useFocusStats();
+  const startFocus = useStartFocus();
+  const stopFocus = useStopFocus();
+
+  /** 启动自由计时（效果与任务详情面板中「自由计时」一致） */
+  const handleStartFree = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const current = stats?.current_session ?? null;
+    try {
+      // 如果当前有别的 session 在跑，先停掉它
+      if (current && current.task_id !== task.id) {
+        try {
+          await stopFocus.mutateAsync({
+            id: current.id,
+            interrupted: true,
+            interrupt_reason: "switch_task",
+          });
+        } catch {
+          // 忽略
+        }
+      }
+      const session = await startFocus.mutateAsync({ task_id: task.id, mode: "free" });
+      setTimeout(() => {
+        void sendFloatingBallState({
+          mode: "free",
+          task_title: task.title,
+          seconds: 0,
+          total_seconds: 0,
+          running: true,
+          paused: false,
+          session_id: session.id,
+        });
+      }, 300);
+    } catch (err) {
+      console.error("启动自由计时失败:", err);
+    }
+  }, [task.id, task.title, stats, startFocus, stopFocus]);
+
+  /** 更新优先级 */
+  const handlePriorityChange = useCallback((priority: number) => {
+    updateTask.mutate({ id: task.id, input: { priority } });
+  }, [task.id, updateTask]);
+
+  /** 更新状态 */
+  const handleStatusChange = useCallback((status: string) => {
+    setStatus.mutate({ id: task.id, status });
+  }, [task.id, setStatus]);
 
   return (
     <>
@@ -146,6 +205,22 @@ export function TaskItem({
         </div>
       </div>
 
+      {/* 自由计时图标 */}
+      <div onClick={(e) => e.stopPropagation()}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 opacity-0 group-hover:opacity-100"
+          onClick={handleStartFree}
+          disabled={startFocus.isPending}
+          title="启动自由计时"
+          data-testid="free-timer-btn"
+        >
+          <Hourglass className="h-4 w-4" />
+        </Button>
+      </div>
+
+      {/* 提醒图标 */}
       <div onClick={(e) => e.stopPropagation()}>
         <Button
           variant="ghost"
@@ -161,6 +236,75 @@ export function TaskItem({
             <Bell className="h-4 w-4" />
           )}
         </Button>
+      </div>
+
+      {/* 优先级下拉 */}
+      <div onClick={(e) => e.stopPropagation()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 opacity-0 group-hover:opacity-100"
+              title={`优先级: ${PRIORITY_LABELS[task.priority]}`}
+              data-testid="priority-btn"
+            >
+              <Flag className="h-4 w-4" style={{ color: PRIORITY_COLORS[task.priority] }} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuLabel>设置优先级</DropdownMenuLabel>
+            {([0, 1, 2, 3] as const).map((p) => (
+              <DropdownMenuItem
+                key={p}
+                onSelect={() => handlePriorityChange(p)}
+                className={cn(task.priority === p && "font-medium")}
+              >
+                <span
+                  className="mr-2 h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: PRIORITY_COLORS[p] }}
+                />
+                {PRIORITY_LABELS[p]}
+                {task.priority === p && " ✓"}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {/* 状态下拉 */}
+      <div onClick={(e) => e.stopPropagation()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 opacity-0 group-hover:opacity-100"
+              title={`状态: ${TASK_STATUS_LABELS[task.status] ?? task.status}`}
+              data-testid="status-btn"
+            >
+              <StatusIcon className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuLabel>设置状态</DropdownMenuLabel>
+            {(["todo", "doing", "done", "cancelled"] as const).map((s) => {
+              const c = TASK_STATUS_COLORS[s];
+              const I = TASK_STATUS_ICONS[s];
+              return (
+                <DropdownMenuItem
+                  key={s}
+                  onSelect={() => handleStatusChange(s)}
+                  className={cn(task.status === s && "font-medium")}
+                >
+                  <I className={cn("mr-2 h-4 w-4", c.text)} />
+                  {TASK_STATUS_LABELS[s]}
+                  {task.status === s && " ✓"}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <div onClick={(e) => e.stopPropagation()}>
