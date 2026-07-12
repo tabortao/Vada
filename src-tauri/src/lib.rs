@@ -77,10 +77,17 @@ pub fn run() {
                 loop {
                     interval.tick().await;
                     let service = ReminderService::new(Arc::new(sea_poll.clone()));
-                    if let Ok(due) = service.check_due().await {
-                        for d in due {
-                            tracing::info!("任务提醒到期: {} - {}", d.task_id, d.task_title);
-                            let _ = app_handle.emit("reminder:due", &d);
+                    match service.check_due().await {
+                        Ok(due) => {
+                            for d in due {
+                                tracing::info!("任务提醒到期: {} - {}", d.task_id, d.task_title);
+                                if let Err(e) = app_handle.emit("reminder:due", &d) {
+                                    tracing::error!("emit reminder:due 失败: {e}");
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::error!("check_due 轮询失败: {e}");
                         }
                     }
                 }

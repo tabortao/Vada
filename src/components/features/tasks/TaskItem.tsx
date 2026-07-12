@@ -6,22 +6,19 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import {
-  MoreHorizontal,
   Calendar,
   Flag,
-  FolderInput,
   Trash2,
-  Circle,
-  LoaderCircle,
-  CheckCircle2,
-  XCircle,
   Bell,
   BellRing,
   Hourglass,
+  Pencil,
+  Copy,
+  Pin,
+  ArrowRightLeft,
 } from "lucide-react";
 import {
   formatDate,
@@ -35,9 +32,10 @@ import {
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useReminder } from "@/hooks/useReminder";
-import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { useUpdateTask, useSetTaskStatus, useCreateTask } from "@/hooks/useTasks";
 import { useStartFocus, useStopFocus, useFocusStats } from "@/hooks/useFocus";
 import { sendFloatingBallState } from "@/lib/floatingBall";
 import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
@@ -53,6 +51,16 @@ interface Props {
   projects: Project[];
 }
 
+/** 右键菜单项 */
+interface CtxMenuItem {
+  label: string;
+  icon: React.ReactNode;
+  action: () => void;
+  danger?: boolean;
+  /** 子菜单项（仅对"移动"使用） */
+  children?: { label: string; action: () => void }[];
+}
+
 export function TaskItem({
   task,
   projectName,
@@ -65,9 +73,7 @@ export function TaskItem({
 }: Props) {
   const isDone = task.status === "done";
   const isCancelled = task.status === "cancelled";
-  // 视觉状态：已完成 / 已取消都降低活跃感，但保留状态标签可见
   const dimmed = isDone || isCancelled;
-  // 当前任务状态元数据
   const statusColor = TASK_STATUS_COLORS[task.status] ?? TASK_STATUS_COLORS.todo;
   const StatusIcon = TASK_STATUS_ICONS[task.status] ?? TASK_STATUS_ICONS.todo;
 
@@ -76,23 +82,44 @@ export function TaskItem({
   const { data: reminder } = useReminder(task.id);
   const hasReminder = !!reminder;
 
-  // 更新任务（优先级）
+  // 更新 / 创建 / 状态
   const updateTask = useUpdateTask();
-
-  // 状态切换
   const setStatus = useSetTaskStatus();
+  const createTask = useCreateTask();
 
   // 自由计时
   const { data: stats } = useFocusStats();
   const startFocus = useStartFocus();
   const stopFocus = useStopFocus();
 
-  /** 启动自由计时（效果与任务详情面板中「自由计时」一致） */
+  // 右键菜单
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const ctxRef = useRef<HTMLDivElement>(null);
+
+  // 点击外部关闭右键菜单
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => {
+      setCtxMenu(null);
+    };
+    // 延迟绑定，避免右键的 click 事件立即关闭菜单
+    const timer = setTimeout(() => {
+      document.addEventListener("click", close);
+      document.addEventListener("contextmenu", close);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("click", close);
+      document.removeEventListener("contextmenu", close);
+    };
+  }, [ctxMenu]);
+
+  /** 启动自由计时 */
   const handleStartFree = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation();
     const current = stats?.current_session ?? null;
     try {
-      // 如果当前有别的 session 在跑，先停掉它
       if (current && current.task_id !== task.id) {
         try {
           await stopFocus.mutateAsync({
@@ -100,9 +127,7 @@ export function TaskItem({
             interrupted: true,
             interrupt_reason: "switch_task",
           });
-        } catch {
-          // 忽略
-        }
+        } catch { /* 忽略 */ }
       }
       const session = await startFocus.mutateAsync({ task_id: task.id, mode: "free" });
       setTimeout(() => {
@@ -121,15 +146,83 @@ export function TaskItem({
     }
   }, [task.id, task.title, stats, startFocus, stopFocus]);
 
-  /** 更新优先级 */
   const handlePriorityChange = useCallback((priority: number) => {
     updateTask.mutate({ id: task.id, input: { priority } });
   }, [task.id, updateTask]);
 
-  /** 更新状态 */
   const handleStatusChange = useCallback((status: string) => {
     setStatus.mutate({ id: task.id, status });
   }, [task.id, setStatus]);
+
+  /** 右键菜单 */
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setCtxMenu({ x: e.clientX, y: e.clientY });
+  }, []);
+
+  /** 复制任务 */
+  const handleCopy = useCallback(() => {
+    createTask.mutate({
+      title: `${task.title} (副本)`,
+      project_id: task.project_id,
+      description: task.description,
+      priority: task.priority,
+      due_date: task.due_date,
+      estimated_minutes: task.estimated_minutes,
+      inbox: task.inbox,
+    });
+    setCtxMenu(null);
+  }, [task, createTask]);
+
+  /** 置顶（设为收藏） */
+  const handlePin = useCallback(() => {
+    updateTask.mutate({ id: task.id, input: { is_favorite: !task.is_favorite } });
+    setCtxMenu(null);
+  }, [task.id, task.is_favorite, updateTask]);
+
+  /** 点击移动目标 */
+  const handleMoveTo = useCallback((projectId: string | null) => {
+    onMove(projectId);
+    setCtxMenu(null);
+  }, [onMove]);
+
+  // 右键菜单项
+  const ctxItems: CtxMenuItem[] = [
+    {
+      label: "编辑",
+      icon: <Pencil className="h-4 w-4" />,
+      action: () => { onEdit(); setCtxMenu(null); },
+    },
+    {
+      label: "复制",
+      icon: <Copy className="h-4 w-4" />,
+      action: handleCopy,
+    },
+    {
+      label: task.is_favorite ? "取消置顶" : "置顶",
+      icon: <Pin className="h-4 w-4" />,
+      action: handlePin,
+    },
+    {
+      label: "移动",
+      icon: <ArrowRightLeft className="h-4 w-4" />,
+      action: () => {}, // 占位，实际由子菜单处理
+      children: [
+        { label: "📥 收件箱", action: () => handleMoveTo(null) },
+        ...projects.map((p) => ({
+          label: p.name,
+          action: () => handleMoveTo(p.id),
+        })),
+      ],
+    },
+    {
+      label: "删除",
+      icon: <Trash2 className="h-4 w-4" />,
+      action: () => { onDelete(); setCtxMenu(null); },
+      danger: true,
+    },
+  ];
 
   return (
     <>
@@ -142,6 +235,7 @@ export function TaskItem({
       onKeyDown={(e) => {
         if (e.key === "Enter") onOpenDetail?.(task.id);
       }}
+      onContextMenu={handleContextMenu}
       role="button"
       tabIndex={0}
       data-testid="task-item"
@@ -166,7 +260,6 @@ export function TaskItem({
           {task.title}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-          {/* 状态标签 — 彩色图标 + 中文 */}
           <span
             className={cn(
               "inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium",
@@ -306,35 +399,6 @@ export function TaskItem({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-
-      <div onClick={(e) => e.stopPropagation()}>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100">
-              <MoreHorizontal className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={onEdit}>编辑</DropdownMenuItem>
-            <DropdownMenuLabel>移动到项目</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => onMove(null)}>📥 收件箱</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {projects.map((p) => (
-              <DropdownMenuItem key={p.id} onSelect={() => onMove(p.id)}>
-                {p.name}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={onDelete}
-              className="text-destructive focus:text-destructive"
-            >
-              <Trash2 className="mr-2 h-3.5 w-3.5" />
-              删除
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
     </div>
 
     <ReminderDialog
@@ -342,6 +406,65 @@ export function TaskItem({
       onOpenChange={setReminderOpen}
       task={task}
     />
+
+    {/* 右键菜单（Portal 到 body） */}
+    {ctxMenu &&
+      createPortal(
+        <div
+          ref={ctxRef}
+          className="fixed z-[100] min-w-[160px] rounded-lg border border-border bg-card p-1 shadow-xl"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          data-testid="task-context-menu"
+        >
+          {ctxItems.map((item) => {
+            if (item.children) {
+              // 移动：显示子菜单
+              return (
+                <div key={item.label}>
+                  <button
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-muted-foreground"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMoveOpen(!moveOpen);
+                    }}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                    <span className="ml-auto text-xs">{moveOpen ? "▲" : "▼"}</span>
+                  </button>
+                  {moveOpen && (
+                    <div className="ml-4 border-l border-border pl-2">
+                      {item.children.map((child) => (
+                        <button
+                          key={child.label}
+                          className="flex w-full items-center rounded-sm px-2 py-1 text-sm hover:bg-secondary"
+                          onClick={child.action}
+                        >
+                          {child.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+            return (
+              <button
+                key={item.label}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-secondary",
+                  item.danger && "text-destructive hover:bg-destructive/10"
+                )}
+                onClick={item.action}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>,
+        document.body
+      )}
     </>
   );
 }

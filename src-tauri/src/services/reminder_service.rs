@@ -88,33 +88,67 @@ impl ReminderService {
 
     /// 检查到期提醒（remind_at <= now）
     ///
-    /// JOIN tasks 表获取 task_title，返回需要触发的提醒列表。
-    /// 注意：仅返回 status 为 todo/doing 的任务（已完成/已取消的不提醒）。
+    /// 使用 OffsetDateTime 解析 remind_at 进行精确时间比较。
+    /// 兼容多种 ISO-8601 格式：
+    /// - JS toISOString("2026-07-12T06:09:00.000Z")
+    /// - Rust chrono::to_rfc3339("2026-07-12T06:09:00+00:00")
+    /// - Rust now_iso("2026-07-12T06:09:00.123456789Z")
     pub async fn check_due(&self) -> CmdResult<Vec<DueReminder>> {
-        let now = now_iso();
+        use time::OffsetDateTime;
+        use time::format_description::well_known::Rfc3339;
+
+        let now = OffsetDateTime::now_utc();
+        tracing::info!(
+            now_iso = %now.format(&Rfc3339).unwrap_or_default(),
+            "check_due: 开始检查到期提醒"
+        );
+
         let reminders = ReminderEntity::find()
-            .filter(ReminderColumn::RemindAt.lte(&now))
             .all(self.db.as_ref())
             .await?;
 
+        tracing::info!(count = reminders.len(), "check_due: 找到提醒记录");
+
         let mut result = Vec::new();
-        for r in reminders {
-            // 查询关联任务
+        for r in &reminders {
+            // 尝试多种解析方式
+            let parsed = parse_remind_at(&r.remind_at);
+            let is_due = parsed.map(|t| t <= now).unwrap_or(false);
+
+            tracing::info!(
+                task_id = %r.task_id,
+                remind_at = %r.remind_at,
+                parsed = ?parsed.as_ref().map(|t| t.to_string()),
+                is_due,
+                "check_due: 检查提醒"
+            );
+
+            if !is_due {
+                continue;
+            }
+
             let task = TaskEntity::find()
                 .filter(TaskColumn::Id.eq(&r.task_id))
                 .one(self.db.as_ref())
                 .await?;
             if let Some(task) = task {
-                // 只提醒活跃任务（todo / doing）
                 if task.status == "todo" || task.status == "doing" {
                     result.push(DueReminder {
                         task_id: r.task_id.clone(),
                         task_title: task.title.clone(),
                         remind_at: r.remind_at.clone(),
                     });
+                } else {
+                    tracing::info!(
+                        task_id = %r.task_id,
+                        status = %task.status,
+                        "check_due: 任务状态非待办/进行中，跳过"
+                    );
                 }
             }
         }
+
+        tracing::info!(due_count = result.len(), "check_due: 到期提醒数");
 
         // 触发后删除已到期的提醒（避免重复提醒）
         for d in &result {
@@ -158,6 +192,46 @@ impl ReminderService {
             Ok(model_to_dto(&inserted))
         }
     }
+}
+
+/// 解析 remind_at 字符串为 OffsetDateTime
+///
+/// 兼容多种 ISO-8601 格式：
+/// - `2026-07-12T06:09:00.000Z`（JS toISOString）
+/// - `2026-07-12T06:09:00+00:00`（chrono to_rfc3339）
+/// - `2026-07-12T06:09:00.123456789Z`（time Rfc3339 format）
+/// - `2026-07-12T06:09:00Z`（无毫秒）
+fn parse_remind_at(s: &str) -> Option<time::OffsetDateTime> {
+    use time::format_description::well_known::Rfc3339;
+
+    // 方式 1：标准 Rfc3339 解析（支持 Z 和 +00:00）
+    if let Ok(t) = time::OffsetDateTime::parse(s, &Rfc3339) {
+        return Some(t);
+    }
+
+    // 方式 2：尝试将 Z 替换为 +00:00 后解析
+    let alt = s.trim_end_matches('Z').to_string() + "+00:00";
+    if let Ok(t) = time::OffsetDateTime::parse(&alt, &Rfc3339) {
+        return Some(t);
+    }
+
+    // 方式 3：去掉毫秒部分再解析（如 "2026-07-12T06:09:00.000Z" → "2026-07-12T06:09:00Z"）
+    // 手动构造不含毫秒的格式
+    if let Some(dot_pos) = s.find('.') {
+        let without_ms = if let Some(z_pos) = s.find('Z') {
+            format!("{}{}", &s[..dot_pos], &s[z_pos..])
+        } else if let Some(plus_pos) = s[dot_pos..].find('+') {
+            format!("{}{}", &s[..dot_pos], &s[dot_pos + plus_pos..])
+        } else {
+            return None;
+        };
+        if let Ok(t) = time::OffsetDateTime::parse(&without_ms, &Rfc3339) {
+            return Some(t);
+        }
+    }
+
+    tracing::warn!(remind_at = %s, "parse_remind_at: 所有解析方式均失败");
+    None
 }
 
 /// Entity → DTO 转换

@@ -78,7 +78,7 @@
 5. 重构 → 改善代码结构（保持测试通过）
 6. 验证 → tsc + build + test
 7. 更新文档 → TASKS.md 勾选 + ChangeLog.md 版本号
-8. git commit（用户授权后）
+8. pnpm tauri build (自动构建)
 ```
 
 ---

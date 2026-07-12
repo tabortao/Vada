@@ -42,6 +42,8 @@
   - 完成/稍后提醒操作后使用 `finally` 确保弹窗关闭
   - 稍后提醒时间选择器使用本地时间初始化
 - **稍后提醒失效**：`check_due` 触发提醒后会删除数据库记录，`snooze` 改为找不到记录时自动新建
+- **41-2 提醒弹窗不触发**：`OffsetDateTime::parse` 在解析 JS `toISOString()` 产的毫秒+Z 格式时可能静默失败，`unwrap_or(false)` 导致提醒永远跳过。新增 `parse_remind_at()` 函数（3 层回退解析：标准 Rfc3339 → Z→+00:00 替换 → 去毫秒），并添加完整 `tracing` 日志覆盖轮询全链路（`check_due` 入参/解析/比较结果，`emit` 失败日志）
+- **41-7 右键菜单**：任务行取消三点菜单（MoreHorizontal），改为 `contextmenu` 事件触发右键菜单（Portal 到 body），包含编辑（Pencil）、复制（Copy）、置顶/取消置顶（Pin）、移动（ArrowRightLeft + 子菜单列出收件箱和各项目）、删除（Trash2）
 
 ---
 
