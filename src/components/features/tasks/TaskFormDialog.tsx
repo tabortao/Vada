@@ -85,12 +85,15 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent
+        className="max-w-xl"
+        onPointerDownOutside={(e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>{isEditing ? "编辑任务" : "新建任务"}</DialogTitle>
         </DialogHeader>
 
-        <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+        <div className="max-h-[70vh] space-y-3 overflow-y-auto px-0.5">
           <div>
             <Label className="mb-1.5 block">标题</Label>
             <Input

@@ -35,7 +35,7 @@ import { cn } from "@/lib/cn";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useReminder } from "@/hooks/useReminder";
-import { useUpdateTask, useSetTaskStatus, useCreateTask } from "@/hooks/useTasks";
+import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useStartFocus, useStopFocus, useFocusStats } from "@/hooks/useFocus";
 import { sendFloatingBallState } from "@/lib/floatingBall";
 import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
@@ -57,8 +57,6 @@ interface CtxMenuItem {
   icon: React.ReactNode;
   action: () => void;
   danger?: boolean;
-  /** 子菜单项（仅对"移动"使用） */
-  children?: { label: string; action: () => void }[];
 }
 
 export function TaskItem({
@@ -82,10 +80,9 @@ export function TaskItem({
   const { data: reminder } = useReminder(task.id);
   const hasReminder = !!reminder;
 
-  // 更新 / 创建 / 状态
+  // 更新 / 状态
   const updateTask = useUpdateTask();
   const setStatus = useSetTaskStatus();
-  const createTask = useCreateTask();
 
   // 自由计时
   const { data: stats } = useFocusStats();
@@ -94,7 +91,7 @@ export function TaskItem({
 
   // 右键菜单
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveHover, setMoveHover] = useState(false);
   const ctxRef = useRef<HTMLDivElement>(null);
 
   // 点击外部关闭右键菜单
@@ -161,19 +158,24 @@ export function TaskItem({
     setCtxMenu({ x: e.clientX, y: e.clientY });
   }, []);
 
-  /** 复制任务 */
-  const handleCopy = useCallback(() => {
-    createTask.mutate({
-      title: `${task.title} (副本)`,
-      project_id: task.project_id,
-      description: task.description,
-      priority: task.priority,
-      due_date: task.due_date,
-      estimated_minutes: task.estimated_minutes,
-      inbox: task.inbox,
-    });
+  /** 复制任务名称和描述到剪贴板 */
+  const handleCopy = useCallback(async () => {
+    const text = [task.title, task.description].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // 降级：fallback 到 execCommand
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
     setCtxMenu(null);
-  }, [task, createTask]);
+  }, [task.title, task.description]);
 
   /** 置顶（设为收藏） */
   const handlePin = useCallback(() => {
@@ -207,14 +209,7 @@ export function TaskItem({
     {
       label: "移动",
       icon: <ArrowRightLeft className="h-4 w-4" />,
-      action: () => {}, // 占位，实际由子菜单处理
-      children: [
-        { label: "📥 收件箱", action: () => handleMoveTo(null) },
-        ...projects.map((p) => ({
-          label: p.name,
-          action: () => handleMoveTo(p.id),
-        })),
-      ],
+      action: () => {}, // 由 hover 触发右侧子菜单
     },
     {
       label: "删除",
@@ -222,6 +217,15 @@ export function TaskItem({
       action: () => { onDelete(); setCtxMenu(null); },
       danger: true,
     },
+  ];
+
+  /** 移动目标列表 */
+  const moveTargets = [
+    { label: "📥 收件箱", action: () => handleMoveTo(null) },
+    ...projects.map((p) => ({
+      label: p.name,
+      action: () => handleMoveTo(p.id),
+    })),
   ];
 
   return (
@@ -417,37 +421,7 @@ export function TaskItem({
           data-testid="task-context-menu"
         >
           {ctxItems.map((item) => {
-            if (item.children) {
-              // 移动：显示子菜单
-              return (
-                <div key={item.label}>
-                  <button
-                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-muted-foreground"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMoveOpen(!moveOpen);
-                    }}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                    <span className="ml-auto text-xs">{moveOpen ? "▲" : "▼"}</span>
-                  </button>
-                  {moveOpen && (
-                    <div className="ml-4 border-l border-border pl-2">
-                      {item.children.map((child) => (
-                        <button
-                          key={child.label}
-                          className="flex w-full items-center rounded-sm px-2 py-1 text-sm hover:bg-secondary"
-                          onClick={child.action}
-                        >
-                          {child.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            }
+            const isMove = item.label === "移动";
             return (
               <button
                 key={item.label}
@@ -455,13 +429,40 @@ export function TaskItem({
                   "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-secondary",
                   item.danger && "text-destructive hover:bg-destructive/10"
                 )}
-                onClick={item.action}
+                onClick={isMove ? undefined : item.action}
+                onMouseEnter={isMove ? () => setMoveHover(true) : undefined}
+                onMouseLeave={isMove ? () => setMoveHover(false) : undefined}
               >
                 {item.icon}
                 <span>{item.label}</span>
+                {isMove && <span className="ml-auto text-xs">▶</span>}
               </button>
             );
           })}
+
+          {/* 移动：右侧弹出子菜单 */}
+          {moveHover && (
+            <div
+              className="fixed z-[101] min-w-[140px] rounded-lg border border-border bg-card p-1 shadow-xl"
+              style={{
+                left: (ctxMenu.x + 168),
+                top: ctxMenu.y + 3 * 32, // 第 4 项（编辑/复制/置顶/移动）
+              }}
+              data-testid="task-move-submenu"
+              onMouseEnter={() => setMoveHover(true)}
+              onMouseLeave={() => setMoveHover(false)}
+            >
+              {moveTargets.map((t) => (
+                <button
+                  key={t.label}
+                  className="flex w-full items-center rounded-sm px-2 py-1.5 text-sm hover:bg-secondary"
+                  onClick={t.action}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>,
         document.body
       )}
