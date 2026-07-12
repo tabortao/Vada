@@ -34,8 +34,9 @@ pub async fn reminder_set(
 pub async fn reminder_get(
     state: State<'_, AppState>,
     task_id: String,
+    sub_task_id: Option<String>,
 ) -> CmdResult<Option<TaskReminder>> {
-    service(&state).get(&task_id).await
+    service(&state).get(&task_id, sub_task_id.as_deref()).await
 }
 
 /// 删除提醒
@@ -43,8 +44,9 @@ pub async fn reminder_get(
 pub async fn reminder_remove(
     state: State<'_, AppState>,
     task_id: String,
+    sub_task_id: Option<String>,
 ) -> CmdResult<()> {
-    service(&state).remove(&task_id).await
+    service(&state).remove(&task_id, sub_task_id.as_deref()).await
 }
 
 /// 弹出提醒窗口（桌面右下角）
@@ -95,6 +97,8 @@ pub async fn reminder_show(
                 task_id,
                 task_title,
                 remind_at: now,
+                sub_task_id: None,
+                sub_task_title: None,
             },
         );
     });

@@ -27,11 +27,12 @@ use crate::utils::id::{attachment_stamp, new_uuid, now_iso};
 #[derive(Clone)]
 pub struct AttachmentService {
     db: Arc<DatabaseConnection>,
+    data_dir: PathBuf,
 }
 
 impl AttachmentService {
-    pub fn new(db: Arc<DatabaseConnection>) -> Self {
-        Self { db }
+    pub fn new(db: Arc<DatabaseConnection>, data_dir: PathBuf) -> Self {
+        Self { db, data_dir }
     }
 
     /// 上传附件：复制 source_path → 项目子目录，写入元数据
@@ -39,12 +40,18 @@ impl AttachmentService {
     /// v1.8.0：物理文件名使用原文件名（不再加时间戳前缀）。
     /// 若目标路径已存在同名文件，则附加 `_<YYYYMMDD_HH_MM_NNN>` 后缀避免冲突。
     pub async fn upload(&self, input: AttachmentUploadInput) -> CmdResult<Attachment> {
-        // 1. 校验项目存在 + 取 folder_path
-        let project = ProjEntity::find_by_id(input.project_id.clone())
-            .one(self.db.as_ref())
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("项目不存在: {}", input.project_id)))?;
-        let folder_path = PathBuf::from(&project.folder_path);
+        // 1. 确定存储基础路径：收件箱用专属目录，其他按项目 folder_path
+        let folder_path: PathBuf = if input.project_id == "_inbox_" {
+            let inbox_dir = self.data_dir.join("收件箱").join("任务附件");
+            std::fs::create_dir_all(&inbox_dir)?;
+            inbox_dir
+        } else {
+            let project = ProjEntity::find_by_id(input.project_id.clone())
+                .one(self.db.as_ref())
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("项目不存在: {}", input.project_id)))?;
+            PathBuf::from(&project.folder_path)
+        };
 
         // 2. 解析分类
         let category = input
@@ -427,7 +434,7 @@ mod tests {
         let src = data_dir.join("source.txt");
         std::fs::write(&src, b"hello world").unwrap();
 
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid.clone(),
@@ -450,8 +457,8 @@ mod tests {
     #[tokio::test]
     async fn upload_rejects_missing_source() {
         let db = build_test_db().await;
-        let (pid, _data_dir) = seed_project(db.as_ref()).await;
-        let svc = AttachmentService::new(db);
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let svc = AttachmentService::new(db, data_dir);
         let err = svc
             .upload(AttachmentUploadInput {
                 project_id: pid,
@@ -468,7 +475,7 @@ mod tests {
     async fn list_filters_by_project_and_category() {
         let db = build_test_db().await;
         let (pid, data_dir) = seed_project(db.as_ref()).await;
-        let svc = AttachmentService::new(db.clone());
+        let svc = AttachmentService::new(db.clone(), data_dir.clone());
         // 准备 2 个源文件
         let src1 = data_dir.join("a.txt");
         let src2 = data_dir.join("b.txt");
@@ -523,7 +530,7 @@ mod tests {
         let (pid, data_dir) = seed_project(db.as_ref()).await;
         let src = data_dir.join("del.txt");
         std::fs::write(&src, b"delete me").unwrap();
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid,
@@ -548,7 +555,7 @@ mod tests {
         let (pid, data_dir) = seed_project(db.as_ref()).await;
         let src = data_dir.join("openme.txt");
         std::fs::write(&src, b"open me").unwrap();
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid,
@@ -605,7 +612,7 @@ mod tests {
         let src = data_dir.join("photo.png");
         std::fs::write(&src, b"fake png").unwrap();
 
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid,
@@ -634,7 +641,7 @@ mod tests {
         let src = data_dir.join("dup.png");
         std::fs::write(&src, b"first").unwrap();
 
-        let svc = AttachmentService::new(db.clone());
+        let svc = AttachmentService::new(db.clone(), data_dir.clone());
         let att1 = svc
             .upload(AttachmentUploadInput {
                 project_id: pid.clone(),
@@ -677,7 +684,7 @@ mod tests {
         let src = data_dir.join("old_name.txt");
         std::fs::write(&src, b"hello").unwrap();
 
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid,
@@ -711,7 +718,7 @@ mod tests {
         let (pid, data_dir) = seed_project(db.as_ref()).await;
         let src = data_dir.join("rename_me.txt");
         std::fs::write(&src, b"x").unwrap();
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid,
@@ -736,7 +743,8 @@ mod tests {
     #[tokio::test]
     async fn open_path_rejects_missing_id() {
         let db = build_test_db().await;
-        let svc = AttachmentService::new(db);
+        let data_dir = std::env::temp_dir().join(format!("vada-att-test-{}", new_uuid()));
+        let svc = AttachmentService::new(db, data_dir.clone());
         let err = svc.open_path("nonexistent-id").await.unwrap_err();
         assert!(err.to_string().contains("附件不存在"));
     }
@@ -747,7 +755,7 @@ mod tests {
         let (pid, data_dir) = seed_project(db.as_ref()).await;
         let src = data_dir.join("gone.txt");
         std::fs::write(&src, b"temp").unwrap();
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid,
@@ -788,7 +796,7 @@ mod tests {
         let src = data_dir.join("contract.pdf");
         std::fs::write(&src, b"%PDF-1.4 fake").unwrap();
 
-        let svc = AttachmentService::new(db);
+        let svc = AttachmentService::new(db, data_dir.clone());
         let att = svc
             .upload(AttachmentUploadInput {
                 project_id: pid.clone(),

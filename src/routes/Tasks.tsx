@@ -23,6 +23,7 @@ import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
 import { TASK_STATUS_LABELS } from "@/lib/format";
 import type { TaskViewKey } from "@/stores/feature";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 type ViewKey = "all" | "inbox" | "today" | "week" | "doing";
 const VALID_VIEWS: ViewKey[] = ["all", "inbox", "today", "week", "doing"];
@@ -62,6 +63,18 @@ export function Tasks() {
   const deleteTask = useDeleteTask();
   const moveTask = useMoveTask();
   const setTaskStatus = useSetTaskStatus();
+  const confirm = useConfirm();
+
+  /** 删除任务：弹出确认对话框后执行 */
+  const handleDelete = async (t: Task) => {
+    const ok = await confirm({
+      title: "删除任务",
+      description: `确定删除任务「${t.title}」？\n\n此操作不可撤销。`,
+      variant: "danger",
+      confirmText: "确认删除",
+    });
+    if (ok) deleteTask.mutate(t.id);
+  };
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const projectName = (id: string | null) =>
@@ -175,7 +188,7 @@ export function Tasks() {
                 setEditingTask(t);
                 setDialogOpen(true);
               }}
-              onDelete={(t) => deleteTask.mutate(t.id)}
+              onDelete={(t) => handleDelete(t)}
               onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
               onOpenDetail={handleOpenDetail}
             />
@@ -200,7 +213,7 @@ export function Tasks() {
                           setEditingTask(t);
                           setDialogOpen(true);
                         }}
-                        onDelete={() => deleteTask.mutate(t.id)}
+                        onDelete={() => handleDelete(t)}
                         onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
                         onOpenDetail={handleOpenDetail}
                         projects={projects}
@@ -221,7 +234,7 @@ export function Tasks() {
                     setEditingTask(t);
                     setDialogOpen(true);
                   }}
-                  onDelete={(t) => deleteTask.mutate(t.id)}
+                  onDelete={(t) => handleDelete(t)}
                   onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
                   onOpenDetail={handleOpenDetail}
                   projects={projects}
@@ -240,7 +253,7 @@ export function Tasks() {
                     setEditingTask(t);
                     setDialogOpen(true);
                   }}
-                  onDelete={(t) => deleteTask.mutate(t.id)}
+                  onDelete={(t) => handleDelete(t)}
                   onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
                   onOpenDetail={handleOpenDetail}
                   projects={projects}

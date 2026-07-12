@@ -3,6 +3,7 @@ export interface TaskReminder {
   id: string;
   task_id: string;
   remind_at: string;
+  sub_task_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -11,12 +12,14 @@ export interface TaskReminder {
 export interface ReminderInput {
   task_id: string;
   remind_at: string; // ISO-8601
+  sub_task_id?: string;
 }
 
 /** 稍后提醒输入 */
 export interface ReminderSnoozeInput {
   task_id: string;
   delay_minutes: number;
+  sub_task_id?: string;
 }
 
 /** 到期提醒数据 */
@@ -24,6 +27,8 @@ export interface DueReminder {
   task_id: string;
   task_title: string;
   remind_at: string;
+  sub_task_id?: string | null;
+  sub_task_title?: string | null;
 }
 
 /** 稍后提醒预设选项 */

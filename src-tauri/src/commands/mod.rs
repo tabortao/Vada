@@ -12,6 +12,7 @@ pub mod project;
 pub mod project_note;
 pub mod project_review;
 pub mod reminder;
+pub mod sub_task;
 pub mod report;
 pub mod review;
 pub mod settings;

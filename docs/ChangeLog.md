@@ -16,6 +16,29 @@
 
 ---
 
+## [2.6.0] - 2026-07-12
+
+### 新增（Added）
+
+- **任务描述 inline 编辑（41-7）**：任务详情面板"描述"支持点击直接编辑，失焦自动保存
+- **收件箱附件支持（41-9）**：收件箱任务支持添加附件，存储到 `收件箱/任务附件/` 目录
+- **删除确认对话框（41-10）**：删除任务前弹出确认框，防止误删
+- **子任务功能（42）**：
+  - 数据库新增 `sub_tasks` 表（`0009_sub_tasks.sql`），支持任务的多级子任务
+  - `task_reminders` 表新增 `sub_task_id` 字段（`0010_reminder_sub_task.sql`），支持子任务提醒
+  - 后端：[sub_task_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/sub_task_service.rs) — 子任务 CRUD + 完成状态切换
+  - IPC 命令：`sub_task_create/list/update/toggle_complete/delete`
+  - 前端：[SubTaskList.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/SubTaskList.tsx) — 子任务列表组件（添加/checkbox/提醒/删除）
+  - 子任务提醒复用任务提醒系统，支持独立设置提醒时间
+
+### 修复（Fixed）
+
+- 复制任务操作增加 Toast 成功提示
+- `attachment_service.rs` 测试用例补全 `data_dir` 参数
+- `TaskDetailPanel.test.tsx` 补充 `useUpdateTask` 和 `useSubTasks` mock
+
+---
+
 ## [2.5.9] - 2026-07-12
 
 ### 新增（Added）

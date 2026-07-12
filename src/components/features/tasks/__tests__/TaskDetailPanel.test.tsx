@@ -57,6 +57,15 @@ vi.mock("@/hooks/useSettings", () => ({
 
 vi.mock("@/hooks/useTasks", () => ({
   useSetTaskStatus: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateTask: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+}));
+
+vi.mock("@/hooks/useSubTasks", () => ({
+  useSubTasks: () => ({ data: [] }),
+  useCreateSubTask: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteSubTask: () => ({ mutate: vi.fn(), isPending: false }),
+  useToggleSubTask: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateSubTask: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock("@/lib/floatingBall", () => ({
@@ -142,10 +151,11 @@ describe("TaskDetailPanel", () => {
     expect(screen.getByTestId("focus-launcher-free")).toBeInTheDocument();
   });
 
-  it("无项目时显示「需先关联项目」", () => {
+  it("无项目时（收件箱）显示专注启动器", () => {
     const inboxTask: Task = { ...sampleTask, project_id: null };
     render(<TaskDetailPanel task={inboxTask} onClose={() => {}} />);
-    expect(screen.getByText(/需先关联项目/)).toBeInTheDocument();
+    // 收件箱任务也显示专注启动器
+    expect(screen.getByTestId("focus-launcher")).toBeInTheDocument();
   });
 
   it("详情 Tab 不再显示任务描述（已移到工作区 Tab）", async () => {

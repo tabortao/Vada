@@ -9,6 +9,7 @@ pub struct Model {
     pub id: String,
     pub task_id: String,
     pub remind_at: String,
+    pub sub_task_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }

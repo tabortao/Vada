@@ -188,6 +188,11 @@ pub fn run() {
             commands::reminder::reminder_show,
             commands::reminder::reminder_snooze,
             commands::reminder::reminder_dismiss,
+            commands::sub_task::sub_task_create,
+            commands::sub_task::sub_task_list,
+            commands::sub_task::sub_task_update,
+            commands::sub_task::sub_task_toggle_complete,
+            commands::sub_task::sub_task_delete,
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");

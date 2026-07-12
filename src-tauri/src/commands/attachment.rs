@@ -13,7 +13,7 @@ pub async fn attachment_upload(
     state: State<'_, AppState>,
     input: AttachmentUploadInput,
 ) -> CmdResult<Attachment> {
-    AttachmentService::new(state.sea.clone()).upload(input).await
+    AttachmentService::new(state.sea.clone(), state.data_dir.clone()).upload(input).await
 }
 
 /// 列出附件
@@ -22,7 +22,7 @@ pub async fn attachment_list(
     state: State<'_, AppState>,
     filter: Option<AttachmentFilter>,
 ) -> CmdResult<Vec<Attachment>> {
-    AttachmentService::new(state.sea.clone())
+    AttachmentService::new(state.sea.clone(), state.data_dir.clone())
         .list(filter.unwrap_or_default())
         .await
 }
@@ -30,7 +30,7 @@ pub async fn attachment_list(
 /// 删除附件
 #[tauri::command]
 pub async fn attachment_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    AttachmentService::new(state.sea.clone()).delete(&id).await
+    AttachmentService::new(state.sea.clone(), state.data_dir.clone()).delete(&id).await
 }
 
 /// 取附件的绝对路径（用于双击调用系统默认工具打开）
@@ -38,7 +38,7 @@ pub async fn attachment_delete(state: State<'_, AppState>, id: String) -> CmdRes
 /// 返回 `absolute_path` 字符串，前端用 `@tauri-apps/plugin-shell` 的 `open()` 打开。
 #[tauri::command]
 pub async fn attachment_open(state: State<'_, AppState>, id: String) -> CmdResult<String> {
-    AttachmentService::new(state.sea.clone()).open_path(&id).await
+    AttachmentService::new(state.sea.clone(), state.data_dir.clone()).open_path(&id).await
 }
 
 /// 重命名附件（v1.8.0）
@@ -50,7 +50,7 @@ pub async fn attachment_rename(
     id: String,
     new_name: String,
 ) -> CmdResult<Attachment> {
-    AttachmentService::new(state.sea.clone())
+    AttachmentService::new(state.sea.clone(), state.data_dir.clone())
         .rename(&id, &new_name)
         .await
 }
@@ -63,5 +63,5 @@ pub async fn attachment_open_location(
     state: State<'_, AppState>,
     id: String,
 ) -> CmdResult<()> {
-    AttachmentService::new(state.sea.clone()).reveal(&id).await
+    AttachmentService::new(state.sea.clone(), state.data_dir.clone()).reveal(&id).await
 }

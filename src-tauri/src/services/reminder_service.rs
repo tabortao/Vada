@@ -1,7 +1,7 @@
 //! 任务提醒服务（SeaORM 异步）
 //!
 //! 职责：
-//! - 设置/查询/删除提醒
+//! - 设置/查询/删除提醒（支持任务级和子任务级）
 //! - 检查到期提醒（供后台轮询使用）
 //! - 稍后提醒（更新 remind_at）
 
@@ -12,11 +12,12 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter, Set,
 };
 
+use crate::db::entities::sub_task::Entity as SubEntity;
+use crate::db::entities::task::{Column as TaskColumn, Entity as TaskEntity};
 use crate::db::entities::task_reminder::{
     ActiveModel as ReminderActive, Column as ReminderColumn, Entity as ReminderEntity,
     Model as ReminderModel,
 };
-use crate::db::entities::task::{Column as TaskColumn, Entity as TaskEntity};
 use crate::db::models::reminder::{
     DueReminder, ReminderInput, ReminderSnoozeInput, TaskReminder,
 };
@@ -35,11 +36,22 @@ impl ReminderService {
     }
 
     /// 设置提醒（upsert：已存在则更新 remind_at，不存在则新建）
+    ///
+    /// 匹配规则：
+    /// - `sub_task_id` 有值时：匹配 `task_id` + `sub_task_id`
+    /// - `sub_task_id` 为 `None` 时：匹配 `task_id` 且 `sub_task_id IS NULL`（任务级提醒）
     pub async fn set(&self, input: ReminderInput) -> CmdResult<TaskReminder> {
-        let existing = ReminderEntity::find()
-            .filter(ReminderColumn::TaskId.eq(&input.task_id))
-            .one(self.db.as_ref())
-            .await?;
+        let sub_id = input.sub_task_id.clone();
+
+        // 查找已有提醒：按 task_id + sub_task_id 匹配
+        let mut q = ReminderEntity::find()
+            .filter(ReminderColumn::TaskId.eq(&input.task_id));
+        if let Some(ref sid) = sub_id {
+            q = q.filter(ReminderColumn::SubTaskId.eq(sid.clone()));
+        } else {
+            q = q.filter(ReminderColumn::SubTaskId.is_null());
+        }
+        let existing = q.one(self.db.as_ref()).await?;
 
         if let Some(model) = existing {
             // 更新已有提醒
@@ -55,6 +67,7 @@ impl ReminderService {
                 id: new_uuid(),
                 task_id: input.task_id.clone(),
                 remind_at: input.remind_at,
+                sub_task_id: sub_id,
                 created_at: now.clone(),
                 updated_at: now,
             };
@@ -64,21 +77,35 @@ impl ReminderService {
         }
     }
 
-    /// 获取任务的提醒
-    pub async fn get(&self, task_id: &str) -> CmdResult<Option<TaskReminder>> {
-        let model = ReminderEntity::find()
-            .filter(ReminderColumn::TaskId.eq(task_id))
-            .one(self.db.as_ref())
-            .await?;
+    /// 获取提醒
+    ///
+    /// - `sub_task_id` 有值时：查询子任务提醒
+    /// - `sub_task_id` 为 `None` 时：查询任务级提醒（`sub_task_id IS NULL`）
+    pub async fn get(&self, task_id: &str, sub_task_id: Option<&str>) -> CmdResult<Option<TaskReminder>> {
+        let mut q = ReminderEntity::find()
+            .filter(ReminderColumn::TaskId.eq(task_id));
+        if let Some(sid) = sub_task_id {
+            q = q.filter(ReminderColumn::SubTaskId.eq(sid));
+        } else {
+            q = q.filter(ReminderColumn::SubTaskId.is_null());
+        }
+        let model = q.one(self.db.as_ref()).await?;
         Ok(model.as_ref().map(model_to_dto))
     }
 
     /// 删除提醒
-    pub async fn remove(&self, task_id: &str) -> CmdResult<()> {
-        let model = ReminderEntity::find()
-            .filter(ReminderColumn::TaskId.eq(task_id))
-            .one(self.db.as_ref())
-            .await?;
+    ///
+    /// - `sub_task_id` 有值时：删除子任务提醒
+    /// - `sub_task_id` 为 `None` 时：删除任务级提醒
+    pub async fn remove(&self, task_id: &str, sub_task_id: Option<&str>) -> CmdResult<()> {
+        let mut q = ReminderEntity::find()
+            .filter(ReminderColumn::TaskId.eq(task_id));
+        if let Some(sid) = sub_task_id {
+            q = q.filter(ReminderColumn::SubTaskId.eq(sid));
+        } else {
+            q = q.filter(ReminderColumn::SubTaskId.is_null());
+        }
+        let model = q.one(self.db.as_ref()).await?;
         if let Some(m) = model {
             let active: ReminderActive = m.into_active_model();
             active.delete(self.db.as_ref()).await?;
@@ -117,6 +144,7 @@ impl ReminderService {
 
             tracing::info!(
                 task_id = %r.task_id,
+                sub_task_id = ?r.sub_task_id,
                 remind_at = %r.remind_at,
                 parsed = ?parsed.as_ref().map(|t| t.to_string()),
                 is_due,
@@ -125,6 +153,24 @@ impl ReminderService {
 
             if !is_due {
                 continue;
+            }
+
+            // 子任务提醒：查询子任务标题
+            let mut sub_task_title: Option<String> = None;
+            if let Some(ref sid) = r.sub_task_id {
+                let sub = SubEntity::find_by_id(sid.clone())
+                    .one(self.db.as_ref())
+                    .await?;
+                if let Some(sub) = sub {
+                    sub_task_title = Some(sub.title.clone());
+                } else {
+                    // 子任务已删除，跳过此提醒
+                    tracing::info!(
+                        sub_task_id = %sid,
+                        "check_due: 子任务已删除，跳过提醒"
+                    );
+                    continue;
+                }
             }
 
             let task = TaskEntity::find()
@@ -137,6 +183,8 @@ impl ReminderService {
                         task_id: r.task_id.clone(),
                         task_title: task.title.clone(),
                         remind_at: r.remind_at.clone(),
+                        sub_task_id: r.sub_task_id.clone(),
+                        sub_task_title,
                     });
                 } else {
                     tracing::info!(
@@ -152,7 +200,7 @@ impl ReminderService {
 
         // 触发后删除已到期的提醒（避免重复提醒）
         for d in &result {
-            self.remove(&d.task_id).await.ok();
+            self.remove(&d.task_id, d.sub_task_id.as_deref()).await.ok();
         }
 
         Ok(result)
@@ -160,15 +208,20 @@ impl ReminderService {
 
     /// 稍后提醒（更新 remind_at = now + delay_minutes；若提醒已被 check_due 删除则新建）
     pub async fn snooze(&self, input: ReminderSnoozeInput) -> CmdResult<TaskReminder> {
+        let sub_id = input.sub_task_id.clone();
         let new_remind_at = Utc::now()
             .checked_add_signed(chrono::Duration::minutes(input.delay_minutes as i64))
             .map(|t| t.to_rfc3339())
             .unwrap_or_else(now_iso);
 
-        let existing = ReminderEntity::find()
-            .filter(ReminderColumn::TaskId.eq(&input.task_id))
-            .one(self.db.as_ref())
-            .await?;
+        let mut q = ReminderEntity::find()
+            .filter(ReminderColumn::TaskId.eq(&input.task_id));
+        if let Some(ref sid) = sub_id {
+            q = q.filter(ReminderColumn::SubTaskId.eq(sid.clone()));
+        } else {
+            q = q.filter(ReminderColumn::SubTaskId.is_null());
+        }
+        let existing = q.one(self.db.as_ref()).await?;
 
         if let Some(model) = existing {
             // 更新已有提醒
@@ -184,6 +237,7 @@ impl ReminderService {
                 id: new_uuid(),
                 task_id: input.task_id.clone(),
                 remind_at: new_remind_at,
+                sub_task_id: sub_id,
                 created_at: now.clone(),
                 updated_at: now,
             };
@@ -240,6 +294,7 @@ fn model_to_dto(m: &ReminderModel) -> TaskReminder {
         id: m.id.clone(),
         task_id: m.task_id.clone(),
         remind_at: m.remind_at.clone(),
+        sub_task_id: m.sub_task_id.clone(),
         created_at: m.created_at.clone(),
         updated_at: m.updated_at.clone(),
     }

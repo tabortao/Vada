@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag, Clock, History, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,11 +11,13 @@ import {
   SelectItem,
 } from "@/components/ui/select";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
+import { SubTaskList } from "@/components/features/tasks/SubTaskList";
 import { Empty } from "@/components/features/common/Empty";
 import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/hooks/useFocus";
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
-import { useSetTaskStatus } from "@/hooks/useTasks";
+import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { Textarea } from "@/components/ui/textarea";
 import { sendFloatingBallState } from "@/lib/floatingBall";
 import {
   PRIORITY_LABELS,
@@ -102,6 +104,26 @@ function TaskDetailPanelInner({
   const isDone = task.status === "done";
   const hasProject = !!task.project_id;
   const displayProjectName = projectName ?? project?.name ?? "收件箱";
+
+  // 描述 inline 编辑
+  const [isEditingDesc, setIsEditingDesc] = useState(false);
+  const [descDraft, setDescDraft] = useState("");
+  const updateTask = useUpdateTask();
+
+  /** 保存描述 */
+  const handleSaveDesc = useCallback(() => {
+    const trimmed = descDraft.trim();
+    if (trimmed !== (task.description ?? "")) {
+      updateTask.mutate({ id: task.id, input: { description: trimmed || null } });
+    }
+    setIsEditingDesc(false);
+  }, [descDraft, task.description, task.id, updateTask]);
+
+  /** 进入编辑模式 */
+  const handleStartEditDesc = useCallback(() => {
+    setDescDraft(task.description ?? "");
+    setIsEditingDesc(true);
+  }, [task.description]);
 
   // 任务专注时间线（多次记录）— 内层组件仅在 task 非 null 时挂载，
   // useQuery 的 enabled 始终为 true，不会跨 render 变化。
@@ -204,27 +226,49 @@ function TaskDetailPanelInner({
               forceMount
               style={tab === "workspace" ? undefined : { display: "none" }}
             >
-              {/* 顶部：任务描述（工作区 Tab 第一屏，便于边看描述边操作） */}
+              {/* 顶部：描述（工作区 Tab 第一屏，点击可编辑，失焦自动保存） */}
               <div className="space-y-1" data-testid="workspace-description">
                 <p className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                   <FileText className="h-3 w-3" />
-                  任务描述
+                  描述
                 </p>
-                {task.description ? (
-                  <p
-                    className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/30 p-2 text-xs"
+                {isEditingDesc ? (
+                  <Textarea
+                    value={descDraft}
+                    onChange={(e) => setDescDraft(e.target.value)}
+                    onBlur={handleSaveDesc}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setIsEditingDesc(false);
+                      }
+                    }}
+                    placeholder="输入描述内容…"
+                    rows={3}
+                    className="text-xs"
+                    autoFocus
+                    data-testid="workspace-description-editor"
+                  />
+                ) : (
+                  <div
+                    className="cursor-text rounded-md border border-border bg-muted/30 p-2 text-xs"
+                    onClick={handleStartEditDesc}
                     data-testid="workspace-description-text"
                   >
-                    {task.description}
-                  </p>
-                ) : (
-                  <p className="rounded-md border border-dashed border-border p-2 text-xs text-muted-foreground">
-                    （暂无描述）
-                  </p>
+                    {task.description ? (
+                      <p className="whitespace-pre-wrap break-words">
+                        {task.description}
+                      </p>
+                    ) : (
+                      <p className="text-muted-foreground">点击添加描述…</p>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {/* 中间：项目附件（只读） */}
+              {/* 子任务列表 */}
+              <SubTaskList taskId={task.id} />
+
+              {/* 中间：附件（项目附件或收件箱附件） */}
               {hasProject ? (
                 <AttachmentPanel
                   projectId={task.project_id!}
@@ -233,10 +277,10 @@ function TaskDetailPanelInner({
                   readonly
                 />
               ) : (
-                <Empty
-                  icon={<Paperclip className="h-6 w-6" />}
-                  title="需先关联项目"
-                  desc="将任务移动到项目后，可查看项目附件"
+                <AttachmentPanel
+                  projectId="_inbox_"
+                  taskId={task.id}
+                  title="收件箱附件"
                 />
               )}
 

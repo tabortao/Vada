@@ -3,12 +3,19 @@ import { call } from "@/lib/tauri";
 import type { TaskReminder, ReminderInput, ReminderSnoozeInput } from "@/types/reminder";
 
 /**
- * 查询任务的提醒
+ * 查询提醒
+ *
+ * @param taskId 任务 ID
+ * @param subTaskId 子任务 ID（可选，传入时查询子任务提醒，否则查询任务级提醒）
  */
-export function useReminder(taskId: string | undefined) {
+export function useReminder(taskId: string | undefined, subTaskId?: string) {
   return useQuery({
-    queryKey: ["reminder", taskId],
-    queryFn: () => call<TaskReminder | null>("reminder_get", { taskId: taskId! }),
+    queryKey: ["reminder", taskId, subTaskId ?? null],
+    queryFn: () =>
+      call<TaskReminder | null>("reminder_get", {
+        taskId: taskId!,
+        subTaskId: subTaskId ?? null,
+      }),
     enabled: !!taskId,
   });
 }
@@ -28,12 +35,25 @@ export function useSetReminder() {
 
 /**
  * 删除提醒
+ *
+ * @param taskId 任务 ID
+ * @param subTaskId 子任务 ID（可选）
  */
 export function useRemoveReminder() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (taskId: string) => call<void>("reminder_remove", { taskId }),
-    onSuccess: (_, taskId) => {
+    mutationFn: ({
+      taskId,
+      subTaskId,
+    }: {
+      taskId: string;
+      subTaskId?: string;
+    }) =>
+      call<void>("reminder_remove", {
+        taskId,
+        subTaskId: subTaskId ?? null,
+      }),
+    onSuccess: (_, { taskId }) => {
       qc.invalidateQueries({ queryKey: ["reminder", taskId] });
     },
   });

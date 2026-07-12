@@ -34,6 +34,7 @@ import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { useReminder } from "@/hooks/useReminder";
 import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useStartFocus, useStopFocus, useFocusStats } from "@/hooks/useFocus";
@@ -163,6 +164,7 @@ export function TaskItem({
     const text = [task.title, task.description].filter(Boolean).join("\n");
     try {
       await navigator.clipboard.writeText(text);
+      toast.success("已复制到剪贴板");
     } catch {
       // 降级：fallback 到 execCommand
       const ta = document.createElement("textarea");
@@ -173,6 +175,7 @@ export function TaskItem({
       ta.select();
       document.execCommand("copy");
       document.body.removeChild(ta);
+      toast.success("已复制到剪贴板");
     }
     setCtxMenu(null);
   }, [task.title, task.description]);

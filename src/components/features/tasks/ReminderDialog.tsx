@@ -5,6 +5,7 @@
  * - 默认提醒时间为当前时间 + 30 分钟
  * - 提供快速选择按钮：5分钟、15分钟、1小时、2小时、1天
  * - 支持设置、修改、取消提醒
+ * - 支持子任务提醒（subTaskId / subTaskTitle）
  */
 
 import { useState, useEffect, useCallback } from "react";
@@ -36,10 +37,17 @@ interface Props {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   task: Task;
+  /** 子任务 ID（子任务提醒时传入） */
+  subTaskId?: string;
+  /** 子任务标题（子任务提醒时传入，用于显示） */
+  subTaskTitle?: string;
 }
 
-export function ReminderDialog({ open, onOpenChange, task }: Props) {
-  const { data: reminder } = useReminder(open ? task.id : undefined);
+export function ReminderDialog({ open, onOpenChange, task, subTaskId, subTaskTitle }: Props) {
+  const isSubTask = !!subTaskId;
+  const displayTitle = subTaskTitle ?? task.title;
+
+  const { data: reminder } = useReminder(open ? task.id : undefined, subTaskId);
   const setReminder = useSetReminder();
   const removeReminder = useRemoveReminder();
 
@@ -69,12 +77,13 @@ export function ReminderDialog({ open, onOpenChange, task }: Props) {
     await setReminder.mutateAsync({
       task_id: task.id,
       remind_at: new Date(remindAt).toISOString(),
+      sub_task_id: subTaskId,
     });
     onOpenChange(false);
   };
 
   const handleRemove = async () => {
-    await removeReminder.mutateAsync(task.id);
+    await removeReminder.mutateAsync({ taskId: task.id, subTaskId });
     onOpenChange(false);
   };
 
@@ -88,14 +97,17 @@ export function ReminderDialog({ open, onOpenChange, task }: Props) {
             ) : (
               <Bell className="h-4 w-4" />
             )}
-            设置提醒
+            {isSubTask ? "子任务提醒" : "设置提醒"}
           </DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
-          {/* 任务标题 */}
+          {/* 任务/子任务标题 */}
           <p className="truncate text-sm text-muted-foreground">
-            {task.title}
+            {isSubTask && (
+              <span className="mr-1 text-[10px] text-muted-foreground/60">子任务：</span>
+            )}
+            {displayTitle}
           </p>
 
           {/* 日期时间选择器 */}
