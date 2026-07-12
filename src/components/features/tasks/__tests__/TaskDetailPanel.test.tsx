@@ -121,14 +121,6 @@ describe("TaskDetailPanel", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("遮罩点击触发 onClose", async () => {
-    const onClose = vi.fn();
-    const user = userEvent.setup();
-    render(<TaskDetailPanel task={sampleTask} onClose={onClose} />);
-    await user.click(screen.getByTestId("task-detail-overlay"));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
   it("编辑按钮触发 onEdit 并传递任务对象", async () => {
     const onEdit = vi.fn();
     const user = userEvent.setup();

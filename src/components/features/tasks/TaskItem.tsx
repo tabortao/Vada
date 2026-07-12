@@ -19,6 +19,8 @@ import {
   LoaderCircle,
   CheckCircle2,
   XCircle,
+  Bell,
+  BellRing,
 } from "lucide-react";
 import {
   formatDate,
@@ -32,6 +34,9 @@ import {
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
+import { useState } from "react";
+import { useReminder } from "@/hooks/useReminder";
+import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
 
 interface Props {
   task: Task;
@@ -62,7 +67,13 @@ export function TaskItem({
   const statusColor = TASK_STATUS_COLORS[task.status] ?? TASK_STATUS_COLORS.todo;
   const StatusIcon = TASK_STATUS_ICONS[task.status] ?? TASK_STATUS_ICONS.todo;
 
+  // 提醒
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const { data: reminder } = useReminder(task.id);
+  const hasReminder = !!reminder;
+
   return (
+    <>
     <div
       className={cn(
         "group flex cursor-pointer items-center gap-3 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
@@ -136,6 +147,23 @@ export function TaskItem({
       </div>
 
       <div onClick={(e) => e.stopPropagation()}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 opacity-0 group-hover:opacity-100"
+          onClick={() => setReminderOpen(true)}
+          title={hasReminder ? "修改提醒" : "设置提醒"}
+          data-testid="reminder-btn"
+        >
+          {hasReminder ? (
+            <BellRing className="h-4 w-4 text-amber-500" />
+          ) : (
+            <Bell className="h-4 w-4" />
+          )}
+        </Button>
+      </div>
+
+      <div onClick={(e) => e.stopPropagation()}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100">
@@ -164,5 +192,12 @@ export function TaskItem({
         </DropdownMenu>
       </div>
     </div>
+
+    <ReminderDialog
+      open={reminderOpen}
+      onOpenChange={setReminderOpen}
+      task={task}
+    />
+    </>
   );
 }

@@ -14,10 +14,13 @@ import { Review } from "@/routes/Review";
 import { Reports } from "@/routes/Reports";
 import { Settings } from "@/routes/Settings";
 import { FloatingBall } from "@/routes/FloatingBall";
+import { ReminderPopup } from "@/routes/ReminderPopup";
 import { AIAssistantPanelContent } from "@/components/features/ai/AIAssistantPanelContent";
 import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryPanel";
 import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsSecondaryPanel";
 import { ConfirmHost } from "@/components/ui/ConfirmDialog";
+import { call } from "@/lib/tauri";
+import type { DueReminder } from "@/types/reminder";
 
 function App() {
   // v2.2.8：监听后端 Rust focus_stop 事件，失效任务缓存。
@@ -34,6 +37,19 @@ function App() {
       void unlisten.then((u) => u());
     };
   }, [qc]);
+
+  // 监听任务提醒到期事件，打开提醒弹窗
+  useEffect(() => {
+    const unlisten = listen<DueReminder>("reminder:due", (e) => {
+      void call("reminder_show", {
+        taskId: e.payload.task_id,
+        taskTitle: e.payload.task_title,
+      });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, []);
 
   return (
     <>
@@ -132,6 +148,7 @@ function App() {
         极简布局：无 AppShell / 无侧栏，仅悬浮卡片
       */}
       <Route path="/floating-ball" element={<FloatingBall />} />
+      <Route path="/reminder-popup" element={<ReminderPopup />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     {/* v2.3.0：全局确认对话框 Host（任意 useConfirm() 触发时统一弹出） */}

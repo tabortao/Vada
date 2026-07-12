@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod ai;
 mod backup;
@@ -13,6 +13,7 @@ mod utils;
 
 use db::DbPool;
 use sea_orm::DatabaseConnection;
+use services::reminder_service::ReminderService;
 use services::settings_service::SettingsService;
 
 pub struct AppState {
@@ -50,6 +51,7 @@ pub fn run() {
             let sea = tauri::async_runtime::block_on(async {
                 db::init_sea(&db_path).await.expect("SeaORM 初始化失败")
             });
+            let sea_poll = sea.clone(); // 克隆一份给后台轮询使用
 
             // 初始化设置
             let settings_service = Arc::new(SettingsService::new(Arc::new(sea.clone()), data_dir.clone()));
@@ -65,6 +67,25 @@ pub fn run() {
             });
 
             tracing::info!("Vada 启动完成 - 数据目录: {}", data_dir.display());
+
+            // 后台任务提醒轮询（每 30 秒检查一次到期提醒）
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+                // 跳过首次立即触发（给应用启动留缓冲）
+                interval.tick().await;
+                loop {
+                    interval.tick().await;
+                    let service = ReminderService::new(Arc::new(sea_poll.clone()));
+                    if let Ok(due) = service.check_due().await {
+                        for d in due {
+                            tracing::info!("任务提醒到期: {} - {}", d.task_id, d.task_title);
+                            let _ = app_handle.emit("reminder:due", &d);
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -154,6 +175,12 @@ pub fn run() {
             commands::ai::ai_test_connection,
             commands::ai::ai_placeholders_list,
             commands::util::util_open,
+            commands::reminder::reminder_set,
+            commands::reminder::reminder_get,
+            commands::reminder::reminder_remove,
+            commands::reminder::reminder_show,
+            commands::reminder::reminder_snooze,
+            commands::reminder::reminder_dismiss,
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");

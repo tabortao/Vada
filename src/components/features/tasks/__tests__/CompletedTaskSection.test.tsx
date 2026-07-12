@@ -12,10 +12,22 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
 import { CompletedTaskSection } from "../CompletedTaskSection";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
+
+/** 为所有 render 提供 QueryClientProvider（TaskItem 内部使用 useReminder） */
+function createWrapper() {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  };
+}
 
 const sampleProjects: Project[] = [
   {
@@ -95,7 +107,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
     expect(screen.getByTestId("completed-toggle")).toHaveTextContent("已完成");
@@ -115,7 +127,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "true");
   });
@@ -131,7 +143,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     await user.click(screen.getByTestId("completed-toggle"));
     expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
@@ -149,7 +161,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     const toggle = screen.getByTestId("completed-toggle");
     await user.click(toggle);
@@ -167,7 +179,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     expect(screen.getByTestId("completed-toggle")).toHaveTextContent("(0)");
     // 列表仍然渲染（空内容），不报错
@@ -186,7 +198,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={onOpenDetail}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     await user.click(screen.getByText("完成 M3-C"));
     expect(onOpenDetail).toHaveBeenCalledWith("t1");
@@ -203,7 +215,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     // 默认展开 → 0
     expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("0");
@@ -222,7 +234,7 @@ describe("CompletedTaskSection", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
     expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "false");
@@ -259,7 +271,7 @@ describe("CompletedTaskSection - cancelled variant（v1.8.0）", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     expect(screen.getByTestId("cancelled-task-section")).toBeInTheDocument();
     expect(screen.getByTestId("cancelled-toggle")).toHaveTextContent("已取消");
@@ -280,7 +292,7 @@ describe("CompletedTaskSection - cancelled variant（v1.8.0）", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     await user.click(screen.getByTestId("cancelled-toggle"));
     expect(screen.getByTestId("cancelled-task-list")).toBeInTheDocument();
@@ -299,7 +311,7 @@ describe("CompletedTaskSection - cancelled variant（v1.8.0）", () => {
         onMove={vi.fn()}
         onOpenDetail={vi.fn()}
         projects={sampleProjects}
-      />,
+      />, { wrapper: createWrapper() }
     );
     // 默认折叠 → 1
     expect(window.localStorage.getItem("tasks.cancelledCollapsed")).toBe("1");
@@ -332,7 +344,7 @@ describe("CompletedTaskSection - cancelled variant（v1.8.0）", () => {
           onOpenDetail={vi.fn()}
           projects={sampleProjects}
         />
-      </div>,
+      </div>, { wrapper: createWrapper() }
     );
     // 两个折叠区都存在
     expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();

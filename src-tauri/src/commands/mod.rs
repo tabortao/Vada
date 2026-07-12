@@ -11,6 +11,7 @@ pub mod payment;
 pub mod project;
 pub mod project_note;
 pub mod project_review;
+pub mod reminder;
 pub mod report;
 pub mod review;
 pub mod settings;

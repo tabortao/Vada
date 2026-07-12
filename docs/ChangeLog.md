@@ -16,6 +16,27 @@
 
 ---
 
+## [2.5.9] - 2026-07-12
+
+### 新增（Added）
+
+- **任务提醒功能（任务 41）**：
+  - **数据库**：新增 `task_reminders` 表（`0008_task_reminders.sql`），支持任务与提醒的一对一关联，外键级联删除
+  - **后端服务**：[src-tauri/src/services/reminder_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/reminder_service.rs) — 实现设置/查询/删除/到期检查/稍后提醒
+  - **IPC 命令**：[src-tauri/src/commands/reminder.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs) — `reminder_set/get/remove/show/snooze/dismiss`
+  - **后台轮询**：[src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) — 每 30 秒检查到期提醒，通过 `reminder:due` 事件通知前端
+  - **前端组件**：
+    - [src/components/features/tasks/ReminderDialog.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/ReminderDialog.tsx) — 提醒设置对话框
+    - [src/routes/ReminderPopup.tsx](file:///d:/Code/Rust/Vada/src/routes/ReminderPopup.tsx) — 自定义提醒弹窗（透明背景、置顶、含"完成"/"稍后提醒"按钮）
+    - [src/components/features/tasks/TaskItem.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) — 任务项新增闹钟图标
+  - **音效**：提醒时播放 `public/Task-Reminder.mp3`
+
+### 修复（Fixed）
+
+- **测试**：修复 `CompletedTaskSection.test.tsx` 中因 `TaskItem` 新增 `useReminder` hook 导致的 `QueryClient` 缺失问题（12 个测试用例全部通过）
+
+---
+
 ## [2.5.8] - 2026-07-12
 
 ### 变更（Changed）

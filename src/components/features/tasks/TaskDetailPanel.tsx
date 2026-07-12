@@ -112,12 +112,6 @@ function TaskDetailPanelInner({
 
   return (
     <>
-      {/* 半透明遮罩 */}
-      <div
-        className="fixed inset-0 z-30 bg-background/30 backdrop-blur-[1px] transition-opacity"
-        onClick={onClose}
-        data-testid="task-detail-overlay"
-      />
       <aside
         role="dialog"
         aria-label="任务详情"

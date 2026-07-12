@@ -196,16 +196,6 @@ describe("Tasks route - 任务详情面板集成", () => {
     expect(screen.queryByTestId("task-detail-panel")).not.toBeInTheDocument();
   });
 
-  it("点击遮罩 → TaskDetailPanel 消失", () => {
-    render(wrap());
-    const taskItem = screen.getByText("完成 M3-C 报告").closest("[data-testid='task-item']")!;
-    fireEvent.click(taskItem);
-    expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("task-detail-overlay"));
-    expect(screen.queryByTestId("task-detail-panel")).not.toBeInTheDocument();
-  });
-
   it("点击折叠区中的已完成任务行 → TaskDetailPanel 也渲染", () => {
     render(wrap());
     // 点击折叠区中的「复盘昨日」

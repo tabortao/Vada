@@ -32,6 +32,7 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0007_drop_report_content_md_and_versions.sql"),
         Some(migration_0007_run),
     ),
+    ("0008_task_reminders", include_str!("../../migrations/0008_task_reminders.sql"), None),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

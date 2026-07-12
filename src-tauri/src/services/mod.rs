@@ -13,3 +13,4 @@ pub mod review_service;
 pub mod report_service;
 pub mod project_note_service;
 pub mod project_review_service;
+pub mod reminder_service;
