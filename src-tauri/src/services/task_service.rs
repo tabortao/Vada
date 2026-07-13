@@ -202,6 +202,8 @@ impl TaskService {
 
     /// 完成 / 重新打开
     pub async fn complete(&self, id: &str, completed: bool) -> CmdResult<Task> {
+        tracing::info!(task_id = %id, completed, "task_service::complete: 开始标记任务完成");
+
         let m = TaskEntity::find_by_id(id.to_string())
             .one(self.db.as_ref())
             .await?
@@ -217,6 +219,9 @@ impl TaskService {
         }
         active.updated_at = Set(now);
         active.update(self.db.as_ref()).await?;
+
+        tracing::info!(task_id = %id, "task_service::complete: 任务状态已更新");
+
         self.get(id).await
     }
 

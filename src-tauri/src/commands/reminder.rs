@@ -14,7 +14,8 @@ use crate::AppState;
 
 const POPUP_LABEL: &str = "reminder-popup";
 const POPUP_WIDTH: f64 = 380.0;
-const POPUP_MIN_HEIGHT: f64 = 180.0;
+const POPUP_MIN_HEIGHT: f64 = 230.0; // 含标题栏约 30px
+const TASKBAR_HEIGHT: f64 = 48.0; // 预留任务栏高度，避免遮挡
 
 fn service(state: &State<'_, AppState>) -> ReminderService {
     ReminderService::new(state.sea.clone())
@@ -51,8 +52,8 @@ pub async fn reminder_remove(
 
 /// 弹出提醒窗口（桌面右下角）
 ///
-/// 创建 Tauri 子窗口（无标题栏、置顶、不在任务栏显示），
-/// 定位到屏幕右下角，延时 500ms 后通过事件推送任务数据到子窗口。
+/// 创建 Tauri 子窗口（置顶、不在任务栏显示），
+/// 定位到屏幕右下角（上移避免遮挡任务栏），启用标题栏支持拖动。
 #[tauri::command]
 pub async fn reminder_show(
     app: AppHandle,
@@ -73,17 +74,18 @@ pub async fn reminder_show(
         let _ = win.close();
     }
 
-    // 计算右下角位置（使用 min_height 估算初始位置）
+    // 计算右下角位置（上移预留任务栏高度避免遮挡）
     let (x, y) = get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT);
     tracing::info!(x, y, "reminder_show: 窗口位置");
 
     // 创建新窗口（高度自适应，min_height 防止内容截断）
+    // 启用 decorations 显示标题栏，支持拖动位置
     let builder = WebviewWindowBuilder::new(&app, POPUP_LABEL, WebviewUrl::App("reminder-popup".into()))
         .title("任务提醒")
         .inner_size(POPUP_WIDTH, POPUP_MIN_HEIGHT)
         .position(x, y)
         .resizable(false)
-        .decorations(false)
+        .decorations(true)
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
@@ -128,18 +130,19 @@ pub async fn reminder_show(
     Ok(())
 }
 
-/// 计算桌面右下角窗口位置（留 16px 边距）
+/// 计算桌面右下角窗口位置（留边距 + 上移避免遮挡任务栏）
 fn get_bottom_right_position(app: &AppHandle, width: f64, height: f64) -> (f64, f64) {
     if let Some(monitor) = app.primary_monitor().ok().flatten() {
         let size = monitor.size();
         let pos = monitor.position();
         let scale = monitor.scale_factor();
         let x = pos.x as f64 + (size.width as f64 / scale) - width - 16.0;
-        let y = pos.y as f64 + (size.height as f64 / scale) - height - 16.0;
+        // 上移 TASKBAR_HEIGHT 避免遮挡 Windows 任务栏
+        let y = pos.y as f64 + (size.height as f64 / scale) - height - 16.0 - TASKBAR_HEIGHT;
         (x.max(0.0), y.max(0.0))
     } else {
         // 兜底：假设 1920x1080
-        (1920.0 - width - 16.0, 1080.0 - height - 16.0)
+        (1920.0 - width - 16.0, 1080.0 - height - 16.0 - TASKBAR_HEIGHT)
     }
 }
 

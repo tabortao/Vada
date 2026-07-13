@@ -72,14 +72,15 @@ export function ReminderPopup() {
     setCompleting(true);
     try {
       if (data.sub_task_id) {
-        // 子任务提醒：标记子任务为已完成
+        console.log("[reminder-popup] 标记子任务完成:", data.sub_task_id, data.sub_task_title);
         await call("sub_task_toggle_complete", { id: data.sub_task_id });
       } else {
-        // 任务提醒：标记任务为已完成
+        console.log("[reminder-popup] 标记任务完成:", data.task_id, data.task_title);
         await call("task_complete", { id: data.task_id });
       }
+      console.log("[reminder-popup] 完成操作成功");
     } catch (e) {
-      console.error("完成操作失败:", e);
+      console.error("[reminder-popup] 完成操作失败:", e);
     } finally {
       // 无论成功与否，关闭弹窗
       try {

@@ -41,10 +41,8 @@ impl AttachmentService {
     /// 若目标路径已存在同名文件，则附加 `_<YYYYMMDD_HH_MM_NNN>` 后缀避免冲突。
     pub async fn upload(&self, input: AttachmentUploadInput) -> CmdResult<Attachment> {
         // 1. 确定存储基础路径：收件箱用专属目录，其他按项目 folder_path
-        let folder_path: PathBuf = if input.project_id == "_inbox_" {
-            let inbox_dir = self.data_dir.join("收件箱").join("任务附件");
-            std::fs::create_dir_all(&inbox_dir)?;
-            inbox_dir
+        let base_path: PathBuf = if input.project_id == "_inbox_" {
+            self.data_dir.join("收件箱")
         } else {
             let project = ProjEntity::find_by_id(input.project_id.clone())
                 .one(self.db.as_ref())
@@ -70,7 +68,7 @@ impl AttachmentService {
         }
 
         // 4. 准备目标子目录（按 category）
-        let subdir = folder_path.join(category.subdir());
+        let subdir = base_path.join(category.subdir());
         std::fs::create_dir_all(&subdir)?;
 
         // 5. 目标文件名：v1.8.0 起使用原文件名；若已存在同名则附加时间戳后缀避免冲突
