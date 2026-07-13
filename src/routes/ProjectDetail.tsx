@@ -423,6 +423,14 @@ export function ProjectDetail() {
       />
 
       {/* 任务详情面板：点击项目任务打开，与任务台保持一致 */}
+      {/* 点击面板外部区域（遮罩）关闭面板 */}
+      {detailTaskId && (
+        <div
+          className="fixed inset-0 z-30 bg-black/20"
+          onClick={() => setDetailTaskId(null)}
+          data-testid="task-detail-backdrop"
+        />
+      )}
       <TaskDetailPanel
         task={detailTask}
         projectName={project.name}

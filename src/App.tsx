@@ -38,6 +38,18 @@ function App() {
     };
   }, [qc]);
 
+  // 监听任务更新事件（提醒弹窗完成/状态变更后刷新主窗口任务列表）
+  useEffect(() => {
+    const unlisten = listen<void>("task:updated", () => {
+      qc.invalidateQueries({ queryKey: ["task"] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
   // 监听任务提醒到期事件，打开提醒弹窗
   useEffect(() => {
     console.log("[reminder] 开始监听 reminder:due 事件");

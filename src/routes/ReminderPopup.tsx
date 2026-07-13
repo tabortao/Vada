@@ -33,15 +33,7 @@ export function ReminderPopup() {
   const [snoozeTime, setSnoozeTime] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // 透明背景
-  useEffect(() => {
-    document.documentElement.classList.add("reminder-popup-window");
-    document.body.classList.add("reminder-popup-window");
-    return () => {
-      document.documentElement.classList.remove("reminder-popup-window");
-      document.body.classList.remove("reminder-popup-window");
-    };
-  }, []);
+  
 
   // 接收提醒数据
   useEffect(() => {
@@ -128,7 +120,7 @@ export function ReminderPopup() {
 
   if (!data) {
     return (
-      <div className="flex min-h-screen w-screen items-center justify-center bg-transparent">
+      <div className="flex h-screen w-screen items-center justify-center bg-card">
         <div className="text-sm text-muted-foreground">加载中…</div>
       </div>
     );
@@ -146,13 +138,13 @@ export function ReminderPopup() {
   });
 
   return (
-    <div className="flex min-h-screen w-screen items-end justify-end bg-transparent">
+    <div className="flex h-screen w-screen flex-col bg-card">
       <div
-        className="w-full rounded-xl border border-border bg-card shadow-2xl"
+        className="flex flex-1 flex-col p-4"
         data-testid="reminder-popup"
       >
         {/* 头部：图标 + 标题 + 时间 */}
-        <div className="flex items-start gap-3 p-4 pb-2">
+        <div className="flex items-start gap-3 pb-2">
           <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
             <Bell className="h-5 w-5 text-primary" />
           </div>
@@ -167,7 +159,7 @@ export function ReminderPopup() {
         </div>
 
         {/* 任务内容 */}
-        <div className="px-4 pb-1">
+        <div className="pb-1">
           <p className="line-clamp-2 text-sm text-muted-foreground">
             {data.sub_task_id ? (
               <>
@@ -182,10 +174,10 @@ export function ReminderPopup() {
         </div>
 
         {/* 分隔线 */}
-        <div className="mx-4 border-t border-border" />
+        <div className="border-t border-border" />
 
         {/* 底部按钮 */}
-        <div className="flex items-center gap-2 p-3">
+        <div className="flex items-center gap-2 pt-3">
           <Button
             size="sm"
             className="bg-primary hover:bg-primary/90"

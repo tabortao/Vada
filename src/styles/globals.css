@@ -161,12 +161,7 @@
     background: transparent !important;
   }
 
-  /* 提醒弹窗窗口：透明背景 */
-  html.reminder-popup-window,
-  html.reminder-popup-window body,
-  html.reminder-popup-window body > #root {
-    background: transparent !important;
-  }
+  /* 提醒弹窗窗口：由窗口 bg-card 提供背景，无需额外透明样式 */
 
   /* 自定义滚动条 */
   ::-webkit-scrollbar {

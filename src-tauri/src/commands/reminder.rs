@@ -86,7 +86,6 @@ pub async fn reminder_show(
         .position(x, y)
         .resizable(false)
         .decorations(true)
-        .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
         .shadow(false)

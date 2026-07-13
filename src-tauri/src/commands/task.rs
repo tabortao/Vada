@@ -1,6 +1,6 @@
 //! 任务 IPC 命令（SeaORM 异步）
 
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate};
 use crate::services::task_service::TaskService;
@@ -42,8 +42,11 @@ pub async fn task_update(
 }
 
 #[tauri::command]
-pub async fn task_complete(state: State<'_, AppState>, id: String) -> CmdResult<Task> {
-    service(&state).complete(&id, true).await
+pub async fn task_complete(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<Task> {
+    let task = service(&state).complete(&id, true).await?;
+    // 通知前端刷新任务列表（提醒弹窗完成时主窗口需要感知）
+    let _ = app.emit("task:updated", &task);
+    Ok(task)
 }
 
 #[tauri::command]
@@ -55,11 +58,14 @@ pub async fn task_reopen(state: State<'_, AppState>, id: String) -> CmdResult<Ta
 /// 用于下拉选择 / 看板拖拽
 #[tauri::command]
 pub async fn task_set_status(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
     status: String,
 ) -> CmdResult<Task> {
-    service(&state).set_status(&id, &status).await
+    let task = service(&state).set_status(&id, &status).await?;
+    let _ = app.emit("task:updated", &task);
+    Ok(task)
 }
 
 #[tauri::command]

@@ -32,6 +32,10 @@
 - **稍后提醒丢失子任务 ID（41-11）**：`ReminderPopup` 的 `reminder_snooze` 调用补充 `sub_task_id` 参数，确保子任务提醒 snooze 后仍为子任务级提醒
 - **子任务图标 hover 显示（41-12）**：子任务行添加 `group` 类，使"设置提醒"和"删除子任务"图标在鼠标悬停时正确显示
 - **任务附件上传固定分类（41-9）**：`TaskFormDialog` 编辑时 `AttachmentPanel` 的 `category` 固定为 `"task"`，无需用户选择
+- **提醒窗口透明空白（41-12）**：移除 `transparent(true)` 窗口设置和透明 CSS，改用 `bg-card` 填充整个 webview 区域，消除标题栏与内容之间的透明间隙
+- **收件箱附件按任务过滤（41-13）**：`AttachmentPanel` 的 `useAttachmentList` 查询增加 `task_id` 过滤参数，确保每个任务只展示自己的附件
+- **提醒完成刷新主窗口（41-14）**：`task_complete` 和 `task_set_status` 命令完成后 emit `task:updated` 事件，前端 App 监听并刷新任务列表缓存，确保提醒弹窗完成操作后主窗口任务状态同步更新
+- **任务详情面板点击外部关闭（41-15）**：任务详情面板外添加半透明遮罩层（`bg-black/20`），点击遮罩自动关闭面板（Tasks 和 ProjectDetail 页面）
 
 ---
 

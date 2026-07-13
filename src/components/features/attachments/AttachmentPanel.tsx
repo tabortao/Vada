@@ -114,6 +114,7 @@ export function AttachmentPanel({
 }: Props) {
   const { data: attachments = [], isLoading } = useAttachmentList({
     project_id: projectId,
+    task_id: taskId ?? null,
     category,
   });
   const uploadMutation = useUploadAttachment();
