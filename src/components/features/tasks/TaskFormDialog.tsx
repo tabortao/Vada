@@ -19,7 +19,6 @@ import {
   SelectItem,
 } from "@/components/ui/select";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
-import { Empty } from "@/components/features/common/Empty";
 import type { Project } from "@/types/project";
 import type { Task, TaskInput } from "@/types/task";
 
@@ -193,26 +192,19 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
             </div>
           )}
 
-          {/* 任务附件（v1.5.0：编辑模式下可上传 / 查看） */}
+          {/* 任务附件（v1.5.0：编辑模式下可上传 / 查看；v2.6.1 收件箱任务也支持） */}
           {isEditing && task && (
             <div className="space-y-1.5">
               <p className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                 <Paperclip className="h-3 w-3" />
                 任务附件
               </p>
-              {hasProject ? (
-                <AttachmentPanel
-                  projectId={projectId}
-                  taskId={task.id}
-                  title={`任务附件：${task.title}`}
-                />
-              ) : (
-                <Empty
-                  icon={<Paperclip className="h-6 w-6" />}
-                  title="需先关联项目"
-                  desc="将任务关联到项目后，可上传和管理附件"
-                />
-              )}
+              <AttachmentPanel
+                projectId={hasProject ? projectId : "_inbox_"}
+                taskId={task.id}
+                category="task"
+                title={`任务附件：${task.title}`}
+              />
             </div>
           )}
         </div>

@@ -71,9 +71,15 @@ export function ReminderPopup() {
     if (!data || completing) return;
     setCompleting(true);
     try {
-      await call("task_complete", { id: data.task_id });
+      if (data.sub_task_id) {
+        // 子任务提醒：标记子任务为已完成
+        await call("sub_task_toggle_complete", { id: data.sub_task_id });
+      } else {
+        // 任务提醒：标记任务为已完成
+        await call("task_complete", { id: data.task_id });
+      }
     } catch (e) {
-      console.error("完成任务失败:", e);
+      console.error("完成操作失败:", e);
     } finally {
       // 无论成功与否，关闭弹窗
       try {
@@ -94,7 +100,11 @@ export function ReminderPopup() {
       const target = new Date(snoozeTime);
       const delayMinutes = Math.max(1, Math.round((target.getTime() - Date.now()) / 60000));
       await call("reminder_snooze", {
-        input: { task_id: data.task_id, delay_minutes: delayMinutes },
+        input: {
+          task_id: data.task_id,
+          delay_minutes: delayMinutes,
+          sub_task_id: data.sub_task_id ?? null,
+        },
       });
     } catch (e) {
       console.error("稍后提醒失败:", e);
@@ -117,7 +127,7 @@ export function ReminderPopup() {
 
   if (!data) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-transparent">
+      <div className="flex min-h-screen w-screen items-center justify-center bg-transparent">
         <div className="text-sm text-muted-foreground">加载中…</div>
       </div>
     );
@@ -135,7 +145,7 @@ export function ReminderPopup() {
   });
 
   return (
-    <div className="flex h-screen w-screen items-end justify-end bg-transparent">
+    <div className="flex min-h-screen w-screen items-end justify-end bg-transparent">
       <div
         className="w-full rounded-xl border border-border bg-card shadow-2xl"
         data-testid="reminder-popup"
@@ -158,7 +168,15 @@ export function ReminderPopup() {
         {/* 任务内容 */}
         <div className="px-4 pb-1">
           <p className="line-clamp-2 text-sm text-muted-foreground">
-            {data.task_title}
+            {data.sub_task_id ? (
+              <>
+                <span className="text-muted-foreground/60">{data.task_title}</span>
+                <span className="mx-1 text-muted-foreground/40">›</span>
+                <span className="font-medium text-foreground">{data.sub_task_title}</span>
+              </>
+            ) : (
+              data.task_title
+            )}
           </p>
         </div>
 
@@ -169,7 +187,7 @@ export function ReminderPopup() {
         <div className="flex items-center gap-2 p-3">
           <Button
             size="sm"
-            className="flex-1 bg-primary hover:bg-primary/90"
+            className="bg-primary hover:bg-primary/90"
             onClick={handleComplete}
             disabled={completing}
           >

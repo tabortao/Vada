@@ -281,6 +281,7 @@ function TaskDetailPanelInner({
                   projectId="_inbox_"
                   taskId={task.id}
                   title="收件箱附件"
+                  readonly
                 />
               )}
 

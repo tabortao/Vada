@@ -145,7 +145,7 @@ function SubTaskRow({
   return (
     <li
       className={cn(
-        "flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-secondary/30",
+        "group flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-secondary/30",
         subTask.is_completed && "opacity-60"
       )}
       data-testid="subtask-item"

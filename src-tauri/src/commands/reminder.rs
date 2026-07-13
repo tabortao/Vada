@@ -14,7 +14,7 @@ use crate::AppState;
 
 const POPUP_LABEL: &str = "reminder-popup";
 const POPUP_WIDTH: f64 = 380.0;
-const POPUP_HEIGHT: f64 = 220.0;
+const POPUP_MIN_HEIGHT: f64 = 180.0;
 
 fn service(state: &State<'_, AppState>) -> ReminderService {
     ReminderService::new(state.sea.clone())
@@ -52,25 +52,35 @@ pub async fn reminder_remove(
 /// 弹出提醒窗口（桌面右下角）
 ///
 /// 创建 Tauri 子窗口（无标题栏、置顶、不在任务栏显示），
-/// 定位到屏幕右下角，延时 300ms 后通过事件推送任务数据到子窗口。
+/// 定位到屏幕右下角，延时 500ms 后通过事件推送任务数据到子窗口。
 #[tauri::command]
 pub async fn reminder_show(
     app: AppHandle,
     task_id: String,
     task_title: String,
+    sub_task_id: Option<String>,
+    sub_task_title: Option<String>,
 ) -> Result<(), String> {
+    tracing::info!(
+        task_id = %task_id,
+        sub_task_id = ?sub_task_id,
+        "reminder_show: 收到弹窗请求"
+    );
+
     // 关闭旧窗口（如果存在）
     if let Some(win) = app.get_webview_window(POPUP_LABEL) {
+        tracing::info!("reminder_show: 关闭旧提醒窗口");
         let _ = win.close();
     }
 
-    // 计算右下角位置
-    let (x, y) = get_bottom_right_position(&app, POPUP_WIDTH, POPUP_HEIGHT);
+    // 计算右下角位置（使用 min_height 估算初始位置）
+    let (x, y) = get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT);
+    tracing::info!(x, y, "reminder_show: 窗口位置");
 
-    // 创建新窗口
+    // 创建新窗口（高度自适应，min_height 防止内容截断）
     let builder = WebviewWindowBuilder::new(&app, POPUP_LABEL, WebviewUrl::App("reminder-popup".into()))
         .title("任务提醒")
-        .inner_size(POPUP_WIDTH, POPUP_HEIGHT)
+        .inner_size(POPUP_WIDTH, POPUP_MIN_HEIGHT)
         .position(x, y)
         .resizable(false)
         .decorations(false)
@@ -82,25 +92,37 @@ pub async fn reminder_show(
 
     let window = builder
         .build()
-        .map_err(|e| format!("创建提醒窗口失败: {e}"))?;
+        .map_err(|e| {
+            tracing::error!("reminder_show: 创建窗口失败: {e}");
+            format!("创建提醒窗口失败: {e}")
+        })?;
+
+    tracing::info!("reminder_show: 窗口创建成功，等待 500ms 后显示");
 
     // 延时显示窗口 + 发送数据（等 webview 就绪）
     let app_clone = app.clone();
     let now = crate::utils::id::now_iso();
+    let tid = task_id.clone();
+    let stid = sub_task_id.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let _ = window.show();
-        let _ = app_clone.emit_to(
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        tracing::info!("reminder_show: 显示窗口并发送数据");
+        if let Err(e) = window.show() {
+            tracing::error!("reminder_show: 显示窗口失败: {e}");
+        }
+        if let Err(e) = app_clone.emit_to(
             POPUP_LABEL,
             "reminder:popup-data",
             DueReminder {
-                task_id,
+                task_id: tid,
                 task_title,
                 remind_at: now,
-                sub_task_id: None,
-                sub_task_title: None,
+                sub_task_id: stid,
+                sub_task_title,
             },
-        );
+        ) {
+            tracing::error!("reminder_show: 发送 popup-data 失败: {e}");
+        }
     });
 
     Ok(())

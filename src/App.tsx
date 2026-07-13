@@ -40,10 +40,18 @@ function App() {
 
   // 监听任务提醒到期事件，打开提醒弹窗
   useEffect(() => {
+    console.log("[reminder] 开始监听 reminder:due 事件");
     const unlisten = listen<DueReminder>("reminder:due", (e) => {
-      void call("reminder_show", {
+      console.log("[reminder] 收到到期提醒事件:", JSON.stringify(e.payload));
+      call("reminder_show", {
         taskId: e.payload.task_id,
         taskTitle: e.payload.task_title,
+        subTaskId: e.payload.sub_task_id ?? null,
+        subTaskTitle: e.payload.sub_task_title ?? null,
+      }).then(() => {
+        console.log("[reminder] reminder_show 调用成功");
+      }).catch((err) => {
+        console.error("[reminder] 打开提醒弹窗失败:", err);
       });
     });
     return () => {
