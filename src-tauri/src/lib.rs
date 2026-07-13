@@ -188,6 +188,9 @@ pub fn run() {
             commands::reminder::reminder_show,
             commands::reminder::reminder_snooze,
             commands::reminder::reminder_dismiss,
+            // v2.6.8 / 任务 41-22：稍后提醒独立弹窗
+            commands::reminder::reminder_show_snooze,
+            commands::reminder::reminder_dismiss_snooze,
             commands::sub_task::sub_task_create,
             commands::sub_task::sub_task_list,
             commands::sub_task::sub_task_update,

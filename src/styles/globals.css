@@ -172,6 +172,16 @@
     background: transparent !important;
   }
 
+  /* v2.6.8 / 任务 41-22：稍后提醒弹窗窗口 — 与 reminder-popup-window 同款透明背景
+   * SnoozePopup.tsx 在挂载时给 <html> 加 `snooze-popup-window` class
+   * 独立 Tauri 子窗口通过 .decorations(false).transparent(true) + 圆角卡片（rounded-[14px]）实现
+   */
+  html.snooze-popup-window,
+  html.snooze-popup-window body,
+  html.snooze-popup-window body > #root {
+    background: transparent !important;
+  }
+
   /* 自定义滚动条 */
   ::-webkit-scrollbar {
     width: 8px;

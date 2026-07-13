@@ -15,6 +15,7 @@ import { Reports } from "@/routes/Reports";
 import { Settings } from "@/routes/Settings";
 import { FloatingBall } from "@/routes/FloatingBall";
 import { ReminderPopup } from "@/routes/ReminderPopup";
+import { SnoozePopup } from "@/routes/SnoozePopup";
 import { AIAssistantPanelContent } from "@/components/features/ai/AIAssistantPanelContent";
 import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryPanel";
 import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsSecondaryPanel";
@@ -169,6 +170,8 @@ function App() {
       */}
       <Route path="/floating-ball" element={<FloatingBall />} />
       <Route path="/reminder-popup" element={<ReminderPopup />} />
+      {/* v2.6.8 / 任务 41-22：稍后提醒独立子窗口（Tauri WebviewUrl::App("snooze-popup")） */}
+      <Route path="/snooze-popup" element={<SnoozePopup />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     {/* v2.3.0：全局确认对话框 Host（任意 useConfirm() 触发时统一弹出） */}

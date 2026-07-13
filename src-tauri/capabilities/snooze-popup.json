@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "snooze-popup",
+  "description": "v2.6.8 / 任务 41-22：稍后提醒独立子窗口（Tauri 自绘子窗口，圆角透明背景）",
+  "windows": ["snooze-popup"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "core:webview:default",
+    "core:app:default"
+  ]
+}

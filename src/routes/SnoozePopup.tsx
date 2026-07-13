@@ -1,0 +1,159 @@
+/**
+ * 稍后提醒弹出窗口（Tauri 自绘子窗口，v2.6.8 / 任务 41-22）
+ *
+ * 风格：参考滴答清单的极简设计 + 自绘标题栏 + 圆角透明背景。
+ *
+ * 关键设计（v2.6.8）：
+ * - **独立 Tauri 子窗口**：v2.6.7 的浮动菜单在主弹窗 300×150 内嵌浮层 → 受限于
+ *   主弹窗尺寸 + webview 裁剪，6 个预设中只能显示 1 个「明天」。v2.6.8 改为**独立窗口**，
+ *   自适应高度（6 个选项 + 顶部关闭按钮），不被主弹窗尺寸拦截
+ * - **圆角 + 透明背景**：与主弹窗（`reminder-popup-window`）同样的圆角策略，
+ *   通过 `snooze-popup-window` class 让 html/body 背景透明 → 整个 Tauri 子窗口呈圆角卡片
+ * - **右上角自定义关闭按钮**：v2.6.7 的浮层菜单有「返回」按钮（因为在主弹窗内），
+ *   v2.6.8 独立窗口不需要「返回」按钮，**只有右上角 X 关闭**
+ * - **6 个预设完整显示**：15 分钟、30 分钟、1 小时、3 小时、明天上午、明天
+ * - **定位：主弹窗上方**：由后端 `reminder_show_snooze` 计算位置（主弹窗顶部上方）
+ *
+ * 布局：
+ * ┌──────────────────┐
+ * │ 15 分钟      [X] │  ← 顶部：选项1 + 右上角 X 关闭按钮
+ * │ 30 分钟          │
+ * │ 1 小时           │
+ * │ 3 小时           │
+ * │ 明天上午         │
+ * │ 明天             │
+ * └──────────────────┘
+ */
+
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { X as XIcon } from "lucide-react";
+import { call } from "@/lib/tauri";
+import {
+  SNOOZE_PRESETS,
+  type SnoozeInput,
+  type SnoozePreset,
+} from "@/types/reminder";
+
+/** 窗口宽度（与后端 snooze-popup POPUP_WIDTH 保持一致） */
+const POPUP_WIDTH = 200;
+/** 每个选项行高度（h-9 = 36px） */
+const OPTION_HEIGHT = 36;
+/** 顶部 padding */
+const TOP_PADDING = 8;
+/** 窗口高度 = padding + 6 个选项 + 底部 padding */
+const POPUP_HEIGHT = TOP_PADDING * 2 + OPTION_HEIGHT * SNOOZE_PRESETS.length;
+
+/** v2.6.8：html 根元素 class，让 CSS 把 body 变透明 → 整个窗口呈圆角 */
+const HTML_CLASS = "snooze-popup-window";
+
+export function SnoozePopup() {
+  const [data, setData] = useState<SnoozeInput | null>(null);
+  const [snoozing, setSnoozing] = useState(false);
+
+  // v2.6.8：挂载时给 html 根元素加 class，CSS 让 body 变透明 → 整个窗口呈圆角
+  useEffect(() => {
+    document.documentElement.classList.add(HTML_CLASS);
+    return () => {
+      document.documentElement.classList.remove(HTML_CLASS);
+    };
+  }, []);
+
+  // 接收 task_id + sub_task_id
+  useEffect(() => {
+    const unlisten = listen<SnoozeInput>("snooze:popup-data", (e) => {
+      setData(e.payload);
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, []);
+
+  /** 关闭 SnoozePopup + ReminderPopup 两个窗口 */
+  const handleClose = async () => {
+    try {
+      await call("reminder_dismiss_snooze");
+    } catch {
+      /* noop */
+    }
+  };
+
+  /** 选中预设 → 触发 reminder_snooze + 关闭所有窗口 */
+  const handleSelect = async (preset: SnoozePreset) => {
+    if (!data || snoozing) return;
+    setSnoozing(true);
+    try {
+      const delayMinutes = preset.computeDelayMinutes(new Date());
+      await call("reminder_snooze", {
+        input: {
+          task_id: data.task_id,
+          delay_minutes: delayMinutes,
+          sub_task_id: data.sub_task_id ?? null,
+        },
+      });
+    } catch (e) {
+      console.error("[snooze-popup] 稍后提醒失败:", e);
+    } finally {
+      try {
+        // 关闭 SnoozePopup + ReminderPopup 两个窗口
+        await call("reminder_dismiss_snooze");
+      } catch {
+        /* noop */
+      }
+      setSnoozing(false);
+    }
+  };
+
+  if (!data) {
+    return (
+      <div
+        data-testid="snooze-loading"
+        className="flex h-screen w-screen items-center justify-center rounded-[14px] bg-card/95"
+      >
+        <div className="text-sm text-muted-foreground">加载中…</div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex h-screen w-screen items-stretch p-0"
+      data-testid="snooze-popup"
+    >
+      <div className="relative flex w-full flex-col gap-0 overflow-hidden rounded-[14px] bg-popover shadow-lg">
+        {/* 顶部第一个选项行 + 右上角 X 关闭按钮（叠加在第一个选项上） */}
+        <div className="relative flex flex-col p-1">
+          {SNOOZE_PRESETS.map((preset, idx) => (
+            <button
+              key={preset.id}
+              type="button"
+              data-testid={`snooze-option-${preset.id}`}
+              onClick={() => handleSelect(preset)}
+              disabled={snoozing}
+              className="h-9 w-full rounded-md text-left text-sm hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+            >
+              <span className="px-3">
+                {preset.label}
+                {idx === 0 && (
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    稍后提醒
+                  </span>
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
+        {/* 右上角 X 关闭按钮（绝对定位，浮在第一个选项右侧） */}
+        <button
+          type="button"
+          data-testid="snooze-close-btn"
+          onClick={handleClose}
+          className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground/60 hover:bg-accent hover:text-muted-foreground"
+          aria-label="关闭"
+        >
+          <XIcon className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}

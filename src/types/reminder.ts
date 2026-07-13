@@ -33,8 +33,20 @@ export interface DueReminder {
    * v2.6.4 / 任务 41-18：应用图标 data URL
    * （src-tauri/icons/32x32.png 的 base64，编译期嵌入 Rust）
    * 前端直接用于 `<img src>`，无需文件路径解析，dev / production 一致
+   *
+   * v2.6.7 起主弹窗改用 Lucide Bell SVG，本字段保留向后兼容但**主弹窗不再使用**。
+   * SnoozePopup 也不使用本字段。
    */
   app_icon_data_url: string;
+}
+
+/**
+ * v2.6.8 / 任务 41-22：稍后提醒弹窗接收的数据
+ * 由后端 reminder_show_snooze 命令通过 emit_to(SNOOZE_POPUP_LABEL, "snooze:popup-data") 推送
+ */
+export interface SnoozeInput {
+  task_id: string;
+  sub_task_id: string | null;
 }
 
 /** 稍后提醒预设选项（v2.6.2 / 任务 41-16：滴答清单风格 6 选项） */

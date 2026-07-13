@@ -1,16 +1,16 @@
 /**
- * ReminderPopup 组件测试（v2.6.7 / 任务 41-21）
+ * ReminderPopup 组件测试（v2.6.8 / 任务 41-22）
  *
  * 覆盖：
  * - 初始无 data：显示「加载中」
  * - 接收 popup-data：Lucide Bell 图标（SVG）+ "今天，20:25" + 任务名 + 完成/稍后提醒按钮
  * - 时间使用深蓝色 text-blue-800
  * - 图标是 SVG（h-5 w-5）且与时间相邻
- * - 「稍后提醒」点击后浮层在按钮上方展开（不替换基础卡片）+ 浮层宽度 = 按钮宽度
- * - 6 个预设全部可见且点击触发 reminder_snooze
- * - 「返回」按钮收起浮层回到关闭态
- * - 自绘关闭按钮触发 reminder_dismiss
+ * - **布局 v2.6.8**：完成 / 稍后提醒按钮在底部，任务名在中间
+ * - **「完成」按钮 v2.6.8 取消 ✓ 图标**：纯文字"完成"
+ * - **「稍后提醒」点击调用 reminder_show_snooze**（v2.6.8 新行为，打开独立 Tauri 子窗口）
  * - 跨日识别：明天 → "明天，HH:mm"
+ * - 自绘关闭按钮触发 reminder_dismiss
  * - html 根元素加 reminder-popup-window class（透明背景，让圆角卡片悬浮）
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -29,23 +29,6 @@ vi.mock("@tauri-apps/api/event", () => ({
     return Promise.resolve(() => {
       listenHandler = null;
     });
-  },
-}));
-
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({
-    // v2.6.6：snooze 浮层在按钮上方展开，不调整窗口尺寸
-    setSize: vi.fn().mockResolvedValue(undefined),
-    setPosition: vi.fn().mockResolvedValue(undefined),
-    scaleFactor: () => Promise.resolve(1),
-    innerSize: () => Promise.resolve({ width: 300, height: 150 }),
-    outerPosition: () => Promise.resolve({ x: 0, y: 800 }),
-  }),
-  LogicalSize: class {
-    constructor(public width: number, public height: number) {}
-  },
-  LogicalPosition: class {
-    constructor(public x: number, public y: number) {}
   },
 }));
 
@@ -89,7 +72,7 @@ async function pushReminder(
   });
 }
 
-describe("ReminderPopup (v2.6.7)", () => {
+describe("ReminderPopup (v2.6.8)", () => {
   it("shows loading state before receiving popup data", () => {
     render(<ReminderPopup />);
     expect(screen.getByTestId("reminder-loading")).toBeInTheDocument();
@@ -181,149 +164,62 @@ describe("ReminderPopup (v2.6.7)", () => {
     });
   });
 
-  // v2.6.6：snooze 浮层在按钮上方展开（不替换基础卡片）
-  it("expands snooze menu above snooze button (v2.6.6 浮层在按钮上方)", async () => {
+  // v2.6.8 关键变更：完成按钮不再有 ✓ 图标
+  it("'完成' button has no Check icon (v2.6.8 取消 ✓ 图标)", async () => {
     render(<ReminderPopup />);
     await pushReminder();
-    // 基础卡片始终存在（浮层不替换）
-    expect(screen.getByTestId("reminder-popup")).toBeInTheDocument();
-    expect(screen.getByTestId("reminder-snooze-btn")).toBeInTheDocument();
-    // 点击「稍后提醒」按钮
-    fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
-    // v2.6.6：浮层在按钮上方展开，基础卡片仍可见
-    await waitFor(() => {
-      expect(screen.getByTestId("snooze-menu")).toBeInTheDocument();
-    });
-    // 6 个预设全部可见
-    expect(screen.getByTestId("snooze-option-15min")).toHaveTextContent("15 分钟");
-    expect(screen.getByTestId("snooze-option-30min")).toHaveTextContent("30 分钟");
-    expect(screen.getByTestId("snooze-option-1h")).toHaveTextContent("1 小时");
-    expect(screen.getByTestId("snooze-option-3h")).toHaveTextContent("3 小时");
-    expect(screen.getByTestId("snooze-option-tomorrow-morning")).toHaveTextContent("明天上午");
-    expect(screen.getByTestId("snooze-option-tomorrow")).toHaveTextContent("明天");
-    // v2.6.6 关键：基础卡片依然可见（浮层不替换）
-    expect(screen.getByTestId("reminder-popup")).toBeInTheDocument();
-    expect(screen.getByTestId("reminder-complete-btn")).toBeInTheDocument();
-    // 返回按钮
-    expect(screen.getByTestId("snooze-back-btn")).toBeInTheDocument();
+    const btn = screen.getByTestId("reminder-complete-btn");
+    // 按钮文本只有"完成"或"处理中…"，没有 ✓ / Check 元素
+    expect(btn.textContent).toBe("完成");
+    // 按钮内不应有 svg.icon（Lucide Check / ChevronRight）
+    const svgs = btn.querySelectorAll("svg");
+    expect(svgs.length).toBe(0);
   });
 
-  // v2.6.6：浮层宽度 = 「稍后提醒」按钮宽度
-  it("snooze menu width equals snooze button width (v2.6.6 浮层宽度 = 按钮宽度)", async () => {
+  // v2.6.8 关键变更：点击「稍后提醒」调用 reminder_show_snooze 打开独立子窗口
+  it("'稍后提醒' button calls reminder_show_snooze (v2.6.8 独立弹窗)", async () => {
     render(<ReminderPopup />);
-    await pushReminder();
+    await pushReminder({ task_id: "task-99", sub_task_id: null });
     fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
     await waitFor(() => {
-      expect(screen.getByTestId("snooze-menu")).toBeInTheDocument();
+      expect(mockCall).toHaveBeenCalledWith(
+        "reminder_show_snooze",
+        expect.objectContaining({
+          taskId: "task-99",
+          subTaskId: null,
+        })
+      );
     });
-    const menu = screen.getByTestId("snooze-menu");
-    // v2.6.6：浮层用 absolute bottom-full 定位，宽度 = 按钮宽度
-    expect(menu.className).toMatch(/absolute/);
-    expect(menu.className).toMatch(/bottom-full/);
-    // 浮层 style.width 应该有值
-    expect((menu as HTMLElement).style.width).not.toBe("");
   });
 
-  it("snoozes 15 minutes and dismisses when clicking 15 分钟", async () => {
+  it("'稍后提醒' passes sub_task_id to reminder_show_snooze (v2.6.8)", async () => {
     render(<ReminderPopup />);
-    await pushReminder({ task_id: "task-1" });
+    await pushReminder({ task_id: "task-100", sub_task_id: "sub-100" });
     fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
-    fireEvent.click(screen.getByTestId("snooze-option-15min"));
     await waitFor(() => {
-      const calls = mockCall.mock.calls.filter((c) => c[0] === "reminder_snooze");
-      expect(calls.length).toBe(1);
-      const input = (calls[0][1] as { input: { task_id: string; delay_minutes: number } }).input;
-      expect(input.task_id).toBe("task-1");
-      expect(input.delay_minutes).toBe(15);
-    });
-    await waitFor(() => {
-      expect(mockCall).toHaveBeenCalledWith("reminder_dismiss");
+      expect(mockCall).toHaveBeenCalledWith(
+        "reminder_show_snooze",
+        expect.objectContaining({
+          taskId: "task-100",
+          subTaskId: "sub-100",
+        })
+      );
     });
   });
 
-  it("snoozes 1 hour when clicking 1 小时", async () => {
-    render(<ReminderPopup />);
-    await pushReminder({ task_id: "task-2" });
-    fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
-    fireEvent.click(screen.getByTestId("snooze-option-1h"));
-    await waitFor(() => {
-      const calls = mockCall.mock.calls.filter((c) => c[0] === "reminder_snooze");
-      expect(calls.length).toBe(1);
-      const input = (calls[0][1] as { input: { delay_minutes: number } }).input;
-      expect(input.delay_minutes).toBe(60);
-    });
-  });
-
-  it("snoozes 3 hours when clicking 3 小时", async () => {
-    render(<ReminderPopup />);
-    await pushReminder({ task_id: "task-3" });
-    fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
-    fireEvent.click(screen.getByTestId("snooze-option-3h"));
-    await waitFor(() => {
-      const calls = mockCall.mock.calls.filter((c) => c[0] === "reminder_snooze");
-      expect(calls.length).toBe(1);
-      const input = (calls[0][1] as { input: { delay_minutes: number } }).input;
-      expect(input.delay_minutes).toBe(180);
-    });
-  });
-
-  it("snoozes to tomorrow 9am when clicking 明天上午", async () => {
-    render(<ReminderPopup />);
-    await pushReminder({ task_id: "task-4" });
-    fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
-    fireEvent.click(screen.getByTestId("snooze-option-tomorrow-morning"));
-    await waitFor(() => {
-      const calls = mockCall.mock.calls.filter((c) => c[0] === "reminder_snooze");
-      expect(calls.length).toBe(1);
-      const input = (calls[0][1] as { input: { delay_minutes: number } }).input;
-      const hours = input.delay_minutes / 60;
-      expect(hours).toBeGreaterThan(0);
-      expect(hours).toBeLessThan(36);
-    });
-  });
-
-  it("snoozes to tomorrow same time when clicking 明天", async () => {
-    render(<ReminderPopup />);
-    await pushReminder({ task_id: "task-5" });
-    fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
-    fireEvent.click(screen.getByTestId("snooze-option-tomorrow"));
-    await waitFor(() => {
-      const calls = mockCall.mock.calls.filter((c) => c[0] === "reminder_snooze");
-      expect(calls.length).toBe(1);
-      const input = (calls[0][1] as { input: { delay_minutes: number } }).input;
-      const hours = input.delay_minutes / 60;
-      expect(hours).toBeGreaterThan(20);
-      expect(hours).toBeLessThan(26);
-    });
-  });
-
-  it("passes sub_task_id when snoozing a sub task reminder", async () => {
-    render(<ReminderPopup />);
-    await pushReminder({ task_id: "task-6", sub_task_id: "sub-6" });
-    fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
-    fireEvent.click(screen.getByTestId("snooze-option-30min"));
-    await waitFor(() => {
-      const calls = mockCall.mock.calls.filter((c) => c[0] === "reminder_snooze");
-      expect(calls.length).toBe(1);
-      const input = (calls[0][1] as { input: { sub_task_id: string | null } }).input;
-      expect(input.sub_task_id).toBe("sub-6");
-    });
-  });
-
-  it("returns to base state when clicking 返回 (v2.6.6 收起浮层)", async () => {
+  // v2.6.8 关键变更：主弹窗不再有浮动菜单（已转移到 SnoozePopup 独立窗口）
+  it("'稍后提醒' button does not show in-popup floating menu (v2.6.8 浮动菜单转移到独立窗口)", async () => {
     render(<ReminderPopup />);
     await pushReminder();
     fireEvent.click(screen.getByTestId("reminder-snooze-btn"));
+    // v2.6.8：点击后调用 reminder_show_snooze 而不是内嵌展开
     await waitFor(() => {
-      expect(screen.getByTestId("snooze-menu")).toBeInTheDocument();
+      expect(mockCall).toHaveBeenCalledWith("reminder_show_snooze", expect.anything());
     });
-    fireEvent.click(screen.getByTestId("snooze-back-btn"));
-    await waitFor(() => {
-      // 浮层收起
-      expect(screen.queryByTestId("snooze-menu")).toBeNull();
-      // 基础卡片依然存在
-      expect(screen.getByTestId("reminder-snooze-btn")).toBeInTheDocument();
-    });
+    // v2.6.8：主弹窗内不应有 snooze-menu 元素
+    expect(screen.queryByTestId("snooze-menu")).toBeNull();
+    // 主弹窗内不应有 snooze-option-* 元素（已转移到 SnoozePopup）
+    expect(screen.queryByTestId("snooze-option-15min")).toBeNull();
   });
 
   it("dismisses popup when clicking self-drawn close button", async () => {
@@ -333,5 +229,27 @@ describe("ReminderPopup (v2.6.7)", () => {
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("reminder_dismiss");
     });
+  });
+
+  // v2.6.8 布局：任务标题在主弹窗内（不在 header 中）
+  it("task title is rendered in middle area (v2.6.8 中间区域显示任务名)", async () => {
+    render(<ReminderPopup />);
+    await pushReminder({ task_title: "写周报" });
+    const title = screen.getByTestId("reminder-task-title");
+    expect(title).toBeInTheDocument();
+    expect(title).toHaveTextContent("写周报");
+  });
+
+  // v2.6.8 布局：完成 / 稍后提醒 按钮在底部（不在 header 中）
+  it("'完成' and '稍后提醒' buttons are NOT in header (v2.6.8 按钮在底部)", async () => {
+    render(<ReminderPopup />);
+    await pushReminder();
+    const header = screen.getByTestId("reminder-header");
+    // header 中只有图标 + 时间
+    expect(header).toContainElement(screen.getByTestId("reminder-icon"));
+    expect(header).toContainElement(screen.getByTestId("reminder-time"));
+    // header 中不应有按钮
+    expect(header.querySelector('[data-testid="reminder-complete-btn"]')).toBeNull();
+    expect(header.querySelector('[data-testid="reminder-snooze-btn"]')).toBeNull();
   });
 });

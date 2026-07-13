@@ -2,8 +2,10 @@
 //!
 //! - reminder_set / reminder_get / reminder_remove：CRUD
 //! - reminder_show：创建提醒弹出窗口（右下角）
+//! - reminder_show_snooze：创建稍后提醒独立弹窗（主弹窗上方）
 //! - reminder_snooze：稍后提醒
 //! - reminder_dismiss：关闭提醒窗口
+//! - reminder_dismiss_snooze：关闭稍后提醒 + 主提醒两个窗口
 
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -13,12 +15,21 @@ use crate::utils::error::CmdResult;
 use crate::AppState;
 
 const POPUP_LABEL: &str = "reminder-popup";
+/// v2.6.8 / 任务 41-22：稍后提醒独立弹窗的 Tauri 窗口 label
+const SNOOZE_POPUP_LABEL: &str = "snooze-popup";
 /// 弹窗宽度（v2.6.6 / 任务 41-20：用户要求 300px）
 const POPUP_WIDTH: f64 = 300.0;
 /// 窗口高度（v2.6.6 / 任务 41-20：用户要求 150px，关闭态 = 展开态）
-/// 浮层在「稍后提醒」按钮上方展开，整个窗口高度保持 150px 不变。
 const POPUP_MIN_HEIGHT: f64 = 150.0;
 const TASKBAR_HEIGHT: f64 = 48.0; // 预留任务栏高度，避免遮挡
+
+// v2.6.8 / 任务 41-22：稍后提醒弹窗尺寸
+/// 稍后提醒弹窗宽度（6 个选项每行约 36px，宽度 200px 够用）
+const SNOOZE_POPUP_WIDTH: f64 = 200.0;
+/// 稍后提醒弹窗高度（padding 16 + 6 个选项 × 36px = 232px）
+const SNOOZE_POPUP_HEIGHT: f64 = 232.0;
+/// 稍后提醒弹窗与主弹窗的间距（上方 8px gap）
+const SNOOZE_POPUP_GAP: f64 = 8.0;
 
 /// v2.6.6 / 任务 41-20：内嵌应用图标（src-tauri/icons/32x32.png 的 base64）
 /// 编译期嵌入，运行时无需文件路径解析（dev / production 一致）。
@@ -182,4 +193,123 @@ pub async fn reminder_dismiss(app: AppHandle) -> Result<(), String> {
         let _ = win.close();
     }
     Ok(())
+}
+
+/// v2.6.8 / 任务 41-22：弹出稍后提醒独立子窗口
+///
+/// 与 `reminder_show` 不同：snooze 弹窗显示在**主弹窗上方**，
+/// 不替换主弹窗的浮动菜单（v2.6.7 浮动菜单受限于主弹窗 300×150 尺寸被裁剪）。
+/// 独立窗口自适应高度（232px = 6 选项 + padding），不被主弹窗尺寸拦截。
+#[tauri::command]
+pub async fn reminder_show_snooze(
+    app: AppHandle,
+    task_id: String,
+    sub_task_id: Option<String>,
+) -> Result<(), String> {
+    tracing::info!(
+        task_id = %task_id,
+        sub_task_id = ?sub_task_id,
+        "reminder_show_snooze: 收到弹窗请求"
+    );
+
+    // 关闭旧 snooze 窗口（如果存在）
+    if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
+        tracing::info!("reminder_show_snooze: 关闭旧 snooze 窗口");
+        let _ = win.close();
+    }
+
+    // 计算 snooze 弹窗位置：与主弹窗同 x 轴，y 在主弹窗顶部上方
+    // 主弹窗位置 = (main_x, main_y)，snooze 在 (main_x, main_y - snooze_h - gap)
+    // 主弹窗与 snooze 弹窗右对齐
+    let (snooze_x, snooze_y) = if let Some(main) = app.get_webview_window(POPUP_LABEL) {
+        match (main.outer_position(), main.inner_size()) {
+            (Ok(pos), Ok(size)) => {
+                let scale = main.scale_factor().unwrap_or(1.0);
+                // snooze 弹窗与主弹窗右对齐
+                let x = pos.x as f64 + (size.width as f64 / scale) - SNOOZE_POPUP_WIDTH;
+                // snooze 弹窗顶部 = 主弹窗顶部 - 间距
+                let y = pos.y as f64 - SNOOZE_POPUP_HEIGHT - SNOOZE_POPUP_GAP;
+                (x, y.max(0.0))
+            }
+            _ => {
+                // 兜底：定位到屏幕右下角（与主弹窗同位置）
+                get_bottom_right_position(&app, SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
+            }
+        }
+    } else {
+        // 兜底：主弹窗不存在时定位到屏幕右下角
+        get_bottom_right_position(&app, SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
+    };
+    tracing::info!(snooze_x, snooze_y, "reminder_show_snooze: snooze 窗口位置");
+
+    // 创建新窗口：取消原生标题栏 + 透明背景 + 圆角（CSS）+ 置顶 + 不在任务栏显示
+    let builder = WebviewWindowBuilder::new(
+        &app,
+        SNOOZE_POPUP_LABEL,
+        WebviewUrl::App("snooze-popup".into()),
+    )
+    .title("稍后提醒")
+    .inner_size(SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
+    .position(snooze_x, snooze_y)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .visible(false);
+
+    let window = builder
+        .build()
+        .map_err(|e| {
+            tracing::error!("reminder_show_snooze: 创建窗口失败: {e}");
+            format!("创建稍后提醒窗口失败: {e}")
+        })?;
+
+    tracing::info!("reminder_show_snooze: 窗口创建成功，等待 300ms 后显示");
+
+    // 延时显示窗口 + 发送数据（等 webview 就绪）
+    let app_clone = app.clone();
+    let tid = task_id.clone();
+    let stid = sub_task_id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        tracing::info!("reminder_show_snooze: 显示窗口并发送数据");
+        if let Err(e) = window.show() {
+            tracing::error!("reminder_show_snooze: 显示窗口失败: {e}");
+        }
+        if let Err(e) = app_clone.emit_to(
+            SNOOZE_POPUP_LABEL,
+            "snooze:popup-data",
+            SnoozePopupInput {
+                task_id: tid,
+                sub_task_id: stid,
+            },
+        ) {
+            tracing::error!("reminder_show_snooze: 发送 popup-data 失败: {e}");
+        }
+    });
+
+    Ok(())
+}
+
+/// v2.6.8 / 任务 41-22：关闭稍后提醒 + 主提醒两个窗口
+///
+/// 用户点击 snooze 弹窗的选项 / 关闭按钮后调用此命令
+#[tauri::command]
+pub async fn reminder_dismiss_snooze(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
+        let _ = win.close();
+    }
+    if let Some(win) = app.get_webview_window(POPUP_LABEL) {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+/// v2.6.8 / 任务 41-22：稍后提醒弹窗接收的数据 payload
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct SnoozePopupInput {
+    pub task_id: String,
+    pub sub_task_id: Option<String>,
 }

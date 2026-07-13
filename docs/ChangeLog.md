@@ -16,6 +16,58 @@
 
 ---
 
+## [2.6.8] - 2026-07-13
+
+### 重设计（Redesigned）
+
+- **任务提醒弹窗布局重构（41-22）**：
+  - **布局变化**：[`src/routes/ReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/ReminderPopup.tsx) 重设计为「顶部（图标+时间）→ 中间（任务名）→ 底部（双按钮）」：
+    - 顶部：Lucide `Bell` 图标（h-5 w-5）+ 时间「今天，20:25」（text-blue-800 深蓝）+ 右上角 X 关闭
+    - **中间**：任务名（line-clamp-2，最多 2 行，主任务 › 子任务格式）
+    - **底部**：「完成」+「稍后提醒」双按钮（h-7 各占 50% 宽度）
+  - **「完成」按钮取消 ✓ 图标**（v2.6.7 及之前是 `<Check className="mr-1 h-3 w-3" /> + 完成`），
+    v2.6.8 改为纯文字「完成」，更清爽
+- **稍后提醒改为独立弹窗**：[`src/routes/SnoozePopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/SnoozePopup.tsx)（**新增**）+ [`src-tauri/src/commands/reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs) 新增 `reminder_show_snooze` / `reminder_dismiss_snooze` 命令
+  - **v2.6.7 问题**：浮动菜单在主弹窗 300×150 内嵌浮层，受限于主弹窗尺寸 + webview 裁剪，6 个预设中**只能显示 1 个「明天」**（用户反馈）
+  - **v2.6.8 根本性解决**：点击「稍后提醒」→ 调用 `reminder_show_snooze` 打开**独立 Tauri 子窗口**
+    - 独立窗口尺寸：200×232（padding 16 + 6 个选项 × 36px = 232px）
+    - 定位在主弹窗**上方**（y = main_popup_y - snooze_h - 8px gap，右对齐）
+    - 6 个预设**完整可见**：15 分钟、30 分钟、1 小时、3 小时、明天上午、明天
+    - 圆角 + 透明背景（同主弹窗 `snooze-popup-window` class）
+    - **右上角 X 关闭按钮**（绝对定位浮在第一个选项右侧）— **无「返回」按钮**（独立窗口不需要）
+    - 取消 / 选中选项 → 关闭 snooze 弹窗 + 主弹窗两个窗口
+
+### 新增（Added）
+
+- **新文件**：
+  - [`src/routes/SnoozePopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/SnoozePopup.tsx)：稍后提醒独立弹窗组件
+  - [`src/routes/__tests__/SnoozePopup.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/SnoozePopup.test.tsx)：14 个测试用例
+  - [`src-tauri/capabilities/snooze-popup.json`](file:///d:/Code/Rust/Vada/src-tauri/capabilities/snooze-popup.json)：snooze-popup 子窗口的 Tauri 权限
+- **新后端命令**（`src-tauri/src/commands/reminder.rs`）：
+  - `reminder_show_snooze(task_id, sub_task_id)`：弹出独立 snooze 子窗口
+  - `reminder_dismiss_snooze()`：关闭 snooze + 主弹窗两个窗口
+  - `SnoozePopupInput` struct：snooze 弹窗接收的 payload
+- **新前端类型**（`src/types/reminder.ts`）：`SnoozeInput { task_id, sub_task_id }`
+- **新路由**（`src/App.tsx`）：`<Route path="/snooze-popup" element={<SnoozePopup />} />`
+- **新 CSS 规则**（`src/styles/globals.css`）：`html.snooze-popup-window` 让 body 透明 + 圆角
+
+### 变更（Changed）
+
+- **测试同步**：
+  - `ReminderPopup.test.tsx`：v2.6.7 的 19 → v2.6.8 的 **16**（删 9 + 加 6 = 净 -3）
+    - 删：所有浮动菜单测试（snooze-menu / 6 个 snooze-option / 返回按钮）
+    - 加：'完成' 按钮无 ✓ 图标 / '稍后提醒' 调用 reminder_show_snooze / 浮动菜单不渲染 / 任务名在中间 / 按钮在底部
+  - `SnoozePopup.test.tsx`：**14 个新测试**（覆盖 6 个预设 + X 关闭 + 无返回按钮 + sub_task_id 传递）
+  - 测试总数：v2.6.7 的 558 → v2.6.8 的 **569**（净 +11 = -3 + 14）
+
+### 教训（Lessons）
+
+- **内嵌浮层受限于主弹窗尺寸**：v2.6.7 的浮动菜单用 `absolute bottom-full` 在主弹窗内展开，6 个预设中**只有 1 个「明天」**能显示（被 webview 裁剪）。教训：**当 UI 元素可能突破主弹窗边界时，宁可创建独立 Tauri 子窗口**，不要在主弹窗内嵌浮层
+- **独立 Tauri 子窗口可以彻底解决尺寸问题**：独立窗口可以独立 resize / 独立 position / 独立 capability，**主弹窗的尺寸限制不再传导**
+- **关闭按钮 vs 返回按钮的语义**：浮层菜单需要「返回」回到主弹窗（因为是浮层）；独立窗口只需要「关闭」即可（因为是独立层级）
+
+---
+
 ## [2.6.7] - 2026-07-13
 
 ### 修复（Fixed）
