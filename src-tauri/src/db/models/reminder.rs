@@ -41,4 +41,8 @@ pub struct DueReminder {
     pub sub_task_id: Option<String>,
     /// 子任务标题（子任务提醒时非空）
     pub sub_task_title: Option<String>,
+    /// v2.6.4 / 任务 41-18：应用图标 data URL（base64 编码的 32x32.png）
+    /// 前端直接用于 `<img src>`，无需 convertFileSrc 或文件路径解析
+    /// （dev / production 一致，因为是编译期嵌入的 const）
+    pub app_icon_data_url: String,
 }

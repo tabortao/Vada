@@ -1,52 +1,129 @@
 /**
- * 任务提醒弹出窗口（Tauri 子窗口）
+ * 任务提醒弹出窗口（Tauri 自绘子窗口，v2.6.7 / 任务 41-21）
  *
- * 布局（桌面右下角，无透明边框）：
- * ┌─────────────────────────────────────┐
- * │ [图标]  任务提醒          2026-07-12 │
- * │         14:30                       │
- * │─────────────────────────────────────│
- * │                                     │
- * │  任务内容文本（最多 2 行省略）        │
- * │                                     │
- * │─────────────────────────────────────│
- * │         [完成]    [稍后提醒]         │
- * └─────────────────────────────────────┘
+ * 风格：参考滴答清单的极简设计 + 自绘标题栏 + 圆角透明背景。
  *
- * 数据来源：监听 "reminder:popup-data" 事件
- * 窗口特点：透明背景、无标题栏、always_on_top、右下角定位
+ * 关键变更（v2.6.7，相对 v2.6.6）：
+ * - 图标改用 Lucide `Bell` SVG（v2.6.6 仍用 base64 PNG 嵌入 32x32.png，
+ *   虽然 base64 长度 2812 与源文件完全匹配，但用户反馈在生产包中图标仍不显示）。
+ *   SVG 图标 100% 可靠渲染 + 语义正确（铃铛=提醒）+ 任意尺寸清晰。
+ * - 保持 300×150、时间深蓝、snooze 浮层在按钮上方 + 浮层宽度 = 按钮宽度。
+ *
+ * 布局（关闭态）：
+ * ┌────────────────────────────────┐
+ * │ [🔔] 今天，20:25（深蓝）  [X] │  ← 拖动区：Lucide Bell + 时间（深蓝）+ 关闭
+ * │ 任务/子任务名称                 │
+ * │            [完成]  [稍后提醒]   │  ← 双按钮
+ * └────────────────────────────────┘
+ *                       ↑ 点击「稍后提醒」时浮层从按钮上方弹出
+ *                       ┌──────────────┐
+ *                       │ 15 分钟       │
+ *                       │ 30 分钟       │  ← 浮层宽度 = 按钮宽度
+ *                       │ 1 小时        │
+ *                       │ 3 小时        │
+ *                       │ 明天上午      │
+ *                       │ 明天         │
+ *                       │ ← 返回        │
+ *                       └──────────────┘
  */
 
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Bell, Check, Clock } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Check, ChevronRight, ChevronLeft, X as XIcon, Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { call } from "@/lib/tauri";
-import { toLocalDatetimeInput } from "@/lib/format";
-import type { DueReminder } from "@/types/reminder";
+import {
+  SNOOZE_PRESETS,
+  type DueReminder,
+  type SnoozePreset,
+} from "@/types/reminder";
+
+/** 窗口宽度（与后端 reminder.rs POPUP_WIDTH 保持一致，300px） */
+const POPUP_WIDTH = 300;
+/** 窗口高度（关闭态 = 展开态，v2.6.6 浮层在按钮上方不撑高窗口） */
+const POPUP_HEIGHT = 150;
+
+/** v2.6.6：html 根元素 class，让 CSS 把 body 变透明以露出圆角卡片 */
+const HTML_CLASS = "reminder-popup-window";
+
+/** 格式化 HH:mm（24h） */
+function formatHm(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * 计算 "今天，20:25" / "明天，09:00" 字符串（v2.6.3 起使用中文逗号 + 空格）
+ */
+function formatRemindHeader(now: Date, remindAt: string): string {
+  const remindDate = new Date(remindAt);
+  if (Number.isNaN(remindDate.getTime())) {
+    return `今天，${formatHm(now)}`;
+  }
+  const sameDay =
+    now.getFullYear() === remindDate.getFullYear() &&
+    now.getMonth() === remindDate.getMonth() &&
+    now.getDate() === remindDate.getDate();
+  return sameDay
+    ? `今天，${formatHm(remindDate)}`
+    : `明天，${formatHm(remindDate)}`;
+}
+
+/**
+ * 弹窗图标（v2.6.7：改用 Lucide Bell SVG）
+ *
+ * 历史：v2.6.4 → v2.6.6 使用 base64 嵌入 32x32.png，
+ *       在生产包中图标始终不显示（可能是 Tauri webview 对长 data URL 的解码问题）。
+ *       v2.6.7 改用 Lucide `Bell` SVG 图标 — 100% 可靠渲染 + 语义正确（铃铛=提醒）。
+ */
+function ReminderIcon() {
+  return (
+    <Bell
+      data-testid="reminder-icon"
+      className="h-5 w-5 text-blue-700 dark:text-blue-300"
+      strokeWidth={2}
+      aria-hidden="true"
+    />
+  );
+}
 
 export function ReminderPopup() {
   const [data, setData] = useState<DueReminder | null>(null);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
-  const [snoozeTime, setSnoozeTime] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** v2.6.6：测量「稍后提醒」按钮的宽度，让浮层宽度 = 按钮宽度 */
+  const snoozeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [snoozeBtnWidth, setSnoozeBtnWidth] = useState<number>(140);
 
-  
+  // v2.6.6：挂载时给 html 根元素加 class，CSS 让 body 变透明 → 整个窗口呈圆角
+  useEffect(() => {
+    document.documentElement.classList.add(HTML_CLASS);
+    return () => {
+      document.documentElement.classList.remove(HTML_CLASS);
+    };
+  }, []);
+
+  // v2.6.6：测量「稍后提醒」按钮宽度
+  useEffect(() => {
+    if (snoozeBtnRef.current) {
+      setSnoozeBtnWidth(snoozeBtnRef.current.offsetWidth);
+    }
+  }, [data]);
 
   // 接收提醒数据
   useEffect(() => {
     const unlisten = listen<DueReminder>("reminder:popup-data", (e) => {
       setData(e.payload);
-      // 播放音效
       try {
         const audio = new Audio("/Task-Reminder.mp3");
         audio.volume = 0.7;
         audio.play().catch(() => {});
         audioRef.current = audio;
       } catch {
-        // 忽略播放失败
+        /* noop */
       }
     });
     return () => {
@@ -58,40 +135,38 @@ export function ReminderPopup() {
     };
   }, []);
 
+  // v2.6.6：snooze 浮层展开时不需要调整窗口高度（浮层在按钮上方，从窗口内向上展开）
+  // 浮层用 absolute bottom-full 定位，最大高度受限于窗口顶部 → 用 overflow-hidden 在父容器上
+  // 父容器加 overflow-visible 让浮层能突破父容器边界显示
+
   /** 完成：标记任务完成 + 关闭窗口 */
   const handleComplete = async () => {
     if (!data || completing) return;
     setCompleting(true);
     try {
       if (data.sub_task_id) {
-        console.log("[reminder-popup] 标记子任务完成:", data.sub_task_id, data.sub_task_title);
         await call("sub_task_toggle_complete", { id: data.sub_task_id });
       } else {
-        console.log("[reminder-popup] 标记任务完成:", data.task_id, data.task_title);
         await call("task_complete", { id: data.task_id });
       }
-      console.log("[reminder-popup] 完成操作成功");
     } catch (e) {
       console.error("[reminder-popup] 完成操作失败:", e);
     } finally {
-      // 无论成功与否，关闭弹窗
       try {
         await call("reminder_dismiss");
       } catch {
-        // 忽略
+        /* noop */
       }
       setCompleting(false);
     }
   };
 
-  /** 稍后提醒：根据用户选择的时间设置新提醒 */
-  const handleSnooze = async () => {
-    if (!data || snoozing || !snoozeTime) return;
+  /** 稍后提醒：根据预设计算 delay_minutes 并 snooze */
+  const handleSnooze = async (preset: SnoozePreset) => {
+    if (!data || snoozing) return;
     setSnoozing(true);
     try {
-      // snoozeTime 是本地时间字符串，new Date() 会按本地时区解析
-      const target = new Date(snoozeTime);
-      const delayMinutes = Math.max(1, Math.round((target.getTime() - Date.now()) / 60000));
+      const delayMinutes = preset.computeDelayMinutes(new Date());
       await call("reminder_snooze", {
         input: {
           task_id: data.task_id,
@@ -100,132 +175,154 @@ export function ReminderPopup() {
         },
       });
     } catch (e) {
-      console.error("稍后提醒失败:", e);
+      console.error("[reminder-popup] 稍后提醒失败:", e);
     } finally {
       try {
         await call("reminder_dismiss");
       } catch {
-        // 忽略
+        /* noop */
       }
       setSnoozing(false);
+      setSnoozeOpen(false);
     }
   };
 
-  // 打开稍后提醒时初始化默认时间为当前 + 30 分钟（本地时间）
-  const openSnooze = () => {
-    const d = new Date(Date.now() + 30 * 60 * 1000);
-    setSnoozeTime(toLocalDatetimeInput(d));
-    setSnoozeOpen(true);
+  /** 自绘关闭按钮 */
+  const handleClose = async () => {
+    try {
+      await call("reminder_dismiss");
+    } catch {
+      /* noop */
+    }
   };
 
   if (!data) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-card">
+      <div
+        data-testid="reminder-loading"
+        className="flex h-screen w-screen items-center justify-center rounded-[14px] bg-card/95"
+      >
         <div className="text-sm text-muted-foreground">加载中…</div>
       </div>
     );
   }
 
   const now = new Date();
-  const dateStr = now.toLocaleDateString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-  });
-  const timeStr = now.toLocaleTimeString("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const timeStr = formatRemindHeader(now, data.remind_at);
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-card">
-      <div
-        className="flex flex-1 flex-col p-4"
-        data-testid="reminder-popup"
-      >
-        {/* 头部：图标 + 标题 + 时间 */}
-        <div className="flex items-start gap-3 pb-2">
-          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
-            <Bell className="h-5 w-5 text-primary" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold">任务提醒</span>
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {dateStr} {timeStr}
-              </span>
+    <div
+      className="flex h-screen w-screen items-stretch p-0"
+      data-testid="reminder-popup"
+    >
+      <div className="relative flex w-full flex-col gap-1.5 overflow-visible rounded-[14px] bg-card p-2.5 shadow-lg">
+        {/* 顶部：图标 + 时间（深蓝）+ 关闭按钮（拖动区域） */}
+        <div
+          className="flex items-center justify-between"
+          data-tauri-drag-region
+        >
+          <div
+            className="flex items-center gap-1.5"
+            data-testid="reminder-header"
+            data-tauri-drag-region
+          >
+            <div data-tauri-drag-region>
+              <ReminderIcon />
             </div>
+            {/* v2.6.6：时间用深蓝色 text-blue-800 醒目 */}
+            <span
+              className="text-xs font-semibold text-blue-800 dark:text-blue-300"
+              data-testid="reminder-time"
+              data-tauri-drag-region
+            >
+              {timeStr}
+            </span>
           </div>
+          <button
+            type="button"
+            data-testid="reminder-close-btn"
+            onClick={handleClose}
+            className="text-muted-foreground/60 hover:text-muted-foreground"
+            aria-label="关闭"
+          >
+            <XIcon className="h-3.5 w-3.5" />
+          </button>
         </div>
 
-        {/* 任务内容 */}
-        <div className="pb-1">
-          <p className="line-clamp-2 text-sm text-muted-foreground">
-            {data.sub_task_id ? (
-              <>
-                <span className="text-muted-foreground/60">{data.task_title}</span>
-                <span className="mx-1 text-muted-foreground/40">›</span>
-                <span className="font-medium text-foreground">{data.sub_task_title}</span>
-              </>
-            ) : (
-              data.task_title
-            )}
-          </p>
-        </div>
+        {/* 任务/子任务名 */}
+        <p
+          className="line-clamp-1 text-sm leading-snug"
+          data-testid="reminder-task-title"
+          data-tauri-drag-region
+        >
+          {data.sub_task_id ? (
+            <>
+              <span className="text-muted-foreground/70">{data.task_title}</span>
+              <span className="mx-1 text-muted-foreground/40">›</span>
+              <span className="font-medium">{data.sub_task_title}</span>
+            </>
+          ) : (
+            <span className="font-medium">{data.task_title}</span>
+          )}
+        </p>
 
-        {/* 分隔线 */}
-        <div className="border-t border-border" />
-
-        {/* 底部按钮 */}
-        <div className="flex items-center gap-2 pt-3">
+        {/* 双按钮（v2.6.6：相对定位容器让浮层在「稍后提醒」按钮上方展开） */}
+        <div className="flex items-center gap-1.5">
           <Button
             size="sm"
-            className="bg-primary hover:bg-primary/90"
+            className="h-7 flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
             onClick={handleComplete}
             disabled={completing}
+            data-testid="reminder-complete-btn"
           >
             <Check className="mr-1 h-3 w-3" />
             {completing ? "处理中…" : "完成"}
           </Button>
-
-          {/* 稍后提醒按钮 */}
-          {!snoozeOpen ? (
+          {/* 「稍后提醒」按钮 + 上方浮层（用 relative 父容器） */}
+          <div className="relative flex-1">
             <Button
-              variant="ghost"
+              ref={snoozeBtnRef}
+              variant="outline"
               size="sm"
-              onClick={openSnooze}
+              className="h-7 w-full border-border bg-card"
+              onClick={() => setSnoozeOpen((v) => !v)}
               disabled={snoozing}
+              data-testid="reminder-snooze-btn"
             >
-              <Clock className="mr-1.5 h-3.5 w-3.5" />
               稍后提醒
+              <ChevronRight className="ml-1 h-3 w-3" />
             </Button>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="datetime-local"
-                className="h-8 rounded border border-border bg-background px-2 text-xs"
-                value={snoozeTime}
-                onChange={(e) => setSnoozeTime(e.target.value)}
-                data-testid="snooze-time-input"
-              />
-              <Button
-                size="sm"
-                className="h-8 text-xs"
-                onClick={handleSnooze}
-                disabled={snoozing || !snoozeTime}
+            {/* v2.6.6：浮层在按钮上方展开，宽度 = 按钮宽度 */}
+            {snoozeOpen && (
+              <div
+                className="absolute bottom-full right-0 mb-1 flex flex-col gap-0.5 overflow-hidden rounded-[10px] border border-border bg-popover p-1 shadow-lg"
+                style={{ width: snoozeBtnWidth }}
+                data-testid="snooze-menu"
               >
-                {snoozing ? "…" : "确定"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-xs"
-                onClick={() => setSnoozeOpen(false)}
-              >
-                取消
-              </Button>
-            </div>
-          )}
+                {SNOOZE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`snooze-option-${preset.id}`}
+                    onClick={() => handleSnooze(preset)}
+                    disabled={snoozing}
+                    className="h-7 w-full rounded-md text-left text-xs hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+                  >
+                    <span className="px-2.5">{preset.label}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  data-testid="snooze-back-btn"
+                  onClick={() => setSnoozeOpen(false)}
+                  className="mt-0.5 flex h-6 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                >
+                  <ChevronLeft className="mr-1 h-3 w-3" />
+                  返回
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

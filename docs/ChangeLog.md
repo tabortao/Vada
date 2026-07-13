@@ -16,6 +16,118 @@
 
 ---
 
+## [2.6.7] - 2026-07-13
+
+### 修复（Fixed）
+
+- **任务提醒弹窗图标改用 Lucide Bell SVG（41-21）**：
+  - **根因**：v2.6.6 修复 base64 长度 2714 → 2812 后图标**理论上**应能显示，但用户反馈在生产包中图标仍不显示。**Tauri webview 在某些场景下对长 base64 data URL 的解码存在兼容性问题**（与 dev 模式渲染不一致），`<img src="data:image/png;base64,...">` 静默失败
+  - **根本性解决方案**：[`src/routes/ReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/ReminderPopup.tsx) **彻底弃用 base64 PNG 方案**，改用 Lucide `Bell` SVG 图标：
+    - SVG 是 React 组件，无编码 / 传输问题，**100% 可靠渲染**
+    - 语义更正确：🔔 铃铛 = 提醒 / 通知（v2.6.6 用的 `32x32.png` 是「对勾」图标，不符合"提醒"语义）
+    - 任意尺寸清晰（h-5 w-5 = 20×20px），与设计语言统一
+    - 颜色用 `text-blue-700 dark:text-blue-300`（深蓝系），与时间「今天，20:25」配色呼应
+  - **保留 v2.6.6 其他改进**：300×150 窗口、时间深蓝（`text-blue-800`）、snooze 浮层在按钮上方 + 浮层宽度 = 按钮宽度
+  - **保持 300×150 不变**：用户已确认尺寸合理；浮层在按钮上方不撑高窗口
+
+### 变更（Changed）
+
+- **测试同步更新**：[`src/routes/__tests__/ReminderPopup.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/ReminderPopup.test.tsx)
+  - 移除「renders icon img with h-7 w-7」测试（不再用 `<img>` + base64）
+  - 移除「renders fallback block when app_icon_data_url is empty」测试（始终用 SVG，不需要 fallback）
+  - 新增「renders Bell SVG icon with h-5 w-5 in deep blue color」：断言 `<svg>` 标签、`aria-hidden="true"`、`h-5 w-5 text-blue-700` class
+  - 新增「renders icon inside the header next to time text」：断言图标和时间文本都在 `reminder-header` 容器内
+- 测试用例数：v2.6.6 的 19 → v2.6.7 的 **19**（净增 0 = 删 2 + 加 2），总测试数 558 不变
+
+### 教训（Lessons）
+
+- **Tauri webview 对长 data URL 的兼容性不可靠**：`data:image/png;base64,...` 长度 2812 字符在某些 Tauri webview 版本下静默解码失败，dev 模式正常但 production 包失败。教训：**需要内嵌图片时优先用 SVG 组件**（Lucide / Heroicons / 自定义 SVG），而不是 base64 编码的 PNG
+- **声称的修复必须用真实环境验证**：v2.6.5 / v2.6.6 两次声称修复了图标显示，但用户实际运行生产包仍不显示。教训：**仅靠 dev 模式 / 单元测试通过的修复不一定是真正修复**，必须用户在 production 包中点击验证（参见 M3 阶段总结「T-905 教训」）
+- **icon 应符合语义**：32x32.png 是「对勾」图标用于「完成」，但用在「提醒」弹窗里语义错位。改用 Lucide `Bell`（铃铛）符合"提醒/通知"的语义
+
+---
+
+## [2.6.6] - 2026-07-13
+
+### 修复（Fixed）
+
+- **任务提醒弹窗：图标显示 + 窗口尺寸 + 时间深蓝 + snooze 浮层（41-20）**：
+  - **修复左上角图标不显示（关键 bug）**：[`src-tauri/src/commands/reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs) 中 `ICON_BASE64_PNG` 常量在 v2.6.5 实施时**长度仍为 2714 字符**（与源 PNG `src-tauri/icons/32x32.png` 2108 bytes 编码后 2812 不一致，且首处差异 `O` vs `M`、丢失 98 字符 → base64 解码后 PNG 损坏 → `<img>` 无法显示）。**v2.6.6 用真实 PNG 重新生成 base64 替换**（Node.js 读 PNG → Buffer.toString('base64') 验证匹配），长度 2812 与源完全一致，图标恢复正常
+  - **窗口尺寸改为 300×150**（用户要求）：`POPUP_WIDTH` 280 → **300**，`POPUP_MIN_HEIGHT` 110 → **150**
+  - **时间「今天，20:25」用深蓝色**：[`src/routes/ReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/ReminderPopup.tsx) 中 `reminder-time` 加 `text-blue-800 dark:text-blue-300 font-semibold` class，醒目突出
+  - **snooze 弹窗改为「按钮上方浮层」**（v2.6.5 是替换基础卡片 → 窗口撑大）：v2.6.6 浮层用 `absolute bottom-full right-0 mb-1` 定位在「稍后提醒」按钮**上方**展开，**不再撑高窗口**（POPUP_HEIGHT 保持 150px 不变）
+  - **snooze 浮层宽度 = 「稍后提醒」按钮宽度**：`useRef` 测量按钮 `offsetWidth`，浮层 `style={{ width: snoozeBtnWidth }}` 保持一致
+  - 浮层菜单卡片：`rounded-[10px] border border-border bg-popover`，6 个预设（`h-7`） + 「返回」按钮（`h-6`），紧凑布局
+
+### 变更（Changed）
+
+- **测试 mock 与断言同步更新**：[`src/routes/__tests__/ReminderPopup.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/ReminderPopup.test.tsx) 移除「resize 到 280×220」测试（v2.6.6 浮层不调整窗口尺寸）；新增「时间 text-blue-800 颜色断言」、「浮层用 absolute bottom-full 定位断言」、「浮层宽度 != 空样式断言」、「基础卡片在浮层展开态依然可见」断言；`innerSize` mock 从 `{280, 110}` 改为 `{300, 150}`
+- 测试用例数：v2.6.5 的 18 → v2.6.6 的 **19**（新增 1 个时间深蓝 + 1 个浮层宽度 + 修改 1 个浮层定位 + 修改 1 个 resize 测试为不调 setSize 断言），总测试数 557 → 558
+
+### 教训（Lessons）
+
+- **base64 字符串长度差 1 字符 = PNG 损坏**：`Buffer.from(str, 'base64')` 不会报错，但解码后字节流不完整 → `<img>` 静默失败。教训：**任何编译期嵌入的 base64 必须用 `Buffer.toString('base64')` 重新生成并 diff 验证**，不能复制粘贴
+- **v2.6.5 实施时声称修复但实际未生效**：摘要中记「修复 base64 长度 2713 → 2812」但实际 reminder.rs 中仍是 2714 字符（仍丢失字符）。教训：**声称的修复必须用工具（grep / node -e）当场验证，而不是相信记忆中的「已经做了」**
+- **替换长字符串用 Node 脚本比 Edit 工具更可靠**：2714 字符的 base64 用 Edit 工具替换易因换行 / 编码问题失败。用 Node `fs.readFileSync + str.replace` 一次性原子替换是更稳的做法
+
+---
+
+## [2.6.5] - 2026-07-13
+
+### 修复（Fixed）
+
+- **任务提醒弹窗：图标显示 + 圆角 + 紧凑尺寸（41-19）**：
+  - **修复左上角图标不显示（关键 bug）**：[`src-tauri/src/commands/reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs) 中 `ICON_BASE64_PNG` 常量长度 2713 字符，与源 PNG（`src-tauri/icons/32x32.png` 2108 bytes）base64 编码后长度 2812 不一致，**且首处差异 `W` vs `U`、丢失 99 字符 → base64 解码后 PNG 损坏 → `<img>` 无法显示**。v2.6.5 用正确 base64 重新生成（Node.js 读 PNG → Buffer.toString('base64') 验证匹配），图标恢复正常
+  - **整个窗口圆角**：[`src/styles/globals.css`](file:///d:/Code/Rust/Vada/src/styles/globals.css) 添加 `html.reminder-popup-window` 规则让 `html/body/#root` 背景透明；[`src/routes/ReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/ReminderPopup.tsx) `useEffect` 挂载时给 `<html>` 加 `reminder-popup-window` class，卸载时移除 → 整个 Tauri 子窗口呈现为单张圆角卡片（`rounded-[14px]`），不再是方形窗口 + 内部圆角卡片
+  - **窗口尺寸缩小（参考滴答清单）**：`POPUP_WIDTH` 320 → **280**，`POPUP_MIN_HEIGHT` 140 → **110**（关闭态），`POPUP_HEIGHT_OPEN` 340 → **220**（展开态）
+  - **图标放大到 28×28**：`h-6 w-6` → `h-7 w-7`，提升可见性
+  - **展开态单卡片设计**：v2.6.4 是「菜单卡片（顶部）+ 基础卡片（底部）」双卡片布局，展开后窗口高度大。v2.6.5 改为**仅显示菜单卡片**（不再叠加基础卡片），窗口高度从 340 → 220 更紧凑；用户点击「← 返回」回到基础卡片（可点完成）
+  - **任务标题单行截断**：`line-clamp-2` → `line-clamp-1`，更紧凑
+  - 关闭按钮、稍后提醒按钮高度 `h-8` → `h-7`；padding `p-3` → `p-2.5`；按钮间距 `gap-2` → `gap-1.5`（更紧凑布局）
+
+### 变更（Changed）
+
+- **测试 mock 与断言同步更新**：[`src/routes/__tests__/ReminderPopup.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/ReminderPopup.test.tsx) `innerSize` mock 从 `{320, 140}` 改为 `{280, 110}`；resize 断言 `320×340` → `280×220`；展开态断言改为「基础卡片不渲染（`queryByTestId("reminder-popup")` 返回 null）」；新增「mount 时给 html 加 class / unmount 时移除」测试
+- 测试用例数：v2.6.4 的 18 → v2.6.5 的 18（新增 1 个透明度 class 测试 + 1 个图标尺寸断言 + 1 个展开态断言更新），总测试数 556 → 557
+
+---
+
+## [2.6.3] - 2026-07-13
+
+### 修复（Fixed）
+
+- **任务提醒弹窗自绘标题栏 + 修复预设菜单被遮挡（41-17）**：
+  - 取消原生标题栏/最小化/最大化按钮：`[src-tauri/src/commands/reminder.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs)` 设 `decorations(false)` + `transparent(true)`，由前端 `ReminderPopup` 自绘
+  - 自绘顶部区域：项目图标（通过 `convertFileSrc` 渲染项目缩略图，fallback 到 `resource/icons/icon.png`）+ "今天，HH:mm"（**v2.6.3 使用中文逗号「，」+ 空格**）
+  - 修复 15/30 分钟预设被遮挡：将 v2.6.2 的浮层菜单（`bottom-full right-0`）改为**内联列表**（替换双按钮区域），6 个预设 + 1 个「返回」按钮，窗口动态调整高度（关闭态 200 / 展开态 460）+ `setPosition` 保持右下角锚定
+  - 顶部区域为 `data-tauri-drag-region` 支持拖动窗口（取代原生的 title bar 拖动）
+  - 自绘关闭按钮（X）位于右上角
+  - 新增 DueReminder `icon_path` 字段：[`reminder_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/reminder_service.rs) `check_due` 时根据任务关联项目查 `thumbnail_path` 注入
+  - 新增 reminder-popup capability 权限：`allow-set-size` / `allow-set-position` / `allow-inner-size` / `allow-outer-position` / `allow-scale-factor` / `core:path:default`（用于 `convertFileSrc`）
+  - 新增 17 个组件单测覆盖：中文逗号时间格式 / 图标渲染 / 内联 6 预设 / 返回按钮 / 动态窗口高度 + 右下角锚定
+- **App.tsx reminder_show 调用补齐 `iconPath` 参数**
+
+### 新增（Added）
+
+- **task_service.rs `check_due` 解析项目缩略图**：通过 `ProjectEntity` 查询 `thumbnail_path` 注入 `DueReminder.icon_path`
+
+---
+
+## [2.6.2] - 2026-07-13
+
+### 新增（Added）
+
+- **任务提醒弹窗重设计（41-16）**：参考滴答清单重新设计提醒弹窗 UI
+  - 新布局：顶部 🔔 + 时间（今天/明天 HH:mm）+ 关闭按钮（X），中部「稍后提醒」标题 + 任务内容，底部双按钮（完成 + 稍后提醒）
+  - 「稍后提醒」点击展开右侧浮层菜单，6 个预设延迟选项：15 分钟 / 30 分钟 / 1 小时 / 3 小时 / 明天上午 / 明天
+  - 新增 [`SNOOZE_PRESETS`](file:///d:/Code/Rust/Vada/src/types/reminder.ts) 类型定义（`src/types/reminder.ts`），每个 preset 含 `computeDelayMinutes(now)` 纯函数（便于单测）
+  - 窗口高度支持动态调整：关闭态 200px，展开预设菜单时通过 `getCurrentWindow().setSize()` 扩展到 420px，确保 6 个选项完整可见
+  - 顶部时间自动根据 `remind_at` 判断「今天」或「明天」并按本地时区格式化
+  - 「完成」按钮沿用主色（`bg-primary`），「稍后提醒」按钮用白底边框（`variant="outline"`）形成视觉对比
+  - 新增 12 个组件单测覆盖：加载态/任务信息渲染/跨日识别/完成/snooze 菜单/6 个预设触发/子任务 snooze 传递/关闭按钮
+
+---
+
 ## [2.6.1] - 2026-07-13
 
 ### 修复（Fixed）

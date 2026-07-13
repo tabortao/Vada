@@ -13,9 +13,23 @@ use crate::utils::error::CmdResult;
 use crate::AppState;
 
 const POPUP_LABEL: &str = "reminder-popup";
-const POPUP_WIDTH: f64 = 380.0;
-const POPUP_MIN_HEIGHT: f64 = 230.0; // 含标题栏约 30px
+/// 弹窗宽度（v2.6.6 / 任务 41-20：用户要求 300px）
+const POPUP_WIDTH: f64 = 300.0;
+/// 窗口高度（v2.6.6 / 任务 41-20：用户要求 150px，关闭态 = 展开态）
+/// 浮层在「稍后提醒」按钮上方展开，整个窗口高度保持 150px 不变。
+const POPUP_MIN_HEIGHT: f64 = 150.0;
 const TASKBAR_HEIGHT: f64 = 48.0; // 预留任务栏高度，避免遮挡
+
+/// v2.6.6 / 任务 41-20：内嵌应用图标（src-tauri/icons/32x32.png 的 base64）
+/// 编译期嵌入，运行时无需文件路径解析（dev / production 一致）。
+/// 长度 2812 字符，与 src-tauri/icons/32x32.png（2108 bytes）base64 编码后完全一致。
+/// v2.6.5 的常量长度 2714 字符（丢失 98 字符 + 笔误）→ base64 解码后 PNG 损坏 → 图标不显示。
+const ICON_BASE64_PNG: &str = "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";
+
+/// 构造 data URL（前端直接用于 `<img src>`，无需文件路径）
+fn build_app_icon_data_url() -> String {
+    format!("data:image/png;base64,{}", ICON_BASE64_PNG)
+}
 
 fn service(state: &State<'_, AppState>) -> ReminderService {
     ReminderService::new(state.sea.clone())
@@ -53,7 +67,8 @@ pub async fn reminder_remove(
 /// 弹出提醒窗口（桌面右下角）
 ///
 /// 创建 Tauri 子窗口（置顶、不在任务栏显示），
-/// 定位到屏幕右下角（上移避免遮挡任务栏），启用标题栏支持拖动。
+/// 定位到屏幕右下角（上移避免遮挡任务栏），
+/// v2.6.5 / 任务 41-19：参考滴答清单缩小窗口（280×110），圆角透明背景，自绘标题栏。
 #[tauri::command]
 pub async fn reminder_show(
     app: AppHandle,
@@ -78,14 +93,18 @@ pub async fn reminder_show(
     let (x, y) = get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT);
     tracing::info!(x, y, "reminder_show: 窗口位置");
 
+    // v2.6.6：构造内嵌应用图标 data URL（编译期嵌入 32x32.png，长度 2812 字符）
+    let app_icon_data_url = build_app_icon_data_url();
+
     // 创建新窗口（高度自适应，min_height 防止内容截断）
-    // 启用 decorations 显示标题栏，支持拖动位置
+    // v2.6.6：取消原生标题栏，自绘顶部 + 拖动区域；透明背景 + 圆角（CSS border-radius）
     let builder = WebviewWindowBuilder::new(&app, POPUP_LABEL, WebviewUrl::App("reminder-popup".into()))
         .title("任务提醒")
         .inner_size(POPUP_WIDTH, POPUP_MIN_HEIGHT)
         .position(x, y)
         .resizable(false)
-        .decorations(true)
+        .decorations(false)
+        .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
         .shadow(false)
@@ -105,6 +124,7 @@ pub async fn reminder_show(
     let now = crate::utils::id::now_iso();
     let tid = task_id.clone();
     let stid = sub_task_id.clone();
+    let icon = app_icon_data_url;
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         tracing::info!("reminder_show: 显示窗口并发送数据");
@@ -120,6 +140,7 @@ pub async fn reminder_show(
                 remind_at: now,
                 sub_task_id: stid,
                 sub_task_title,
+                app_icon_data_url: icon,
             },
         ) {
             tracing::error!("reminder_show: 发送 popup-data 失败: {e}");

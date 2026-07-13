@@ -179,12 +179,15 @@ impl ReminderService {
                 .await?;
             if let Some(task) = task {
                 if task.status == "todo" || task.status == "doing" {
+                    // v2.6.4 / 任务 41-18：app_icon_data_url 由 reminder.rs 弹窗构建时填充
+                    // （编译期嵌入的 32x32.png base64），service 层不持有图标数据
                     result.push(DueReminder {
                         task_id: r.task_id.clone(),
                         task_title: task.title.clone(),
                         remind_at: r.remind_at.clone(),
                         sub_task_id: r.sub_task_id.clone(),
                         sub_task_title,
+                        app_icon_data_url: String::new(),
                     });
                 } else {
                     tracing::info!(

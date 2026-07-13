@@ -161,7 +161,16 @@
     background: transparent !important;
   }
 
-  /* 提醒弹窗窗口：由窗口 bg-card 提供背景，无需额外透明样式 */
+  /* v2.6.5 / 任务 41-19：任务提醒弹窗窗口 — 透明背景，露出桌面让圆角卡片悬浮
+   * 整个 Tauri 子窗口通过 WebviewWindowBuilder::decorations(false).transparent(true) 创建
+   * 前端 ReminderPopup.tsx 在挂载时给 <html> 加 `reminder-popup-window` class
+   * CSS 把 body 容器背景设为透明 → 整个窗口呈现为单张圆角卡片（rounded-[14px]）
+   */
+  html.reminder-popup-window,
+  html.reminder-popup-window body,
+  html.reminder-popup-window body > #root {
+    background: transparent !important;
+  }
 
   /* 自定义滚动条 */
   ::-webkit-scrollbar {
