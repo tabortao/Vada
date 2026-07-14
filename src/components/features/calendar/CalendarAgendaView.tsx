@@ -1,5 +1,5 @@
 /**
- * CalendarAgendaView 组件（v2.6.12 / T-1061）
+ * CalendarAgendaView 组件（v2.6.12 / T-1061 / v2.6.13 增强）
  *
  * 日历日程视图：按日期分组的时间线。
  *
@@ -11,7 +11,8 @@
  *     - 每条：圆点（项目色）+ 时间（如有） + 任务标题（彩色块背景）
  *     - 时间用 taskTimeKey 提取，无时间则不显示时间列
  * - 任务点击 → onOpenDetail（fallback onEdit）
- * - 按日期升序
+ * - 任务右键 → TaskContextMenu（编辑 / 复制 / 置顶 / 移动 / 删除，复用任务台菜单）
+ * - v2.6.13：按日期**倒序**（最新任务在前）+ 同日内任务按时间**倒序**（最晚在前）
  */
 import { useMemo } from "react";
 import { groupAgendaByDay, taskTimeKey } from "@/lib/calendarGrid";
@@ -19,15 +20,30 @@ import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
 import { getProjectDisplayColor } from "@/lib/projectColors";
+import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 
 interface Props {
   tasks: Task[];
   projects?: Project[];
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
+  /** v2.6.13：右键菜单 — 删除回调（与任务台一致） */
+  onDelete?: (taskId: string) => void;
+  /** v2.6.13：右键菜单 — 置顶/取消置顶（切换 is_favorite） */
+  onPin?: (taskId: string) => void;
+  /** v2.6.13：右键菜单 — 移动到项目（projectId=null 表示收件箱） */
+  onMove?: (taskId: string, projectId: string | null) => void;
 }
 
-export function CalendarAgendaView({ tasks, projects, onEdit, onOpenDetail }: Props) {
+export function CalendarAgendaView({
+  tasks,
+  projects,
+  onEdit,
+  onOpenDetail,
+  onDelete,
+  onPin,
+  onMove,
+}: Props) {
   const days = useMemo(() => groupAgendaByDay(tasks), [tasks]);
 
   const projectColorMap = useMemo(() => {
@@ -37,6 +53,9 @@ export function CalendarAgendaView({ tasks, projects, onEdit, onOpenDetail }: Pr
     }
     return m;
   }, [projects]);
+
+  // v2.6.13：右键菜单的 projects 列表（TaskContextMenu 需要数组）
+  const projectsArr = useMemo(() => projects ?? [], [projects]);
 
   if (days.length === 0) {
     return (
@@ -73,9 +92,10 @@ export function CalendarAgendaView({ tasks, projects, onEdit, onOpenDetail }: Pr
             {day.tasks.map((t) => {
               const color = t.project_id ? projectColorMap.get(t.project_id) : undefined;
               const time = taskTimeKey(t);
-              return (
+
+              // v2.6.13：单条任务的渲染块，抽出便于包 TaskContextMenu
+              const taskButton = (
                 <button
-                  key={t.id}
                   onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
                   className={cn(
                     "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:opacity-90",
@@ -104,6 +124,26 @@ export function CalendarAgendaView({ tasks, projects, onEdit, onOpenDetail }: Pr
                   <span className="flex-1 truncate">{t.title}</span>
                 </button>
               );
+
+              // v2.6.13：右键菜单 — 只要传了 projects（让 TaskContextMenu 能渲染项目列表）就启用
+              // 这样即使只传 onEdit，右键菜单中的「编辑」按钮也能触发回调
+              if (projectsArr.length > 0) {
+                return (
+                  <TaskContextMenu
+                    key={t.id}
+                    task={t}
+                    projects={projectsArr}
+                    onEdit={() => onEdit?.(t.id)}
+                    onPin={() => onPin?.(t.id)}
+                    onMove={(projectId) => onMove?.(t.id, projectId)}
+                    onDelete={() => onDelete?.(t.id)}
+                  >
+                    {taskButton}
+                  </TaskContextMenu>
+                );
+              }
+
+              return <div key={t.id}>{taskButton}</div>;
             })}
           </div>
         </div>

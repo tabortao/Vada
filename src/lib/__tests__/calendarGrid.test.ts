@@ -285,24 +285,28 @@ describe("groupAgendaByDay", () => {
     const t3 = makeTask({ id: "t3", due_date: "2026-07-20T08:00:00.000Z" });
     const groups = groupAgendaByDay([t1, t2, t3]);
     expect(groups).toHaveLength(2);
-    expect(groups[0].tasks).toHaveLength(2);
-    expect(groups[1].tasks).toHaveLength(1);
+    // v2.6.13：日期倒序，7-20 在前
+    expect(groups[0].key).toBe("2026-07-20");
+    expect(groups[0].tasks).toHaveLength(1);
+    expect(groups[1].key).toBe("2026-07-15");
+    expect(groups[1].tasks).toHaveLength(2);
   });
 
-  it("按日期升序", () => {
+  it("按日期倒序（最新在前）", () => {
     const t1 = makeTask({ id: "t1", due_date: "2026-07-20T00:00:00.000Z" });
     const t2 = makeTask({ id: "t2", due_date: "2026-07-15T00:00:00.000Z" });
     const groups = groupAgendaByDay([t1, t2]);
-    expect(groups[0].key).toBe("2026-07-15");
-    expect(groups[1].key).toBe("2026-07-20");
+    // v2.6.13：7-20 在前
+    expect(groups[0].key).toBe("2026-07-20");
+    expect(groups[1].key).toBe("2026-07-15");
   });
 
-  it("同日任务按时间排序", () => {
+  it("同日任务按时间倒序（最晚在前）", () => {
     const t1 = makeTask({ id: "t1", due_date: "2026-07-15T12:00:00.000Z" });
     const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00.000Z" });
     const groups = groupAgendaByDay([t1, t2]);
-    // 8:00 应在 12:00 之前
-    expect(groups[0].tasks[0].id).toBe("t2");
+    // v2.6.13：12:00 应在 8:00 之前（倒序）
+    expect(groups[0].tasks[0].id).toBe("t1");
   });
 
   it("有时间的任务排在无时间任务之前", () => {

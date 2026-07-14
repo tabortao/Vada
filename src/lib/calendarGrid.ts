@@ -62,12 +62,19 @@ export function taskDayKey(t: Task): string | null {
  * 解析规则：due_date 含 T 部分（即 ISO8601 带时间），提取 HH:mm；
  * 否则（只有日期部分）返回 null —— 表示"全天任务"，周视图放顶部，日程视图不显示时间。
  *
+ * 兼容的 due_date 格式：
+ * - `"2026-07-15T14:44:00.000Z"`（带 Z / UTC）→ 转本地时区读取
+ * - `"2026-07-15T14:44:00"`（无 Z，本地时间）→ 直接读取
+ * - `"2026-07-15T14:44"`（datetime-local 短格式）→ 直接读取
+ *
  * @returns "HH:mm" 字符串；无时间或无效日期返回 null
  */
 export function taskTimeKey(t: Task): string | null {
   if (!t.due_date) return null;
   // 必须含 T 才是带时间的 ISO8601
   if (!t.due_date.includes("T")) return null;
+  // 截到分钟精度，兼容 "YYYY-MM-DDTHH:mm" / "YYYY-MM-DDTHH:mm:ss" / 带 Z 等格式
+  // 让 Date 自己解析，再按本地时区格式化（getHours/getMinutes 永远返回本地时区）
   const d = new Date(t.due_date);
   if (isNaN(d.getTime())) return null;
   const hh = String(d.getHours()).padStart(2, "0");
@@ -270,7 +277,7 @@ export interface AgendaDay {
   weekdayLabel: string;
   /** 中文相对标签（"今天"/"明天"/"昨天"/null） */
   relativeLabel: string | null;
-  /** 该天任务（按时间排序） */
+  /** 该天任务（按时间倒序，v2.6.13） */
   tasks: Task[];
 }
 
@@ -278,9 +285,10 @@ export interface AgendaDay {
  * 把任务列表按天分组为日程列表。
  *
  * - 跳过无 dayKey 的任务
- * - 按日期升序
+ * - v2.6.13 增强：按日期**倒序**（最新任务在前）+ 同日任务按时间**倒序**（最晚在前）
  * - 相对标签：今天 / 明天 / 昨天
- * - 同日任务按时分排序
+ *
+ * @returns AgendaDay[]（日期倒序 + 同日时间倒序）
  */
 export function groupAgendaByDay(tasks: Task[]): AgendaDay[] {
   const today = new Date();
@@ -301,19 +309,19 @@ export function groupAgendaByDay(tasks: Task[]): AgendaDay[] {
     bucket.get(k)!.push(t);
   }
 
-  // 排序：key 升序
-  const sortedKeys = Array.from(bucket.keys()).sort();
+  // v2.6.13：排序 — key 降序（最新在前）
+  const sortedKeys = Array.from(bucket.keys()).sort().reverse();
 
   return sortedKeys.map((k) => {
     const [y, m, d] = k.split("-").map(Number);
     const date = new Date(y, m - 1, d);
     const dayTasks = bucket.get(k)!;
-    // 排序：有时间在前（按时分升序），无时间在后
+    // v2.6.13：排序 — 有时间在前（按时分降序，最晚在前），无时间在后
     dayTasks.sort((a, b) => {
       const ta = taskTimeKey(a);
       const tb = taskTimeKey(b);
-      if (ta && tb) return ta.localeCompare(tb);
-      if (ta) return -1;
+      if (ta && tb) return tb.localeCompare(ta); // 倒序
+      if (ta) return -1; // 有时间在前
       if (tb) return 1;
       return 0;
     });

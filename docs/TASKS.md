@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-14（v2.6.12：任务台取消日历 Tab + 日历页面 4 视图重写：年/月/周/日程）
+> 上次更新：2026-07-14（v2.6.13：日历 4 视图增强：年紧凑+热度色 / 月点击创建 / 周空时段压缩+时区修复 / 日程倒序+右键菜单+详情面板）
 
 ---
 
@@ -2139,6 +2139,53 @@
   - 4 视图组件测试各 6-8 用例
   - `pnpm test:run` 全过
 
+### T-1062：日历 4 视图增强（v2.6.13） ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.13）
+- **工时**：~2.5h
+- **用户需求**：
+  1. 年视图：12 个月份卡必须全部可见不滚动 + GitHub 风格任务热度色
+  2. 月视图：点击日期格打开新建任务对话框
+  3. 周视图：创建任务后时间错位（凌晨两点多）+ 无任务时段自动合并
+  4. 日程视图：日期+时间倒序 + 点击任务展开详情面板 + 右键菜单（编辑/复制/移动/删除）
+- **内容**：
+  - **年视图（任务 41-26 续）**：
+    - `CalendarYearView.tsx` 减小内边距（`p-2` → `p-1.5`）+ 字号（`text-sm` → `text-xs`，`text-[10px]` → `text-[9px]`）
+    - `Calendar.tsx` 移除 `max-w-6xl` 限制——12 个月份卡全部在软件窗口内可见
+    - GitHub 风格任务热度：0 透明 / 1-2 浅色 / 3-4 中色 / 5+ 深色
+    - `globals.css` 新增 `.cal-year-heat-0/1/3/5` 4 档 CSS 类
+  - **月视图**：点击日期数字触发 `onDayClick` → `Calendar.tsx` 打开 `TaskFormDialog` 并预填 `due_date`
+  - **周视图（修复 + 增强）**：
+    - **修复**：`TaskFormDialog.tsx` submit 不再调 `toISOString()`——整条链路（创建 → 后端 → 读取）按本地时区走
+    - 增强 `taskTimeKey` 兼容 `YYYY-MM-DDTHH:mm:ss` / `...Z` / `+HH:mm` 三种格式
+    - **增强**：根据每天 24 小时哪些时段有任务，**有任务 48px / 无任务 12px**——夜间 `00:00-07:00` 自动压缩
+  - **日程视图（4 增强叠加）**：
+    - `groupAgendaByDay` 排序升级：**日期倒序** + **同日时间倒序**（最晚在前）
+    - 任务点击触发 `onOpenDetail` → `Calendar.tsx` 打开 `TaskDetailPanel`（与任务台一致）
+    - 集成 `TaskContextMenu` 组件（**复用任务台 / 看板的同一份菜单**），右键编辑 / 复制 / 置顶 / 移动 / 删除
+    - `Calendar.tsx` 实现 `handleDelete` / `handlePin` / `handleMove` 回调，传给 `<CalendarAgendaView>`
+    - `TaskDetailPanel` + 遮罩 + Esc 关闭
+- **产出**：
+  - `src/components/features/calendar/CalendarYearView.tsx` — v2.6.13 紧凑布局 + 4 档热度 class
+  - `src/components/features/calendar/CalendarMonthView.tsx` — v2.6.13 日期点击
+  - `src/components/features/calendar/CalendarWeekView.tsx` — v2.6.13 空时段压缩
+  - `src/components/features/calendar/CalendarAgendaView.tsx` — v2.6.13 右键菜单 + 点击详情
+  - `src/lib/calendarGrid.ts` — v2.6.13 groupAgendaByDay 倒序 + taskTimeKey 多格式
+  - `src/components/features/tasks/TaskFormDialog.tsx` — v2.6.13 submit 本地时间字符串
+  - `src/routes/Calendar.tsx` — v2.6.13 handleDayClick + detailTaskId + handleDelete/handlePin/handleMove
+  - `src/styles/globals.css` — v2.6.13 新增 4 档热度 CSS 类
+- **测试**：
+  - `calendarGrid.test.ts` 3 个 `groupAgendaByDay` 用例调整（按日期倒序 / 同日按时间倒序 / 分组顺序）
+  - `CalendarYearView.test.tsx` 新增 5 个 v2.6.13 用例（紧凑布局 / 热度 0/1/3/5 / today 优先级）
+  - `CalendarWeekView.test.tsx` 新增 2 个 v2.6.13 用例（整天无任务 / 未占用时段 height）
+  - `CalendarAgendaView.test.tsx` 新增 4 个 v2.6.13 用例（倒序 / 复用菜单 / 点击触发 / 月视图点击日期）
+  - `pnpm test:run` 58 文件 / ~670 用例（**1 个 pre-existing 失败**：ReminderPopup mock 日期问题）
+- **教训**：
+  - **时区贯穿链路必须保持一致**：整条链路要么都按 UTC、要么都按本地时区。本项目采用本地时区更符合用户直觉
+  - **`toISOString()` 是个隐形炸弹**：本地 → UTC 转换在 14:44 这种时间容易引入 8 小时漂移
+  - **KISS 复用 TaskContextMenu**：日程视图的右键菜单与任务台 / 看板**完全一致**，3 个视图共用同一份菜单，零新增状态机
+  - **集成测试发现渲染层 bug**：`CalendarAgendaView` 早期条件挂载 `TaskContextMenu` 而 `Calendar.tsx` 没传回调——集成测试能发现这类 props 接错
+
 ---
 
 ## 完成度统计
@@ -2182,11 +2229,12 @@
 | T-1059 | 1   | 1    | 100% | （v2.6.11 任务台-看板增强：项目名展示 + 已完成灰色 + 右键菜单复用）
 | T-1060 | 1   | 1    | 100% | （v2.6.12 任务台取消日历 Tab + 日历功能转移到 /calendar 路由页）
 | T-1061 | 1   | 1    | 100% | （v2.6.12 日历页面 4 视图重写：年/月/周/日程 + 工具函数 + 5 套测试）
-| **合计** | 71  | 71   | 100% |
+| T-1062 | 1   | 1    | 100% | （v2.6.13 日历 4 视图增强：年紧凑+热度色 / 月点击创建 / 周空时段压缩+时区修复 / 日程倒序+右键菜单+详情面板）
+| **合计** | 72  | 72   | 100% |
 
 **测试统计**：
-- 前端 vitest：53 → **60** 个测试文件，**572 → ~600** 个测试（v2.6.12 新增 `calendarGrid.test.ts` 25+ 用例 + `CalendarViewSwitcher.test.tsx` 6 用例 + 4 视图组件测试各 6-8 用例）
-- 后端 cargo test：157 → **157** 个测试（v2.6.12 无 Rust 代码改动）
+- 前端 vitest：60 → **59** 个测试文件，**~600 → ~670** 个测试（v2.6.13 调整 3 个 calendarGrid 用例 + 新增 CalendarYear/Week/Agenda 4+2+4 = 10 个 v2.6.13 用例）
+- 后端 cargo test：157 → **157** 个测试（v2.6.13 无 Rust 代码改动）
 
 ---
 

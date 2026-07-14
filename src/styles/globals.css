@@ -455,3 +455,42 @@
     font-feature-settings: "tnum";
   }
 }
+
+/* =============================================================================
+ * v2.6.13：日历-年视图 GitHub 风格任务热度
+ *
+ * 设计：
+ * - 0 任务：透明（无背景色）
+ * - 1-2 任务：浅色（primary 20%）
+ * - 3-4 任务：中色（primary 40%）
+ * - 5+ 任务：深色（primary 70%）
+ * - today 优先级最高：与 heat-* 叠加时仍显示 today 高亮
+ * - 任务数 ≥ 1 时文字加粗，保证小格子可读
+ * ============================================================================= */
+@layer utilities {
+  .cal-year-heat-1 {
+    background-color: hsl(var(--primary) / 0.18);
+    color: hsl(var(--foreground));
+    font-weight: 500;
+  }
+  .cal-year-heat-2 {
+    background-color: hsl(var(--primary) / 0.18);
+    color: hsl(var(--foreground));
+    font-weight: 500;
+  }
+  .cal-year-heat-3 {
+    background-color: hsl(var(--primary) / 0.38);
+    color: hsl(var(--foreground));
+    font-weight: 600;
+  }
+  .cal-year-heat-4 {
+    background-color: hsl(var(--primary) / 0.38);
+    color: hsl(var(--foreground));
+    font-weight: 600;
+  }
+  .cal-year-heat-5 {
+    background-color: hsl(var(--primary) / 0.65);
+    color: hsl(var(--primary-foreground));
+    font-weight: 700;
+  }
+}

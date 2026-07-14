@@ -1,5 +1,5 @@
 /**
- * CalendarYearView 组件测试（v2.6.12 / T-1061）
+ * CalendarYearView 组件测试（v2.6.12 / T-1061 / v2.6.13 增强）
  *
  * 覆盖：
  * - 渲染 12 个月份标题
@@ -9,6 +9,8 @@
  * - 今天高亮（primary 色）
  * - 点击某天触发 onDayClick
  * - 非本月日期不显示
+ * - v2.6.13：紧凑布局（小内边距 + 小字号）
+ * - v2.6.13：任务热度颜色（GitHub 风格，0/1-2/3+/5+ 颜色深浅递增）
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
@@ -119,5 +121,60 @@ describe("CalendarYearView (v2.6.12)", () => {
     render(<CalendarYearView year={2026} tasks={[]} />);
     const day = screen.getByTestId("cal-year-day-2026-07-15");
     await expect(user.click(day)).resolves.not.toThrow();
+  });
+});
+
+describe("CalendarYearView (v2.6.13 增强)", () => {
+  it("紧凑布局：月份卡片内边距更小，日期数字小字号", () => {
+    const { container } = render(<CalendarYearView year={2026} tasks={[]} />);
+    const monthCard = container.querySelector('[data-testid="cal-year-month-0"]');
+    // v2.6.13 紧凑：内边距从 p-2 减到 p-1.5
+    expect(monthCard?.className).toMatch(/p-1\.5|p-1\b/);
+  });
+
+  it("任务热度颜色：0 任务无背景色", () => {
+    render(<CalendarYearView year={2026} tasks={[]} />);
+    const day = screen.getByTestId("cal-year-day-2026-07-15");
+    // 无任务：不应有"热"色 class（GitHub 风格 class 名）
+    expect(day.className).not.toMatch(/cal-year-heat-/);
+  });
+
+  it("任务热度颜色：1 任务浅色（cal-year-heat-1）", () => {
+    const t = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    render(<CalendarYearView year={2026} tasks={[t]} />);
+    const day = screen.getByTestId("cal-year-day-2026-07-15");
+    expect(day.className).toMatch(/cal-year-heat-1/);
+  });
+
+  it("任务热度颜色：3 任务中色（cal-year-heat-3）", () => {
+    const tasks = [
+      makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" }),
+      makeTask({ id: "t2", due_date: "2026-07-15T12:00:00" }),
+      makeTask({ id: "t3", due_date: "2026-07-15T18:00:00" }),
+    ];
+    render(<CalendarYearView year={2026} tasks={tasks} />);
+    const day = screen.getByTestId("cal-year-day-2026-07-15");
+    expect(day.className).toMatch(/cal-year-heat-3/);
+  });
+
+  it("任务热度颜色：5+ 任务深色（cal-year-heat-5）", () => {
+    const tasks = Array.from({ length: 6 }, (_, i) =>
+      makeTask({ id: `t${i}`, due_date: "2026-07-15T08:00:00" })
+    );
+    render(<CalendarYearView year={2026} tasks={tasks} />);
+    const day = screen.getByTestId("cal-year-day-2026-07-15");
+    expect(day.className).toMatch(/cal-year-heat-5/);
+  });
+
+  it("任务热度：今天有任务时，热度色与 today 高亮可叠加（today 优先级最高）", () => {
+    const today = new Date();
+    if (today.getFullYear() === 2026) {
+      const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      const t = makeTask({ id: "t1", due_date: `${key}T08:00:00` });
+      render(<CalendarYearView year={2026} tasks={[t]} />);
+      const cell = screen.getByTestId(`cal-year-day-${key}`);
+      // today 仍然高亮（primary 色）
+      expect(cell.className).toMatch(/bg-primary/);
+    }
   });
 });

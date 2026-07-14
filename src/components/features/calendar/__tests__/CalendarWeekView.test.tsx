@@ -1,5 +1,5 @@
 /**
- * CalendarWeekView 组件测试（v2.6.12 / T-1061）
+ * CalendarWeekView 组件测试（v2.6.12 / T-1061 / v2.6.13 增强）
  *
  * 覆盖：
  * - 渲染 7 个日期列头
@@ -8,6 +8,7 @@
  * - 无时间的任务在顶部"全天"区域
  * - 任务点击触发 onOpenDetail
  * - 跨月/跨年周正确处理
+ * - v2.6.13：时间段合并（无任务的连续小时压缩显示）
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
@@ -157,5 +158,43 @@ describe("CalendarWeekView (v2.6.12)", () => {
     // 背景 20% 透明 (33 hex = 20%)
     expect(block.style.backgroundColor).toBe("rgba(91, 91, 214, 0.2)");
     expect(block.style.borderLeft).toContain("3px solid");
+  });
+});
+
+describe("CalendarWeekView (v2.6.13 增强：时间段合并)", () => {
+  it("整天无任务时：所有 24 小时行均显示（KISS：保留时间轴）", () => {
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} />);
+    // 24 小时标签
+    for (let h = 0; h < 24; h++) {
+      expect(screen.getByText(`${String(h).padStart(2, "0")}:00`)).toBeInTheDocument();
+    }
+  });
+
+  it("有任务时：未占用时段在 data 属性中标记（'空时段压缩'）", () => {
+    // 只在 8-10 点有任务
+    const tasks = [
+      makeTask({ id: "t1", due_date: "2026-07-15T08:00:00", title: "晨会" }),
+    ];
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={tasks} projects={projects} />);
+    // 7-15 列下的 0-7 时段是空的，应标记 data-empty
+    const col = screen.getByTestId("cal-week-col-2026-07-15");
+    // 验证 0-7 时段有 data-empty 属性
+    const emptySlots = col.querySelectorAll('[data-empty="true"]');
+    expect(emptySlots.length).toBeGreaterThan(0);
+  });
+
+  it("未占用时段可视高度更小（节省屏幕空间）", () => {
+    const tasks = [
+      makeTask({ id: "t1", due_date: "2026-07-15T08:00:00", title: "晨会" }),
+    ];
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={tasks} projects={projects} />);
+    const col = screen.getByTestId("cal-week-col-2026-07-15");
+    // 占用时段（如 8 点行）应有更大的高度
+    const occupied = col.querySelector('[data-empty="false"]') as HTMLElement | null;
+    const empty = col.querySelector('[data-empty="true"]') as HTMLElement | null;
+    if (occupied && empty) {
+      // 占用时段高度 > 空时段高度
+      expect(parseFloat(occupied.style.height || "0")).toBeGreaterThan(parseFloat(empty.style.height || "0"));
+    }
   });
 });

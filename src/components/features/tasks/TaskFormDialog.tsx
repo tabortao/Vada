@@ -69,9 +69,14 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       description: description || null,
       project_id: projectId || null,
       priority,
-      due_date: dueDate ? new Date(dueDate).toISOString() : null,
-      // 空字符串 → 传 null（后端 create 用默认创建时间；update 不改）
-      started_at: startedAt ? new Date(startedAt).toISOString() : null,
+      // v2.6.13：datetime-local 是本地时间（如 "2026-07-15T14:44"）。
+      // 不要 toISOString() —— 那会把本地时间转 UTC 字符串，时区差会导致
+      // 周视图把任务时间显示成"凌晨"而非实际选择的时间。
+      // 直接传 "YYYY-MM-DDTHH:mm" 格式（无 Z 后缀），前端 calendarGrid 按本地时区解析。
+      // 如果带秒数（编辑模式从 task.due_date 来），截到 16 字符去掉秒。
+      due_date: dueDate ? (dueDate.length > 16 ? dueDate.slice(0, 16) : dueDate) : null,
+      // 同上：started_at 也不做 UTC 转换
+      started_at: startedAt ? (startedAt.length > 16 ? startedAt.slice(0, 16) : startedAt) : null,
       inbox: !projectId,
       // 仅编辑时传 status（新建固定 todo 由后端处理）
       ...(task ? { status } : {}),

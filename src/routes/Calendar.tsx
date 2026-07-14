@@ -1,18 +1,21 @@
 /**
- * 日历页面（侧边栏入口）— v2.6.12 / T-1061 重写
+ * 日历页面（侧边栏入口）— v2.6.12 / T-1061 重写 / v2.6.13 增强
  *
  * 学习滴答清单日历（参考 docs/Reference/滴答清单/20260714_*.png）：
  * - 4 视图切换：年 / 月 / 周 / 日程
  * - 视图切换器位于内容区上方居中（CalendarViewSwitcher 组件）
  * - 顶部 TopBar 保留
  * - 集成 TaskFormDialog：+ 新建 / 点击日期时打开，due_date 预填
+ * - 集成 TaskDetailPanel：点击任务时展开详情面板（与任务台一致）
+ * - v2.6.13：日程视图任务右击 → TaskContextMenu（编辑 / 复制 / 置顶 / 移动 / 删除）
  *
  * 数据流：
  * - useProjects + useTasks 拉取所有数据
  * - useUpdateTask 编辑任务
  * - useCreateTask 新建任务
+ * - useDeleteTask / useMoveTask 提供右键菜单的删除 / 移动能力
  */
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Plus, ChevronLeft, ChevronRight, Calendar as CalendarIcon } from "lucide-react";
 import { TopBar } from "@/components/layout/TopBar";
 import { Button } from "@/components/ui/button";
@@ -25,10 +28,18 @@ import {
   type CalendarViewMode,
 } from "@/components/features/calendar/CalendarViewSwitcher";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
-import { useTasks, useCreateTask, useUpdateTask } from "@/hooks/useTasks";
+import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
+import {
+  useTasks,
+  useCreateTask,
+  useUpdateTask,
+  useDeleteTask,
+  useMoveTask,
+} from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { cnMonth, cnMonthRange, startOfWeek } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 /** 当前视图的指示标签（用于 TopBar 副标题） */
 function viewLabel(mode: CalendarViewMode, cursor: Date): string {
@@ -48,6 +59,9 @@ export function CalendarPage() {
   const { data: tasks = [] } = useTasks();
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
+  const deleteTask = useDeleteTask();
+  const moveTask = useMoveTask();
+  const confirm = useConfirm();
 
   // 视图模式：默认月视图
   const [viewMode, setViewMode] = useState<CalendarViewMode>("month");
@@ -59,6 +73,26 @@ export function CalendarPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   /** 新建时的预填 due_date（YYYY-MM-DDTHH:mm） */
   const [presetDueDate, setPresetDueDate] = useState<string | null>(null);
+
+  // v2.6.13：任务详情面板（点击任务时打开，与任务台 Tasks.tsx 一致）
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+
+  // 详情任务对象 + 项目名（用于面板 header）
+  const detailTask = detailTaskId ? tasks.find((x) => x.id === detailTaskId) ?? null : null;
+  const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const detailProjectName = detailTask?.project_id
+    ? projectMap.get(detailTask.project_id)?.name
+    : "收件箱";
+
+  // Esc 键关闭详情面板（与任务台 Tasks.tsx 一致）
+  useEffect(() => {
+    if (!detailTaskId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailTaskId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailTaskId]);
 
   const handleEdit = (taskId: string) => {
     const t = tasks.find((x) => x.id === taskId);
@@ -85,6 +119,41 @@ export function CalendarPage() {
     setPresetDueDate(null);
     setEditingTask(null);
     setDialogOpen(true);
+  };
+
+  // v2.6.13：日程视图的右键菜单回调
+  const handleOpenDetail = (taskId: string) => {
+    setDetailTaskId(taskId);
+  };
+
+  /** 置顶 / 取消置顶（v2.6.13：复用任务台语义） */
+  const handlePin = (taskId: string) => {
+    const t = tasks.find((x) => x.id === taskId);
+    if (t) {
+      updateTask.mutate({ id: taskId, input: { is_favorite: !t.is_favorite } });
+    }
+  };
+
+  /** 移动到项目（v2.6.13：复用任务台语义） */
+  const handleMove = (taskId: string, projectId: string | null) => {
+    moveTask.mutate({ id: taskId, projectId });
+  };
+
+  /** 删除任务（v2.6.13：先确认再删） */
+  const handleDelete = async (taskId: string) => {
+    const t = tasks.find((x) => x.id === taskId);
+    if (!t) return;
+    const ok = await confirm({
+      title: "删除任务",
+      description: `确定删除任务「${t.title}」？\n\n此操作不可撤销。`,
+      variant: "danger",
+      confirmText: "确认删除",
+    });
+    if (ok) {
+      deleteTask.mutate(taskId);
+      // 关闭详情面板（如果正在显示）
+      setDetailTaskId((cur) => (cur === taskId ? null : cur));
+    }
   };
 
   /** 上一期间：年减 1 / 月减 1 / 周减 7 天 / 日程减 1 月 */
@@ -165,8 +234,8 @@ export function CalendarPage() {
         </div>
 
         {/* 内容区：根据 viewMode 渲染 4 视图之一 */}
-        <div className="flex-1 overflow-auto p-4">
-          <div className="mx-auto h-full max-w-6xl">
+        <div className="flex-1 overflow-hidden p-3">
+          <div className="h-full">
             {viewMode === "year" && (
               <CalendarYearView
                 year={cursor.getFullYear()}
@@ -196,6 +265,10 @@ export function CalendarPage() {
                 tasks={tasks}
                 projects={projects}
                 onEdit={handleEdit}
+                onOpenDetail={handleOpenDetail}
+                onDelete={handleDelete}
+                onPin={handlePin}
+                onMove={handleMove}
               />
             )}
           </div>
@@ -223,6 +296,25 @@ export function CalendarPage() {
           } else {
             await createTask.mutateAsync(finalInput);
           }
+        }}
+      />
+
+      {/* v2.6.13：任务详情面板（点击任务触发，Esc / 遮罩关闭） */}
+      {detailTaskId && (
+        <div
+          className="fixed inset-0 z-30 bg-black/20"
+          onClick={() => setDetailTaskId(null)}
+          data-testid="task-detail-backdrop"
+        />
+      )}
+      <TaskDetailPanel
+        task={detailTask}
+        projectName={detailProjectName}
+        onClose={() => setDetailTaskId(null)}
+        onEdit={(t) => {
+          setDetailTaskId(null);
+          setEditingTask(t);
+          setDialogOpen(true);
         }}
       />
     </>

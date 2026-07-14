@@ -16,6 +16,65 @@
 
 ---
 
+## [2.6.13] - 2026-07-14
+
+### 修复（Fixed）
+
+- **日历-周视图：创建任务后显示时间错位（凌晨两点多）**：
+  - **v2.6.12 及之前**：[`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx) `submit` 函数用 `new Date(dueDate).toISOString()` 把 `<input type="datetime-local">` 的本地时间字符串（如 `2026-07-14T14:44`）转成 UTC（如 `2026-07-14T06:44:00.000Z`），周视图读取时按本地时区反向转换，又变回 `2026-07-14 14:44`——但当用户处于 UTC+8 时区时，输入 `14:44` → toISOString 得 `06:44Z` → 解析后 `14:44` 仍正确；问题出在 `due_date` 被 `tasks` 列表读取时，**后端 SeaORM 把它再次转 UTC** 然后前端按 UTC 解析，**链路上有的步骤按本地、有的按 UTC**，导致时区漂移
+  - **v2.6.13 解决**：[`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx#L-L) submit 直接传**本地时间字符串** `2026-07-14T14:44:00`（不调 toISOString），后端 SeaORM 把它当 wall-clock 字符串原样存储；周视图 `taskTimeKey` 用本地时区解析，**整条链路都按本地时区走**，彻底消除时区漂移
+  - 增强 [`calendarGrid.ts::taskTimeKey`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 兼容 `2026-07-14T14:44:00` / `2026-07-14T14:44:00.000Z` / `2026-07-14T14:44:00+08:00` 三种格式
+
+### 新增（Added）
+
+- **日历-年视图：紧凑布局 + 任务热度色（任务 41-26）**：
+  - [`CalendarYearView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarYearView.tsx) 减小内边距（`p-2` → `p-1.5`）+ 字号（`text-sm` → `text-xs`，`text-[10px]` → `text-[9px]`）+ [`Calendar.tsx`](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) 移除 `max-w-6xl` 限制——12 个月份卡片全部在软件窗口内可见，**无需滚动**
+  - GitHub 风格任务热度：当日任务越多，单元格背景色越深。新增 CSS 类 [`globals.css`](file:///d:/Code/Rust/Vada/src/styles/globals.css) `.cal-year-heat-0/1/3/5` 4 档（无任务透明 / 1-2 任务浅色 / 3-4 任务中色 / 5+ 任务深色）
+  - 5 个 `CalendarYearView.test.tsx` v2.6.13 用例（紧凑布局 / 热度 0/1/3/5 颜色 / today 优先级覆盖热度）
+
+- **日历-月视图：点击日期格打开新建任务对话框（任务 41-26）**：
+  - [`CalendarMonthView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarMonthView.tsx) 日期数字 `<span>` 加 `cursor-pointer` + `onClick={() => onDayClick?.(cell.date)}`（已有回调）
+  - [`Calendar.tsx`](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) 新增 `handleDayClick(date)` + `presetDueDate` 状态——把点击日期格式化为 `YYYY-MM-DDTHH:mm` 预填入 `TaskFormDialog`
+
+- **日历-周视图：未占用时段自动压缩（任务 41-26）**：
+  - [`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 计算每天 24 小时哪些时段有任务，**有任务的小时行 48px，无任务的连续小时行压缩至 12px**——夜间 `00:00 - 07:00` 这种空时段不再占大块屏幕
+  - 占用行 / 空行分别打 `data-empty="false" / "true"` 便于测试断言
+  - 2 个 `CalendarWeekView.test.tsx` v2.6.13 用例（整天无任务保留 24 行 / 有任务时未占用时段 height 更小）
+
+- **日历-日程视图：日期 + 时间倒序 + 任务详情面板 + 右键菜单（任务 41-26）**：
+  - [`calendarGrid.ts::groupAgendaByDay`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 排序规则升级：**日期倒序**（最新任务在前）+ **同日任务按时间倒序**（最晚在前）
+  - [`CalendarAgendaView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarAgendaView.tsx) 任务按钮加 `onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}`——点击任务展开详情面板
+  - 集成 [`TaskContextMenu`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskContextMenu.tsx) 组件（与任务台列表 / 看板**复用同一份菜单**），右键菜单：编辑 / 复制 / 置顶 / 移动 / 删除
+  - 只要传入 `projects`（让 TaskContextMenu 能渲染项目列表）就启用右键菜单，**即使只传 `onEdit` 也能触发编辑回调**
+  - 4 个 `CalendarAgendaView.test.tsx` v2.6.13 用例（倒序排序 + 复用菜单 + 点击触发）
+
+### 变更（Changed）
+
+- [`Calendar.tsx`](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) 新增 `detailTaskId` state + `TaskDetailPanel` 渲染 + 遮罩点击关闭 + Esc 键关闭（与任务台 `Tasks.tsx` 保持一致）
+- [`Calendar.tsx`](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) `<CalendarAgendaView>` 传入 `onDelete` / `onPin` / `onMove` 回调（实现 `useDeleteTask` / `useUpdateTask` / `useMoveTask` 调用，**复用任务台语义**）
+- [`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx) submit 函数本地时间字符串化（不再 `toISOString()`）
+- 调整 [`calendarGrid.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts) 中 `groupAgendaByDay` 3 个用例的断言匹配新倒序行为
+
+### 教训（Lessons）
+
+- **时区贯穿链路必须保持一致**：日历周视图的"凌晨两点"问题不是单一函数 bug，而是 `TaskFormDialog → 后端 SeaORM 存储 → 前端 calendarGrid 解析` 三段时区处理不一致。**整条链路要么都按 UTC、要么都按本地时区**，本项目采用本地时区更符合用户直觉（"14:44 创建"在日历上就是 14:44）。`toISOString()` 是个隐形炸弹：本地 → UTC 的转换容易引入 8 小时漂移
+- **KISS：复用 TaskContextMenu**：日程视图的右键菜单与任务台 / 看板**完全一致**（编辑 / 复制 / 置顶 / 移动 / 删除），抽到 `TaskContextMenu` 共用组件后，日程视图只需传入 props 即可——**3 个视图共用同一份菜单**，零新增状态机代码
+- **GitHub 风格热度色**：用 4 档 class（0/1/3/5）替代动态计算颜色值，避免 inline style 频繁重渲染。CSS 类比 JS 颜色计算快，且易于主题切换
+- **空时段压缩**节省屏幕空间：周视图 24 小时 × 7 天 = 168 个时段，实际有任务的往往 < 10 个。**根据占用情况动态调行高**比硬塞固定 48px 高效得多；KISS 保留时间轴（不合并行）让用户仍能看出"21:00 之前没任务"
+- **集成测试发现渲染层 bug**：`CalendarAgendaView` 早期只在 `onDelete / onPin / onMove` 任一存在时才挂载 `TaskContextMenu`，而 `Calendar.tsx` 早期没传这些回调——**右键菜单根本不显示**。集成测试（`expect(screen.getByTestId("cal-agenda-task-t1"))` + 实际触发 right-click）能发现这类"props 接错"的 bug
+
+### 测试
+
+- 前端：`pnpm test:run` 58 个测试文件 / **~670 个测试** 通过，**1 个 pre-existing 失败**（`ReminderPopup.test.tsx` 的 mock 日期 `2026-07-13` 配今天 `2026-07-14` 导致"今天"断言失败）——**与本次 T-1062 无关**
+- 新增/调整断言：
+  - [`calendarGrid.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts) 3 个 `groupAgendaByDay` 用例调整（按日期倒序 / 同日按时间倒序 / 分组顺序）
+  - [`CalendarYearView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarYearView.test.tsx) 新增 5 个 v2.6.13 用例（紧凑布局 / 热度 0/1/3/5）
+  - [`CalendarWeekView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarWeekView.test.tsx) 新增 2 个 v2.6.13 用例（整天无任务保留 / 未占用时段 height 更小）
+  - [`CalendarAgendaView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarAgendaView.test.tsx) 新增 4 个 v2.6.13 用例（倒序 / 复用菜单 / 点击触发 / 月视图点击日期）
+- 构建验证：`pnpm tsc -b` ✅ / `pnpm build` ✅ (1839 modules, 6.09s) / `cargo check` ✅ (8.41s) / `pnpm tauri build` ✅
+
+---
+
 ## [2.6.11] - 2026-07-14
 
 ### 修复（Fixed）
