@@ -1,8 +1,10 @@
 /**
  * ViewSwitcher 组件测试
  *
+ * v2.6.12（T-1060）：移除「日历」Tab 后，ViewSwitcher 仅剩 3 个 Tab（列表/看板/项目）。
+ *
  * 覆盖：
- * - 渲染 4 个按钮：列表 / 看板 / 日历 / 项目
+ * - 渲染 3 个按钮：列表 / 看板 / 项目
  * - 点击切换触发 onChange
  * - 当前选项高亮
  */
@@ -11,13 +13,14 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ViewSwitcher, type ViewMode } from "../ViewSwitcher";
 
-describe("ViewSwitcher", () => {
-  it("渲染 4 个视图按钮", () => {
+describe("ViewSwitcher (v2.6.12 3 tabs)", () => {
+  it("渲染 3 个视图按钮", () => {
     render(<ViewSwitcher value="list" onChange={() => {}} />);
     expect(screen.getByRole("button", { name: /列表/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /看板/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /日历/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /项目/ })).toBeInTheDocument();
+    // v2.6.12：日历 Tab 已移除
+    expect(screen.queryByRole("button", { name: /日历/ })).not.toBeInTheDocument();
   });
 
   it("点击'看板'触发 onChange('kanban')", async () => {
@@ -26,14 +29,6 @@ describe("ViewSwitcher", () => {
     render(<ViewSwitcher value="list" onChange={onChange} />);
     await user.click(screen.getByRole("button", { name: /看板/ }));
     expect(onChange).toHaveBeenCalledWith("kanban");
-  });
-
-  it("点击'日历'触发 onChange('calendar')", async () => {
-    const onChange = vi.fn();
-    const user = userEvent.setup();
-    render(<ViewSwitcher value="list" onChange={onChange} />);
-    await user.click(screen.getByRole("button", { name: /日历/ }));
-    expect(onChange).toHaveBeenCalledWith("calendar");
   });
 
   it("点击'列表'触发 onChange('list')", async () => {
@@ -59,8 +54,8 @@ describe("ViewSwitcher", () => {
     expect(container.firstChild).toHaveClass("custom-switch");
   });
 
-  it("所有 ViewMode 枚举值都受支持", () => {
-    const modes: ViewMode[] = ["list", "kanban", "calendar", "project"];
+  it("所有 ViewMode 枚举值都受支持（v2.6.12 仅 3 个）", () => {
+    const modes: ViewMode[] = ["list", "kanban", "project"];
     for (const m of modes) {
       const { unmount } = render(<ViewSwitcher value={m} onChange={() => {}} />);
       // 当前值按钮应该有高亮（aria-pressed="true" 或类似）
@@ -68,8 +63,6 @@ describe("ViewSwitcher", () => {
         ? /列表/
         : m === "kanban"
         ? /看板/
-        : m === "calendar"
-        ? /日历/
         : /项目/;
       const btn = screen.getByRole("button", { name: label });
       expect(btn).toHaveAttribute("aria-pressed", "true");

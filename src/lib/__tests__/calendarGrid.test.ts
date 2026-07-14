@@ -1,0 +1,362 @@
+/**
+ * calendarGrid 工具函数测试（v2.6.12 / T-1061）
+ *
+ * 覆盖：
+ * - taskDayKey：due_date / created_at 兜底 / null 安全
+ * - taskTimeKey：含 T 部分返回 HH:mm，否则 null
+ * - buildMonthGrid：6×7 = 42 格，首列周一
+ * - buildYearMonths：12 个月正确
+ * - buildWeekColumns：7 列正确
+ * - groupAgendaByDay：按 dayKey 排序、空数组、相对标签
+ * - 工具函数：dateKey / daysInMonth / firstDayOfMonthWeekday / startOfWeek / isoWeekNumber
+ */
+import { describe, it, expect } from "vitest";
+import {
+  taskDayKey,
+  taskTimeKey,
+  buildMonthGrid,
+  buildYearMonths,
+  buildWeekColumns,
+  groupAgendaByDay,
+  dateKey,
+  daysInMonth,
+  firstDayOfMonthWeekday,
+  startOfWeek,
+  isoWeekNumber,
+  cnWeekday,
+  cnMonth,
+  cnMonthRange,
+  WEEKDAY_LABELS,
+  MONTH_LABELS,
+} from "../calendarGrid";
+import type { Task } from "@/types/task";
+
+function makeTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: "t1",
+    project_id: null,
+    title: "T1",
+    description: null,
+    priority: 2,
+    status: "todo",
+    due_date: null,
+    started_at: null,
+    completed_at: null,
+    estimated_minutes: null,
+    actual_minutes: 0,
+    is_favorite: false,
+    inbox: true,
+    created_at: "2026-07-01T00:00:00.000Z",
+    updated_at: "2026-07-01T00:00:00.000Z",
+    tag_ids: [],
+    ...overrides,
+  };
+}
+
+describe("taskDayKey", () => {
+  it("due_date 优先", () => {
+    const t = makeTask({ due_date: "2026-07-15T08:00:00.000Z", created_at: "2026-07-01T00:00:00.000Z" });
+    expect(taskDayKey(t)).toBe("2026-07-15");
+  });
+
+  it("无 due_date 兜底到 created_at", () => {
+    const t = makeTask({ due_date: null, created_at: "2026-07-05T08:30:00.000Z" });
+    expect(taskDayKey(t)).toBe("2026-07-05");
+  });
+
+  it("都为空返回 null", () => {
+    const t = makeTask({ due_date: null, created_at: null as unknown as string });
+    expect(taskDayKey(t)).toBeNull();
+  });
+
+  it("无效日期返回 null", () => {
+    const t = makeTask({ due_date: "not-a-date" });
+    expect(taskDayKey(t)).toBeNull();
+  });
+});
+
+describe("taskTimeKey", () => {
+  it("含 T 部分返回 HH:mm", () => {
+    const t = makeTask({ due_date: "2026-07-15T08:30:00.000Z" });
+    // 注意：本地时区转换（机器是 +08:00 / UTC 转换后 = 16:30）
+    // 因此断言应该接受 16:30 或 08:30，取决于本地时区
+    const r = taskTimeKey(t);
+    expect(r).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  it("只有日期部分（无 T）返回 null", () => {
+    const t = makeTask({ due_date: "2026-07-15" });
+    expect(taskTimeKey(t)).toBeNull();
+  });
+
+  it("无 due_date 返回 null", () => {
+    const t = makeTask({ due_date: null });
+    expect(taskTimeKey(t)).toBeNull();
+  });
+
+  it("无效日期返回 null", () => {
+    const t = makeTask({ due_date: "garbage" });
+    expect(taskTimeKey(t)).toBeNull();
+  });
+});
+
+describe("dateKey", () => {
+  it("本地时区格式化为 YYYY-MM-DD", () => {
+    const d = new Date(2026, 6, 15); // 2026-07-15
+    expect(dateKey(d)).toBe("2026-07-15");
+  });
+});
+
+describe("daysInMonth", () => {
+  it("7 月有 31 天", () => {
+    expect(daysInMonth(2026, 6)).toBe(31);
+  });
+  it("2 月非闰年 28 天", () => {
+    expect(daysInMonth(2026, 1)).toBe(28);
+  });
+  it("2 月闰年 29 天", () => {
+    expect(daysInMonth(2024, 1)).toBe(29);
+  });
+});
+
+describe("firstDayOfMonthWeekday", () => {
+  it("返回 0-6", () => {
+    expect(firstDayOfMonthWeekday(2026, 6)).toBeGreaterThanOrEqual(0);
+    expect(firstDayOfMonthWeekday(2026, 6)).toBeLessThanOrEqual(6);
+  });
+});
+
+describe("startOfWeek", () => {
+  it("返回周一（getDay=1）", () => {
+    // 2026-07-15 是周三
+    const d = new Date(2026, 6, 15);
+    const monday = startOfWeek(d);
+    expect(monday.getDay()).toBe(1);
+    // 同一周（2026-07-13 周一）
+    expect(dateKey(monday)).toBe("2026-07-13");
+  });
+
+  it("周日也回到本周周一", () => {
+    // 2026-07-19 是周日
+    const d = new Date(2026, 6, 19);
+    const monday = startOfWeek(d);
+    expect(monday.getDay()).toBe(1);
+    expect(dateKey(monday)).toBe("2026-07-13");
+  });
+});
+
+describe("isoWeekNumber", () => {
+  it("返回 1-53", () => {
+    const w = isoWeekNumber(new Date(2026, 6, 15));
+    expect(w).toBeGreaterThanOrEqual(1);
+    expect(w).toBeLessThanOrEqual(53);
+  });
+});
+
+describe("buildMonthGrid", () => {
+  it("返回 42 格（6×7）", () => {
+    const cells = buildMonthGrid(2026, 6, []);
+    expect(cells).toHaveLength(42);
+  });
+
+  it("首列是周一", () => {
+    const cells = buildMonthGrid(2026, 6, []);
+    expect(cells[0].date.getDay()).toBe(1);
+  });
+
+  it("本月日期 inMonth = true", () => {
+    const cells = buildMonthGrid(2026, 6, []);
+    const july15 = cells.find((c) => c.key === "2026-07-15");
+    expect(july15?.inMonth).toBe(true);
+  });
+
+  it("上月日期 inMonth = false", () => {
+    const cells = buildMonthGrid(2026, 6, []);
+    const june30 = cells.find((c) => c.key === "2026-06-30");
+    expect(june30?.inMonth).toBe(false);
+  });
+
+  it("周末 isWeekend = true", () => {
+    const cells = buildMonthGrid(2026, 6, []);
+    // 2026-07-05 是周日
+    const sun = cells.find((c) => c.key === "2026-07-05");
+    expect(sun?.isWeekend).toBe(true);
+  });
+
+  it("工作日 isWeekend = false", () => {
+    const cells = buildMonthGrid(2026, 6, []);
+    // 2026-07-15 是周三
+    const wed = cells.find((c) => c.key === "2026-07-15");
+    expect(wed?.isWeekend).toBe(false);
+  });
+
+  it("任务按 dayKey 桶到对应格", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00.000Z", title: "A" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T12:00:00.000Z", title: "B" });
+    const cells = buildMonthGrid(2026, 6, [t1, t2]);
+    const july15 = cells.find((c) => c.key === "2026-07-15");
+    expect(july15?.tasks).toHaveLength(2);
+  });
+
+  it("无 dayKey 的任务不出现在任何格", () => {
+    const t = makeTask({ id: "t1", due_date: null, created_at: null as unknown as string });
+    const cells = buildMonthGrid(2026, 6, [t]);
+    expect(cells.every((c) => c.tasks.length === 0)).toBe(true);
+  });
+});
+
+describe("buildYearMonths", () => {
+  it("返回 12 个月", () => {
+    const months = buildYearMonths(2026, []);
+    expect(months).toHaveLength(12);
+  });
+
+  it("monthIdx 顺序 0-11", () => {
+    const months = buildYearMonths(2026, []);
+    expect(months.map((m) => m.monthIdx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it("label 对应中文月份", () => {
+    const months = buildYearMonths(2026, []);
+    expect(months[0].label).toBe("一月");
+    expect(months[6].label).toBe("七月");
+    expect(months[11].label).toBe("十二月");
+  });
+
+  it("每月含 42 格小月历", () => {
+    const months = buildYearMonths(2026, []);
+    for (const m of months) {
+      expect(m.cells).toHaveLength(42);
+    }
+  });
+});
+
+describe("buildWeekColumns", () => {
+  it("返回 7 列", () => {
+    const monday = new Date(2026, 6, 13); // 2026-07-13 周一
+    const cols = buildWeekColumns(monday, []);
+    expect(cols).toHaveLength(7);
+  });
+
+  it("第一列是给定的周一", () => {
+    const monday = new Date(2026, 6, 13);
+    const cols = buildWeekColumns(monday, []);
+    expect(cols[0].key).toBe("2026-07-13");
+  });
+
+  it("最后一列是周日", () => {
+    const monday = new Date(2026, 6, 13);
+    const cols = buildWeekColumns(monday, []);
+    expect(cols[6].key).toBe("2026-07-19");
+  });
+
+  it("weekdayLabel 中文", () => {
+    const monday = new Date(2026, 6, 13);
+    const cols = buildWeekColumns(monday, []);
+    expect(cols[0].weekdayLabel).toBe("周一");
+    expect(cols[6].weekdayLabel).toBe("周日");
+  });
+
+  it("任务分桶到对应列", () => {
+    const monday = new Date(2026, 6, 13);
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00.000Z" });
+    const cols = buildWeekColumns(monday, [t1]);
+    // 2026-07-15 是周三
+    expect(cols[2].tasks).toHaveLength(1);
+  });
+
+  it("跨月/跨年日期处理", () => {
+    // 2026-08-31 是周一，往后 6 天跨入 9 月
+    const monday = new Date(2026, 7, 31);
+    const cols = buildWeekColumns(monday, []);
+    expect(cols[0].key).toBe("2026-08-31");
+    expect(cols[6].key).toBe("2026-09-06");
+  });
+});
+
+describe("groupAgendaByDay", () => {
+  it("空任务返回空数组", () => {
+    expect(groupAgendaByDay([])).toEqual([]);
+  });
+
+  it("按天分组", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00.000Z" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T12:00:00.000Z" });
+    const t3 = makeTask({ id: "t3", due_date: "2026-07-20T08:00:00.000Z" });
+    const groups = groupAgendaByDay([t1, t2, t3]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].tasks).toHaveLength(2);
+    expect(groups[1].tasks).toHaveLength(1);
+  });
+
+  it("按日期升序", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-20T00:00:00.000Z" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T00:00:00.000Z" });
+    const groups = groupAgendaByDay([t1, t2]);
+    expect(groups[0].key).toBe("2026-07-15");
+    expect(groups[1].key).toBe("2026-07-20");
+  });
+
+  it("同日任务按时间排序", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T12:00:00.000Z" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00.000Z" });
+    const groups = groupAgendaByDay([t1, t2]);
+    // 8:00 应在 12:00 之前
+    expect(groups[0].tasks[0].id).toBe("t2");
+  });
+
+  it("有时间的任务排在无时间任务之前", () => {
+    const t1 = makeTask({ id: "t1", due_date: null }); // 无时间
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00.000Z" });
+    // 两者都在 7-15
+    t1.created_at = "2026-07-15T00:00:00.000Z";
+    const groups = groupAgendaByDay([t1, t2]);
+    expect(groups[0].tasks[0].id).toBe("t2");
+  });
+
+  it("跳过无 dayKey 的任务", () => {
+    const t = makeTask({ id: "t1", due_date: null, created_at: null as unknown as string });
+    expect(groupAgendaByDay([t])).toEqual([]);
+  });
+
+  it("relativeLabel 今天", () => {
+    const today = new Date();
+    const t = makeTask({ id: "t1", due_date: today.toISOString() });
+    const groups = groupAgendaByDay([t]);
+    expect(groups[0].relativeLabel).toBe("今天");
+  });
+
+  it("dayOfMonth 是纯数字字符串", () => {
+    const t = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00.000Z" });
+    const groups = groupAgendaByDay([t]);
+    expect(groups[0].dayOfMonth).toBe("15");
+  });
+});
+
+describe("中文辅助函数", () => {
+  it("cnWeekday", () => {
+    expect(cnWeekday(new Date(2026, 6, 13))).toBe("周一");
+    expect(cnWeekday(new Date(2026, 6, 19))).toBe("周日");
+  });
+  it("cnMonth", () => {
+    expect(cnMonth(new Date(2026, 6, 15))).toBe("7月");
+    expect(cnMonth(new Date(2026, 11, 1))).toBe("12月");
+  });
+  it("cnMonthRange 同月", () => {
+    expect(cnMonthRange(new Date(2026, 8, 4), new Date(2026, 8, 10))).toBe("9月4日 - 10日");
+  });
+  it("cnMonthRange 跨月", () => {
+    expect(cnMonthRange(new Date(2026, 7, 31), new Date(2026, 8, 6))).toBe("8月31日 - 9月6日");
+  });
+});
+
+describe("常量", () => {
+  it("WEEKDAY_LABELS 中文 7 天", () => {
+    expect(WEEKDAY_LABELS).toEqual(["一", "二", "三", "四", "五", "六", "日"]);
+  });
+  it("MONTH_LABELS 中文 12 月", () => {
+    expect(MONTH_LABELS).toHaveLength(12);
+    expect(MONTH_LABELS[0]).toBe("一月");
+    expect(MONTH_LABELS[11]).toBe("十二月");
+  });
+});

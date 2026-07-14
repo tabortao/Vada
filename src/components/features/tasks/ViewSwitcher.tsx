@@ -1,15 +1,16 @@
 /**
  * ViewSwitcher 组件
  *
- * 任务台视图切换器（4 选项）：列表 / 看板 / 日历 / 项目。
+ * 任务台视图切换器（3 选项）：列表 / 看板 / 项目。
  * 受控组件（value + onChange）。
  *
- * v2.1.0 新增「项目」Tab：按 年-周-项目-任务 4 级层级展示。
+ * v2.6.12（T-1060）：移除「日历」Tab。日历功能转移到 /calendar 路由页
+ * （4 视图：年/月/周/日程，由 CalendarViewSwitcher 控制），与任务台并列。
  */
-import { List, KanbanSquare, CalendarDays, FolderTree } from "lucide-react";
+import { List, KanbanSquare, FolderTree } from "lucide-react";
 import { cn } from "@/lib/cn";
 
-export type ViewMode = "list" | "kanban" | "calendar" | "project";
+export type ViewMode = "list" | "kanban" | "project";
 
 interface Props {
   value: ViewMode;
@@ -20,7 +21,6 @@ interface Props {
 const OPTIONS: { key: ViewMode; label: string; icon: typeof List }[] = [
   { key: "list", label: "列表", icon: List },
   { key: "kanban", label: "看板", icon: KanbanSquare },
-  { key: "calendar", label: "日历", icon: CalendarDays },
   { key: "project", label: "项目", icon: FolderTree },
 ];
 

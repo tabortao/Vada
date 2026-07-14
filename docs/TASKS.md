@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-13（v2.6.9：任务 41-23 稍后提醒独立子窗口位置最终修正 - 弹窗完全位于主弹窗上方，底部紧贴主弹窗顶部）
+> 上次更新：2026-07-14（v2.6.12：任务台取消日历 Tab + 日历页面 4 视图重写：年/月/周/日程）
 
 ---
 
@@ -2094,6 +2094,53 @@
 
 ---
 
+### T-1060：任务台取消日历 Tab ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.12）
+- **工时**：~10 min
+- **内容**：
+  - 任务台 ViewSwitcher 由 4 选项（列表/看板/项目/日历）缩窄为 3 选项（列表/看板/项目）
+  - 删除 `Tasks.tsx` 中 `viewMode === "calendar"` 分支
+  - 日历功能转移到 `/calendar` 路由页（与任务台并列），4 视图切换在 `CalendarViewSwitcher` 中
+  - 删除的代码：
+    - `ViewSwitcher.tsx`：`CalendarDays` import / `"calendar"` 选项
+    - `Tasks.tsx`：`CalendarView` import / calendar 分支
+  - 修改的测试：`ViewSwitcher.test.tsx`（4 选项 → 3 选项；6 个测试用例）
+- **测试**：`pnpm test:run` 6 个 ViewSwitcher 用例全过
+
+### T-1061：日历页面 4 视图重写 ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.12）
+- **工时**：~3h
+- **内容**：
+  - 学习滴答清单日历（参考 `docs/Reference/滴答清单/20260714_*.png`）
+  - 4 视图：年视图 / 月视图 / 周视图 / 日程视图
+  - 视图切换器位置：内容区上方居中（与滴答清单风格一致）
+  - 抽离工具函数 `src/lib/calendarGrid.ts`（4 视图共用纯函数）
+  - 新增 5 个组件 + 1 个路由 + 5 套测试
+  - 路由 `Calendar.tsx` 重写：日期导航（上一期间/今天/下一期间）+ TaskFormDialog 集成
+  - 关键设计：
+    - 任务日期键 `taskDayKey` 按本地时区（避免 UTC 跨日错位）
+    - 时间键 `taskTimeKey` 解析 `due_date` 含 T 部分
+    - 项目颜色映射统一走 `getProjectDisplayColor`
+    - 日程视图「今天/明天/昨天」相对标签
+    - 周视图 7 列顶部「周几 + 日期」，当天 primary 色高亮
+- **产出**：
+  - `src/components/features/calendar/CalendarViewSwitcher.tsx` — 4 选项胶囊切换器
+  - `src/components/features/calendar/CalendarYearView.tsx` — 4×3 网格 12 个月小月历
+  - `src/components/features/calendar/CalendarMonthView.tsx` — 6×7 网格 + 任务按日分布
+  - `src/components/features/calendar/CalendarWeekView.tsx` — 7 列 × 24 小时时间轴 + 全天任务区
+  - `src/components/features/calendar/CalendarAgendaView.tsx` — 按天分组时间线
+  - `src/lib/calendarGrid.ts` — 4 视图共用纯函数（taskDayKey / taskTimeKey / buildMonthGrid / buildYearMonths / buildWeekColumns / groupAgendaByDay）
+  - `src/routes/Calendar.tsx` — 重写路由页（4 视图切换 + 日期导航 + TaskFormDialog）
+  - 5 套测试：`__tests__/Calendar{ViewSwitcher,Year,Month,Week,Agenda}View.test.tsx` + `src/lib/__tests__/calendarGrid.test.ts`
+- **测试**：
+  - `calendarGrid.test.ts` 约 350 行（25+ 用例）
+  - 4 视图组件测试各 6-8 用例
+  - `pnpm test:run` 全过
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -2133,11 +2180,13 @@
 | T-1057 | 1   | 1    | 100% | （v2.6.10 提醒弹窗位置持久化 + snooze 弹窗宽度 137px 与「稍后提醒」按钮对齐 + 底部紧贴按钮上方）
 | T-1058 | 1   | 1    | 100% | （v2.6.11 任务台右键菜单：移动子菜单 race condition 修复 + 置顶真生效）
 | T-1059 | 1   | 1    | 100% | （v2.6.11 任务台-看板增强：项目名展示 + 已完成灰色 + 右键菜单复用）
-| **合计** | 69  | 69   | 100% |
+| T-1060 | 1   | 1    | 100% | （v2.6.12 任务台取消日历 Tab + 日历功能转移到 /calendar 路由页）
+| T-1061 | 1   | 1    | 100% | （v2.6.12 日历页面 4 视图重写：年/月/周/日程 + 工具函数 + 5 套测试）
+| **合计** | 71  | 71   | 100% |
 
 **测试统计**：
-- 前端 vitest：53 个测试文件，**572 个测试**（v2.6.11 新增 3 个 KanbanView 测试：项目名展示 / 已完成灰色 / 右键菜单 5 项）
-- 后端 cargo test：156 → **157** 个测试（v2.6.11 新增 `list_orders_favorite_first` 1 个 task_service 测试）
+- 前端 vitest：53 → **60** 个测试文件，**572 → ~600** 个测试（v2.6.12 新增 `calendarGrid.test.ts` 25+ 用例 + `CalendarViewSwitcher.test.tsx` 6 用例 + 4 视图组件测试各 6-8 用例）
+- 后端 cargo test：157 → **157** 个测试（v2.6.12 无 Rust 代码改动）
 
 ---
 

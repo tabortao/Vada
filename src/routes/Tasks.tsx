@@ -10,7 +10,6 @@ import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
 import { SortSelector } from "@/components/features/tasks/SortSelector";
 import { FilterSelector } from "@/components/features/tasks/FilterSelector";
 import { KanbanView } from "@/components/features/tasks/KanbanView";
-import { CalendarView } from "@/components/features/tasks/CalendarView";
 import { ProjectView } from "@/components/features/tasks/ProjectView";
 import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
 import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
@@ -175,13 +174,6 @@ export function Tasks() {
               onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
               onOpenDetail={handleOpenDetail}
               onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
-            />
-          ) : viewMode === "calendar" ? (
-            <CalendarView
-              tasks={sortedTasks}
-              projects={projects}
-              onEdit={handleEdit}
-              onOpenDetail={handleOpenDetail}
             />
           ) : viewMode === "project" ? (
             <ProjectView

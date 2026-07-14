@@ -66,6 +66,44 @@
 
 ---
 
+## [2.6.12] - 2026-07-14
+
+### 新增（Added）
+
+- **日历页面 4 视图重写（任务 41-26 / T-1061）**：
+  - 学习滴答清单日历（参考 `docs/Reference/滴答清单/20260714_*.png`），新增 4 视图切换：年视图 / 月视图 / 周视图 / 日程视图
+  - 视图切换器 [`CalendarViewSwitcher`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarViewSwitcher.tsx) 放在内容区上方居中（与滴答清单风格一致）
+  - 新增组件：
+    - [`CalendarYearView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarYearView.tsx) — 4×3 网格 12 个月小月历
+    - [`CalendarMonthView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarMonthView.tsx) — 6×7 网格 + 任务按日分布（颜色 + 项目色块）
+    - [`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) — 7 列 × 24 小时时间轴 + 全天任务区
+    - [`CalendarAgendaView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarAgendaView.tsx) — 按天分组时间线（左侧大日期 + 右侧任务列表）
+  - 抽离共用工具函数 [`src/lib/calendarGrid.ts`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts)：`taskDayKey` / `taskTimeKey` / `buildMonthGrid` / `buildYearMonths` / `buildWeekColumns` / `groupAgendaByDay` 等纯函数
+  - 路由 [`src/routes/Calendar.tsx`](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) 重写：集成 4 视图 + 日期导航（上一期间 / 今天 / 下一期间）+ TaskFormDialog（点击日期 / + 新建时预填 due_date）
+  - 周视图布局：左侧 60px 时间轴 + 7 列日列；每天顶部显示「周几 + 日期」，当天用 primary 色高亮
+  - 日程视图布局：左侧 80px 显示大日期 + 星期 + 相对标签（今天/明天/昨天），右侧任务列表（带时间 + 项目色点 + 状态颜色）
+
+### 变更（Changed）
+
+- **任务台：移除「日历」Tab（T-1060）**：日历功能从任务台转移到 `/calendar` 路由页（与任务台并列）
+  - [`ViewSwitcher.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/ViewSwitcher.tsx) `ViewMode` 由 `"list" | "kanban" | "project" | "calendar"` 缩窄为 3 选项
+  - [`Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) 删除 `viewMode === "calendar"` 分支
+  - 任务台保留：列表 / 看板 / 项目 3 视图切换
+
+### 教训（Lessons）
+
+- **抽离纯函数到 `lib/` 是单测的基石**：4 视图组件共用的 `taskDayKey` / `buildMonthGrid` / `buildWeekColumns` 等纯函数抽到 [`calendarGrid.ts`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 后，350 行单测一次性覆盖；组件层只关心 JSX 渲染
+- **视图切换器位置按参考设计选**：滴答清单截图是底部居中，但项目侧边栏 + TopBar 已占顶部空间，**顶部居中**更合理（不抢导航），且能保持内容区滚动独立
+- **KISS：不引入 dayjs / date-fns**：4 视图用到的日历计算（6×7 网格、4×3 月份、周一开始、跨月填充）原生 Date + 简单算术足够，引入日期库反而增加 ~50KB bundle 体积
+- **任务数据按本地时区格式化**：`taskDayKey` 用 `d.getFullYear() / getMonth() / getDate()` 而非 ISO 字符串切片，否则在 UTC+8 时区跨日会错位（任务显示在前一天）
+
+### 测试
+
+- 前端 `pnpm test:run`：新增 25+ 用例（[`calendarGrid.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts) 约 350 行 + [`CalendarViewSwitcher.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarViewSwitcher.test.tsx) 6 用例 + 4 视图组件测试各 6-8 用例）
+- 后端 `cargo test`：本次无 Rust 代码改动
+
+---
+
 ## [2.6.10] - 2026-07-14
 
 ### 新增（Added）
