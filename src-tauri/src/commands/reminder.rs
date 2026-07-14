@@ -24,11 +24,16 @@ const POPUP_MIN_HEIGHT: f64 = 150.0;
 const TASKBAR_HEIGHT: f64 = 48.0; // 预留任务栏高度，避免遮挡
 
 // v2.6.8 / 任务 41-22：稍后提醒弹窗尺寸
-/// 稍后提醒弹窗宽度（6 个选项每行约 36px，宽度 200px 够用）
-const SNOOZE_POPUP_WIDTH: f64 = 200.0;
+/// 稍后提醒弹窗宽度（6 个选项每行约 36px，宽度 100px 够用）
+const SNOOZE_POPUP_WIDTH: f64 = 100.0;
 /// 稍后提醒弹窗高度（padding 16 + 6 个选项 × 36px = 232px）
 const SNOOZE_POPUP_HEIGHT: f64 = 232.0;
-/// 稍后提醒弹窗与主弹窗的间距（上方 8px gap）
+// v2.6.9 / 任务 41-23：snooze 弹窗定位常量
+// 主弹窗布局：p-2.5(10) + 头部(~20) + my-1.5(12) + flex-1 + 按钮行 h-7(28) ≈ 112px
+// 按钮顶部到主弹窗顶部的距离 = 10 + 20 + 6 + 70 + 6 = 112
+#[allow(dead_code)]
+const SNOOZE_BUTTON_TOP_OFFSET: f64 = 112.0;
+/// snooze 弹窗底部与「稍后提醒」按钮顶部的间距（8px gap）
 const SNOOZE_POPUP_GAP: f64 = 8.0;
 
 /// v2.6.6 / 任务 41-20：内嵌应用图标（src-tauri/icons/32x32.png 的 base64）
@@ -197,9 +202,13 @@ pub async fn reminder_dismiss(app: AppHandle) -> Result<(), String> {
 
 /// v2.6.8 / 任务 41-22：弹出稍后提醒独立子窗口
 ///
-/// 与 `reminder_show` 不同：snooze 弹窗显示在**主弹窗上方**，
+/// 与 `reminder_show` 不同：snooze 弹窗显示在**主弹窗「稍后提醒」按钮上方**，
 /// 不替换主弹窗的浮动菜单（v2.6.7 浮动菜单受限于主弹窗 300×150 尺寸被裁剪）。
 /// 独立窗口自适应高度（232px = 6 选项 + padding），不被主弹窗尺寸拦截。
+///
+/// v2.6.9 / 任务 41-23 修正定位：snooze 弹窗底部紧贴「稍后提醒」按钮上方
+/// （snooze 弹窗底部 = 按钮顶部 - SNOOZE_POPUP_GAP(8)，
+///  snooze 弹窗与主弹窗重叠部分覆盖按钮上方的中间区域，视觉上"靠近"按钮）
 #[tauri::command]
 pub async fn reminder_show_snooze(
     app: AppHandle,
@@ -218,17 +227,22 @@ pub async fn reminder_show_snooze(
         let _ = win.close();
     }
 
-    // 计算 snooze 弹窗位置：与主弹窗同 x 轴，y 在主弹窗顶部上方
-    // 主弹窗位置 = (main_x, main_y)，snooze 在 (main_x, main_y - snooze_h - gap)
-    // 主弹窗与 snooze 弹窗右对齐
+    // 计算 snooze 弹窗位置：
+    // v2.6.9 / 任务 41-23：snooze 弹窗底部紧贴主弹窗「稍后提醒」按钮上方
+    // 主弹窗「稍后提醒」按钮顶部 = main_popup_y + SNOOZE_BUTTON_TOP_OFFSET (≈ 112px)
+    // snooze 弹窗底部 = 按钮顶部 - 间距 (8px) = main_popup_y + 104
+    // snooze 弹窗 y (顶部) = 按钮顶部 - 间距 - snooze 弹窗高度
+    //                    = main_popup_y + 112 - 8 - 232 = main_popup_y - 128
     let (snooze_x, snooze_y) = if let Some(main) = app.get_webview_window(POPUP_LABEL) {
         match (main.outer_position(), main.inner_size()) {
             (Ok(pos), Ok(size)) => {
                 let scale = main.scale_factor().unwrap_or(1.0);
-                // snooze 弹窗与主弹窗右对齐
+                // v2.6.9：snooze 弹窗与主弹窗右对齐（与「稍后提醒」按钮对齐）
                 let x = pos.x as f64 + (size.width as f64 / scale) - SNOOZE_POPUP_WIDTH;
-                // snooze 弹窗顶部 = 主弹窗顶部 - 间距
-                let y = pos.y as f64 - SNOOZE_POPUP_HEIGHT - SNOOZE_POPUP_GAP;
+                // v2.6.9：snooze 弹窗底部紧贴「稍后提醒」按钮上方
+                //   = main_popup_y + SNOOZE_BUTTON_TOP_OFFSET - SNOOZE_POPUP_GAP - SNOOZE_POPUP_HEIGHT
+                //   = main_popup_y + 112 - 8 - 232 = main_popup_y - 128
+                let y = pos.y as f64 + SNOOZE_BUTTON_TOP_OFFSET - SNOOZE_POPUP_GAP - SNOOZE_POPUP_HEIGHT;
                 (x, y.max(0.0))
             }
             _ => {

@@ -12,7 +12,8 @@
  * - **右上角自定义关闭按钮**：v2.6.7 的浮层菜单有「返回」按钮（因为在主弹窗内），
  *   v2.6.8 独立窗口不需要「返回」按钮，**只有右上角 X 关闭**
  * - **6 个预设完整显示**：15 分钟、30 分钟、1 小时、3 小时、明天上午、明天
- * - **定位：主弹窗上方**：由后端 `reminder_show_snooze` 计算位置（主弹窗顶部上方）
+ * - **定位：主弹窗「稍后提醒」按钮上方**（v2.6.9 / 任务 41-23）：由后端 `reminder_show_snooze` 计算位置，
+ *   snooze 弹窗底部 = 「稍后提醒」按钮顶部 - 8px gap，snooze 弹窗与按钮视觉关联
  *
  * 布局：
  * ┌──────────────────┐
@@ -123,7 +124,7 @@ export function SnoozePopup() {
       <div className="relative flex w-full flex-col gap-0 overflow-hidden rounded-[14px] bg-popover shadow-lg">
         {/* 顶部第一个选项行 + 右上角 X 关闭按钮（叠加在第一个选项上） */}
         <div className="relative flex flex-col p-1">
-          {SNOOZE_PRESETS.map((preset, idx) => (
+          {SNOOZE_PRESETS.map((preset) => (
             <button
               key={preset.id}
               type="button"
@@ -134,11 +135,6 @@ export function SnoozePopup() {
             >
               <span className="px-3">
                 {preset.label}
-                {idx === 0 && (
-                  <span className="ml-2 text-xs text-muted-foreground">
-                    稍后提醒
-                  </span>
-                )}
               </span>
             </button>
           ))}
