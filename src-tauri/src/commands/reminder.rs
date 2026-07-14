@@ -7,7 +7,7 @@
 //! - reminder_dismiss：关闭提醒窗口
 //! - reminder_dismiss_snooze：关闭稍后提醒 + 主提醒两个窗口
 
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::db::models::reminder::{DueReminder, ReminderInput, ReminderSnoozeInput, TaskReminder};
 use crate::services::reminder_service::ReminderService;
@@ -23,18 +23,18 @@ const POPUP_WIDTH: f64 = 300.0;
 const POPUP_MIN_HEIGHT: f64 = 150.0;
 const TASKBAR_HEIGHT: f64 = 48.0; // 预留任务栏高度，避免遮挡
 
-// v2.6.8 / 任务 41-22：稍后提醒弹窗尺寸
-/// 稍后提醒弹窗宽度（6 个选项每行约 36px，宽度 100px 够用）
-const SNOOZE_POPUP_WIDTH: f64 = 100.0;
-/// 稍后提醒弹窗高度（padding 16 + 6 个选项 × 36px = 232px）
+// v2.6.10 / 任务 41-24：稍后提醒弹窗尺寸与「稍后提醒」按钮对齐
+/// snooze 弹窗宽度 = 「稍后提醒」按钮宽度 = (POPUP_WIDTH - 2*10 - 6) / 2 = 137
+/// 主弹窗布局：p-2.5(10) + 按钮行 gap-1.5(6) + 2 个 flex-1 按钮（各 137px）
+const SNOOZE_POPUP_WIDTH: f64 = 137.0;
+/// snooze 弹窗高度（padding 16 + 6 个选项 × 36px = 232px）
 const SNOOZE_POPUP_HEIGHT: f64 = 232.0;
-// v2.6.9 / 任务 41-23：snooze 弹窗定位常量
-// 主弹窗布局：p-2.5(10) + 头部(~20) + my-1.5(12) + flex-1 + 按钮行 h-7(28) ≈ 112px
-// 按钮顶部到主弹窗顶部的距离 = 10 + 20 + 6 + 70 + 6 = 112
-#[allow(dead_code)]
+/// 主弹窗顶部到「稍后提醒」按钮顶部的距离
+/// = padding-top(10) + 头部(~20) + my-1.5(12) + flex-1(70) = 112
 const SNOOZE_BUTTON_TOP_OFFSET: f64 = 112.0;
-/// snooze 弹窗底部与「稍后提醒」按钮顶部的间距（8px gap）
-const SNOOZE_POPUP_GAP: f64 = 8.0;
+/// v2.6.10 / 任务 41-24：主弹窗左边到「稍后提醒」按钮左边的距离
+/// = padding-left(10) + 完成按钮宽(137) + gap(6) = 153
+const SNOOZE_BUTTON_LEFT_OFFSET: f64 = 153.0;
 
 /// v2.6.6 / 任务 41-20：内嵌应用图标（src-tauri/icons/32x32.png 的 base64）
 /// 编译期嵌入，运行时无需文件路径解析（dev / production 一致）。
@@ -80,14 +80,18 @@ pub async fn reminder_remove(
     service(&state).remove(&task_id, sub_task_id.as_deref()).await
 }
 
-/// 弹出提醒窗口（桌面右下角）
+/// 弹出提醒窗口（桌面右下角 / 上次保存位置）
 ///
 /// 创建 Tauri 子窗口（置顶、不在任务栏显示），
 /// 定位到屏幕右下角（上移避免遮挡任务栏），
 /// v2.6.5 / 任务 41-19：参考滴答清单缩小窗口（280×110），圆角透明背景，自绘标题栏。
+/// v2.6.10 / 任务 41-24：优先使用 `settings.reminder_popup_position` 中保存的
+/// 上次拖动位置（None 时回退到默认右下角）；监听 `WindowEvent::Moved`
+/// 把新位置写回 settings，下次提醒沿用。
 #[tauri::command]
 pub async fn reminder_show(
     app: AppHandle,
+    state: State<'_, AppState>,
     task_id: String,
     task_title: String,
     sub_task_id: Option<String>,
@@ -105,8 +109,17 @@ pub async fn reminder_show(
         let _ = win.close();
     }
 
-    // 计算右下角位置（上移预留任务栏高度避免遮挡）
-    let (x, y) = get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT);
+    // v2.6.10 / 任务 41-24：优先使用 settings 中保存的上次拖动位置，
+    // 否则回退到默认右下角位置（上移预留任务栏高度避免遮挡）。
+    let (x, y) = match state.settings.get().await {
+        Ok(s) => s.reminder_popup_position.unwrap_or_else(|| {
+            get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT)
+        }),
+        Err(e) => {
+            tracing::error!("reminder_show: 读取设置失败，使用默认位置: {e}");
+            get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT)
+        }
+    };
     tracing::info!(x, y, "reminder_show: 窗口位置");
 
     // v2.6.6：构造内嵌应用图标 data URL（编译期嵌入 32x32.png，长度 2812 字符）
@@ -132,6 +145,35 @@ pub async fn reminder_show(
             tracing::error!("reminder_show: 创建窗口失败: {e}");
             format!("创建提醒窗口失败: {e}")
         })?;
+
+    // v2.6.10 / 任务 41-24：监听窗口移动事件，持久化新位置。
+    // 用 `Moved` 事件而非 `CloseRequested`：拖动过程中实时保存，
+    // 即使应用异常退出（如直接 kill）也能保留最后位置。
+    // 去重：仅当新位置 ≠ 已保存位置时才写库（拖动一次可能触发数十次事件）。
+    let app_handle_for_event = app.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Moved(pos) = event {
+            let new_pos = (pos.x as f64, pos.y as f64);
+            let app_handle = app_handle_for_event.clone();
+            tauri::async_runtime::spawn(async move {
+                let st = app_handle.state::<AppState>();
+                let mut settings = match st.settings.get().await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::error!("reminder_show: 读取设置失败: {e}");
+                        return;
+                    }
+                };
+                if settings.reminder_popup_position == Some(new_pos) {
+                    return;
+                }
+                settings.reminder_popup_position = Some(new_pos);
+                if let Err(e) = st.settings.update(settings).await {
+                    tracing::error!("reminder_show: 保存提醒弹窗位置失败: {e}");
+                }
+            });
+        }
+    });
 
     tracing::info!("reminder_show: 窗口创建成功，等待 500ms 后显示");
 
@@ -209,6 +251,11 @@ pub async fn reminder_dismiss(app: AppHandle) -> Result<(), String> {
 /// v2.6.9 / 任务 41-23 修正定位：snooze 弹窗底部紧贴「稍后提醒」按钮上方
 /// （snooze 弹窗底部 = 按钮顶部 - SNOOZE_POPUP_GAP(8)，
 ///  snooze 弹窗与主弹窗重叠部分覆盖按钮上方的中间区域，视觉上"靠近"按钮）
+///
+/// v2.6.10 / 任务 41-24 最终修正：
+/// - snooze 弹窗宽度 = 「稍后提醒」按钮宽度 = 137px（去掉之前的 8px gap）
+/// - snooze 弹窗 x 与「稍后提醒」按钮左边缘对齐（x = main_popup_x + 153）
+/// - snooze 弹窗底部紧贴「稍后提醒」按钮顶部（无间距）
 #[tauri::command]
 pub async fn reminder_show_snooze(
     app: AppHandle,
@@ -227,25 +274,22 @@ pub async fn reminder_show_snooze(
         let _ = win.close();
     }
 
-    // 计算 snooze 弹窗位置：
-    // v2.6.9 / 任务 41-23：snooze 弹窗底部紧贴主弹窗「稍后提醒」按钮上方
-    // 主弹窗「稍后提醒」按钮顶部 = main_popup_y + SNOOZE_BUTTON_TOP_OFFSET (≈ 112px)
-    // snooze 弹窗底部 = 按钮顶部 - 间距 (8px) = main_popup_y + 104
-    // snooze 弹窗 y (顶部) = 按钮顶部 - 间距 - snooze 弹窗高度
-    //                    = main_popup_y + 112 - 8 - 232 = main_popup_y - 128
+    // 计算 snooze 弹窗位置（v2.6.10 / 任务 41-24 最终方案）：
+    // - x：与「稍后提醒」按钮左边缘对齐（x = main_popup_x + SNOOZE_BUTTON_LEFT_OFFSET = main_popup_x + 153）
+    // - y：snooze 弹窗底部紧贴「稍后提醒」按钮顶部（无间距）
+    //   y = main_popup_y + SNOOZE_BUTTON_TOP_OFFSET - SNOOZE_POPUP_HEIGHT = main_popup_y + 112 - 232 = main_popup_y - 120
+    // 视觉效果：snooze 弹窗与「稍后提醒」按钮同列（水平居中对齐），底部紧贴按钮顶部
     let (snooze_x, snooze_y) = if let Some(main) = app.get_webview_window(POPUP_LABEL) {
-        match (main.outer_position(), main.inner_size()) {
-            (Ok(pos), Ok(size)) => {
-                let scale = main.scale_factor().unwrap_or(1.0);
-                // v2.6.9：snooze 弹窗与主弹窗右对齐（与「稍后提醒」按钮对齐）
-                let x = pos.x as f64 + (size.width as f64 / scale) - SNOOZE_POPUP_WIDTH;
-                // v2.6.9：snooze 弹窗底部紧贴「稍后提醒」按钮上方
-                //   = main_popup_y + SNOOZE_BUTTON_TOP_OFFSET - SNOOZE_POPUP_GAP - SNOOZE_POPUP_HEIGHT
-                //   = main_popup_y + 112 - 8 - 232 = main_popup_y - 128
-                let y = pos.y as f64 + SNOOZE_BUTTON_TOP_OFFSET - SNOOZE_POPUP_GAP - SNOOZE_POPUP_HEIGHT;
+        // v2.6.10：snooze 弹窗 x = 主弹窗 x + 「稍后提醒」按钮 x 偏移（153）
+        //  等价于"snooze 弹窗右边缘 = 「稍后提醒」按钮右边缘"（二者同宽 137）
+        // v2.6.10：snooze 弹窗底部紧贴「稍后提醒」按钮顶部（无 gap）
+        match main.outer_position() {
+            Ok(pos) => {
+                let x = pos.x as f64 + SNOOZE_BUTTON_LEFT_OFFSET;
+                let y = pos.y as f64 + SNOOZE_BUTTON_TOP_OFFSET - SNOOZE_POPUP_HEIGHT;
                 (x, y.max(0.0))
             }
-            _ => {
+            Err(_) => {
                 // 兜底：定位到屏幕右下角（与主弹窗同位置）
                 get_bottom_right_position(&app, SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
             }
@@ -309,13 +353,26 @@ pub async fn reminder_show_snooze(
 
 /// v2.6.8 / 任务 41-22：关闭稍后提醒 + 主提醒两个窗口
 ///
-/// 用户点击 snooze 弹窗的选项 / 关闭按钮后调用此命令
+/// 用户点击 snooze 弹窗的**预设选项**后调用此命令（设置完延迟后两个窗口都关）
 #[tauri::command]
 pub async fn reminder_dismiss_snooze(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
         let _ = win.close();
     }
     if let Some(win) = app.get_webview_window(POPUP_LABEL) {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+/// v2.6.9 / 任务 41-23：仅关闭稍后提醒弹窗（**不关闭主提醒弹窗**）
+///
+/// 用户点击 snooze 弹窗**右上角 X 关闭按钮**时调用此命令：
+/// - 用户可能误点 X 想取消操作，此时应保留主弹窗让其重新选择「完成 / 稍后提醒 / 关闭」
+/// - 关闭 snooze 弹窗即可，不影响主弹窗
+#[tauri::command]
+pub async fn reminder_dismiss_snooze_only(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
         let _ = win.close();
     }
     Ok(())

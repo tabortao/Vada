@@ -42,6 +42,12 @@ pub struct AutoBackup {
     pub keep_count: i32,
 }
 
+/// 提醒弹窗位置（v2.6.9 / 任务 41-23）
+///
+/// Some((x, y)) 表示用户拖动后的位置；None 表示使用默认右下角位置。
+/// 单位：物理像素（与 main.outer_position() 返回值一致）。
+pub type ReminderPopupPosition = (f64, f64);
+
 /// 全局设置（单例）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -71,6 +77,10 @@ pub struct Settings {
     /// 番茄钟默认时长（分钟）
     #[serde(default = "default_pomodoro_min")]
     pub pomodoro_default_minutes: i32,
+    /// v2.6.9 / 任务 41-23：提醒弹窗用户拖动后的位置
+    /// None = 使用默认右下角位置；Some((x, y)) = 使用用户上次拖动的位置
+    #[serde(default)]
+    pub reminder_popup_position: Option<ReminderPopupPosition>,
 }
 
 impl Default for Settings {
@@ -99,6 +109,7 @@ impl Default for Settings {
                 keep_count: 7,
             },
             pomodoro_default_minutes: 25,
+            reminder_popup_position: None,
         }
     }
 }

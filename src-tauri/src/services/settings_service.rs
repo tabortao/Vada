@@ -124,4 +124,36 @@ mod tests {
         let got = svc.get().await.unwrap();
         assert_eq!(got.theme, "dark");
     }
+
+    /// v2.6.10 / 任务 41-24：提醒弹窗位置持久化
+    /// 拖动窗口后 → settings.reminder_popup_position = Some((x, y))；
+    /// 下次 reminder_show 读取该值，恢复到用户拖动的位置。
+    #[tokio::test]
+    async fn reminder_popup_position_round_trip() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+        // 初始：None
+        let s0 = svc.get().await.unwrap();
+        assert!(s0.reminder_popup_position.is_none());
+        // 模拟用户拖动到 (123.0, 456.0)
+        let mut s1 = svc.get().await.unwrap();
+        s1.reminder_popup_position = Some((123.0, 456.0));
+        svc.update(s1).await.unwrap();
+        // 重新读取：位置应保留
+        let s2 = svc.get().await.unwrap();
+        assert_eq!(s2.reminder_popup_position, Some((123.0, 456.0)));
+        // 模拟再次拖动
+        let mut s3 = svc.get().await.unwrap();
+        s3.reminder_popup_position = Some((789.0, 0.0));
+        svc.update(s3).await.unwrap();
+        let s4 = svc.get().await.unwrap();
+        assert_eq!(s4.reminder_popup_position, Some((789.0, 0.0)));
+        // 清除位置（恢复默认右下角）
+        let mut s5 = svc.get().await.unwrap();
+        s5.reminder_popup_position = None;
+        svc.update(s5).await.unwrap();
+        let s6 = svc.get().await.unwrap();
+        assert!(s6.reminder_popup_position.is_none());
+    }
 }

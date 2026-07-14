@@ -6,7 +6,7 @@
  * - 接收 snooze:popup-data：显示 6 个 snooze 选项 + 右上角 X 关闭按钮
  * - **6 个预设全部完整可见**（15 分钟、30 分钟、1 小时、3 小时、明天上午、明天）
  * - **没有「返回」按钮**（v2.6.7 浮层菜单有「返回」，v2.6.8 独立窗口不需要）
- * - 右上角 X 关闭按钮触发 reminder_dismiss_snooze（关闭两个窗口）
+ * - 右上角 X 关闭按钮触发 reminder_dismiss_snooze_only（**只关闭 snooze 弹窗，不关闭主弹窗**）
  * - 点击 15 分钟选项触发 reminder_snooze(input.delay_minutes=15)
  * - 点击 1 小时选项触发 reminder_snooze(input.delay_minutes=60)
  * - 点击 3 小时选项触发 reminder_snooze(input.delay_minutes=180)
@@ -104,13 +104,16 @@ describe("SnoozePopup (v2.6.8)", () => {
     expect(screen.queryByTestId("snooze-back-btn")).toBeNull();
   });
 
-  it("'X' close button triggers reminder_dismiss_snooze (关闭两个窗口)", async () => {
+  // v2.6.9 / 任务 41-23：X 按钮只关闭 snooze 弹窗（不影响主弹窗）
+  it("'X' close button triggers reminder_dismiss_snooze_only (v2.6.9 只关闭 snooze 弹窗)", async () => {
     render(<SnoozePopup />);
     await pushSnoozeData();
     fireEvent.click(screen.getByTestId("snooze-close-btn"));
     await waitFor(() => {
-      expect(mockCall).toHaveBeenCalledWith("reminder_dismiss_snooze");
+      expect(mockCall).toHaveBeenCalledWith("reminder_dismiss_snooze_only");
     });
+    // v2.6.9：X 按钮**不应该**调用 reminder_dismiss_snooze（那是关闭两个窗口的命令）
+    expect(mockCall).not.toHaveBeenCalledWith("reminder_dismiss_snooze");
   });
 
   it("snoozes 15 minutes when clicking 15 分钟", async () => {

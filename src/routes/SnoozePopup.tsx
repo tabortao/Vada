@@ -12,8 +12,11 @@
  * - **右上角自定义关闭按钮**：v2.6.7 的浮层菜单有「返回」按钮（因为在主弹窗内），
  *   v2.6.8 独立窗口不需要「返回」按钮，**只有右上角 X 关闭**
  * - **6 个预设完整显示**：15 分钟、30 分钟、1 小时、3 小时、明天上午、明天
- * - **定位：主弹窗「稍后提醒」按钮上方**（v2.6.9 / 任务 41-23）：由后端 `reminder_show_snooze` 计算位置，
- *   snooze 弹窗底部 = 「稍后提醒」按钮顶部 - 8px gap，snooze 弹窗与按钮视觉关联
+ * - **v2.6.10 / 任务 41-24 定位最终修正**：
+ *   - 弹窗宽度 = 主弹窗「稍后提醒」按钮宽度 = 137px（v2.6.8 是 200px）
+ *   - x 与「稍后提醒」按钮左边缘对齐（snooze 弹窗与按钮同列）
+ *   - y：snooze 弹窗底部紧贴「稍后提醒」按钮顶部（无间距）
+ *   位置由后端 `reminder_show_snooze` 计算（src-tauri/src/commands/reminder.rs）
  *
  * 布局：
  * ┌──────────────────┐
@@ -24,6 +27,8 @@
  * │ 明天上午         │
  * │ 明天             │
  * └──────────────────┘
+ *                ↑ 整个 137×232 弹窗位于主弹窗「稍后提醒」按钮正上方
+ *                底部紧贴按钮顶部（无间距）
  */
 
 import { useEffect, useState } from "react";
@@ -36,8 +41,8 @@ import {
   type SnoozePreset,
 } from "@/types/reminder";
 
-/** 窗口宽度（与后端 snooze-popup POPUP_WIDTH 保持一致） */
-const POPUP_WIDTH = 200;
+/** 窗口宽度（v2.6.10 / 任务 41-24：与后端 SNOOZE_POPUP_WIDTH 保持一致，137px = 「稍后提醒」按钮宽度） */
+const POPUP_WIDTH = 137;
 /** 每个选项行高度（h-9 = 36px） */
 const OPTION_HEIGHT = 36;
 /** 顶部 padding */
@@ -70,16 +75,20 @@ export function SnoozePopup() {
     };
   }, []);
 
-  /** 关闭 SnoozePopup + ReminderPopup 两个窗口 */
+  /**
+   * 关闭 SnoozePopup（**不关闭主弹窗**）
+   * v2.6.9 / 任务 41-23：X 按钮改为只关闭 snooze 弹窗，
+   * 让用户可以继续在主弹窗操作（完成 / 重新打开稍后提醒 / 关闭主弹窗）
+   */
   const handleClose = async () => {
     try {
-      await call("reminder_dismiss_snooze");
+      await call("reminder_dismiss_snooze_only");
     } catch {
       /* noop */
     }
   };
 
-  /** 选中预设 → 触发 reminder_snooze + 关闭所有窗口 */
+  /** 选中预设 → 触发 reminder_snooze + 关闭所有窗口（snooze + 主弹窗） */
   const handleSelect = async (preset: SnoozePreset) => {
     if (!data || snoozing) return;
     setSnoozing(true);
@@ -96,7 +105,7 @@ export function SnoozePopup() {
       console.error("[snooze-popup] 稍后提醒失败:", e);
     } finally {
       try {
-        // 关闭 SnoozePopup + ReminderPopup 两个窗口
+        // 选中预设后：关闭 SnoozePopup + ReminderPopup 两个窗口
         await call("reminder_dismiss_snooze");
       } catch {
         /* noop */

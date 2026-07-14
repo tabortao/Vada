@@ -16,6 +16,49 @@
 
 ---
 
+## [2.6.10] - 2026-07-14
+
+### 新增（Added）
+
+- **提醒弹窗位置持久化（41-24）**：
+  - 用户每次拖动提醒弹窗后，位置 `(x, y)` 自动持久化到 `settings.reminder_popup_position`；下次提醒时 `reminder_show` 优先使用该值，恢复到用户上次拖动的位置
+  - 字段类型 `Option<(f64, f64)>`，`#[serde(default)]` 保证老 settings JSON 反序列化不报错
+  - [`src-tauri/src/db/models/settings.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) 新增 `ReminderPopupPosition` 类型别名 + `reminder_popup_position: Option<ReminderPopupPosition>` 字段
+  - [`src-tauri/src/commands/reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs) `reminder_show` 函数签名增加 `state: State<'_, AppState>` 参数（前端调用不变）：
+    - 创建窗口前：从 `state.settings.get().await` 读取 `reminder_popup_position`；存在则用其作为窗口位置，否则回退到默认右下角
+    - 创建窗口后：通过 `window.on_window_event(WindowEvent::Moved)` 监听拖动，async 写回 settings
+    - 写库前做去重：仅当新位置 ≠ 已保存位置时才更新（拖动一次可能触发数十次事件）
+  - 测试：[`src-tauri/src/services/settings_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) 新增 `reminder_popup_position_round_trip` 测试，验证 None → Some((x, y)) → 重新读取 → 改写 → 清除 全流程
+
+### 修复（Fixed）
+
+- **snooze 弹窗宽度与「稍后提醒」按钮一致（41-24）**：
+  - **v2.6.8 / v2.6.9 旧值**：snooze 弹窗宽度 = 100px（v2.6.8）/ 200px（v2.6.9 注释里）。与「稍后提醒」按钮（137px）不一致，弹窗看起来比按钮宽
+  - **v2.6.10 修正**：[`src-tauri/src/commands/reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs) `SNOOZE_POPUP_WIDTH = 137.0`，等于「稍后提醒」按钮宽度（计算：(POPUP_WIDTH(300) - 2*padding(10) - gap(6)) / 2 = 137）
+  - 同步更新 [`src/routes/SnoozePopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/SnoozePopup.tsx) 的 `POPUP_WIDTH = 137` 常量
+
+- **snooze 弹窗底部紧贴「稍后提醒」按钮上方，水平居中对齐（41-24）**：
+  - **v2.6.9 旧值**：snooze 弹窗与按钮之间保留 8px gap（`SNOOZE_POPUP_GAP = 8.0`），x 用 `pos.x + size.width - SNOOZE_POPUP_WIDTH` 右对齐主弹窗右边缘（旧 snooze 宽度 100/200 时这个对齐与按钮有偏差）
+  - **v2.6.10 修正**：
+    - 去掉 8px gap（移除 `SNOOZE_POPUP_GAP` 常量），snooze 弹窗底部 = 按钮顶部，无间距
+    - 新增 `SNOOZE_BUTTON_LEFT_OFFSET = 153.0`（主弹窗左边到「稍后提醒」按钮左边的距离 = padding(10) + 完成按钮宽(137) + gap(6)）
+    - x = `main_popup_x + SNOOZE_BUTTON_LEFT_OFFSET` = `main_popup_x + 153`（snooze 弹窗与「稍后提醒」按钮同列，等价于二者同宽时的右对齐）
+    - y = `main_popup_y + SNOOZE_BUTTON_TOP_OFFSET(112) - SNOOZE_POPUP_HEIGHT(232)` = `main_popup_y - 120`（snooze 弹窗底部紧贴按钮顶部）
+
+### 变更（Changed）
+
+- 移除未使用的 `SNOOZE_POPUP_GAP` 常量 + `SNOOZE_POPUP_WIDTH` 由 100 改 137
+- `SNOOZE_BUTTON_TOP_OFFSET` 改回非 `dead_code`（v2.6.9 临时加的 `#[allow(dead_code)]` 不再需要）
+- 新增 `SNOOZE_BUTTON_LEFT_OFFSET = 153.0` 常量
+
+### 教训（Lessons）
+
+- **窗口位置持久化用 `Moved` 事件而非 `CloseRequested`**：拖动过程中实时保存，应用异常退出（如直接 kill）也能保留最后位置。但事件触发频率高（拖动一次可能数十次），需要做去重判断
+- **snooze 弹窗的 x 对齐**用「主弹窗 padding + 完成按钮宽 + gap」推导出的 `SNOOZE_BUTTON_LEFT_OFFSET` 常量，比「右对齐主弹窗」更直接；二者宽度相同时等价，但前者显式表达"与按钮同列"
+- **去重判断必须做**：`if settings.reminder_popup_position == Some(new_pos) { return; }`，否则一次拖动会触发数十次数据库写
+
+---
+
 ## [2.6.9] - 2026-07-13
 
 ### 修复（Fixed）
@@ -34,6 +77,15 @@
 - **snooze 弹窗移除"15 分钟"后的"稍后提醒"文字（41-23）**：
   - [`src/routes/SnoozePopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/SnoozePopup.tsx) 中第一个选项（15 分钟）右侧原本显示的小字"稍后提醒"已移除，**6 个选项统一为单一文字**（15 分钟 / 30 分钟 / 1 小时 / 3 小时 / 明天上午 / 明天）
   - 原因：v2.6.8 添加该标注是用于提示"这是稍后提醒弹窗"，但 v2.6.9 弹窗已经独立化、且有右上角 X 关闭按钮，标注冗余；移除后 UI 更清爽
+
+- **snooze 弹窗 X 按钮改为只关闭 snooze 弹窗（41-23）**：
+  - **v2.6.8 行为**：snooze 弹窗右上角 X 按钮调用 `reminder_dismiss_snooze`，同时关闭 snooze 弹窗 + 主提醒弹窗两个窗口；用户误点 X 想取消操作时，主弹窗也被关闭，体验不佳
+  - **v2.6.9 修复**：
+    - [`src-tauri/src/commands/reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/reminder.rs) 新增命令 `reminder_dismiss_snooze_only`：**只关闭 snooze 弹窗**，不影响主弹窗
+    - [`src-tauri/src/lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 注册新命令
+    - [`src/routes/SnoozePopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/SnoozePopup.tsx) 的 X 按钮 `handleClose` 改为调用 `reminder_dismiss_snooze_only`
+    - 选中预设的 `handleSelect` 仍调用 `reminder_dismiss_snooze`（因为 snooze 已设置，两个窗口都关）
+  - **测试同步**：[`src/routes/__tests__/SnoozePopup.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/SnoozePopup.test.tsx) 更新 X 按钮测试：断言调用 `reminder_dismiss_snooze_only` **且不调用** `reminder_dismiss_snooze`
 
 ### 教训（Lessons）
 

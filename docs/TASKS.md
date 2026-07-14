@@ -2130,11 +2130,12 @@
 | T-1054 | 1   | 1    | 100% | （v2.6.7 提醒弹窗图标改用 Lucide Bell SVG（彻底弃用 base64 PNG））
 | T-1055 | 1   | 1    | 100% | （v2.6.8 提醒弹窗布局重设计：按钮底部/任务名中间/取消 ✓ 图标 + 稍后提醒独立子窗口）
 | T-1056 | 1   | 1    | 100% | （v2.6.9 稍后提醒独立子窗口位置最终修正 - 弹窗完全位于主弹窗上方，底部紧贴主弹窗顶部）
-| **合计** | 66  | 66   | 100% |
+| T-1057 | 1   | 1    | 100% | （v2.6.10 提醒弹窗位置持久化 + snooze 弹窗宽度 137px 与「稍后提醒」按钮对齐 + 底部紧贴按钮上方）
+| **合计** | 67  | 67   | 100% |
 
 **测试统计**：
-- 前端 vitest：52 个测试文件，**569 个测试** ✅ 全部通过（v2.6.8 净增 11 测试：ReminderPopup 19→16（-3）+ SnoozePopup 14 新增 = +11）
-- 后端 cargo test：未变化（v2.6.8 仅前端改造 + 新增 reminder_show_snooze/reminder_dismiss_snooze 命令，命令体未加单测，与之前 reminder_show 一致策略）
+- 前端 vitest：52 个测试文件，**569 个测试**（v2.6.10 未新增前端测试，reminder_popup_position 是后端逻辑）
+- 后端 cargo test：155 → **156** 个测试（v2.6.10 新增 `reminder_popup_position_round_trip` 1 个 settings_service 测试）
 
 ---
 
@@ -2164,6 +2165,8 @@
 - **T-1009 单 / 双击判定用延迟定时器**：浏览器原生 `dblclick` 事件在 Tauri webview 中可能不可靠，**手动用 250ms 延迟定时器 + 时间戳差值**判定更稳定（React `useRef` 存 lastClickTs / clickTimer 避免 stale closure）
 - **T-1009 `useState` 注入 mock 的小技巧**：`useProject: (id) => ({ data: id ? { ... } : undefined })` 让 mock 根据参数返回不同结果——单测无项目时显示「收件箱」不再需要写多套 mock
 - **T-1009 测试改名要同步所有引用**：原本 `pause_then_stop_when_already_ended_returns_error` 测试名复用了 v1.4.0 的 `pause_then_resume_idempotent` 风格但语义不同（前者测已结束再 pause 报错，后者测重复 pause 幂等），最终用语义更清晰的 `pause_after_stop_returns_error` 命名
+- **T-1057 窗口位置持久化用 `Moved` 事件而非 `CloseRequested`**：拖动过程中实时保存，应用异常退出（如直接 kill）也能保留最后位置。但 `Moved` 事件触发频率高（拖动一次可能触发数十次），必须做去重判断：`if settings.reminder_popup_position == Some(new_pos) { return; }`——否则一次拖动会触发数十次 settings 数据库写
+- **T-1057 snooze 弹窗 x 对齐用「主弹窗 padding + 完成按钮宽 + gap」推导**：新增 `SNOOZE_BUTTON_LEFT_OFFSET = 153.0` 常量，比"右对齐主弹窗"更直接；二者宽度相同时等价，但前者显式表达"与按钮同列"，未来改主弹窗 padding 或按钮间距时更易维护
 
 ---
 
