@@ -21,6 +21,7 @@ import {
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import type { Project } from "@/types/project";
 import type { Task, TaskInput } from "@/types/task";
+import { toLocalDateTimeInputValue } from "@/lib/calendarGrid";
 
 interface Props {
   open: boolean;
@@ -47,8 +48,12 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       setDescription(task.description ?? "");
       setProjectId(task.project_id ?? "");
       setPriority(task.priority);
-      setDueDate(task.due_date ? task.due_date.slice(0, 16) : "");
-      setStartedAt(task.started_at ? task.started_at.slice(0, 16) : "");
+      // v2.6.15 关键修复：编辑模式时**先转本地时区**再填入 datetime-local，
+      // 避免脏数据（v2.6.13 之前 toISOString() 写入的 UTC 字符串）被当作
+      // 本地时间显示成"凌晨 06:44"。toLocalDateTimeInputValue 把任意 ISO
+      // 字符串转成"YYYY-MM-DDTHH:mm"（本地时区，datetime-local 接受的格式）。
+      setDueDate(toLocalDateTimeInputValue(task.due_date));
+      setStartedAt(toLocalDateTimeInputValue(task.started_at));
       setStatus(task.status);
     } else {
       setTitle("");
@@ -73,10 +78,11 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       // 不要 toISOString() —— 那会把本地时间转 UTC 字符串，时区差会导致
       // 周视图把任务时间显示成"凌晨"而非实际选择的时间。
       // 直接传 "YYYY-MM-DDTHH:mm" 格式（无 Z 后缀），前端 calendarGrid 按本地时区解析。
-      // 如果带秒数（编辑模式从 task.due_date 来），截到 16 字符去掉秒。
-      due_date: dueDate ? (dueDate.length > 16 ? dueDate.slice(0, 16) : dueDate) : null,
+      // v2.6.15：useEffect 已经把脏数据转成本地时间字符串，submit 时不需要再 slice。
+      // 直接传 dueDate 即可（datetime-local 输出本身就是 "YYYY-MM-DDTHH:mm" 格式）。
+      due_date: dueDate || null,
       // 同上：started_at 也不做 UTC 转换
-      started_at: startedAt ? (startedAt.length > 16 ? startedAt.slice(0, 16) : startedAt) : null,
+      started_at: startedAt || null,
       inbox: !projectId,
       // 仅编辑时传 status（新建固定 todo 由后端处理）
       ...(task ? { status } : {}),

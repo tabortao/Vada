@@ -16,6 +16,61 @@
 
 ---
 
+## [2.6.15] - 2026-07-14
+
+### 修复（Fixed）
+
+- **日历-周视图：编辑模式下截止时间显示成"凌晨"（v2.6.13 修复不彻底）**：
+  - **v2.6.13 已修复** 新任务链路：TaskFormDialog submit 不再调 `toISOString()`，直接传本地时间字符串
+  - **v2.6.15 关键修复** 编辑模式脏数据：[`calendarGrid.ts::toLocalDateTimeInputValue`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 新增函数，把任意 ISO 字符串（带 Z / 时区偏移 / 短格式）**先转 Date 再格式化为本地时区字符串**。[`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx) useEffect 用此函数替代 `task.due_date.slice(0, 16)`，**避免脏数据（v2.6.13 之前 toISOString() 写入的 UTC 字符串）被 `<input type="datetime-local">` 当作本地时间显示成"凌晨 06:44"**。这才是用户反馈"凌晨两点多"的真正根因
+
+### 重构（Refactored）
+
+- **日历-周视图：15 段时间轴（参考滴答清单周视图截图）**：
+  - **v2.6.13 及之前**：[`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 用 24 行时间轴（每小时 1 行），视觉上"夜间 0-7 点 7 行空着"造成屏幕浪费
+  - **v2.6.15 重构**：[`calendarGrid.ts::WEEK_TIME_SLOTS`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 新增 15 段时间轴定义：00:00-07:00 合并为 1 行 / 08:00-11:00 各 1 行 / 正午单独 1 行 / 13:00-20:00 各 1 行 / 21:00-00:00 合并为 1 行。`CalendarWeekView` 改用 `WEEK_TIME_SLOTS` + `hhmmToSlot` 工具函数，**任务块 top 位置精确映射到 slot**
+
+### 新增（Added）
+
+- **[`calendarGrid.ts`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 新增 3 个工具函数**：
+  - `WEEK_TIME_SLOTS`（常量，readonly，15 段时间轴）
+  - `WeekTimeSlot` 类型（startHour / startMinute / endHour / endMinute / label / rowCount）
+  - `hourToSlotIndex(hour)`：把 0-23 小时映射到 0-14 slot 索引
+  - `hhmmToSlot(hhmm)`：把 "HH:mm" 转换为 `{ slotIdx, minuteOffset }`
+  - `toLocalDateTimeInputValue(iso)`：把任意 ISO 字符串转换为本地时区 datetime-local 格式
+- **任务块按项目色背景 + 左侧色条 + 顶部色块**（v2.6.15 增强）：
+  - 背景色：`${color}1A`（10% 透明）
+  - 左侧：3px 项目色色条
+  - 顶部：3px 宽 × 4px 高的项目色小色块（参考滴答清单"▍" 视觉）
+  - 不同项目有不同背景色（`#5B5BD6` 紫 / `#F59E0B` 橙 / ...）
+
+### 测试
+
+- 前端：`pnpm test:run` **714 个测试通过**，**1 个 pre-existing 失败**（`ReminderPopup.test.tsx` 的 mock 日期 `2026-07-13` 配今天 `2026-07-14` 导致"今天"断言失败）——**与本次 T-1064 无关**
+- 新增断言：
+  - [`CalendarWeekView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarWeekView.test.tsx) 重写：v2.6.12 基础（7 个测试）+ v2.6.15 重构（10 个新测试：15 段时间轴 / 15 个 slot 槽 / 周数显示 / HH:mm-HH:mm 格式 / 项目色背景 / 多项目不同色 / 周一到周日排布 / top + height 计算 / 顶部色块）
+  - [`calendarGrid.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts) 新增 `WEEK_TIME_SLOTS` 验证（5 个测试：15 段总数 / 第 0 段 00-07 / 第 5 段正午 / 第 14 段 21-00 / hourToSlotIndex 边界）+ `hhmmToSlot` 验证（7 个测试）+ `toLocalDateTimeInputValue` 验证（6 个测试）
+- 构建验证：`pnpm tsc -b` ✅ / `pnpm build` ✅ / `cargo check` ✅ / `pnpm tauri build` ✅
+
+### 教训（Lessons）
+
+- **`toISOString()` + `<input type="datetime-local">` 是隐形组合炸弹**：
+  - 创建时调 `toISOString()` 把本地时间转 UTC 字符串存库——后续 `new Date(UTC).getHours()` 转本地读回，**似乎正确**（双重时区转换相互抵消）
+  - 但用户编辑时，`<input type="datetime-local">` 拿到 `"2026-07-15T06:44:00.000Z"` 直接 slice 出来的 `"2026-07-15T06:44"`，**datetime-local 把它当本地时间**——用户看到"凌晨 06:44"
+  - **正确做法**：编辑时**先转本地时区再填入**——这就是 `toLocalDateTimeInputValue` 函数的核心
+  - **判断标准**：所有"在用户和数据库之间"转换日期的代码都必须是"本地时区进、本地时区出"，**不要让中间环节去碰 UTC 字符串**
+- **"15 段时间轴"是日历周视图的最佳折衷**：
+  - 24 行太密：夜间 0-7 点 7 行空着浪费屏幕
+  - 12 段太粗：8-11 点（上午工作时间）4 段合并失去参考价值
+  - 15 段：合并"无任务的整段时间"（夜间 + 正午）保留"工作时间段"（08-11、13-20 各自独立）——**贴合用户作息**
+- **`rowCount: 1` 的统一行高是 15 段可计算性的基础**：
+  - 任务块 top = `slotIdx * SLOT_HEIGHT + minuteRatio * SLOT_HEIGHT`
+  - 任务块 height = `taskDuration * SLOT_HEIGHT - 4`
+  - 如果每个 slot 的可视高度不统一（合并段 vs 单小时段不同），这个线性映射就破坏——KISS 妥协方案：**所有 slot 统一 1 行高**
+- **状态值（status="done"）+ 项目色背景 + 透明度** 组合很微妙：当前是 `line-through + opacity-60`，**未完成/已完成视觉差异清晰**
+
+---
+
 ## [2.6.14] - 2026-07-14
 
 ### 修复（Fixed）

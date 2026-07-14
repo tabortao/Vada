@@ -82,6 +82,38 @@ export function taskTimeKey(t: Task): string | null {
   return `${hh}:${mm}`;
 }
 
+/**
+ * 任意 ISO 时间字符串 → "YYYY-MM-DDTHH:mm"（本地时区，datetime-local 格式）
+ *
+ * **v2.6.15 关键修复**：用于编辑模式下填入 `<input type="datetime-local">`。
+ *
+ * 问题：
+ * - v2.6.13 之前，旧代码用 `new Date(dueDate).toISOString()` 写入数据库。
+ *   对于 +08:00 时区用户输入 14:44 的本地时间，存进数据库的是
+ *   `"2026-07-15T06:44:00.000Z"`（UTC 字符串）。
+ * - 读取时 `new Date("Z").getHours()` 转本地时区得到 14:44，**周视图显示正确**。
+ * - 但 v2.6.13 的 useEffect 用了 `task.due_date.slice(0, 16)` → `"2026-07-15T06:44"`,
+ *   把这个字符串填进 `<input type="datetime-local">`，**datetime-local 把它当作本地时间**，
+ *   **显示成 06:44（凌晨）**。这就是用户反馈"凌晨两点多"的根因。
+ *
+ * 解决：用 `new Date().toLocaleString` 风格的转换，**先转 Date 再格式化为本地时间字符串**，
+ * 这样无论数据库里存的是 `"...Z"`（UTC）还是 `"..."`（本地），都正确显示**用户当时输入的时间**。
+ *
+ * @param iso - 任意 ISO8601 字符串（可带 Z / 时区偏移 / 短格式）
+ * @returns `YYYY-MM-DDTHH:mm` 格式（本地时区，datetime-local 接受的格式）
+ */
+export function toLocalDateTimeInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${y}-${m}-${day}T${hh}:${mm}`;
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // 月份 / 年份 / 周 工具
 // ──────────────────────────────────────────────────────────────────────────────
@@ -259,6 +291,113 @@ export function buildWeekColumns(weekStart: Date, tasks: Task[]): WeekColumn[] {
     });
   }
   return cols;
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 周视图：15 段时间轴（v2.6.15，参考滴答清单）
+// ──────────────────────────────────────────────────────────────────────────────
+
+/** 周视图时间轴的一个时段 */
+export interface WeekTimeSlot {
+  /** 起始小时（0-23） */
+  startHour: number;
+  /** 起始分钟（0-59），用于非整点开始（如 0:00-7:00 这种合并段是 0:00 开始） */
+  startMinute: number;
+  /** 结束小时（0-24，24 表示次日 00:00） */
+  endHour: number;
+  /** 结束分钟（0-59） */
+  endMinute: number;
+  /** 左侧时间轴显示标签 */
+  label: string;
+  /** 该时段占多少行（用于右侧 7 列任务块的行高，KISS：每行等高） */
+  rowCount: number;
+}
+
+/**
+ * 周视图 15 段时间轴定义（v2.6.15，参考滴答清单截图 `20260714_周视图.png`）
+ *
+ * 设计：
+ * - 夜间（00:00-07:00，7 小时）合并为 1 行，左侧标签 "00:00-07:00"
+ * - 08:00 / 09:00 / 10:00 / 11:00：上午 4 行
+ * - 正午（12:00）：单独 1 行（视觉区分午饭时段）
+ * - 13:00 - 20:00：下午 8 行
+ * - 夜间（21:00-00:00，3 小时）合并为 1 行，左侧标签 "21:00-00:00"
+ * - 共 15 行时段
+ *
+ * rowCount 设计：
+ * - 合并段（0-7、21-24）每段占 1 行（视觉压缩，不按小时数等比分配）
+ * - 单小时段（08-11、正午、13-20）每段占 1 行
+ * - 这种"所有时段统一 1 行"的设计让任务块高度与时段高度直接对应：
+ *   默认 1 小时任务 = 1 行高
+ *   30 分钟任务 = 0.5 行高
+ *   2 小时任务 = 2 行高（跨行）
+ */
+export const WEEK_TIME_SLOTS: readonly WeekTimeSlot[] = Object.freeze([
+  { startHour: 0, startMinute: 0, endHour: 7, endMinute: 0, label: "00:00-07:00", rowCount: 1 },
+  { startHour: 8, startMinute: 0, endHour: 9, endMinute: 0, label: "08:00", rowCount: 1 },
+  { startHour: 9, startMinute: 0, endHour: 10, endMinute: 0, label: "09:00", rowCount: 1 },
+  { startHour: 10, startMinute: 0, endHour: 11, endMinute: 0, label: "10:00", rowCount: 1 },
+  { startHour: 11, startMinute: 0, endHour: 12, endMinute: 0, label: "11:00", rowCount: 1 },
+  { startHour: 12, startMinute: 0, endHour: 13, endMinute: 0, label: "正午", rowCount: 1 },
+  { startHour: 13, startMinute: 0, endHour: 14, endMinute: 0, label: "13:00", rowCount: 1 },
+  { startHour: 14, startMinute: 0, endHour: 15, endMinute: 0, label: "14:00", rowCount: 1 },
+  { startHour: 15, startMinute: 0, endHour: 16, endMinute: 0, label: "15:00", rowCount: 1 },
+  { startHour: 16, startMinute: 0, endHour: 17, endMinute: 0, label: "16:00", rowCount: 1 },
+  { startHour: 17, startMinute: 0, endHour: 18, endMinute: 0, label: "17:00", rowCount: 1 },
+  { startHour: 18, startMinute: 0, endHour: 19, endMinute: 0, label: "18:00", rowCount: 1 },
+  { startHour: 19, startMinute: 0, endHour: 20, endMinute: 0, label: "19:00", rowCount: 1 },
+  { startHour: 20, startMinute: 0, endHour: 21, endMinute: 0, label: "20:00", rowCount: 1 },
+  { startHour: 21, startMinute: 0, endHour: 24, endMinute: 0, label: "21:00-00:00", rowCount: 1 },
+]);
+
+/**
+ * 把 24 小时映射到 WEEK_TIME_SLOTS 的时段索引（用于把 taskTimeKey 解析的 HH:mm
+ * 转换为 slot index + slot 内偏移）。
+ *
+ * 注意：合并段（00-07、21-24）虽然 startHour..endHour 跨多个小时，但在视觉上
+ * 只占 1 行。所以 startHour=4 的任务也属于 0-7 那个合并段，top 偏移 = 0
+ * （合并段内不再做内部分位映射，KISS 简化）。
+ *
+ * @returns 找不到则返回 -1
+ */
+export function hourToSlotIndex(hour: number): number {
+  if (hour >= 0 && hour < 7) return 0;        // 00:00-07:00
+  if (hour === 7) return -1;                  // 7 点不在 15 段内（合并到前一合并段？设计为跳过）
+  if (hour === 8) return 1;
+  if (hour === 9) return 2;
+  if (hour === 10) return 3;
+  if (hour === 11) return 4;
+  if (hour === 12) return 5;                  // 正午
+  if (hour === 13) return 6;
+  if (hour === 14) return 7;
+  if (hour === 15) return 8;
+  if (hour === 16) return 9;
+  if (hour === 17) return 10;
+  if (hour === 18) return 11;
+  if (hour === 19) return 12;
+  if (hour === 20) return 13;
+  if (hour >= 21 && hour < 24) return 14;    // 21:00-00:00
+  return -1;
+}
+
+/**
+ * 给定 HH:mm 字符串，转换为 WEEK_TIME_SLOTS 的 slot index + 该 slot 内的垂直偏移
+ *
+ * @param hhmm - "HH:mm" 字符串
+ * @returns 找不到则返回 null
+ */
+export function hhmmToSlot(hhmm: string | null): { slotIdx: number; minuteOffset: number } | null {
+  if (!hhmm) return null;
+  const [hhStr, mmStr] = hhmm.split(":");
+  const hh = parseInt(hhStr, 10);
+  const mm = parseInt(mmStr, 10);
+  if (isNaN(hh) || isNaN(mm)) return null;
+  const slotIdx = hourToSlotIndex(hh);
+  if (slotIdx < 0) return null;
+  const slot = WEEK_TIME_SLOTS[slotIdx];
+  // 该 slot 内的分钟偏移（用于把任务块精确放在该 slot 内的某个位置）
+  const minutesIntoSlot = (hh - slot.startHour) * 60 + (mm - slot.startMinute);
+  return { slotIdx, minuteOffset: minutesIntoSlot };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

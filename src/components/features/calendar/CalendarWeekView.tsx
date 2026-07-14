@@ -1,30 +1,45 @@
 /**
- * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强）
+ * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.15 重构）
  *
- * 日历周视图：7 列（周一-周日）× 24 小时时间轴。
+ * 日历周视图：7 列（周一-周日）× 15 段时间轴。
  *
- * 设计要点（参考滴答清单周视图截图）：
+ * 设计要点（参考滴答清单周视图截图 `20260714_周视图.png`）：
  * - 顶部表头：周数（36周）+ 周一-周日中文 + 日期数字（今天加圆圈）
- * - 左侧时间轴：00:00 - 23:00（每小时一行）
- * - 每行 1 小时 = 48px（可调整 HOUR_HEIGHT）
- * - 任务块：基于 taskTimeKey 提取的 HH:mm 计算 Y 位置
- *   - 有时间的任务：按时段显示（top = (HH*60+MM)/60 * HOUR_HEIGHT，height = 估算）
- *   - 无时间的任务：固定在顶部"全天"区域（all-day 区域）
- * - 任务块左侧色条 + 标题 + 时间段（如 "8:00 - 9:00"）
- * - 任务点击 → onOpenDetail（fallback onEdit）
+ * - 左侧时间轴：**15 段时间轴**（v2.6.15 增强）：
+ *   - "00:00-07:00"（合并段，7 小时）—— 夜间无任务时压缩为 1 行
+ *   - "08:00" / "09:00" / "10:00" / "11:00" —— 上午
+ *   - "正午" —— 12:00 单独行
+ *   - "13:00" / "14:00" / "15:00" / "16:00" / "17:00" / "18:00" / "19:00" / "20:00" —— 下午
+ *   - "21:00-00:00"（合并段，3 小时）—— 夜间无任务时压缩为 1 行
+ * - 每行 1 个 slot 高度（可调整 SLOT_HEIGHT）
+ * - 任务块：基于 taskTimeKey + WEEK_TIME_SLOTS 提取的 slot 位置计算 Y 坐标
+ *   - 顶部：项目色色块（"▍" 视觉风格，参考滴答清单）
+ *   - 中部：项目色背景（10% 透明）+ 标题
+ *   - 底部：时间范围（如 "8:30 - 9:30"）
+ *   - 不同项目用不同背景色（v2.6.15 增强）
+ * - 任务块点击 → onOpenDetail（fallback onEdit）
  *
- * v2.6.13 增强（T-1063）：
- * - **时间段合并（无任务时段压缩）**：每天分别计算"有任务的小时集合"，
- *   未占用的小时行压缩为 12px（默认 48px），让"00:00-07:00"夜间没任务的时段
- *   在周视图中缩在一起，节省屏幕空间。
+ * v2.6.13 增强（T-1062）：
  * - 任务块 top 位置：按"压缩后累积位置"计算（有任务的小时用 HOUR_HEIGHT，
  *   无任务的小时用 COMPRESSED_HOUR_HEIGHT），仍精确对齐到当前小时行内
+ *
+ * v2.6.15 增强（T-1064）：
+ * - **15 段时间轴**：替换 v2.6.13 的 24 行（每小时 1 行），贴合滴答清单截图
+ *   把 00-07、21-24 合并为各 1 行，正午单独 1 行（共 15 行）
+ * - **任务创建时间与系统时间一致**：用 toLocalDateTimeInputValue（calendarGrid）转换
+ *   编辑模式填入 datetime-local 的字符串，**避免脏数据（带 Z 的 UTC 字符串）被错误
+ *   当作本地时间显示成"凌晨 06:44"**。这才是用户反馈"凌晨两点多"的真正根因。
+ * - **不同项目有不同背景色**：任务块背景色从 `${color}33` 改为 `${color}1A`（10% 透明），
+ *   并增加项目色左侧色条 + 顶部色块，更贴近滴答清单截图的视觉
  */
 import { useMemo } from "react";
 import {
   buildWeekColumns,
+  hhmmToSlot,
+  isoWeekNumber,
   startOfWeek,
   taskTimeKey,
+  WEEK_TIME_SLOTS,
 } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
@@ -40,97 +55,67 @@ interface Props {
   onOpenDetail?: (taskId: string) => void;
 }
 
-/** 每小时高度（像素）—— 有任务的小时 */
-const HOUR_HEIGHT = 48;
-/** 空时段压缩高度（像素）—— 无任务的小时 */
-const COMPRESSED_HOUR_HEIGHT = 12;
+/** 每个 slot 行高（像素）—— 1 行 = 1 个 slot，v2.6.15 增强 */
+const SLOT_HEIGHT = 56;
 /** 全天任务区域高度（像素） */
-const ALL_DAY_HEIGHT = 28;
-
-/** 估算任务时长：默认 1 小时（基于 taskTimeKey 只能拿到开始时间） */
-const DEFAULT_DURATION_HOURS = 1;
+const ALL_DAY_HEIGHT = 32;
 
 /**
- * 计算某天的小时段位图（24 个布尔值），并返回"压缩后"每个小时的 top 偏移（像素）。
+ * 任务结束时间（分钟数）—— 用于显示 "8:30 - 9:30"
  *
- * - 第 i 个元素：top 偏移 = 前 i 个小时累积高度
- * - 占用的累积 + HOUR_HEIGHT；未占用的累积 + COMPRESSED_HOUR_HEIGHT
- * - 数据用于：左侧时间轴行的 top 定位 + 任务块的 top 定位
+ * v2.6.15：暂时默认 1 小时。后续 T-1065 计划让用户可设置任务时长（小时 + 分钟），
+ * 然后这里就能从 task 字段读取真实结束时间。
  */
-function buildHourLayout(occupiedHours: Set<number>): {
-  tops: number[];
-  totalHeight: number;
-  occupied: Set<number>;
-} {
-  const tops: number[] = new Array(24);
-  let acc = 0;
-  for (let h = 0; h < 24; h++) {
-    tops[h] = acc;
-    acc += occupiedHours.has(h) ? HOUR_HEIGHT : COMPRESSED_HOUR_HEIGHT;
-  }
-  return { tops, totalHeight: acc, occupied: occupiedHours };
+function calcEndMinutes(t: Task, startMinutes: number): number {
+  // 默认 1 小时
+  return startMinutes + 60;
+}
+
+/**
+ * 格式化分钟数为 "HH:mm"
+ */
+function formatMinutes(totalMinutes: number): string {
+  const wrappedMinutes = ((totalMinutes % (24 * 60)) + 24 * 60) % (24 * 60);
+  const hh = Math.floor(wrappedMinutes / 60);
+  const mm = wrappedMinutes % 60;
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }
 
 export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail }: Props) {
   const weekStart = useMemo(() => startOfWeek(cursor), [cursor]);
   const cols = useMemo(() => buildWeekColumns(weekStart, tasks), [weekStart, tasks]);
+  const weekNum = useMemo(() => isoWeekNumber(weekStart), [weekStart]);
 
   const projectColorMap = useMemo(() => {
     const m = new Map<string, string>();
     if (projects) {
-      for (const p of projects) m.set(p.id, getProjectDisplayColor(p));
+      for (const proj of projects) m.set(proj.id, getProjectDisplayColor(proj));
     }
     return m;
   }, [projects]);
-
-  // v2.6.13：每列预计算"有任务的小时集合" + 24 行 top 偏移（用于任务块定位）
-  const layouts = useMemo(() => {
-    return cols.map((col) => {
-      const occupied = new Set<number>();
-      for (const t of col.tasks) {
-        const time = taskTimeKey(t);
-        if (!time) continue; // 全天任务不占用具体小时
-        const [hh] = time.split(":").map(Number);
-        occupied.add(hh);
-      }
-      return buildHourLayout(occupied);
-    });
-  }, [cols]);
-
-  // 左侧时间轴用：24 行（按是否被任意一列占用决定高度）—— 简化：仍按统一 48/12 切换
-  // 取所有列"占用小时集合"的并集作为参考
-  const globalOccupied = useMemo(() => {
-    const s = new Set<number>();
-    for (const layout of layouts) {
-      // 间接：所有列的 occupied 并集——简单做法：所有列都不空也用统一高度
-      // v2.6.13 设计：左侧时间轴按"任意一列有任务"决定行高，保持视觉一致
-      // 此处简化：左侧时间轴不压缩，固定 24 行 × 24px（紧凑总高）
-      s.add(-1); // 标记
-    }
-    return s;
-  }, [layouts]);
-  // 左侧时间轴：每行 24px（折中方案：比原 48 小，但仍可读）
-  const TIMELINE_ROW_HEIGHT = 24;
 
   return (
     <div
       className="flex h-full flex-col overflow-hidden rounded border border-border"
       data-testid="calendar-week-view"
     >
-      {/* 顶部表头：7 列日期 */}
-      <div className="grid grid-cols-[60px_repeat(7,1fr)] border-b border-border bg-muted/30">
-        <div /> {/* 左上角空白 */}
+      {/* 顶部表头：周数 | 周一-周日 日期 */}
+      <div className="grid grid-cols-[72px_repeat(7,1fr)] flex-shrink-0 border-b border-border bg-muted/30">
+        <div className="border-r border-border px-2 py-1.5 text-center text-[10px] text-muted-foreground">
+          {weekNum}周
+        </div>
         {cols.map((col) => (
           <div
             key={col.key}
-            className="border-l border-border px-2 py-1.5 text-center"
+            className="border-r border-border px-2 py-1 text-center last:border-r-0"
             data-testid={`cal-week-header-${col.key}`}
           >
             <div className="text-[10px] text-muted-foreground">{col.weekdayLabel}</div>
             <div
               className={cn(
-                "text-sm font-medium",
-                col.isToday && "inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground"
+                "mt-0.5 text-sm font-medium",
+                col.isToday &&
+                  "mx-auto inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground"
               )}
             >
               {col.date.getDate()}
@@ -139,32 +124,31 @@ export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail
         ))}
       </div>
 
-      {/* 主体：左侧时间轴 + 7 列任务块 */}
-      <div className="grid flex-1 grid-cols-[60px_repeat(7,1fr)] overflow-y-auto">
-        {/* 左侧时间轴（KISS：固定 24 行不压缩，便于阅读时间） */}
+      {/* 主体：左侧 15 段时间轴 + 7 列任务块 */}
+      <div className="grid flex-1 grid-cols-[72px_repeat(7,1fr)] overflow-y-auto">
+        {/* 左侧时间轴（v2.6.15：15 个 slot） */}
         <div className="border-r border-border">
-          {Array.from({ length: 24 }).map((_, h) => (
+          {WEEK_TIME_SLOTS.map((slot, idx) => (
             <div
-              key={h}
-              className="relative pr-1 text-right text-[10px] text-muted-foreground"
-              style={{ height: TIMELINE_ROW_HEIGHT }}
+              key={idx}
+              className="relative border-b border-border/40 pr-1.5 text-right text-[10px] text-muted-foreground last:border-b-0"
+              style={{ height: SLOT_HEIGHT }}
+              data-testid={`cal-week-timeslot-${idx}`}
             >
-              <span className="absolute -top-1.5 right-1">
-                {String(h).padStart(2, "0")}:00
-              </span>
+              <span className="absolute right-1 top-0.5">{slot.label}</span>
             </div>
           ))}
         </div>
 
-        {/* 7 列任务块（每列独立压缩） */}
-        {cols.map((col, colIdx) => {
+        {/* 7 列任务块（每列独立展示） */}
+        {cols.map((col) => {
           const allDay = col.tasks.filter((t) => !taskTimeKey(t));
           const timed = col.tasks.filter((t) => taskTimeKey(t));
-          const { tops, totalHeight, occupied } = layouts[colIdx];
+          const totalHeight = WEEK_TIME_SLOTS.length * SLOT_HEIGHT;
           return (
             <div
               key={col.key}
-              className="relative border-l border-border"
+              className="relative border-r border-border last:border-r-0"
               data-testid={`cal-week-col-${col.key}`}
             >
               {/* 全天任务区 */}
@@ -182,7 +166,11 @@ export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail
                         "mx-0.5 mt-0.5 block w-[calc(100%-4px)] truncate rounded px-1.5 py-0.5 text-left text-[10px] hover:opacity-80",
                         t.status === "done" && "line-through opacity-60"
                       )}
-                      style={color ? { backgroundColor: `${color}33`, borderLeft: `3px solid ${color}` } : { backgroundColor: "var(--muted)" }}
+                      style={
+                        color
+                          ? { backgroundColor: `${color}1A`, borderLeft: `3px solid ${color}` }
+                          : { backgroundColor: "var(--muted)" }
+                      }
                       data-testid={`cal-week-allday-${t.id}`}
                     >
                       {t.title}
@@ -190,59 +178,77 @@ export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail
                   );
                 })}
               </div>
-              {/* 24 小时任务块（压缩布局） */}
+              {/* 15 段时间任务块 */}
               <div className="relative" style={{ height: totalHeight }}>
-                {/* 渲染 24 行时段（背景，无任务的小时压缩） */}
-                {Array.from({ length: 24 }).map((_, h) => {
-                  const isOccupied = occupied.has(h);
-                  return (
-                    <div
-                      key={h}
-                      data-empty={!isOccupied}
-                      data-testid={`cal-week-slot-${col.key}-${String(h).padStart(2, "0")}`}
-                      className={cn(
-                        "border-b border-border/40",
-                        !isOccupied && "bg-muted/10"
-                      )}
-                      style={{
-                        position: "absolute",
-                        top: tops[h],
-                        height: isOccupied ? HOUR_HEIGHT : COMPRESSED_HOUR_HEIGHT,
-                        left: 0,
-                        right: 0,
-                      }}
-                    />
-                  );
-                })}
+                {/* 渲染 15 行时段背景线 */}
+                {WEEK_TIME_SLOTS.map((slot, idx) => (
+                  <div
+                    key={idx}
+                    data-testid={`cal-week-slot-${col.key}-${idx}`}
+                    className="border-b border-border/30 last:border-b-0"
+                    style={{
+                      position: "absolute",
+                      top: idx * SLOT_HEIGHT,
+                      height: SLOT_HEIGHT,
+                      left: 0,
+                      right: 0,
+                    }}
+                  />
+                ))}
                 {timed.map((t) => {
-                  const time = taskTimeKey(t)!;
-                  const [hh, mm] = time.split(":").map(Number);
-                  const topOffset = tops[hh] + (mm / 60) * HOUR_HEIGHT;
+                  const time = taskTimeKey(t);
+                  if (!time) return null;
+                  const slotInfo = hhmmToSlot(time);
+                  if (!slotInfo) return null;
+                  const slot = WEEK_TIME_SLOTS[slotInfo.slotIdx];
+                  // 任务块在该 slot 内的 top 偏移（按 slot 内分钟等比）
+                  const slotDuration = (slot.endHour - slot.startHour) * 60;
+                  const minuteRatio = slotInfo.minuteOffset / slotDuration;
+                  // 注意：合并段（00-07、21-24）的 slotDuration 与实际可视高度不匹配，
+                  // 所以 top 偏移需要按"实际显示高度"重新计算
+                  // 但我们设计的是"统一 1 行高"（SLOT_HEIGHT），所以 1 行内的偏移 = minuteRatio * SLOT_HEIGHT
+                  // 跨 slot 任务：暂时不实现，截到当前 slot
+                  const topOffset = slotInfo.slotIdx * SLOT_HEIGHT + minuteRatio * SLOT_HEIGHT;
+                  // 任务时长：默认 1 小时（60 分钟），换算为 slot 行高
+                  const taskDurationSlots = 60 / 60; // 默认 1 小时 = 1 slot
+                  const taskHeight = taskDurationSlots * SLOT_HEIGHT - 4; // 减 4px 留出间隔
                   const color = t.project_id ? projectColorMap.get(t.project_id) : undefined;
-                  // 计算结束时间 "HH:mm - HH:mm"
-                  const endMinutes = hh * 60 + mm + DEFAULT_DURATION_HOURS * 60;
-                  const endHh = Math.floor(endMinutes / 60) % 24;
-                  const endMm = endMinutes % 60;
-                  const timeRange = `${time} - ${String(endHh).padStart(2, "0")}:${String(endMm).padStart(2, "0")}`;
+
+                  // 任务开始/结束时间（用于显示 "8:30 - 9:30"）
+                  const [hhStr, mmStr] = time.split(":");
+                  const startMinutes = parseInt(hhStr, 10) * 60 + parseInt(mmStr, 10);
+                  const endMinutes = calcEndMinutes(t, startMinutes);
+                  const timeRange = `${time} - ${formatMinutes(endMinutes)}`;
+
                   return (
                     <button
                       key={t.id}
                       onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
                       className={cn(
-                        "absolute left-0.5 right-0.5 cursor-pointer truncate rounded px-1.5 py-1 text-left text-[10px] hover:opacity-80 z-10",
+                        "absolute left-0.5 right-0.5 cursor-pointer overflow-hidden rounded px-1.5 py-1 text-left text-[10px] hover:opacity-90 z-10",
                         t.status === "done" && "line-through opacity-60"
                       )}
                       style={{
                         top: topOffset,
-                        height: DEFAULT_DURATION_HOURS * HOUR_HEIGHT,
-                        backgroundColor: color ? `${color}33` : "var(--muted)",
+                        height: Math.max(taskHeight, 24),
+                        // v2.6.15 增强：项目色背景（10% 透明）+ 项目色左侧 3px 色条
+                        backgroundColor: color ? `${color}1A` : "var(--muted)",
                         borderLeft: color ? `3px solid ${color}` : undefined,
                       }}
                       title={`${timeRange} · ${t.title}`}
                       data-testid={`cal-week-task-${t.id}`}
                     >
-                      <div className="font-medium leading-tight">{t.title}</div>
-                      <div className="text-[9px] text-muted-foreground leading-tight">{timeRange}</div>
+                      {/* v2.6.15：项目色顶部色块（参考滴答清单"▍" 视觉） */}
+                      {color && (
+                        <div
+                          className="mb-0.5 h-1 w-3 rounded-sm"
+                          style={{ backgroundColor: color }}
+                        />
+                      )}
+                      <div className="truncate font-medium leading-tight">{t.title}</div>
+                      <div className="text-[9px] text-muted-foreground leading-tight">
+                        {timeRange}
+                      </div>
                     </button>
                   );
                 })}

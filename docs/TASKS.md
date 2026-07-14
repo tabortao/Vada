@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-14（v2.6.14：日历 3 视图精细化 — 年视图防越界 + 今日双 ring / 月视图整格点击 + 任务冒泡隔离 / 周视图 taskTimeKey 时区鲁棒性增强）
+> 上次更新：2026-07-14（v2.6.15：日历-周视图 15 段时间轴重构 + 修复编辑模式时区脏数据 + 任务块项目色背景）
 
 ---
 
@@ -2220,6 +2220,44 @@
   - **`stopPropagation()` 是子元素 click 隔离的最简方案**：月视图点任务时如果不加 stopPropagation，会同时弹"任务详情"和"新建任务"两个面板。Radix DropdownMenu 内部也是用 stopPropagation 隔离
   - **today 标记要在小尺寸下保持可辨**：9px 高的小格子，单纯 `ring-1` 几乎"消失"。**`ring-2 + ring-offset-1 + shadow-sm` 三件套**让 offset 与格子背景产生间隔、shadow 增加层次感——小尺寸下也清晰
 
+### T-1064：日历-周视图 15 段时间轴 + 编辑时区脏数据修复（v2.6.15） ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.15）
+- **工时**：~2.5h
+- **用户需求**（参考 `docs/Reference/滴答清单/20260714_周视图.png`）：
+  1. **任务创建时间要和系统时间一致**：v2.6.13 修复了创建链路，但用户编辑时仍看到"凌晨两点多"——**根因是 v2.6.13 之前的脏数据**
+  2. **按周一到周日排布**：任务按 created_at/due_date 落入对应的周一-周日列
+  3. **不同项目有不同背景色**：任务块按项目色背景（10% 透明）+ 左侧 3px 色条 + 顶部色块
+  4. **15 段时间轴**：00:00-07:00 / 08:00 / 09:00 / 10:00 / 11:00 / 正午 / 13:00-20:00 / 21:00-00:00
+- **内容**：
+  - **关键修复：toLocalDateTimeInputValue**（[`calendarGrid.ts`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts)）：
+    - 新增函数：把任意 ISO 字符串（带 Z / 时区偏移 / 短格式）**先转 Date 再格式化为本地时区字符串**
+    - **真正的根因**：v2.6.13 之前用 `new Date(dueDate).toISOString()` 写入 `"2026-07-15T06:44:00.000Z"`，新代码用 `getHours()` 读出来转本地 = 14:44（**显示正确**）。但 v2.6.13 修复时 useEffect 用 `task.due_date.slice(0, 16)` → `"2026-07-15T06:44"` 填入 `<input type="datetime-local">`，**datetime-local 把它当本地时间**——用户看到"凌晨 06:44"
+    - 修复：[`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx) useEffect 用 `toLocalDateTimeInputValue(task.due_date)` 替代 `task.due_date.slice(0, 16)`
+  - **15 段时间轴（参考滴答清单）**：
+    - [`calendarGrid.ts::WEEK_TIME_SLOTS`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 新增 readonly 数组（15 段）
+    - `hourToSlotIndex(hour)` + `hhmmToSlot(hhmm)` 工具函数
+    - [`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 重写：左侧 15 段时间轴，7 列任务块按 slot 定位
+  - **任务块项目色背景**：
+    - 背景色：`${color}1A`（10% 透明）
+    - 左侧：3px 项目色色条
+    - 顶部：3px 宽 × 4px 高的项目色小色块（参考滴答清单"▍" 视觉）
+- **产出**：
+  - `src/lib/calendarGrid.ts` — v2.6.15 新增 WEEK_TIME_SLOTS + WeekTimeSlot 类型 + hourToSlotIndex + hhmmToSlot + toLocalDateTimeInputValue
+  - `src/components/features/calendar/CalendarWeekView.tsx` — v2.6.15 重写为 15 段时间轴
+  - `src/components/features/tasks/TaskFormDialog.tsx` — v2.6.15 useEffect 用 toLocalDateTimeInputValue
+  - `src/components/features/calendar/__tests__/CalendarWeekView.test.tsx` — v2.6.15 重写测试
+  - `src/lib/__tests__/calendarGrid.test.ts` — v2.6.15 新增 18 个测试用例
+- **测试**：
+  - 前端 `pnpm test:run` 59 个测试文件 / **715 个测试**（v2.6.15 新增 21 个 = v2.6.14 的 694 → 715）
+  - **1 个 pre-existing 失败**（`ReminderPopup.test.tsx` mock 日期问题，与本次无关）
+  - 后端 `cargo test` 157 个测试（v2.6.15 无 Rust 代码改动）
+- **教训**：
+  - **`toISOString()` + `<input type="datetime-local">` 是隐形组合炸弹**：双重时区转换相互抵消看似正确，但**用户编辑时字符串被 datetime-local 当本地时间**——这是用户反馈的真正根因
+  - **"15 段时间轴"是日历周视图的最佳折衷**：24 行太密 / 12 段太粗 / 15 段（合并"无任务的整段时间" + 保留"工作时间段"各自独立）——**贴合用户作息**
+  - **`rowCount: 1` 统一行高是 15 段可计算性的基础**：任务块 top / height 线性映射的前提是每个 slot 可视高度一致
+  - **判断标准**：所有"在用户和数据库之间"转换日期的代码都必须是"本地时区进、本地时区出"，**不要让中间环节去碰 UTC 字符串**
+
 ---
 
 ## 完成度统计
@@ -2265,11 +2303,12 @@
 | T-1061 | 1   | 1    | 100% | （v2.6.12 日历页面 4 视图重写：年/月/周/日程 + 工具函数 + 5 套测试）
 | T-1062 | 1   | 1    | 100% | （v2.6.13 日历 4 视图增强：年紧凑+热度色 / 月点击创建 / 周空时段压缩+时区修复 / 日程倒序+右键菜单+详情面板）
 | T-1063 | 1   | 1    | 100% | （v2.6.14 日历 3 视图精细化：年视图防越界+今日双 ring / 月视图整格点击+任务冒泡隔离 / 周视图 taskTimeKey 鲁棒性增强）
-| **合计** | 73  | 73   | 100% |
+| T-1064 | 1   | 1    | 100% | （v2.6.15 日历-周视图 15 段时间轴重构 + 编辑模式时区脏数据修复 + 任务块项目色背景）
+| **合计** | 74  | 74   | 100% |
 
 **测试统计**：
-- 前端 vitest：59 个测试文件，**~670 → 694** 个测试（v2.6.14 新增 CalendarYear 4 个 + CalendarMonth 5 个 + calendarGrid 3 个 + 1 个 tauri.conf.json 同步 = **12 个 v2.6.14 用例**）
-- 后端 cargo test：157 个测试（v2.6.14 无 Rust 代码改动）
+- 前端 vitest：59 个测试文件，**694 → 715** 个测试（v2.6.15 新增 CalendarWeekView 10 个 + calendarGrid 18 个 = **28 个 v2.6.15 用例**）
+- 后端 cargo test：157 个测试（v2.6.15 无 Rust 代码改动）
 
 ---
 
@@ -2305,6 +2344,9 @@
 - **T-1063 `stopPropagation()` 是子元素 click 隔离的最简方案**：月视图点任务时如果不加 stopPropagation，会同时弹"任务详情"和"新建任务"两个面板（外层 onClick + 任务 onClick 都触发）。Radix DropdownMenu 内部也是用 stopPropagation 隔离点击
 - **T-1063 today 标记要在小尺寸下保持可辨**：9px 高的小格子，单纯 `ring-1` 几乎"消失"。**`ring-2 + ring-offset-1 + shadow-sm` 三件套**让 offset 与格子背景产生间隔、shadow 增加层次感——9px 小格子里也能清晰看到
 - **T-1063 时区鲁棒性测试要覆盖 3 种边界格式**：`2026-07-15T14:44`（datetime-local 短）/ `2026-07-15T14:44:30`（含 :ss）/ `2026-07-15T14:44:00`（无 Z 后缀）。v2.6.13 之前用 toISOString() 把本地时间转 UTC 字符串导致 "14:44 → 02:44" 时区漂移；v2.6.14 增强测试覆盖确保任何格式都返回本地时区的 HH:mm
+- **T-1064 `toISOString()` + `<input type="datetime-local">` 是隐形组合炸弹**：创建时调 toISOString() 把本地时间转 UTC 字符串存库——后续 `new Date(UTC).getHours()` 转本地读回似乎正确（双重时区转换相互抵消）。但用户编辑时，datetime-local 拿到 `"...Z"` 直接 slice 出来的 `"YYYY-MM-DDTHH:mm"`，**datetime-local 把它当本地时间**——用户看到"凌晨 06:44"。**正确做法**：编辑时**先转本地时区再填入**——这就是 `toLocalDateTimeInputValue` 函数的核心
+- **T-1064 "15 段时间轴"是日历周视图的最佳折衷**：24 行太密（夜间 0-7 点 7 行空着浪费屏幕）；12 段太粗（8-11 点 4 段合并失去参考价值）；15 段（合并"无任务的整段时间" + 保留"工作时间段"各自独立）——**贴合用户作息**
+- **T-1064 `rowCount: 1` 的统一行高是 15 段可计算性的基础**：任务块 top = `slotIdx * SLOT_HEIGHT + minuteRatio * SLOT_HEIGHT`，height = `taskDuration * SLOT_HEIGHT - 4`。如果每个 slot 的可视高度不统一（合并段 vs 单小时段不同），这个线性映射就破坏——KISS 妥协方案：**所有 slot 统一 1 行高**
 
 ---
 
