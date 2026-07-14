@@ -1,5 +1,5 @@
 /**
- * 日历页面（侧边栏入口）— v2.6.12 / T-1061 重写 / v2.6.13 增强
+ * 日历页面（侧边栏入口）— v2.6.12 / T-1061 重写 / v2.6.13 增强 / v2.6.16 增强
  *
  * 学习滴答清单日历（参考 docs/Reference/滴答清单/20260714_*.png）：
  * - 4 视图切换：年 / 月 / 周 / 日程
@@ -8,6 +8,7 @@
  * - 集成 TaskFormDialog：+ 新建 / 点击日期时打开，due_date 预填
  * - 集成 TaskDetailPanel：点击任务时展开详情面板（与任务台一致）
  * - v2.6.13：日程视图任务右击 → TaskContextMenu（编辑 / 复制 / 置顶 / 移动 / 删除）
+ * - v2.6.16：周视图点击 slot 区域 → 打开 TaskFormDialog 并预填 due_date 为该 slot 起始时间
  *
  * 数据流：
  * - useProjects + useTasks 拉取所有数据
@@ -37,7 +38,7 @@ import {
   useMoveTask,
 } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
-import { cnMonth, cnMonthRange, startOfWeek } from "@/lib/calendarGrid";
+import { cnMonth, cnMonthRange, dateKey, startOfWeek, type WeekTimeSlot } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 
@@ -106,10 +107,20 @@ export function CalendarPage() {
   /** 点击日期 → 打开新建对话框，due_date 预填为该日 00:00（本地） */
   const handleDayClick = (date: Date) => {
     // 格式 YYYY-MM-DDTHH:mm（datetime-local）
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, "0");
-    const d = String(date.getDate()).padStart(2, "0");
-    setPresetDueDate(`${y}-${m}-${d}T00:00`);
+    setPresetDueDate(`${dateKey(date)}T00:00`);
+    setEditingTask(null);
+    setDialogOpen(true);
+  };
+
+  /**
+   * 周视图点击 slot 区域（v2.6.16 用户需求）
+   * - 预填 due_date 为该日期 + slot 起始时间（HH:mm）
+   * - 例：点 2026-07-15 的 14:00 slot → 预填 "2026-07-15T14:00"
+   */
+  const handleSlotClick = (date: Date, slot: WeekTimeSlot) => {
+    const hh = String(slot.startHour).padStart(2, "0");
+    const mm = String(slot.startMinute).padStart(2, "0");
+    setPresetDueDate(`${dateKey(date)}T${hh}:${mm}`);
     setEditingTask(null);
     setDialogOpen(true);
   };
@@ -258,6 +269,7 @@ export function CalendarPage() {
                 tasks={tasks}
                 projects={projects}
                 onEdit={handleEdit}
+                onSlotClick={handleSlotClick}
               />
             )}
             {viewMode === "agenda" && (

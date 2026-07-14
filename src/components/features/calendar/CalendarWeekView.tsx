@@ -1,5 +1,5 @@
 /**
- * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.15 重构）
+ * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.15 重构 / v2.6.16 增强）
  *
  * 日历周视图：7 列（周一-周日）× 15 段时间轴。
  *
@@ -31,15 +31,24 @@
  *   当作本地时间显示成"凌晨 06:44"**。这才是用户反馈"凌晨两点多"的真正根因。
  * - **不同项目有不同背景色**：任务块背景色从 `${color}33` 改为 `${color}1A`（10% 透明），
  *   并增加项目色左侧色条 + 顶部色块，更贴近滴答清单截图的视觉
+ *
+ * v2.6.16 增强（T-1065）：
+ * - **时间轴标签防换行**：80px 容器 + `whitespace-nowrap` 让 "00:00-07:00" / "21:00-00:00"
+ *   单行显示（v2.6.15 之前 72px 容器装不下，被折成 "00:00" / "-07:00" 两行）
+ * - **点击 slot 区域创建任务**：onSlotClick(date, slot) → Calendar 路由打开 TaskFormDialog
+ *   并预填 due_date = `dateKey + "T" + HH:mm`（slot 起始时间）
+ * - 配合 `taskTimeKey` 兜底到 `started_at`（v2.6.16 步骤3），新建任务无需手动选时间
  */
 import { useMemo } from "react";
 import {
   buildWeekColumns,
+  dateKey,
   hhmmToSlot,
   isoWeekNumber,
   startOfWeek,
   taskTimeKey,
   WEEK_TIME_SLOTS,
+  type WeekTimeSlot,
 } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
@@ -53,6 +62,13 @@ interface Props {
   projects?: Project[];
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
+  /**
+   * 点击某个 slot 区域触发（v2.6.16 用户需求）
+   * - 第一参数：点击的日期（周一-周日）
+   * - 第二参数：点击的 slot（含 startHour / startMinute）
+   * - 由 Calendar 路由接收后打开 TaskFormDialog 并预填 due_date
+   */
+  onSlotClick?: (date: Date, slot: WeekTimeSlot) => void;
 }
 
 /** 每个 slot 行高（像素）—— 1 行 = 1 个 slot，v2.6.15 增强 */
@@ -81,7 +97,14 @@ function formatMinutes(totalMinutes: number): string {
   return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }
 
-export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail }: Props) {
+export function CalendarWeekView({
+  cursor,
+  tasks,
+  projects,
+  onEdit,
+  onOpenDetail,
+  onSlotClick,
+}: Props) {
   const weekStart = useMemo(() => startOfWeek(cursor), [cursor]);
   const cols = useMemo(() => buildWeekColumns(weekStart, tasks), [weekStart, tasks]);
   const weekNum = useMemo(() => isoWeekNumber(weekStart), [weekStart]);
@@ -100,7 +123,7 @@ export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail
       data-testid="calendar-week-view"
     >
       {/* 顶部表头：周数 | 周一-周日 日期 */}
-      <div className="grid grid-cols-[72px_repeat(7,1fr)] flex-shrink-0 border-b border-border bg-muted/30">
+      <div className="grid grid-cols-[80px_repeat(7,1fr)] flex-shrink-0 border-b border-border bg-muted/30">
         <div className="border-r border-border px-2 py-1.5 text-center text-[10px] text-muted-foreground">
           {weekNum}周
         </div>
@@ -125,7 +148,7 @@ export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail
       </div>
 
       {/* 主体：左侧 15 段时间轴 + 7 列任务块 */}
-      <div className="grid flex-1 grid-cols-[72px_repeat(7,1fr)] overflow-y-auto">
+      <div className="grid flex-1 grid-cols-[80px_repeat(7,1fr)] overflow-y-auto">
         {/* 左侧时间轴（v2.6.15：15 个 slot） */}
         <div className="border-r border-border">
           {WEEK_TIME_SLOTS.map((slot, idx) => (
@@ -135,7 +158,11 @@ export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail
               style={{ height: SLOT_HEIGHT }}
               data-testid={`cal-week-timeslot-${idx}`}
             >
-              <span className="absolute right-1 top-0.5">{slot.label}</span>
+              {/* v2.6.16：标签加 whitespace-nowrap + leading-none，避免 "00:00-07:00" 在 80px
+                  容器内被折成两行（"00:00" / "-07:00"） */}
+              <span className="absolute right-1 top-0.5 whitespace-nowrap leading-none">
+                {slot.label}
+              </span>
             </div>
           ))}
         </div>
@@ -180,12 +207,21 @@ export function CalendarWeekView({ cursor, tasks, projects, onEdit, onOpenDetail
               </div>
               {/* 15 段时间任务块 */}
               <div className="relative" style={{ height: totalHeight }}>
-                {/* 渲染 15 行时段背景线 */}
+                {/* 渲染 15 行时段背景线（v2.6.16：可点击创建任务） */}
                 {WEEK_TIME_SLOTS.map((slot, idx) => (
                   <div
                     key={idx}
                     data-testid={`cal-week-slot-${col.key}-${idx}`}
-                    className="border-b border-border/30 last:border-b-0"
+                    // v2.6.16：点击空白 slot 区域 → onSlotClick(date, slot)
+                    // - onSlotClick 不存在时无 hover/cursor 反馈
+                    // - 存在时 hover 加背景色 + cursor-pointer
+                    // - 任务块 z-10 在上层 → 点击任务时不触发 onSlotClick
+                    onClick={onSlotClick ? () => onSlotClick(col.date, slot) : undefined}
+                    className={cn(
+                      "border-b border-border/30 last:border-b-0",
+                      onSlotClick &&
+                        "cursor-pointer transition-colors hover:bg-secondary/30"
+                    )}
                     style={{
                       position: "absolute",
                       top: idx * SLOT_HEIGHT,

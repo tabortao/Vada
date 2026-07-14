@@ -59,23 +59,43 @@ export function taskDayKey(t: Task): string | null {
 /**
  * 任务时间 → HH:mm（按本地时区）
  *
- * 解析规则：due_date 含 T 部分（即 ISO8601 带时间），提取 HH:mm；
- * 否则（只有日期部分）返回 null —— 表示"全天任务"，周视图放顶部，日程视图不显示时间。
+ * **v2.6.16 增强**：支持 `started_at` 兜底。
  *
- * 兼容的 due_date 格式：
+ * 解析规则（按优先级）：
+ * 1. `due_date` 含 T 部分（即 ISO8601 带时间），提取 HH:mm
+ * 2. 否则 `due_date` 是"全天"或 null，回退到 `started_at` 含 T 部分
+ * 3. 否则 null —— 表示"全天任务"，周视图放顶部，日程视图不显示时间
+ *
+ * 兼容的 due_date / started_at 格式：
  * - `"2026-07-15T14:44:00.000Z"`（带 Z / UTC）→ 转本地时区读取
+ * - `"2026-07-15T14:44:00+08:00"`（带时区偏移）→ 按 ISO 8601 解析
  * - `"2026-07-15T14:44:00"`（无 Z，本地时间）→ 直接读取
  * - `"2026-07-15T14:44"`（datetime-local 短格式）→ 直接读取
+ *
+ * **为什么需要 started_at 兜底（v2.6.16 用户需求）**：
+ * - 步骤1修复后，**未填开始时间时 started_at 默认 = 创建时间 = 本地系统时间**
+ * - 但用户经常**只填开始时间、不填截止时间**（按开始时间规划日程）
+ * - 旧逻辑只查 due_date，会把"开始 14:44"的任务归到"全天"区域（顶部 32px）
+ *   用户在周视图里看不到 14:44 这个时间槽的任务
+ * - **修复后**：due_date 是全天时，回退到 started_at 的时间，让任务正确显示
  *
  * @returns "HH:mm" 字符串；无时间或无效日期返回 null
  */
 export function taskTimeKey(t: Task): string | null {
-  if (!t.due_date) return null;
-  // 必须含 T 才是带时间的 ISO8601
-  if (!t.due_date.includes("T")) return null;
-  // 截到分钟精度，兼容 "YYYY-MM-DDTHH:mm" / "YYYY-MM-DDTHH:mm:ss" / 带 Z 等格式
-  // 让 Date 自己解析，再按本地时区格式化（getHours/getMinutes 永远返回本地时区）
-  const d = new Date(t.due_date);
+  // 1. due_date 含 T（带时间）→ 优先用它
+  if (t.due_date && t.due_date.includes("T")) {
+    return extractHhmm(t.due_date);
+  }
+  // 2. 兜底：started_at 含 T（带时间）→ 解决"只填开始时间"的场景
+  if (t.started_at && t.started_at.includes("T")) {
+    return extractHhmm(t.started_at);
+  }
+  return null;
+}
+
+/** 从 ISO 字符串提取本地时区的 HH:mm */
+function extractHhmm(iso: string): string | null {
+  const d = new Date(iso);
   if (isNaN(d.getTime())) return null;
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");

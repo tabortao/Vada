@@ -22,6 +22,7 @@ import {
   hhmmToSlot,
   hourToSlotIndex,
   toLocalDateTimeInputValue,
+  type WeekTimeSlot,
 } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
@@ -258,6 +259,117 @@ describe("CalendarWeekView (v2.6.15 重构：15 段时间轴)", () => {
     const colorBar = block.querySelector("div.h-1");
     expect(colorBar).toBeInTheDocument();
     expect((colorBar as HTMLElement).style.backgroundColor).toBe("rgb(91, 91, 214)");
+  });
+});
+
+describe("CalendarWeekView (v2.6.16 增强：标签防换行 + 点击 slot 创建)", () => {
+  it("v2.6.16：合并段时间轴标签（如 '00:00-07:00'）单行显示（whitespace-nowrap）", () => {
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} />);
+    const slot0 = screen.getByTestId("cal-week-timeslot-0");
+    const label0 = slot0.querySelector("span");
+    expect(label0).toBeInTheDocument();
+    expect(label0).toHaveTextContent("00:00-07:00");
+    // 关键：whitespace-nowrap 防折行
+    expect(label0?.className).toMatch(/whitespace-nowrap/);
+
+    const slot14 = screen.getByTestId("cal-week-timeslot-14");
+    const label14 = slot14.querySelector("span");
+    expect(label14).toHaveTextContent("21:00-00:00");
+    expect(label14?.className).toMatch(/whitespace-nowrap/);
+  });
+
+  it("v2.6.16：周视图网格列宽 80px（v2.6.15 之前是 72px 不够装 '00:00-07:00'）", () => {
+    const { container } = render(
+      <CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} />
+    );
+    // 顶部表头 grid + 主体 grid 都用 80px（Tailwind 任意值类原样保留在 className）
+    // 至少存在 2 个含 grid-cols-[80px 的 div
+    const html = container.innerHTML;
+    const matches80 = (html.match(/grid-cols-\[80px/g) ?? []).length;
+    expect(matches80).toBeGreaterThanOrEqual(2);
+    // 验证 v2.6.15 的 72px 已不再出现
+    expect(html).not.toMatch(/grid-cols-\[72px/);
+  });
+
+  it("v2.6.16：点击空白 slot 触发 onSlotClick 并传入 date + slot", async () => {
+    const onSlotClick = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[]}
+        onSlotClick={onSlotClick}
+      />
+    );
+    // 点击周三 7-15 列的第 1 个 slot（08:00）
+    const slot = screen.getByTestId("cal-week-slot-2026-07-15-1");
+    await user.click(slot);
+    expect(onSlotClick).toHaveBeenCalledTimes(1);
+    const [date, slotInfo] = onSlotClick.mock.calls[0] as [Date, WeekTimeSlot];
+    expect(date).toBeInstanceOf(Date);
+    expect(date.getDate()).toBe(15);
+    expect(date.getMonth()).toBe(6); // 7 月
+    expect(slotInfo.startHour).toBe(8);
+    expect(slotInfo.startMinute).toBe(0);
+  });
+
+  it("v2.6.16：点击合并段 slot（00:00-07:00）传入 startHour=0", async () => {
+    const onSlotClick = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[]}
+        onSlotClick={onSlotClick}
+      />
+    );
+    const slot = screen.getByTestId("cal-week-slot-2026-07-15-0");
+    await user.click(slot);
+    const [, slotInfo] = onSlotClick.mock.calls[0] as [Date, WeekTimeSlot];
+    expect(slotInfo.startHour).toBe(0);
+    expect(slotInfo.label).toBe("00:00-07:00");
+  });
+
+  it("v2.6.16：不传 onSlotClick 时点击 slot 不报错且无 cursor-pointer", () => {
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} />);
+    const slot = screen.getByTestId("cal-week-slot-2026-07-15-1");
+    // 不传 onSlotClick 时不应有 cursor-pointer 类
+    expect(slot.className).not.toMatch(/cursor-pointer/);
+  });
+
+  it("v2.6.16：传 onSlotClick 时 slot 元素含 cursor-pointer + transition-colors", () => {
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[]}
+        onSlotClick={() => {}}
+      />
+    );
+    const slot = screen.getByTestId("cal-week-slot-2026-07-15-1");
+    expect(slot.className).toMatch(/cursor-pointer/);
+    expect(slot.className).toMatch(/transition-colors/);
+    expect(slot.className).toMatch(/hover:bg-secondary/);
+  });
+
+  it("v2.6.16：点击任务块不触发 onSlotClick（任务块 z-10 在 slot 上层）", async () => {
+    const onSlotClick = vi.fn();
+    const onOpenDetail = vi.fn();
+    const user = userEvent.setup();
+    const t = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[t]}
+        projects={projects}
+        onOpenDetail={onOpenDetail}
+        onSlotClick={onSlotClick}
+      />
+    );
+    // 点击任务块 → 触发 onOpenDetail
+    await user.click(screen.getByTestId("cal-week-task-t1"));
+    expect(onOpenDetail).toHaveBeenCalledWith("t1");
+    // 不应触发 onSlotClick
+    expect(onSlotClick).not.toHaveBeenCalled();
   });
 });
 

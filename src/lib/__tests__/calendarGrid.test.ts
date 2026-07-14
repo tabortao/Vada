@@ -127,6 +127,42 @@ describe("taskTimeKey", () => {
     // 任何时区下都应是 14:44（无 Z → 视为本地时间）
     expect(r).toBe("14:44");
   });
+
+  it("v2.6.16：due_date 是全天时兜底到 started_at（解决'只填开始时间'场景）", () => {
+    // 用户场景：填了"开始时间 14:44"但没填"截止时间"
+    // - 旧逻辑：due_date = "2026-07-15"（无 T）→ taskTimeKey 返回 null → 归到全天任务区
+    // - 新逻辑：due_date 是全天 → 回退到 started_at = "2026-07-15T14:44:00" → 14:44
+    const t = makeTask({
+      due_date: "2026-07-15",
+      started_at: "2026-07-15T14:44:00",
+    });
+    expect(taskTimeKey(t)).toBe("14:44");
+  });
+
+  it("v2.6.16：due_date 为 null 但 started_at 有时间时返回 started_at 时间", () => {
+    const t = makeTask({
+      due_date: null,
+      started_at: "2026-07-15T09:30:00",
+    });
+    expect(taskTimeKey(t)).toBe("09:30");
+  });
+
+  it("v2.6.16：due_date 和 started_at 都无时间时返回 null", () => {
+    const t = makeTask({
+      due_date: "2026-07-15",
+      started_at: "2026-07-15",
+    });
+    expect(taskTimeKey(t)).toBeNull();
+  });
+
+  it("v2.6.16：due_date 优先于 started_at（带时间时）", () => {
+    // 即便 started_at 也有时间，due_date 含 T 时优先用它
+    const t = makeTask({
+      due_date: "2026-07-15T08:00:00",
+      started_at: "2026-07-15T14:44:00",
+    });
+    expect(taskTimeKey(t)).toBe("08:00");
+  });
 });
 
 describe("dateKey", () => {
