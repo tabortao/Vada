@@ -506,7 +506,114 @@ export function groupAgendaByDay(tasks: Task[]): AgendaDay[] {
 // 周一-Sun 数字工具（用于日程视图与年视图）
 // ──────────────────────────────────────────────────────────────────────────────
 
-/** Date → 中文星期几（"周一"/"周日"） */
+/**
+ * 周视图任务块定位信息（v2.6.17 新增）
+ *
+ * 用于"同一时段多任务横向并排"渲染：
+ * - `colInSlot` / `totalInSlot`：该任务在所在 slot 内的横向索引 + 该 slot 总任务数
+ * - 调用方根据 `colInSlot / totalInSlot` 计算 left + width（百分比），让 N 个任务并排
+ */
+export interface WeekTaskLayout {
+  task: Task;
+  /** 任务时间 "HH:mm" */
+  time: string;
+  /** 所在 slot 索引（0-14） */
+  slotIdx: number;
+  /** 任务块 top 偏移（像素），相对所在列的"15 段时间轴"容器 */
+  topOffset: number;
+  /** 任务块高度（像素） */
+  taskHeight: number;
+  /** 在所在 slot 内的横向索引（0-indexed） */
+  colInSlot: number;
+  /** 所在 slot 内的总任务数（>= 1） */
+  totalInSlot: number;
+}
+
+/**
+ * 给定一列的有时间任务列表，计算每个任务在周视图里的定位（v2.6.17 新增）
+ *
+ * **重叠检测**：
+ * - 把所有任务按 `taskTimeKey` 映射到 slot（用 `hhmmToSlot`）
+ * - **同 slot 的任务**视为冲突组，组内任务横向并排显示
+ * - **不同 slot 的任务**纵向不重叠（slot 内 minuteOffset 不同 → top 不同），无需处理
+ *
+ * **组内排序**：按 `startMinutes` 升序；同 startMinutes 时按 `task.id` 字典序升序（稳定）。
+ * 这样 `task.id` 相同前缀的多个任务会按 ID 自然排序，渲染顺序可预测。
+ *
+ * @param tasks 有时间任务列表（建议先用 `taskTimeKey` 过滤掉全天任务）
+ * @param slotHeight 每个 slot 的行高（像素），与 CalendarWeekView 的 SLOT_HEIGHT 一致
+ * @param defaultDurationMinutes 单个任务的默认时长（分钟），用于计算 height。默认 60。
+ * @returns WeekTaskLayout[]，按 (slotIdx, colInSlot) 升序
+ */
+export function layoutWeekTasks(
+  tasks: Task[],
+  slotHeight: number,
+  defaultDurationMinutes: number = 60,
+): WeekTaskLayout[] {
+  type Item = {
+    task: Task;
+    time: string;
+    slotIdx: number;
+    minuteOffset: number;
+    startMinutes: number;
+  };
+
+  // 1. 把任务分桶到 slot
+  const bySlot = new Map<number, Item[]>();
+  for (const t of tasks) {
+    const time = taskTimeKey(t);
+    if (!time) continue;
+    const slotInfo = hhmmToSlot(time);
+    if (!slotInfo) continue;
+    const [hhStr, mmStr] = time.split(":");
+    const startMinutes = parseInt(hhStr, 10) * 60 + parseInt(mmStr, 10);
+    const item: Item = {
+      task: t,
+      time,
+      slotIdx: slotInfo.slotIdx,
+      minuteOffset: slotInfo.minuteOffset,
+      startMinutes,
+    };
+    const list = bySlot.get(slotInfo.slotIdx) ?? [];
+    list.push(item);
+    bySlot.set(slotInfo.slotIdx, list);
+  }
+
+  // 2. 每个 slot 内部排序（startMinutes 升序 → task.id 升序）
+  const out: WeekTaskLayout[] = [];
+  for (const [slotIdx, items] of bySlot) {
+    items.sort((a, b) => {
+      if (a.startMinutes !== b.startMinutes) return a.startMinutes - b.startMinutes;
+      return a.task.id.localeCompare(b.task.id);
+    });
+    const slot = WEEK_TIME_SLOTS[slotIdx];
+    // slotDuration 用于"slot 内分钟偏移"换算为 top 偏移量
+    // 注意：合并段（00-07、21-24）的 slotDuration 跨多个小时，但 KISS 设计下我们
+    // 仍然按"统一 1 行高"渲染，所以 top 偏移按"实际显示高度"= slotHeight 计算。
+    // minuteRatio 仅用于在该 slot 内做内部分位（KISS 简化：minuteRatio * slotHeight）
+    const slotDuration = (slot.endHour - slot.startHour) * 60;
+    const total = items.length;
+    items.forEach((item, idx) => {
+      const minuteRatio = item.minuteOffset / slotDuration;
+      const topOffset = slotIdx * slotHeight + minuteRatio * slotHeight;
+      const taskHeight = (defaultDurationMinutes / 60) * slotHeight - 4;
+      out.push({
+        task: item.task,
+        time: item.time,
+        slotIdx,
+        topOffset,
+        taskHeight,
+        colInSlot: idx,
+        totalInSlot: total,
+      });
+    });
+  }
+
+  return out;
+}
+
+/**
+ * 给定 Date → 中文星期几（"周一"/"周日"） */
 export function cnWeekday(d: Date): string {
   const dow = d.getDay();
   return `周${WEEKDAY_LABELS[(dow + 6) % 7]}`;

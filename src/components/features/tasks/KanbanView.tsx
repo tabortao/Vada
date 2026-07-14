@@ -28,6 +28,7 @@ import { isOverdue, isToday } from "@/lib/format";
 import { Empty } from "@/components/features/common/Empty";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 import { useUpdateTask } from "@/hooks/useTasks";
+import { INBOX_COLOR } from "@/lib/projectColors";
 
 type Status = "todo" | "doing" | "done" | "cancelled";
 
@@ -262,9 +263,10 @@ function KanbanCard({
   const isDone = task.status === "done";
   const isCancelled = task.status === "cancelled";
   // 所属项目（v2.6.11，T-1059）：展示项目色点 + 名；收件箱显示「收件箱」
+  // v2.6.17：收件箱用 INBOX_COLOR（米白色 rgb(244, 238, 225)）作为色点
   const project = task.project_id ? projectMap.get(task.project_id) : null;
   const projectName = project?.name ?? (task.inbox ? "收件箱" : "—");
-  const projectColor = project?.color ?? "#5B5BD6";
+  const projectColor = project?.color ?? (task.inbox ? INBOX_COLOR : "#5B5BD6");
 
   // 置顶（v2.6.11，T-1058）：复用 useUpdateTask 切换 is_favorite
   const updateTask = useUpdateTask();

@@ -1,5 +1,5 @@
 /**
- * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.15 重构 / v2.6.16 增强）
+ * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.15 重构 / v2.6.16 增强 / v2.6.17 重叠修复）
  *
  * 日历周视图：7 列（周一-周日）× 15 段时间轴。
  *
@@ -38,13 +38,20 @@
  * - **点击 slot 区域创建任务**：onSlotClick(date, slot) → Calendar 路由打开 TaskFormDialog
  *   并预填 due_date = `dateKey + "T" + HH:mm`（slot 起始时间）
  * - 配合 `taskTimeKey` 兜底到 `started_at`（v2.6.16 步骤3），新建任务无需手动选时间
+ *
+ * v2.6.17 修复（T-1066）：
+ * - **多任务同时段不重叠**：同一 slot 内有 N 个任务时，横向并排显示（每个任务占 100%/N 宽度）。
+ *   实现：抽离 `layoutWeekTasks` 工具函数（calendarGrid.ts），按 slot 分桶 + 组内排序 + 计算
+ *   `colInSlot / totalInSlot` 索引。任务块 left 用百分比定位，单任务时回退到 `left-0.5 right-0.5`。
+ * - 不再依赖手算 topOffset / taskHeight（v2.6.15 之前的 `slotInfo * SLOT_HEIGHT + ...` 内联代码删除），
+ *   全部由 `layoutWeekTasks` 返回的 `WeekTaskLayout` 驱动
  */
 import { useMemo } from "react";
 import {
   buildWeekColumns,
   dateKey,
-  hhmmToSlot,
   isoWeekNumber,
+  layoutWeekTasks,
   startOfWeek,
   taskTimeKey,
   WEEK_TIME_SLOTS,
@@ -53,7 +60,7 @@ import {
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
-import { getProjectDisplayColor } from "@/lib/projectColors";
+import { getProjectDisplayColor, getTaskDisplayColor } from "@/lib/projectColors";
 
 interface Props {
   /** 当前光标日期（任意一天，组件内部取所在周） */
@@ -75,6 +82,22 @@ interface Props {
 const SLOT_HEIGHT = 56;
 /** 全天任务区域高度（像素） */
 const ALL_DAY_HEIGHT = 32;
+
+/**
+ * 格式化"任务块背景色"（v2.6.17 新增）
+ *
+ * - 项目色（hex，如 #5B5BD6）→ 加 1A 后缀变 10% 透明（沿用 v2.6.15 视觉）
+ * - 收件箱色（rgb(244, 238, 225)，已是浅米色）→ 直接使用，不再叠加透明度（否则会变成更浅的灰色）
+ *
+ * @param color hex 或 rgb 颜色字符串
+ * @returns CSS background-color 字符串
+ */
+function taskBgColor(color: string): string {
+  // 收件箱色是 rgb 格式，本身已浅，不再叠加 alpha
+  if (color.startsWith("rgb")) return color;
+  // hex 颜色加 1A = 10% 透明
+  return `${color}1A`;
+}
 
 /**
  * 任务结束时间（分钟数）—— 用于显示 "8:30 - 9:30"
@@ -184,7 +207,8 @@ export function CalendarWeekView({
                 style={{ minHeight: ALL_DAY_HEIGHT }}
               >
                 {allDay.map((t) => {
-                  const color = t.project_id ? projectColorMap.get(t.project_id) : undefined;
+                  // v2.6.17：收件箱任务也用 INBOX_COLOR
+                  const color = getTaskDisplayColor(t, projectColorMap);
                   return (
                     <button
                       key={t.id}
@@ -195,7 +219,10 @@ export function CalendarWeekView({
                       )}
                       style={
                         color
-                          ? { backgroundColor: `${color}1A`, borderLeft: `3px solid ${color}` }
+                          ? {
+                              backgroundColor: taskBgColor(color),
+                              borderLeft: `3px solid ${color}`,
+                            }
                           : { backgroundColor: "var(--muted)" }
                       }
                       data-testid={`cal-week-allday-${t.id}`}
@@ -231,63 +258,81 @@ export function CalendarWeekView({
                     }}
                   />
                 ))}
-                {timed.map((t) => {
-                  const time = taskTimeKey(t);
-                  if (!time) return null;
-                  const slotInfo = hhmmToSlot(time);
-                  if (!slotInfo) return null;
-                  const slot = WEEK_TIME_SLOTS[slotInfo.slotIdx];
-                  // 任务块在该 slot 内的 top 偏移（按 slot 内分钟等比）
-                  const slotDuration = (slot.endHour - slot.startHour) * 60;
-                  const minuteRatio = slotInfo.minuteOffset / slotDuration;
-                  // 注意：合并段（00-07、21-24）的 slotDuration 与实际可视高度不匹配，
-                  // 所以 top 偏移需要按"实际显示高度"重新计算
-                  // 但我们设计的是"统一 1 行高"（SLOT_HEIGHT），所以 1 行内的偏移 = minuteRatio * SLOT_HEIGHT
-                  // 跨 slot 任务：暂时不实现，截到当前 slot
-                  const topOffset = slotInfo.slotIdx * SLOT_HEIGHT + minuteRatio * SLOT_HEIGHT;
-                  // 任务时长：默认 1 小时（60 分钟），换算为 slot 行高
-                  const taskDurationSlots = 60 / 60; // 默认 1 小时 = 1 slot
-                  const taskHeight = taskDurationSlots * SLOT_HEIGHT - 4; // 减 4px 留出间隔
-                  const color = t.project_id ? projectColorMap.get(t.project_id) : undefined;
+                {(() => {
+                  // v2.6.17 修复（T-1066）：用 layoutWeekTasks 计算每个任务的
+                  // (colInSlot, totalInSlot)，同 slot 多任务横向并排
+                  const layouts = layoutWeekTasks(timed, SLOT_HEIGHT);
+                  return layouts.map((layout) => {
+                    const t = layout.task;
+                    const time = layout.time;
+                    const topOffset = layout.topOffset;
+                    const taskHeight = layout.taskHeight;
+                    const colInSlot = layout.colInSlot;
+                    const totalInSlot = layout.totalInSlot;
+                    // v2.6.17：收件箱任务也用 INBOX_COLOR
+                    const color = getTaskDisplayColor(t, projectColorMap);
 
-                  // 任务开始/结束时间（用于显示 "8:30 - 9:30"）
-                  const [hhStr, mmStr] = time.split(":");
-                  const startMinutes = parseInt(hhStr, 10) * 60 + parseInt(mmStr, 10);
-                  const endMinutes = calcEndMinutes(t, startMinutes);
-                  const timeRange = `${time} - ${formatMinutes(endMinutes)}`;
+                    // 任务开始/结束时间（用于显示 "8:30 - 9:30"）
+                    const [hhStr, mmStr] = time.split(":");
+                    const startMinutes =
+                      parseInt(hhStr, 10) * 60 + parseInt(mmStr, 10);
+                    const endMinutes = calcEndMinutes(t, startMinutes);
+                    const timeRange = `${time} - ${formatMinutes(endMinutes)}`;
 
-                  return (
-                    <button
-                      key={t.id}
-                      onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
-                      className={cn(
-                        "absolute left-0.5 right-0.5 cursor-pointer overflow-hidden rounded px-1.5 py-1 text-left text-[10px] hover:opacity-90 z-10",
-                        t.status === "done" && "line-through opacity-60"
-                      )}
-                      style={{
-                        top: topOffset,
-                        height: Math.max(taskHeight, 24),
-                        // v2.6.15 增强：项目色背景（10% 透明）+ 项目色左侧 3px 色条
-                        backgroundColor: color ? `${color}1A` : "var(--muted)",
-                        borderLeft: color ? `3px solid ${color}` : undefined,
-                      }}
-                      title={`${timeRange} · ${t.title}`}
-                      data-testid={`cal-week-task-${t.id}`}
-                    >
-                      {/* v2.6.15：项目色顶部色块（参考滴答清单"▍" 视觉） */}
-                      {color && (
-                        <div
-                          className="mb-0.5 h-1 w-3 rounded-sm"
-                          style={{ backgroundColor: color }}
-                        />
-                      )}
-                      <div className="truncate font-medium leading-tight">{t.title}</div>
-                      <div className="text-[9px] text-muted-foreground leading-tight">
-                        {timeRange}
-                      </div>
-                    </button>
-                  );
-                })}
+                    // v2.6.17 横向布局：
+                    // - 单任务（totalInSlot=1）回退到 left-0.5 right-0.5（保持原视觉）
+                    // - 多任务：每个占 100%/N 宽度，left 用百分比定位
+                    // - 多任务时去掉 left-0.5/right-0.5 的内 padding（已用百分比均分）
+                    const horizontalStyle =
+                      totalInSlot > 1
+                        ? {
+                            left: `${(colInSlot / totalInSlot) * 100}%`,
+                            right: `${((totalInSlot - colInSlot - 1) / totalInSlot) * 100}%`,
+                          }
+                        : {};
+
+                    return (
+                      <button
+                        key={t.id}
+                        onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
+                        className={cn(
+                          "absolute cursor-pointer overflow-hidden rounded px-1.5 py-1 text-left text-[10px] hover:opacity-90 z-10",
+                          totalInSlot === 1 && "left-0.5 right-0.5",
+                          t.status === "done" && "line-through opacity-60"
+                        )}
+                        style={{
+                          top: topOffset,
+                          height: Math.max(taskHeight, 24),
+                          // v2.6.15 增强：项目色背景（10% 透明）+ 项目色左侧 3px 色条
+                          // v2.6.17：收件箱用 taskBgColor 处理（rgb 不加 1A）
+                          backgroundColor: color
+                            ? taskBgColor(color)
+                            : "var(--muted)",
+                          borderLeft: color ? `3px solid ${color}` : undefined,
+                          ...horizontalStyle,
+                        }}
+                        title={`${timeRange} · ${t.title}`}
+                        data-testid={`cal-week-task-${t.id}`}
+                        data-col-in-slot={colInSlot}
+                        data-total-in-slot={totalInSlot}
+                      >
+                        {/* v2.6.15：项目色顶部色块（参考滴答清单"▍" 视觉） */}
+                        {color && (
+                          <div
+                            className="mb-0.5 h-1 w-3 rounded-sm"
+                            style={{ backgroundColor: color }}
+                          />
+                        )}
+                        <div className="truncate font-medium leading-tight">
+                          {t.title}
+                        </div>
+                        <div className="text-[9px] text-muted-foreground leading-tight">
+                          {timeRange}
+                        </div>
+                      </button>
+                    );
+                  });
+                })()}
               </div>
             </div>
           );

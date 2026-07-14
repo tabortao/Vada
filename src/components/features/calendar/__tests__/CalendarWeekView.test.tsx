@@ -262,6 +262,154 @@ describe("CalendarWeekView (v2.6.15 重构：15 段时间轴)", () => {
   });
 });
 
+describe("CalendarWeekView (v2.6.17 修复：多任务同时段不重叠)", () => {
+  it("v2.6.17：单任务 → left-0.5 right-0.5（保持原视觉，无百分比定位）", () => {
+    const t = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[t]} projects={projects} />);
+    const block = screen.getByTestId("cal-week-task-t1");
+    expect(block.className).toMatch(/left-0\.5/);
+    expect(block.className).toMatch(/right-0\.5/);
+    // data 属性：colInSlot=0, totalInSlot=1
+    expect(block.getAttribute("data-col-in-slot")).toBe("0");
+    expect(block.getAttribute("data-total-in-slot")).toBe("1");
+  });
+
+  it("v2.6.17：同 slot 2 个任务 → 横向并排各占 50%（left=0% / 50%，right=50% / 0%）", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00" });
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[t1, t2]}
+        projects={projects}
+      />
+    );
+    const b1 = screen.getByTestId("cal-week-task-t1");
+    const b2 = screen.getByTestId("cal-week-task-t2");
+    // t1 在前：left=0%, right=50%
+    expect(b1.style.left).toBe("0%");
+    expect(b1.style.right).toBe("50%");
+    // t2 在后：left=50%, right=0%
+    expect(b2.style.left).toBe("50%");
+    expect(b2.style.right).toBe("0%");
+    // data 属性
+    expect(b1.getAttribute("data-col-in-slot")).toBe("0");
+    expect(b1.getAttribute("data-total-in-slot")).toBe("2");
+    expect(b2.getAttribute("data-col-in-slot")).toBe("1");
+    expect(b2.getAttribute("data-total-in-slot")).toBe("2");
+    // 不再用 left-0.5 right-0.5
+    expect(b1.className).not.toMatch(/left-0\.5/);
+    expect(b1.className).not.toMatch(/right-0\.5/);
+  });
+
+  it("v2.6.17：同 slot 3 个任务 → 横向并排各占 1/3", () => {
+    const tasks = [
+      makeTask({ id: "t1", due_date: "2026-07-15T14:00:00" }),
+      makeTask({ id: "t2", due_date: "2026-07-15T14:00:00" }),
+      makeTask({ id: "t3", due_date: "2026-07-15T14:00:00" }),
+    ];
+    render(
+      <CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={tasks} projects={projects} />
+    );
+    const b1 = screen.getByTestId("cal-week-task-t1");
+    const b2 = screen.getByTestId("cal-week-task-t2");
+    const b3 = screen.getByTestId("cal-week-task-t3");
+    // 1/3 ≈ 33.33%
+    expect(b1.style.left).toBe("0%");
+    expect(b1.style.right).toBe("66.66666666666666%");
+    expect(b2.style.left).toBe("33.33333333333333%");
+    expect(b2.style.right).toBe("33.33333333333333%");
+    expect(b3.style.left).toBe("66.66666666666666%");
+    expect(b3.style.right).toBe("0%");
+    expect(b1.getAttribute("data-total-in-slot")).toBe("3");
+    expect(b2.getAttribute("data-total-in-slot")).toBe("3");
+    expect(b3.getAttribute("data-total-in-slot")).toBe("3");
+  });
+
+  it("v2.6.17：不同 slot 的任务互不影响，各自 totalInSlot=1", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T14:00:00" });
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[t1, t2]}
+        projects={projects}
+      />
+    );
+    const b1 = screen.getByTestId("cal-week-task-t1");
+    const b2 = screen.getByTestId("cal-week-task-t2");
+    expect(b1.getAttribute("data-total-in-slot")).toBe("1");
+    expect(b2.getAttribute("data-total-in-slot")).toBe("1");
+    expect(b1.className).toMatch(/left-0\.5/);
+    expect(b2.className).toMatch(/left-0\.5/);
+  });
+
+  it("v2.6.17：同 slot 2 个任务，点击其中一个不影响另一个的渲染", async () => {
+    const onOpenDetail = vi.fn();
+    const user = userEvent.setup();
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00", title: "任务1" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00", title: "任务2" });
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[t1, t2]}
+        projects={projects}
+        onOpenDetail={onOpenDetail}
+      />
+    );
+    // 两个任务都正常渲染
+    expect(screen.getByTestId("cal-week-task-t1")).toBeInTheDocument();
+    expect(screen.getByTestId("cal-week-task-t2")).toBeInTheDocument();
+    // 点击 t1 触发 onOpenDetail
+    await user.click(screen.getByTestId("cal-week-task-t1"));
+    expect(onOpenDetail).toHaveBeenCalledWith("t1");
+  });
+
+  it("v2.6.17：同 slot 多任务的 z-10 仍在 slot 之上，不触发 onSlotClick", async () => {
+    const onSlotClick = vi.fn();
+    const user = userEvent.setup();
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00" });
+    render(
+      <CalendarWeekView
+        cursor={new Date(2026, 6, 15)}
+        tasks={[t1, t2]}
+        projects={projects}
+        onSlotClick={onSlotClick}
+      />
+    );
+    await user.click(screen.getByTestId("cal-week-task-t1"));
+    expect(onSlotClick).not.toHaveBeenCalled();
+  });
+
+  it("v2.6.17：收件箱任务（inbox=true, project_id=null）用 INBOX_COLOR（rgb）作为背景与色条", () => {
+    const t = makeTask({
+      id: "t1",
+      due_date: "2026-07-15T08:00:00",
+      project_id: null,
+      inbox: true,
+    });
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[t]} />);
+    const block = screen.getByTestId("cal-week-task-t1");
+    // 收件箱是 rgb 颜色，不再加 1A 透明度
+    expect(block.style.backgroundColor).toBe("rgb(244, 238, 225)");
+    expect(block.style.borderLeft).toContain("3px solid rgb(244, 238, 225)");
+  });
+
+  it("v2.6.17：项目色（hex）保持 v2.6.15 行为（加 1A 透明度）", () => {
+    const t = makeTask({
+      id: "t1",
+      due_date: "2026-07-15T08:00:00",
+      project_id: "p1",
+    });
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[t]} projects={projects} />);
+    const block = screen.getByTestId("cal-week-task-t1");
+    // 项目色 hex 仍加 1A 透明度
+    expect(block.style.backgroundColor).toBe("rgba(91, 91, 214, 0.1)");
+    expect(block.style.borderLeft).toContain("3px solid rgb(91, 91, 214)");
+  });
+});
+
 describe("CalendarWeekView (v2.6.16 增强：标签防换行 + 点击 slot 创建)", () => {
   it("v2.6.16：合并段时间轴标签（如 '00:00-07:00'）单行显示（whitespace-nowrap）", () => {
     render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} />);

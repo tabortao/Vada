@@ -2,13 +2,14 @@
  * PrimaryNav 组件测试
  *
  * 覆盖：
- * - 渲染 Logo + 7 个主导航项（工作台 / 任务台 / 项目 / 日历 / 资料库 / 复盘 / 报告）
+ * - 渲染 Logo + 6 个主导航项（v2.6.17 取消"资料库"，剩：工作台 / 任务台 / 项目 / 日历 / 复盘 / 报告）
  * - 底部 3 个按钮：AI 助理 / 全局搜索（Ctrl+P） / 用户头像（点击进入设置）
  * - AI 助理是 button，点击 toggleAiPanel
  * - 主题适配：使用 sidebar / sidebar-foreground / sidebar-accent / sidebar-border CSS 变量
  *   （亮 / 暗主题通过 .dark 类切换 CSS 变量值；组件本身只读变量，无需切换逻辑）
  * - 当前激活路由高亮（NavLink isActive）
  * - v1.5.0 调整：移除「设置」导航项；点击用户头像进入设置页
+ * - v2.6.17 调整：移除"资料库"导航项（功能合并到项目文件夹 + 全局搜索）
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -50,14 +51,13 @@ describe("PrimaryNav", () => {
     expect(nav.textContent).toContain("V");
   });
 
-  it("主导航包含 7 个 NavLink 项（v1.5.0 移除「设置」）", () => {
+  it("v2.6.17：主导航包含 6 个 NavLink 项（取消资料库）", () => {
     render(wrap(<PrimaryNav />));
     const expected = [
       "工作台",
       "任务台",
       "项目",
       "日历",
-      "资料库",
       "复盘",
       "报告",
     ];
@@ -66,16 +66,17 @@ describe("PrimaryNav", () => {
     }
     // 不再有独立的「设置」NavLink（v1.5.0 改为头像入口）
     expect(screen.queryByLabelText("设置")).not.toBeInTheDocument();
+    // v2.6.17：取消"资料库"
+    expect(screen.queryByLabelText("资料库")).not.toBeInTheDocument();
   });
 
-  it("7 个主导航项是 NavLink（含正确 href）", () => {
+  it("v2.6.17：6 个主导航项是 NavLink（含正确 href，资料库已移除）", () => {
     render(wrap(<PrimaryNav />));
     const labels = [
       ["工作台", "/"],
       ["任务台", "/tasks"],
       ["项目", "/projects"],
       ["日历", "/calendar"],
-      ["资料库", "/library"],
       ["复盘", "/review"],
       ["报告", "/reports"],
     ] as const;
@@ -84,6 +85,8 @@ describe("PrimaryNav", () => {
       expect(link.tagName).toBe("A");
       expect(link.getAttribute("href")).toBe(path);
     }
+    // v2.6.17：资料库不再有对应 href
+    expect(screen.queryByLabelText("资料库")).not.toBeInTheDocument();
   });
 
   it("AI 助理是 button，点击触发 toggleAiPanel", async () => {

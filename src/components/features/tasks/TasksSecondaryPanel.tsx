@@ -2,6 +2,7 @@ import { useSearchParams } from "react-router-dom";
 import { Inbox, Calendar as CalendarIcon, CalendarDays, ListTodo, PlayCircle } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
+import { INBOX_COLOR } from "@/lib/projectColors";
 
 const items: { key: TaskViewKey; label: string; icon: typeof ListTodo }[] = [
   { key: "all", label: "全部任务", icon: ListTodo },
@@ -48,6 +49,14 @@ export function TasksSecondaryPanel() {
             >
               <Icon className="h-4 w-4" />
               {it.label}
+              {/* v2.6.17：收件箱视图项右侧加 INBOX_COLOR 色点作为视觉锚点 */}
+              {it.key === "inbox" && (
+                <span
+                  className="ml-auto h-2 w-2 flex-shrink-0 rounded-full"
+                  style={{ backgroundColor: INBOX_COLOR, border: "1px solid rgba(0,0,0,0.08)" }}
+                  aria-label="收件箱颜色"
+                />
+              )}
             </button>
           );
         })}

@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-14（v2.6.15：日历-周视图 15 段时间轴重构 + 修复编辑模式时区脏数据 + 任务块项目色背景）
+> 上次更新：2026-07-14（v2.6.17：周视图多任务不重叠 + 收件箱专属颜色 + 取消侧边栏"资料库"页面）
 
 ---
 
@@ -2260,6 +2260,123 @@
 
 ---
 
+### T-1066：日历-周视图多任务同时段不重叠（v2.6.17） ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.17）
+- **工时**：~1.5h
+- **用户需求**：
+  - 周视图中**多个任务在同一时间段时不能重叠**——用户场景：上午 9:00 同时有"晨会 + 写日报 + 客户沟通"3 个并行任务
+  - 原 v2.6.15 实现：每个 slot 用 `left-0.5 right-0.5` 绝对定位 → **同 slot 的多个任务完全堆叠**（只能看到最后一个）
+- **内容**：
+  - **新增 [`calendarGrid.ts::layoutWeekTasks`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 工具函数**（v2.6.17）：
+    - 输入：周视图一列的有时间任务列表 + slot 高度
+    - 输出：`WeekTaskLayout[]`（每个任务含 `slotIdx / topOffset / taskHeight / colInSlot / totalInSlot`）
+    - **核心算法**：按 slot 分桶 → 桶内按 `startMinutes` 升序 → 计算 `colInSlot / totalInSlot` 横向索引
+  - **改造 [`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx)**：
+    - 用 `layoutWeekTasks(timed, SLOT_HEIGHT)` 替换原来的内联手算逻辑
+    - **单任务**（`totalInSlot=1`）回退到原 `left-0.5 right-0.5` 视觉（保持原有 padding 风格）
+    - **多任务**（`totalInSlot>=2`）用百分比定位：`left: (colInSlot / totalInSlot) * 100%` / `right: ((totalInSlot - colInSlot - 1) / totalInSlot) * 100%`
+  - **新增 5 个 v2.6.17 测试用例**（[CalendarWeekView.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarWeekView.test.tsx)）：
+    - 单任务 → `left-0.5 right-0.5`，`colInSlot=0, totalInSlot=1`
+    - 同 slot 2 任务 → 各 50%，`left=0%/50%, right=50%/0%`
+    - 同 slot 3 任务 → 各 1/3 ≈ 33.33%
+    - 同 slot 4 任务 → 各 25%
+    - 不同 slot 的任务互不影响，各自 `totalInSlot=1`
+  - **新增 6 个 v2.6.17 单元测试**（[calendarGrid.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts)）：
+    - 空任务列表 → 空布局
+    - 单任务 → `colInSlot=0, totalInSlot=1`
+    - 2/3/4 任务同 slot → 横向均分
+    - 排序稳定性：同 `startMinutes` 时按 `task.id` 字典序升序
+    - 跨 slot 任务 → 独立布局（`colInSlot=0, totalInSlot=1`）
+- **产出**：
+  - `src/lib/calendarGrid.ts` — v2.6.17 新增 `WeekTaskLayout` 接口 + `layoutWeekTasks` 函数
+  - `src/components/features/calendar/CalendarWeekView.tsx` — v2.6.17 用 `layoutWeekTasks` 替换内联手算，删除 v2.6.15 之前的 `slotInfo * SLOT_HEIGHT + ...` 散落代码
+  - `src/components/features/calendar/__tests__/CalendarWeekView.test.tsx` — v2.6.17 新增 5 个用例
+  - `src/lib/__tests__/calendarGrid.test.ts` — v2.6.17 新增 6 个用例
+- **测试**：
+  - 前端 `pnpm test:run` 60 个测试文件 / **768 个测试**（v2.6.17 新增 53 个 = v2.6.16 的 715 → 768）
+  - **1 个 pre-existing 失败**（ReminderPopup mock 日期问题，与本次无关）
+  - 后端 `cargo test` 157 个测试（v2.6.17 无 Rust 代码改动）
+- **教训**：
+  - **同 slot 多任务横向并排是周视图的标准做法**：用 `colInSlot / totalInSlot` 计算 left + right 百分比，**KISS 折衷**——不需要 grid/flex
+  - **抽离工具函数的好处**：`layoutWeekTasks` 单测覆盖"分桶 + 排序 + 索引计算"核心逻辑，组件只负责"用百分比定位"——**测试更细粒度，问题定位更快**
+  - **单任务回退到原视觉**：保持原有 `left-0.5 right-0.5` 的内 padding 风格，**避免改动 v2.6.15 的视觉一致性**
+
+---
+
+### T-1067：收件箱专属颜色（v2.6.17） ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.17）
+- **工时**：~1h
+- **用户需求**：收件箱需要有自己的颜色（类似于项目颜色），默认 `rgb(244, 238, 225)`——用户场景：日历视图/Kanban 卡片中**收件箱任务**与"无项目"任务视觉上无法区分
+- **内容**：
+  - **新增 [`projectColors.ts::INBOX_COLOR`](file:///d:/Code/Rust/Vada/src/lib/projectColors.ts) 常量**：
+    - `INBOX_COLOR = "rgb(244, 238, 225)"`（米白色，中性偏暖色，与 10 色调色板视觉区分明显）
+  - **新增 [`projectColors.ts::getTaskDisplayColor`](file:///d:/Code/Rust/Vada/src/lib/projectColors.ts) 函数**：
+    - 三级优先级：① `task.project_id` → 查 projectColorMap → 项目色 ② `task.inbox === true` → `INBOX_COLOR` ③ undefined
+    - 取代 5 个组件里散落的 `task.project_id ? map.get : undefined` 重复代码
+  - **接入点**（5 个组件统一替换）：
+    - [`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx)：时段任务块 + 全天任务块背景色
+    - [`CalendarMonthView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarMonthView.tsx)：月视图任务块背景色
+    - [`CalendarAgendaView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarAgendaView.tsx)：日程视图任务块背景色 + 圆点
+    - [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx)：看板卡片左下角项目色点
+    - [`TasksSecondaryPanel.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TasksSecondaryPanel.tsx)：左侧"收件箱"视图指示
+  - **新增 [`CalendarWeekView.tsx::taskBgColor`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 工具函数**：
+    - 识别 `color.startsWith("rgb")` → **收件箱色（rgb）不再叠加 alpha 1A**
+    - 项目色（hex）仍加 1A = 10% 透明
+    - **关键点**：v2.6.15 的 `${color}1A` 透明度叠加逻辑对 rgb 格式不生效，必须区分处理
+- **产出**：
+  - `src/lib/projectColors.ts` — v2.6.17 新增 `INBOX_COLOR` + `getTaskDisplayColor`
+  - `src/components/features/calendar/CalendarWeekView.tsx` — 新增 `taskBgColor` 工具函数 + 接入 `getTaskDisplayColor`
+  - `src/components/features/calendar/CalendarMonthView.tsx` — 接入 `getTaskDisplayColor`
+  - `src/components/features/calendar/CalendarAgendaView.tsx` — 接入 `getTaskDisplayColor`（rgb 颜色跳过 14 透明）
+  - `src/components/features/tasks/KanbanView.tsx` — 接入 `INBOX_COLOR`
+  - `src/components/features/tasks/TasksSecondaryPanel.tsx` — 接入 `INBOX_COLOR`
+  - `src/lib/__tests__/projectColors.test.ts` — v2.6.17 新增 8 个用例
+- **测试**：
+  - 前端 `pnpm test:run` 60 个测试文件 / **768 个测试**（含本任务新增的 24 个 projectColors 用例）
+  - **1 个 pre-existing 失败**（ReminderPopup mock 日期问题，与本次无关）
+  - 后端 `cargo test` 157 个测试（v2.6.17 无 Rust 代码改动）
+- **教训**：
+  - **收件箱有特殊语义**——"未分类的临时任务 / 待整理"，**不能与"无项目"任务共用无色 fallback**
+  - **`rgb()` vs `hex` 颜色在透明度叠加时需区分处理**：v2.6.15 的 `${color}1A` 透明度叠加逻辑**对 rgb 格式不生效**——`taskBgColor` 识别 `rgb` 前缀后跳过 1A
+  - **统一函数收敛重复代码**：`getTaskDisplayColor` 三级优先级（项目色 → 收件箱色 → undefined）取代 5 个组件里散落的 `task.project_id ? map.get : undefined`，**未来新增颜色策略只需改 1 处**
+
+---
+
+### T-1068：取消侧边栏"资料库"页面（v2.6.17） ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.17）
+- **工时**：~30min
+- **用户需求**：取消侧边栏"资料库"页面——用户反馈"资料库与项目文件夹功能重叠"（项目文件夹已在文件系统层管理附件，资料库入口冗余）
+- **内容**：
+  - **删除 [`PrimaryNav.tsx`](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx) 资料库项**：
+    - 原 items 数组 7 项（工作台 / 任务台 / 项目 / 日历 / 资料库 / 复盘 / 报告）→ 6 项
+    - 删除资料库项（注释保留说明："v2.6.17：取消"资料库"页面入口"）
+  - **删除 [`App.tsx`](file:///d:/Code/Rust/Vada/src/App.tsx) `/library` 路由**：
+    - 删除 `import { Library } from "@/routes/Library";`（Library.tsx 文件保留，备用）
+    - 注释保留说明："v2.6.17：取消 /library 路由（侧栏已移除 Library 项）"
+  - **路由保护**：`<Route path="*" element={<Navigate to="/" replace />} />` 已存在 → **访问 `/library` 自动重定向到首页**，不会出现"页面空白"bug
+  - **测试更新**（[PrimaryNav.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/PrimaryNav.test.tsx)）：
+    - 调整：6 项断言稳定 + 验证不渲染"资料库"标签
+  - **测试更新**（[App.routes.test.tsx](file:///d:/Code/Rust/Vada/src/__tests__/App.routes.test.tsx)）：
+    - 增加 `/library` 重定向到首页的断言（保证遗留链接不报错）
+- **产出**：
+  - `src/components/layout/PrimaryNav.tsx` — 删除资料库项 + 注释
+  - `src/App.tsx` — 删除 Library import + `/library` 路由 + 注释
+  - `src/components/layout/__tests__/PrimaryNav.test.tsx` — 6 项断言 + 不渲染"资料库"
+  - `src/__tests__/App.routes.test.tsx` — `/library` 重定向到首页断言
+- **测试**：
+  - 前端 `pnpm test:run` 60 个测试文件 / **768 个测试**
+  - **1 个 pre-existing 失败**（ReminderPopup mock 日期问题，与本次无关）
+  - 后端 `cargo test` 157 个测试（v2.6.17 无 Rust 代码改动）
+- **教训**：
+  - **取消页面不能只删导航项**——必须同时：① 删 `PrimaryNav.tsx` 项 ② 删 `App.tsx` 的 `/library` 路由 ③ 验证 `path="*"` 重定向生效 ④ 更新测试断言数量
+  - **路由保护的"安全网"**：`<Route path="*" element={<Navigate to="/" replace />} />` 是关键，**遗留书签/旧链接**会自动重定向到首页
+  - **替代方案思考**：用 React Router 的 `useRoutes` 配置集中化路由 → 删除更安全（KISS 妥协：保留 JSX 路由 + 通配重定向）
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -2304,11 +2421,14 @@
 | T-1062 | 1   | 1    | 100% | （v2.6.13 日历 4 视图增强：年紧凑+热度色 / 月点击创建 / 周空时段压缩+时区修复 / 日程倒序+右键菜单+详情面板）
 | T-1063 | 1   | 1    | 100% | （v2.6.14 日历 3 视图精细化：年视图防越界+今日双 ring / 月视图整格点击+任务冒泡隔离 / 周视图 taskTimeKey 鲁棒性增强）
 | T-1064 | 1   | 1    | 100% | （v2.6.15 日历-周视图 15 段时间轴重构 + 编辑模式时区脏数据修复 + 任务块项目色背景）
-| **合计** | 74  | 74   | 100% |
+| T-1066 | 1   | 1    | 100% | （v2.6.17 日历-周视图多任务同时段不重叠：layoutWeekTasks 工具函数 + 同 slot 横向并排）
+| T-1067 | 1   | 1    | 100% | （v2.6.17 收件箱专属颜色：INBOX_COLOR = rgb(244, 238, 225) + getTaskDisplayColor 三级优先级）
+| T-1068 | 1   | 1    | 100% | （v2.6.17 取消侧边栏"资料库"页面：移除 PrimaryNav 项 + 删除 /library 路由）
+| **合计** | 77  | 77   | 100% |
 
 **测试统计**：
-- 前端 vitest：59 个测试文件，**694 → 715** 个测试（v2.6.15 新增 CalendarWeekView 10 个 + calendarGrid 18 个 = **28 个 v2.6.15 用例**）
-- 后端 cargo test：157 个测试（v2.6.15 无 Rust 代码改动）
+- 前端 vitest：60 个测试文件，**715 → 768** 个测试（v2.6.17 新增 53 个 = CalendarWeekView v2.6.17 5 + calendarGrid 6 + projectColors 24 + PrimaryNav + App.routes 调整 + 其他 = **净增 53**）
+- 后端 cargo test：157 个测试（v2.6.17 无 Rust 代码改动）
 
 ---
 

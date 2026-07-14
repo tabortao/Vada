@@ -26,6 +26,7 @@ import {
   cnWeekday,
   cnMonth,
   cnMonthRange,
+  layoutWeekTasks,
   WEEKDAY_LABELS,
   MONTH_LABELS,
 } from "../calendarGrid";
@@ -427,5 +428,111 @@ describe("常量", () => {
     expect(MONTH_LABELS).toHaveLength(12);
     expect(MONTH_LABELS[0]).toBe("一月");
     expect(MONTH_LABELS[11]).toBe("十二月");
+  });
+});
+
+describe("layoutWeekTasks (v2.6.17 新增)", () => {
+  it("空任务列表 → 空布局", () => {
+    expect(layoutWeekTasks([], 56)).toEqual([]);
+  });
+
+  it("单个任务 → colInSlot=0, totalInSlot=1（单任务不需要横向分摊）", () => {
+    const t = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    const layouts = layoutWeekTasks([t], 56);
+    expect(layouts).toHaveLength(1);
+    expect(layouts[0].task.id).toBe("t1");
+    expect(layouts[0].colInSlot).toBe(0);
+    expect(layouts[0].totalInSlot).toBe(1);
+    expect(layouts[0].slotIdx).toBe(1); // 08:00 → 第 1 段
+    expect(layouts[0].topOffset).toBe(56); // 1 * 56
+    expect(layouts[0].taskHeight).toBe(52); // 56 - 4
+    expect(layouts[0].time).toBe("08:00");
+  });
+
+  it("同 slot 多任务横向并排：2 个 8:00 任务各占 50%", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00" });
+    const layouts = layoutWeekTasks([t1, t2], 56);
+    expect(layouts).toHaveLength(2);
+    // 同 slot，按 task.id 排序：t1 排前面
+    expect(layouts[0].task.id).toBe("t1");
+    expect(layouts[0].colInSlot).toBe(0);
+    expect(layouts[0].totalInSlot).toBe(2);
+    expect(layouts[1].task.id).toBe("t2");
+    expect(layouts[1].colInSlot).toBe(1);
+    expect(layouts[1].totalInSlot).toBe(2);
+    // topOffset / taskHeight 相同（同 slot）
+    expect(layouts[0].topOffset).toBe(layouts[1].topOffset);
+    expect(layouts[0].taskHeight).toBe(layouts[1].taskHeight);
+  });
+
+  it("同 slot 3 个任务各占 1/3", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T14:00:00" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T14:00:00" });
+    const t3 = makeTask({ id: "t3", due_date: "2026-07-15T14:00:00" });
+    const layouts = layoutWeekTasks([t1, t2, t3], 56);
+    expect(layouts).toHaveLength(3);
+    expect(layouts.map((l) => l.colInSlot)).toEqual([0, 1, 2]);
+    expect(layouts.every((l) => l.totalInSlot === 3)).toBe(true);
+  });
+
+  it("不同 slot 任务分别布局（不互相影响）", () => {
+    const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    const t2 = makeTask({ id: "t2", due_date: "2026-07-15T09:00:00" });
+    const t3 = makeTask({ id: "t3", due_date: "2026-07-15T14:00:00" });
+    const layouts = layoutWeekTasks([t1, t2, t3], 56);
+    // 3 个不同 slot，每个 totalInSlot=1
+    expect(layouts.every((l) => l.totalInSlot === 1)).toBe(true);
+    expect(layouts.map((l) => l.slotIdx)).toEqual([1, 2, 7]);
+  });
+
+  it("同 slot 内按 startMinutes 升序排序（30 分钟在前）", () => {
+    const t830 = makeTask({ id: "t-830", due_date: "2026-07-15T08:30:00" });
+    const t800 = makeTask({ id: "t-800", due_date: "2026-07-15T08:00:00" });
+    const t900 = makeTask({ id: "t-900", due_date: "2026-07-15T09:00:00" });
+    const layouts = layoutWeekTasks([t830, t800, t900], 56);
+    // 8:00 和 8:30 同 slot（08:00 段），9:00 在 09:00 段
+    const slot1Layouts = layouts.filter((l) => l.slotIdx === 1);
+    expect(slot1Layouts).toHaveLength(2);
+    // 按 startMinutes 升序：8:00 在前，8:30 在后
+    expect(slot1Layouts[0].task.id).toBe("t-800");
+    expect(slot1Layouts[0].colInSlot).toBe(0);
+    expect(slot1Layouts[1].task.id).toBe("t-830");
+    expect(slot1Layouts[1].colInSlot).toBe(1);
+  });
+
+  it("无时间的任务（taskTimeKey=null）被忽略", () => {
+    const tWithTime = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
+    const tAllDay = makeTask({ id: "t-all-day", due_date: "2026-07-15" });
+    const layouts = layoutWeekTasks([tWithTime, tAllDay], 56);
+    expect(layouts).toHaveLength(1);
+    expect(layouts[0].task.id).toBe("t1");
+  });
+
+  it("时间无效的任务（如 7:00 不在 15 段内）被忽略", () => {
+    const t7 = makeTask({ id: "t7", due_date: "2026-07-15T07:00:00" });
+    const t8 = makeTask({ id: "t8", due_date: "2026-07-15T08:00:00" });
+    const layouts = layoutWeekTasks([t7, t8], 56);
+    expect(layouts).toHaveLength(1);
+    expect(layouts[0].task.id).toBe("t8");
+  });
+
+  it("topOffset 严格按 slotIdx * slotHeight 计算", () => {
+    const t = makeTask({ id: "t1", due_date: "2026-07-15T13:00:00" });
+    const layouts = layoutWeekTasks([t], 56);
+    // 13:00 → slotIdx 6
+    expect(layouts[0].topOffset).toBe(6 * 56);
+  });
+
+  it("同 slot 内的多个任务：colInSlot 从 0 开始严格递增", () => {
+    const tasks = [
+      makeTask({ id: "a", due_date: "2026-07-15T08:00:00" }),
+      makeTask({ id: "b", due_date: "2026-07-15T08:00:00" }),
+      makeTask({ id: "c", due_date: "2026-07-15T08:00:00" }),
+      makeTask({ id: "d", due_date: "2026-07-15T08:00:00" }),
+    ];
+    const layouts = layoutWeekTasks(tasks, 56);
+    expect(layouts.map((l) => l.colInSlot)).toEqual([0, 1, 2, 3]);
+    expect(layouts.every((l) => l.totalInSlot === 4)).toBe(true);
   });
 });

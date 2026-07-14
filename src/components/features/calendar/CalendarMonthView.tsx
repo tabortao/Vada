@@ -30,7 +30,7 @@ import {
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
-import { getProjectDisplayColor } from "@/lib/projectColors";
+import { getProjectDisplayColor, getTaskDisplayColor } from "@/lib/projectColors";
 
 interface Props {
   /** 当前光标月份（任意一天，组件内部取年月） */
@@ -137,8 +137,15 @@ function MonthCell({ cell, onEdit, onOpenDetail, onDayClick, projectColorMap }: 
       </div>
       <div className="flex flex-col gap-0.5 overflow-hidden">
         {shown.map((t) => {
-          const color = t.project_id ? projectColorMap.get(t.project_id) : undefined;
+          // v2.6.17：收件箱任务也用 INBOX_COLOR
+          const color = getTaskDisplayColor(t, projectColorMap);
           const time = taskTimeKey(t);
+          // v2.6.17：收件箱用 rgb 不用加 1A 透明度（本身已浅）
+          const bg = color
+            ? color.startsWith("rgb")
+              ? color
+              : `${color}1A`
+            : "var(--muted)";
           return (
             <button
               key={t.id}
@@ -155,10 +162,11 @@ function MonthCell({ cell, onEdit, onOpenDetail, onDayClick, projectColorMap }: 
                 t.status === "cancelled" && "line-through text-muted-foreground opacity-70"
               )}
               // v2.6.12：滴答清单风格 — 彩色背景（10% 透明）+ 左侧 2px 色条
+              // v2.6.17：收件箱（rgb 颜色）不再加 1A 透明度
               style={
                 color
                   ? {
-                      backgroundColor: `${color}1A`,
+                      backgroundColor: bg,
                       borderLeft: `2px solid ${color}`,
                       paddingLeft: "4px",
                     }

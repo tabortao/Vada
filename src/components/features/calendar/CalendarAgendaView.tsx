@@ -19,7 +19,7 @@ import { groupAgendaByDay, taskTimeKey } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
-import { getProjectDisplayColor } from "@/lib/projectColors";
+import { getProjectDisplayColor, getTaskDisplayColor } from "@/lib/projectColors";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 
 interface Props {
@@ -90,7 +90,8 @@ export function CalendarAgendaView({
           {/* 右侧：任务列表 */}
           <div className="flex-1 space-y-1 border-l-2 border-border pl-4">
             {day.tasks.map((t) => {
-              const color = t.project_id ? projectColorMap.get(t.project_id) : undefined;
+              // v2.6.17：收件箱任务也用 INBOX_COLOR
+              const color = getTaskDisplayColor(t, projectColorMap);
               const time = taskTimeKey(t);
 
               // v2.6.13：单条任务的渲染块，抽出便于包 TaskContextMenu
@@ -103,9 +104,13 @@ export function CalendarAgendaView({
                     t.status === "cancelled" && "line-through opacity-40"
                   )}
                   // v2.6.12：滴答清单风格 — 8% 透明度（更柔和）+ 左侧 2px 色条
+                  // v2.6.17：收件箱（rgb）不再加 14 透明度
                   style={
                     color
-                      ? { backgroundColor: `${color}14`, borderLeft: `2px solid ${color}` }
+                      ? {
+                          backgroundColor: color.startsWith("rgb") ? color : `${color}14`,
+                          borderLeft: `2px solid ${color}`,
+                        }
                       : { backgroundColor: "var(--muted)" }
                   }
                   data-testid={`cal-agenda-task-${t.id}`}

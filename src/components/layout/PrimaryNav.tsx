@@ -4,7 +4,6 @@ import {
   CheckSquare,
   Folder,
   Calendar,
-  Library,
   Brain,
   FileText,
   Bot,
@@ -19,7 +18,7 @@ const items = [
   { to: "/tasks", icon: CheckSquare, label: "任务台" },
   { to: "/projects", icon: Folder, label: "项目" },
   { to: "/calendar", icon: Calendar, label: "日历" },
-  { to: "/library", icon: Library, label: "资料库" },
+  // v2.6.17：取消"资料库"页面入口（功能合并到项目文件夹 + 全局搜索）
   { to: "/review", icon: Brain, label: "复盘" },
   { to: "/reports", icon: FileText, label: "报告" },
 ];

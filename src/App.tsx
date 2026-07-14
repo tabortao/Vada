@@ -9,7 +9,7 @@ import { Tasks } from "@/routes/Tasks";
 import { Projects } from "@/routes/Projects";
 import { ProjectDetail } from "@/routes/ProjectDetail";
 import { CalendarPage } from "@/routes/Calendar";
-import { Library } from "@/routes/Library";
+// v2.6.17：取消"资料库"路由（功能合并到项目文件夹 + 全局搜索）
 import { Review } from "@/routes/Review";
 import { Reports } from "@/routes/Reports";
 import { Settings } from "@/routes/Settings";
@@ -124,14 +124,7 @@ function App() {
           </AppShell>
         }
       />
-      <Route
-        path="/library"
-        element={
-          <AppShell ai={<AIAssistantPanelContent />}>
-            <Library />
-          </AppShell>
-        }
-      />
+      {/* v2.6.17：取消 /library 路由（侧栏已移除 Library 项） */}
       <Route
         path="/review"
         element={

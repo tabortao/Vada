@@ -51,9 +51,7 @@ vi.mock("@/routes/ProjectDetail", () => ({
 vi.mock("@/routes/Calendar", () => ({
   CalendarPage: () => <div data-testid="route-calendar">Calendar</div>,
 }));
-vi.mock("@/routes/Library", () => ({
-  Library: () => <div data-testid="route-library">Library</div>,
-}));
+// v2.6.17：取消"资料库"路由（侧栏已移除 Library 项）
 vi.mock("@/routes/Review", () => ({
   Review: () => <div data-testid="route-review">Review</div>,
 }));
@@ -129,11 +127,15 @@ describe("App routes", () => {
     });
   });
 
-  it("/library 渲染资料库（Library）", async () => {
+  // v2.6.17：取消 /library 路由
+  it("v2.6.17：/library 不再渲染（被通配符重定向到工作台）", async () => {
     renderAt("/library");
     await waitFor(() => {
-      expect(screen.getByTestId("route-library")).toBeInTheDocument();
+      // 资料库路由已被删除，访问 /library 命中 * 通配，Navigate 到 /
+      expect(screen.getByTestId("route-dashboard")).toBeInTheDocument();
     });
+    // 关键：route-library 不应被渲染
+    expect(screen.queryByTestId("route-library")).not.toBeInTheDocument();
   });
 
   it("/review 渲染复盘（Review）", async () => {
