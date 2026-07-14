@@ -16,6 +16,49 @@
 
 ---
 
+## [2.6.14] - 2026-07-14
+
+### 修复（Fixed）
+
+- **日历-年视图：日期数字超出月轮廓范围**：
+  - **v2.6.13 及之前**：[`CalendarYearView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarYearView.tsx) 每个日期格用 `aspect-square`（强制 1:1 宽高比），在 4 列窄月卡片里，宽度被压扁、height 又必须等于 width，**导致格内数字"撑出"格框**，视觉上像没对齐
+  - **v2.6.14 解决**：去掉 `aspect-square`，改用父级 `grid-rows-6 auto-rows-fr` 让 6 行均分父级高度，子格用 `min-w-0 min-h-0` 完全跟随均分尺寸。配合 `overflow-hidden` 父卡片，日期数字严格在格框内，不再越界
+- **日历-年视图：今天日期颜色框不够明确**：
+  - **v2.6.13 及之前**：today 样式用 `bg-primary + ring-1 ring-primary`——单一 ring 在 9px 小格子里几乎看不见，用户反馈"看不出今天是哪一天"
+  - **v2.6.14 解决**：强化 today 样式为 `bg-primary + text-primary-foreground + ring-2 ring-primary + ring-offset-1 ring-offset-background + shadow-sm`——实心填充 + 双重 ring + 内阴影 + 反色文字，**在小格子里也清晰可辨**
+
+### 新增（Added）
+
+- **日历-月视图：整格可点击创建任务（点击空白区域也响应）**：
+  - **v2.6.13 限制**：onClick 只挂在日期数字 `<span>` 上，**点击格内空白区域不响应**——用户得精准点中数字，体验差
+  - **v2.6.14 解决**：[`CalendarMonthView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarMonthView.tsx) 把 onClick 提升到整个格子 `<div>` 上（`onClick={cell.inMonth ? () => onDayClick?.(cell.date) : undefined}`），配合 `cursor-pointer` + `hover:bg-secondary/30` 视觉反馈
+  - **关键保护**：[`CalendarMonthView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarMonthView.tsx) 任务块 `<button>` onClick 加 `e.stopPropagation()`——点任务只触发 `onOpenDetail`（打开详情），**不冒泡到外层 onDayClick**（避免"点任务又弹新建"的双弹窗 bug）
+  - 非本月格（`inMonth=false` 填充格）不挂 onClick，**不响应点击**——符合"上/下月日期只是占位"的预期
+  - 新增 5 个 `CalendarMonthView.test.tsx` v2.6.14 用例（点数字触发 / 点整格触发 / 点任务不触发 onDayClick / 非本月格不响应 / 不传 onDayClick 不报错）
+
+### 变更（Changed）
+
+- [`calendarGrid.ts::taskTimeKey`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 行为校验测试覆盖：datetime-local 短格式（`2026-07-15T14:44`）+ 长格式（`2026-07-15T14:44:30`）+ 无 Z 后缀（`2026-07-15T14:44:00`）3 种边界，确保任何格式下都正确返回本地时区的 `HH:mm`
+- [`CalendarYearView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarYearView.tsx) 父卡片加 `overflow-hidden` 防止内部 grid 越界
+- [`CalendarYearView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarYearView.tsx) 月份卡片的日期 grid 从 `grid-cols-7 gap-px` 升级为 `grid grid-cols-7 grid-rows-6 auto-rows-fr gap-px`
+
+### 教训（Lessons）
+
+- **CSS Grid + `auto-rows-fr` 是「均分父级尺寸」的标准武器**：原 `aspect-square` 在窄列里强制 width=height，**但 height 是父级给的**（4 列布局下父高受限），aspect-square 反而把 width 拉成 height 那么小——视觉上看像溢出。换成 `grid-rows-6 auto-rows-fr` 后，6 行均分父高，子格 `min-w-0 min-h-0` 完全跟随父级均分尺寸。**aspect-ratio 适合内容尺寸未知的场景（如图片占位），不适合有固定网格约束的布局**
+- **`stopPropagation()` 是「子元素 click 隔离」的最简方案**：月视图点任务时，如果不加 `stopPropagation`，事件会冒泡到外层格子的 onClick（新建任务），**用户点一个任务会同时弹两个面板**。Radix `DropdownMenu` 等组件内部也是用 `stopPropagation` 隔离点击。在 v2.6.14 之前的"点 A 弹 B"问题几乎都是冒泡没拦住
+- **today 标记要在小尺寸下保持可辨**：日历格子只有 9px 高，单纯的 `ring-1` 在这么小的尺寸下视觉上几乎"消失"。用 `ring-2 + ring-offset-1 + shadow-sm` 三件套：**offset 让 ring 与格子背景产生间隔**（不会糊在一起），**shadow 增加层次感**——在小尺寸下也能清晰标识
+
+### 测试
+
+- 前端：`pnpm test:run` **693 个测试通过**，**1 个 pre-existing 失败**（`ReminderPopup.test.tsx` 的 mock 日期 `2026-07-13` 配今天 `2026-07-14` 导致"今天"断言失败）——**与本次 T-1062 无关**
+- 新增断言：
+  - [`CalendarYearView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarYearView.test.tsx) 新增 4 个 v2.6.14 用例（无 aspect-square / grid-rows-6 / 占位格无 aspect-square / today 双 ring + shadow）
+  - [`CalendarMonthView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarMonthView.test.tsx) 新增 5 个 v2.6.14 用例（点数字 / 点整格 / 点任务隔离 / 非本月不响应 / 不传 onDayClick 不报错）
+  - [`calendarGrid.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts) 新增 3 个 v2.6.14 用例（datetime-local 短 / 长 / 无 Z）
+- 构建验证：`pnpm tsc -b` ✅ / `pnpm build` ✅ (5.32s) / `cargo check` ✅ (7.68s) / `pnpm tauri build` ✅
+
+---
+
 ## [2.6.13] - 2026-07-14
 
 ### 修复（Fixed）

@@ -1,5 +1,5 @@
 /**
- * CalendarMonthView 组件（v2.6.12 / T-1061）
+ * CalendarMonthView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.14 增强）
  *
  * 日历月视图：6×7 网格，任务按 due_date 落在对应日期格。
  *
@@ -12,6 +12,12 @@
  * - 周末无特殊高亮（保留空白即可，截图无周末高亮）
  * - 点击任务 → onOpenDetail（fallback onEdit）
  * - 点击日期 → onDayClick（v2.6.12 增强：可打开 TaskFormDialog）
+ *
+ * v2.6.14 增强（用户反馈）：
+ * - **整格可点击创建任务**：原 v2.6.12 只在日期数字 span 上挂 onClick，
+ *   用户点击格内空白区域不响应。v2.6.14 把 onClick 提升到整个格子（div），
+ *   但通过 e.stopPropagation() 阻止任务块按钮的冒泡，
+ *   保证"点任务 → 任务详情；点空白 → 新建任务"。
  *
  * 数据流：tasks / projects / cursor / onEdit / onOpenDetail / onDayClick
  */
@@ -106,20 +112,24 @@ function MonthCell({ cell, onEdit, onOpenDetail, onDayClick, projectColorMap }: 
   return (
     <div
       data-testid={`cal-month-day-${cell.key}`}
+      // v2.6.14 增强：整格可点击创建任务
+      // - 仅本月格允许点击（inMonth=false 的填充格不响应）
+      // - 任务按钮 onClick 已 stopPropagation，所以点任务不会冒泡到此处
       className={cn(
         "flex min-h-[80px] flex-col gap-0.5 bg-background p-1 text-xs",
-        !cell.inMonth && "bg-muted/30 text-muted-foreground"
+        !cell.inMonth && "bg-muted/30 text-muted-foreground",
+        cell.inMonth && onDayClick && "cursor-pointer hover:bg-secondary/30 transition-colors"
       )}
+      onClick={cell.inMonth ? () => onDayClick?.(cell.date) : undefined}
     >
-      {/* 日期 + 点击空白区域触发 onDayClick */}
+      {/* 日期 + 点击空白区域触发 onDayClick（v2.6.14：整格已挂 onClick，span 保留 hover 视觉） */}
       <div className="flex items-center justify-between">
         <span
           className={cn(
-            "text-right flex-1 cursor-pointer hover:bg-secondary/40 rounded px-1",
+            "text-right flex-1 rounded px-1",
             cell.isToday && "font-semibold text-primary",
             cell.isWeekend && !cell.isToday && "text-blue-600 dark:text-blue-400"
           )}
-          onClick={() => onDayClick?.(cell.date)}
           data-testid={`cal-month-day-label-${cell.key}`}
         >
           {cell.date.getDate()}
@@ -132,7 +142,13 @@ function MonthCell({ cell, onEdit, onOpenDetail, onDayClick, projectColorMap }: 
           return (
             <button
               key={t.id}
-              onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
+              // v2.6.14：阻止冒泡到外层 onDayClick
+              // - 不加 stopPropagation 时，点任务会同时触发 onOpenDetail 和 onDayClick
+              // - 这是用户最反感的"点 A 弹 B"问题，必须严格隔离
+              onClick={(e) => {
+                e.stopPropagation();
+                (onOpenDetail ?? onEdit)?.(t.id);
+              }}
               className={cn(
                 "cursor-pointer truncate rounded px-1 text-left text-[11px] hover:opacity-80",
                 t.status === "done" && "line-through text-muted-foreground",

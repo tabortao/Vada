@@ -1,5 +1,5 @@
 /**
- * CalendarYearView 组件测试（v2.6.12 / T-1061 / v2.6.13 增强）
+ * CalendarYearView 组件测试（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.14 增强）
  *
  * 覆盖：
  * - 渲染 12 个月份标题
@@ -11,6 +11,8 @@
  * - 非本月日期不显示
  * - v2.6.13：紧凑布局（小内边距 + 小字号）
  * - v2.6.13：任务热度颜色（GitHub 风格，0/1-2/3+/5+ 颜色深浅递增）
+ * - v2.6.14：日期格不再使用 aspect-square（防越界）+ grid-rows-6 auto-rows-fr
+ * - v2.6.14：今天的明确颜色框（ring-2 + ring-offset + shadow）
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
@@ -175,6 +177,56 @@ describe("CalendarYearView (v2.6.13 增强)", () => {
       const cell = screen.getByTestId(`cal-year-day-${key}`);
       // today 仍然高亮（primary 色）
       expect(cell.className).toMatch(/bg-primary/);
+    }
+  });
+});
+
+describe("CalendarYearView (v2.6.14 增强)", () => {
+  it("v2.6.14：日期格不再使用 aspect-square（防越界）", () => {
+    render(<CalendarYearView year={2026} tasks={[]} />);
+    const day = screen.getByTestId("cal-year-day-2026-07-15");
+    // 关键修复：去掉 aspect-square，改用 min-w-0/min-h-0
+    expect(day.className).not.toMatch(/aspect-square/);
+    expect(day.className).toMatch(/min-w-0/);
+    expect(day.className).toMatch(/min-h-0/);
+  });
+
+  it("v2.6.14：月份卡片外层 6 行均分（grid-rows-6 + auto-rows-fr）", () => {
+    const { container } = render(<CalendarYearView year={2026} tasks={[]} />);
+    // 找到 cal-year-month-0 下的日期网格（grid-rows-6 那层）
+    const monthCard = container.querySelector('[data-testid="cal-year-month-0"]');
+    // 卡片内应该有 grid-rows-6 + auto-rows-fr 的子元素
+    const grid = monthCard?.querySelector(".grid-rows-6");
+    expect(grid).toBeInTheDocument();
+    expect(grid?.className).toMatch(/auto-rows-fr/);
+  });
+
+  it("v2.6.14：非本月日期占位格也不使用 aspect-square", () => {
+    const { container } = render(<CalendarYearView year={2026} tasks={[]} />);
+    // 找 cal-year-month-0（1月）下不在本月的占位格 —— 1/1 之前是 12 月的填充
+    const janCard = container.querySelector('[data-testid="cal-year-month-0"]');
+    const placeholders = janCard?.querySelectorAll("div.min-w-0");
+    expect(placeholders?.length).toBeGreaterThan(0);
+    // 全部 placeholder 都不应该有 aspect-square
+    for (const ph of Array.from(placeholders ?? [])) {
+      expect(ph.className).not.toMatch(/aspect-square/);
+    }
+  });
+
+  it("v2.6.14：今天的明确颜色框（ring-2 + ring-offset + shadow）", () => {
+    render(<CalendarYearView year={2026} tasks={[]} />);
+    const today = new Date();
+    if (today.getFullYear() === 2026) {
+      const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      const cell = screen.getByTestId(`cal-year-day-${key}`);
+      // 今天的样式：bg-primary + ring-2 + ring-offset-1 + shadow-sm
+      expect(cell.className).toMatch(/bg-primary/);
+      expect(cell.className).toMatch(/ring-2/);
+      expect(cell.className).toMatch(/ring-primary/);
+      expect(cell.className).toMatch(/ring-offset-1/);
+      expect(cell.className).toMatch(/shadow-sm/);
+      // 反色文字保证可读
+      expect(cell.className).toMatch(/text-primary-foreground/);
     }
   });
 });

@@ -1,5 +1,5 @@
 /**
- * CalendarYearView 组件（v2.6.12 / T-1061 / v2.6.13 增强）
+ * CalendarYearView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.14 增强）
  *
  * 日历年视图：4×3 网格 12 个月，每格是一个小月历（6×7 = 42 格）。
  *
@@ -7,7 +7,7 @@
  * - 12 个月布局成 4 列 3 行
  * - 每格顶部：月份标题（"一月"）+ 7 列周标签（一-日）
  * - 每格主体：6 行日期网格，周末（周六/日）蓝色高亮
- * - 今天日期高亮（primary 色 + 圆点）
+ * - 今天日期高亮（primary 色 + 圆角方框 + 内阴影）
  * - 点击某一天 → 触发 onDayClick(date)，由 Calendar 路由打开 TaskFormDialog 并预填 due_date
  *
  * v2.6.13 增强（T-1062）：
@@ -17,6 +17,12 @@
  * - **紧凑布局**：月份卡片内边距 p-1.5（原本 p-2）+ 字号 9px（原本 10px），
  *   让 12 个月在标准 1280×800 视口内不滚动可见
  * - **去掉 max-w-6xl 限制**：年视图占满内容区宽度（Calendar.tsx 中处理）
+ *
+ * v2.6.14 增强（用户反馈）：
+ * - **修复日期超出月轮廓**：去除 `aspect-square`（强制 1:1 宽高比），
+ *   改用 `grid-rows-6 auto-rows-fr` 让 6 行均分父级高度，每格不再越界
+ * - **今天的明确颜色框**：用 `ring-2 ring-primary ring-offset-1` 替代 `ring-1`，
+ *   配合 `bg-primary` 背景形成清晰的"今日"标记
  */
 import { useMemo } from "react";
 import { buildYearMonths, WEEKDAY_LABELS } from "@/lib/calendarGrid";
@@ -58,7 +64,7 @@ export function CalendarYearView({ year, tasks, onDayClick }: Props) {
       {months.map((m) => (
         <div
           key={m.monthIdx}
-          className="flex min-h-0 flex-col rounded-lg border border-border p-1.5"
+          className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border p-1.5"
           data-testid={`cal-year-month-${m.monthIdx}`}
         >
           {/* 月份标题 */}
@@ -71,8 +77,12 @@ export function CalendarYearView({ year, tasks, onDayClick }: Props) {
               </div>
             ))}
           </div>
-          {/* 6×7 日期网格（仅显示本月范围） */}
-          <div className="grid flex-1 grid-cols-7 gap-px text-center text-[9px]">
+          {/* 6×7 日期网格（仅显示本月范围）
+           *  v2.6.14 增强：用 `grid-rows-6 auto-rows-fr` 让 6 行均分父级高度，
+           *  配合 min-w-0/min-h-0 + overflow-hidden 父级，确保每格大小一致、
+           *  不会因为 aspect-square 在窄列里被强制拉宽而溢出。
+           */}
+          <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 auto-rows-fr gap-px text-center text-[9px]">
             {m.cells.map((c) => (
               <YearDayCell key={c.key} cell={c} onClick={onDayClick} />
             ))}
@@ -91,8 +101,11 @@ function YearDayCell({
   onClick?: (date: Date) => void;
 }) {
   // 仅渲染本月日期（不显示上月/下月填充），缩进由外层 grid 处理
+  // v2.6.14 修复：去掉 aspect-square（会让格子在窄列里被拉宽到与高度一致，
+  //   在紧凑的年视图里造成数字溢出格框），改用 min-w-0/min-h-0 让格子完全
+  //   跟随外层 grid-rows-6 auto-rows-fr 的均分尺寸。
   if (!cell.inMonth) {
-    return <div className="aspect-square" />;
+    return <div className="min-w-0 min-h-0" />;
   }
   const heat = heatClass(cell.tasks.length);
   return (
@@ -101,7 +114,8 @@ function YearDayCell({
       onClick={() => onClick?.(cell.date)}
       data-testid={`cal-year-day-${cell.key}`}
       className={cn(
-        "aspect-square flex items-center justify-center rounded-sm transition-colors",
+        // 基础布局：占满父级均分尺寸，去掉 aspect-square 防止溢出
+        "flex min-w-0 min-h-0 items-center justify-center rounded-sm transition-colors overflow-hidden",
         "hover:ring-1 hover:ring-primary/50",
         // 任务热度底色（0 任务时 heat=null，不加 class）
         heat,
@@ -109,8 +123,12 @@ function YearDayCell({
         cell.isWeekend && !cell.isToday && "text-blue-600 dark:text-blue-400",
         // 任务 + 周末：保留蓝色文字
         cell.isWeekend && heat && "text-blue-700 dark:text-blue-200",
-        // 今天：primary 高亮（优先级最高，会盖在热度色之上）
-        cell.isToday && "bg-primary text-primary-foreground font-semibold hover:bg-primary/90 ring-1 ring-primary"
+        // v2.6.14 增强：今天的明确颜色框
+        // - bg-primary 实心填充 + text-primary-foreground 反色文字
+        // - ring-2 ring-primary ring-offset-1 双重 ring 让边框在 9px 小格子里也清晰
+        // - shadow-sm 给小格子加一点立体感，进一步突出
+        cell.isToday &&
+          "bg-primary text-primary-foreground font-semibold hover:bg-primary/90 ring-2 ring-primary ring-offset-1 ring-offset-background shadow-sm"
       )}
     >
       {cell.date.getDate()}

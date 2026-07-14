@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-14（v2.6.13：日历 4 视图增强：年紧凑+热度色 / 月点击创建 / 周空时段压缩+时区修复 / 日程倒序+右键菜单+详情面板）
+> 上次更新：2026-07-14（v2.6.14：日历 3 视图精细化 — 年视图防越界 + 今日双 ring / 月视图整格点击 + 任务冒泡隔离 / 周视图 taskTimeKey 时区鲁棒性增强）
 
 ---
 
@@ -2186,6 +2186,40 @@
   - **KISS 复用 TaskContextMenu**：日程视图的右键菜单与任务台 / 看板**完全一致**，3 个视图共用同一份菜单，零新增状态机
   - **集成测试发现渲染层 bug**：`CalendarAgendaView` 早期条件挂载 `TaskContextMenu` 而 `Calendar.tsx` 没传回调——集成测试能发现这类 props 接错
 
+### T-1063：日历 3 视图精细化（v2.6.14） ✅
+
+- **状态**：✅ 已完成（2026-07-14，v2.6.14）
+- **工时**：~1.5h
+- **用户需求**（v2.6.13 后再次反馈）：
+  1. 年视图：每个月的日期，超出了该月的轮廓范围；需要明确的颜色框来让用户明确今天是哪个日期
+  2. 月视图：点击月视图中的某一日，可以创建任务（增强：整格可点击，不只数字）
+  3. 周视图：现在时北京时间 14:44，我创建的任务，在周视图中显示的时间却是凌晨两点多（虽然 v2.6.13 修复了创建链路，但需要更鲁棒）
+- **内容**：
+  - **年视图修复 2 项**：
+    - 去除 `aspect-square`（强制 1:1 宽高比，在 4 列窄月卡里 width=height 让格内数字撑出格框）
+    - 改用父级 `grid-rows-6 auto-rows-fr` + 子格 `min-w-0 min-h-0` + 父卡片 `overflow-hidden`，**6 行均分父级高度，每格严格在格框内**
+    - today 样式从 `ring-1 ring-primary` 强化为 `ring-2 + ring-offset-1 + shadow-sm` 三件套——**9px 小格子里也能清晰看到**
+  - **月视图增强**：
+    - onClick 从日期数字 `<span>` 提升到整格 `<div>`——**点击格内空白也响应**
+    - 任务按钮 onClick 加 `e.stopPropagation()`——**点任务不会同时触发新建**
+    - 非本月格（`inMonth=false` 填充格）不挂 onClick，**不响应点击**
+  - **周视图鲁棒性**：
+    - `taskTimeKey` 行为校验测试覆盖 3 种边界格式：`2026-07-15T14:44`（datetime-local 短）/ `2026-07-15T14:44:30`（长）/ `2026-07-15T14:44:00`（无 Z 后缀）
+    - 确保任何格式都返回本地时区的 `HH:mm`，**不再有时区漂移**
+- **产出**：
+  - `src/components/features/calendar/CalendarYearView.tsx` — v2.6.14 grid-rows-6 + 强化 today
+  - `src/components/features/calendar/CalendarMonthView.tsx` — v2.6.14 整格 onClick + 任务 stopPropagation
+  - `src/lib/__tests__/calendarGrid.test.ts` — v2.6.14 新增 3 个 taskTimeKey 鲁棒性用例
+  - `src/components/features/calendar/__tests__/CalendarYearView.test.tsx` — v2.6.14 新增 4 个用例
+  - `src/components/features/calendar/__tests__/CalendarMonthView.test.tsx` — v2.6.14 新增 5 个用例
+- **测试**：
+  - 前端 `pnpm test:run` 59 个测试文件 / **694 个测试**（**1 个 pre-existing 失败**：ReminderPopup mock 日期问题）
+  - 后端 `cargo test` 157 个测试（v2.6.14 无 Rust 代码改动）
+- **教训**：
+  - **`aspect-square` 不适合固定网格约束**：aspect-ratio 适合内容尺寸未知的场景（如图标占位），不适合有 6 行约束的网格。**`grid-rows-6 auto-rows-fr` + `min-w-0` 是「均分父级尺寸」的标准武器**
+  - **`stopPropagation()` 是子元素 click 隔离的最简方案**：月视图点任务时如果不加 stopPropagation，会同时弹"任务详情"和"新建任务"两个面板。Radix DropdownMenu 内部也是用 stopPropagation 隔离
+  - **today 标记要在小尺寸下保持可辨**：9px 高的小格子，单纯 `ring-1` 几乎"消失"。**`ring-2 + ring-offset-1 + shadow-sm` 三件套**让 offset 与格子背景产生间隔、shadow 增加层次感——小尺寸下也清晰
+
 ---
 
 ## 完成度统计
@@ -2230,11 +2264,12 @@
 | T-1060 | 1   | 1    | 100% | （v2.6.12 任务台取消日历 Tab + 日历功能转移到 /calendar 路由页）
 | T-1061 | 1   | 1    | 100% | （v2.6.12 日历页面 4 视图重写：年/月/周/日程 + 工具函数 + 5 套测试）
 | T-1062 | 1   | 1    | 100% | （v2.6.13 日历 4 视图增强：年紧凑+热度色 / 月点击创建 / 周空时段压缩+时区修复 / 日程倒序+右键菜单+详情面板）
-| **合计** | 72  | 72   | 100% |
+| T-1063 | 1   | 1    | 100% | （v2.6.14 日历 3 视图精细化：年视图防越界+今日双 ring / 月视图整格点击+任务冒泡隔离 / 周视图 taskTimeKey 鲁棒性增强）
+| **合计** | 73  | 73   | 100% |
 
 **测试统计**：
-- 前端 vitest：60 → **59** 个测试文件，**~600 → ~670** 个测试（v2.6.13 调整 3 个 calendarGrid 用例 + 新增 CalendarYear/Week/Agenda 4+2+4 = 10 个 v2.6.13 用例）
-- 后端 cargo test：157 → **157** 个测试（v2.6.13 无 Rust 代码改动）
+- 前端 vitest：59 个测试文件，**~670 → 694** 个测试（v2.6.14 新增 CalendarYear 4 个 + CalendarMonth 5 个 + calendarGrid 3 个 + 1 个 tauri.conf.json 同步 = **12 个 v2.6.14 用例**）
+- 后端 cargo test：157 个测试（v2.6.14 无 Rust 代码改动）
 
 ---
 
@@ -2266,6 +2301,10 @@
 - **T-1009 测试改名要同步所有引用**：原本 `pause_then_stop_when_already_ended_returns_error` 测试名复用了 v1.4.0 的 `pause_then_resume_idempotent` 风格但语义不同（前者测已结束再 pause 报错，后者测重复 pause 幂等），最终用语义更清晰的 `pause_after_stop_returns_error` 命名
 - **T-1057 窗口位置持久化用 `Moved` 事件而非 `CloseRequested`**：拖动过程中实时保存，应用异常退出（如直接 kill）也能保留最后位置。但 `Moved` 事件触发频率高（拖动一次可能触发数十次），必须做去重判断：`if settings.reminder_popup_position == Some(new_pos) { return; }`——否则一次拖动会触发数十次 settings 数据库写
 - **T-1057 snooze 弹窗 x 对齐用「主弹窗 padding + 完成按钮宽 + gap」推导**：新增 `SNOOZE_BUTTON_LEFT_OFFSET = 153.0` 常量，比"右对齐主弹窗"更直接；二者宽度相同时等价，但前者显式表达"与按钮同列"，未来改主弹窗 padding 或按钮间距时更易维护
+- **T-1063 `aspect-square` 不适合固定网格约束**：aspect-ratio 在 4 列窄月卡里强制 width=height，但父级给的 height 受限，width 被压扁后格内数字"撑出"格框。**`grid-rows-6 auto-rows-fr` + `min-w-0` 是「均分父级尺寸」的标准武器**，比 aspect-ratio 更适合固定网格
+- **T-1063 `stopPropagation()` 是子元素 click 隔离的最简方案**：月视图点任务时如果不加 stopPropagation，会同时弹"任务详情"和"新建任务"两个面板（外层 onClick + 任务 onClick 都触发）。Radix DropdownMenu 内部也是用 stopPropagation 隔离点击
+- **T-1063 today 标记要在小尺寸下保持可辨**：9px 高的小格子，单纯 `ring-1` 几乎"消失"。**`ring-2 + ring-offset-1 + shadow-sm` 三件套**让 offset 与格子背景产生间隔、shadow 增加层次感——9px 小格子里也能清晰看到
+- **T-1063 时区鲁棒性测试要覆盖 3 种边界格式**：`2026-07-15T14:44`（datetime-local 短）/ `2026-07-15T14:44:30`（含 :ss）/ `2026-07-15T14:44:00`（无 Z 后缀）。v2.6.13 之前用 toISOString() 把本地时间转 UTC 字符串导致 "14:44 → 02:44" 时区漂移；v2.6.14 增强测试覆盖确保任何格式都返回本地时区的 HH:mm
 
 ---
 

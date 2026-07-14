@@ -98,6 +98,35 @@ describe("taskTimeKey", () => {
     const t = makeTask({ due_date: "garbage" });
     expect(taskTimeKey(t)).toBeNull();
   });
+
+  it("v2.6.14：datetime-local 短格式（YYYY-MM-DDTHH:mm）按本地时间解析", () => {
+    // datetime-local 格式无时区信息，必须按本地时间解析
+    // 在 +08:00 时区："2026-07-15T14:44" → 14:44
+    // 在 0 时区："2026-07-15T14:44" → 14:44
+    // 任何时区都应该是 14:44（因为没有时区偏移）
+    const t = makeTask({ due_date: "2026-07-15T14:44" });
+    const r = taskTimeKey(t);
+    expect(r).toBe("14:44");
+  });
+
+  it("v2.6.14：datetime-local 长格式（YYYY-MM-DDTHH:mm:ss）按本地时间解析", () => {
+    // 16+1 字符（含 :ss）
+    const t = makeTask({ due_date: "2026-07-15T14:44:30" });
+    const r = taskTimeKey(t);
+    // 截到分钟，舍弃秒
+    expect(r).toBe("14:44");
+  });
+
+  it("v2.6.14：无 Z 后缀视为本地时间（不转换为 UTC）", () => {
+    // 关键修复：v2.6.13 之前 TaskFormDialog 调用 toISOString() 把本地时间转 UTC 字符串，
+    // 导致 +08:00 用户在本地 14:44 创建任务，存成 "2026-07-15T06:44:00.000Z"，
+    // 读出来时 getHours() 又转换回 14:44。这其实"恰好正确"，但依赖双重时区转换。
+    // v2.6.14 健壮性测试：无 Z 后缀时按本地时间读取，不做时区转换。
+    const t = makeTask({ due_date: "2026-07-15T14:44:00" }); // 无 Z
+    const r = taskTimeKey(t);
+    // 任何时区下都应是 14:44（无 Z → 视为本地时间）
+    expect(r).toBe("14:44");
+  });
 });
 
 describe("dateKey", () => {

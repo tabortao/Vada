@@ -1,5 +1,5 @@
 /**
- * CalendarMonthView 组件测试（v2.6.12 / T-1061）
+ * CalendarMonthView 组件测试（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.14 增强）
  *
  * 覆盖：
  * - 渲染 7 天列头（一-日）
@@ -11,6 +11,7 @@
  * - 已完成任务 line-through
  * - 点击日期触发 onDayClick
  * - 周末（周六/日）日期显示蓝色
+ * - v2.6.14：整格可点击创建任务 + 任务按钮 stopPropagation 不触发 onDayClick
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
@@ -182,5 +183,91 @@ describe("CalendarMonthView (v2.6.12)", () => {
     const btn = screen.getByTestId("cal-month-task-t1");
     // 无 project_id 时不设置 borderLeft（避免假色条）
     expect(btn.style.borderLeft).toBe("");
+  });
+});
+
+describe("CalendarMonthView (v2.6.14 增强)", () => {
+  it("v2.6.14：点击日期数字触发 onDayClick（冒泡到父格）", async () => {
+    const onDayClick = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <CalendarMonthView
+        cursor={new Date(2026, 6, 1)}
+        tasks={[]}
+        onDayClick={onDayClick}
+      />
+    );
+    // 点日期数字 span → 冒泡到父格 onClick → 触发 onDayClick
+    const label = screen.getByTestId("cal-month-day-label-2026-07-15");
+    await user.click(label);
+    expect(onDayClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("v2.6.14：点击整格空白区域也触发 onDayClick（不只日期数字）", async () => {
+    const onDayClick = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <CalendarMonthView
+        cursor={new Date(2026, 6, 1)}
+        tasks={[]}
+        onDayClick={onDayClick}
+      />
+    );
+    // 直接点格子（不是日期数字 span）
+    const cell = screen.getByTestId("cal-month-day-2026-07-15");
+    await user.click(cell);
+    expect(onDayClick).toHaveBeenCalledTimes(1);
+    const arg = onDayClick.mock.calls[0][0] as Date;
+    expect(arg.getDate()).toBe(15);
+  });
+
+  it("v2.6.14：点击任务块不会触发 onDayClick（stopPropagation 隔离）", async () => {
+    const onDayClick = vi.fn();
+    const onOpenDetail = vi.fn();
+    const user = userEvent.setup();
+    const t = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00.000Z" });
+    render(
+      <CalendarMonthView
+        cursor={new Date(2026, 6, 1)}
+        tasks={[t]}
+        projects={projects}
+        onDayClick={onDayClick}
+        onOpenDetail={onOpenDetail}
+      />
+    );
+    await user.click(screen.getByTestId("cal-month-task-t1"));
+    // 任务块触发 onOpenDetail
+    expect(onOpenDetail).toHaveBeenCalledWith("t1");
+    // 但不应触发 onDayClick
+    expect(onDayClick).not.toHaveBeenCalled();
+  });
+
+  it("v2.6.14：非本月格（inMonth=false）不响应点击", async () => {
+    const onDayClick = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <CalendarMonthView
+        cursor={new Date(2026, 6, 1)}
+        tasks={[]}
+        onDayClick={onDayClick}
+      />
+    );
+    // 2026-07-01 是周三，本月第一天之前的 6/29、6/30 是 6 月的填充格（inMonth=false）
+    // 它们在 7 月视图里也显示，但点击不应触发 onDayClick
+    const june29 = screen.getByTestId("cal-month-day-2026-06-29");
+    await user.click(june29);
+    expect(onDayClick).not.toHaveBeenCalled();
+  });
+
+  it("v2.6.14：不传 onDayClick 时点击格不报错", async () => {
+    const user = userEvent.setup();
+    render(
+      <CalendarMonthView
+        cursor={new Date(2026, 6, 1)}
+        tasks={[]}
+      />
+    );
+    const cell = screen.getByTestId("cal-month-day-2026-07-15");
+    await expect(user.click(cell)).resolves.not.toThrow();
   });
 });
