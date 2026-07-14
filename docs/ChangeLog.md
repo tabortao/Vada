@@ -16,6 +16,56 @@
 
 ---
 
+## [2.6.11] - 2026-07-14
+
+### 修复（Fixed）
+
+- **任务台-列表：右键「移动」子菜单秒消失（任务 42）**：
+  - **v2.6.10 及之前**：[TaskItem.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) 自绘的"移动"按钮用 `onMouseEnter` / `onMouseLeave` 控制子菜单显示。子菜单用 `position: fixed` 定位在 `ctxMenu.x + 168`，与主菜单之间存在视觉间隙，鼠标从主菜单项移向子菜单时先触发主菜单 `mouseleave`（`setMoveHover(false)` → 子菜单被卸载）才轮到子菜单 `mouseenter`——子菜单根本来不及等，**race condition 导致移动子菜单秒消失，无法移动任务**。
+  - **v2.6.11 解决**：抽离共用 [`TaskContextMenu`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskContextMenu.tsx) 组件，用 Radix `DropdownMenu` + `DropdownMenuSub` 替代自绘 hover 子菜单。Radix Sub 内部用 floating-ui 处理 hover / 定位 / 离开阈值，从根上消除 race condition。复用范围：列表 `TaskItem`、看板 `KanbanCard` 全部走同一套菜单组件
+  - 删除 [`TaskItem.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) 中所有 `ctxMenu` / `moveHover` / `ctxRef` / `createPortal` 状态机代码（约 100 行）
+
+- **任务台：右键「置顶」按钮不起作用（任务 42）**：
+  - **v2.6.10 及之前**：[`TaskItem.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) 「置顶」按钮切换 `is_favorite` 字段（`updateTask.mutate({ input: { is_favorite: !task.is_favorite } })`），但 [`task_service.rs::list`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs#L66-L74) 排序第一优先级是 `status`，**完全没有 `is_favorite`**——字段写了，列表顺序不变，置顶按钮"按了没反应"
+  - **v2.6.11 解决**：[`task_service.rs::list`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs#L66-L74) 排序第一优先级改为 `is_favorite DESC`，收藏（`is_favorite = 1`）的任务排到列表最前。后端测试 [`list_orders_favorite_first`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs#L591-L619) 验证：3 个非收藏任务 a/b/c 中把 b 置为收藏后，`b` 必在列表第一位
+
+### 新增（Added）
+
+- **任务台-看板：卡片显示所属项目（任务 43）**：
+  - [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) `Props` 新增 `projects: Project[]`，传入项目映射
+  - 每张 `KanbanCard` 在标题下方新增「色点 + 项目名」一行（10px 小字 + 1.5px 圆点）
+  - 收件箱任务显示「📥 收件箱」文本 + 蓝色色点（兜底 `#5B5BD6`）
+  - 项目色点用 `project.color`（如 Vada `#5B5BD6` / Sponge `#F59E0B`），无 color 时兜底主题紫
+  - 新增 `data-testid="kanban-card-project-{id}"` + `kanban-card-project-dot-{id}` 便于测试
+
+- **任务台-看板：已完成 / 已取消卡片标题灰色 + line-through（任务 43）**：
+  - [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx#L315-L325) 标题 className 根据 `task.status` 加 `text-muted-foreground line-through`，`cancelled` 额外加 `opacity-70`——视觉与列表 `TaskItem` 保持一致
+
+- **任务台-看板：卡片右键菜单（任务 43）**：
+  - 复用 [`TaskContextMenu`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskContextMenu.tsx) 组件，在 [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx#L295-L303) 给每张卡片包一层菜单触发器
+  - 菜单项：编辑 / 复制 / 置顶 / 移动 / 删除——与列表 `TaskItem` 完全一致
+  - 「置顶」通过 `useUpdateTask` 切换 `is_favorite`，与列表共用同一份排序逻辑
+
+### 变更（Changed）
+
+- [`Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) `<KanbanView>` 传入 `projects={projects}` + `onDelete` + `onMove` 回调（之前缺这些 props）
+- [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) `Props.projects` 必填（之前只有 `tasks`）
+- 删除 [`TaskItem.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) 中自绘右键菜单的 ~100 行状态机 / 模板代码
+
+### 教训（Lessons）
+
+- **自绘 hover 子菜单是 race condition 温床**：mouseenter / mouseleave + 条件渲染 + fixed 定位三者叠加时，鼠标快速从主菜单移到子菜单会经过"主菜单 mouseleave → 卸载 → 子菜单来不及挂载"的间隙。Radix `DropdownMenu` + `DropdownMenuSub` 用 floating-ui 内部解决（带 hover intent 延迟 + 自动定位），**以后所有右键 / 下拉菜单都用 Radix，不要自绘**
+- **"开关字段"必须保证 UI / 排序 / 行为三处一致**：v2.6.10 `is_favorite` 字段写入 OK，但 `task_service.list` 排序没消费，导致"按了没反应"——以后加任何 is_* 开关字段，**必须同步在排序 / 过滤中检查**
+- **KISS 抽组件**：右键菜单 / 移动子菜单 / 置顶 / 删除——列表和看板都有，**抽到 `TaskContextMenu` 共享组件**。重复实现 2 次以上的 UI 模式立即抽离
+
+### 测试
+
+- 前端：`pnpm test:run` 共 572 个测试，**1 个失败**（`ReminderPopup.test.tsx` 的 pre-existing 测试用例 mock 日期 `2026-07-13` 但今天是 `2026-07-14`，导致"今天"断言失败）——**与本次 T-1058 / T-1059 无关**（我没改 reminder popup 代码）
+- 新增断言：[`KanbanView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/KanbanView.test.tsx) 新增 3 个 T-1059 用例（项目名展示 / 已完成灰色 / 右键菜单 5 项 + 编辑 / 删除触发）
+- 后端：`cargo test --lib` 共 157 个测试全过，含新增 `task_service::list_orders_favorite_first`
+
+---
+
 ## [2.6.10] - 2026-07-14
 
 ### 新增（Added）

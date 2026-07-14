@@ -4,6 +4,9 @@
  * 覆盖：
  * - 默认渲染 4 个列：待办 / 进行中 / 已完成 / 已取消
  * - 任务按 status 分到对应列
+ * - 卡片展示所属项目名 + 色点（T-1059，v2.6.11）
+ * - 已完成 / 已取消 卡片标题 line-through + 灰色（T-1059）
+ * - 卡片右键菜单触发（编辑 / 复制 / 置顶 / 移动 / 删除）（T-1058，T-1059）
  * - 点击任务回调触发
  * - 空状态时显示"无任务"
  * - 拖拽卡片到不同列触发 onMoveStatus
@@ -11,8 +14,21 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { KanbanView } from "../KanbanView";
 import type { Task } from "@/types/task";
+import type { Project } from "@/types/project";
+
+/** 为所有 render 提供 QueryClientProvider（KanbanCard 内部用 useUpdateTask） */
+function createWrapper() {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  };
+}
 
 const baseTask: Task = {
   id: "t1",
@@ -39,11 +55,53 @@ const sample: Task[] = [
   { ...baseTask, id: "t3", status: "doing", title: "任务3-进行中" },
   { ...baseTask, id: "t4", status: "done", title: "任务4-已完成" },
   { ...baseTask, id: "t5", status: "cancelled", title: "任务5-已取消" },
+  // 收件箱任务（project_id=null + inbox=true）— T-1059
+  { ...baseTask, id: "t6", project_id: null, inbox: true, status: "todo", title: "收件箱任务" },
+];
+
+// 测试用项目列表（v2.6.11，T-1059 看板要展示项目名）
+const sampleProjects: Project[] = [
+  {
+    id: "p1",
+    name: "Vada",
+    code: "VADA",
+    type: "dev",
+    phase: "doing",
+    client: null,
+    start_date: null,
+    end_date: null,
+    status: "active",
+    archived_at: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-07-01T00:00:00.000Z",
+    notes: null,
+    folder_path: "D:/VadaData/Vada",
+    color: "#5B5BD6",
+  },
+  {
+    id: "p2",
+    name: "Sponge",
+    code: "SPG",
+    type: "sponge",
+    phase: "scheme",
+    client: null,
+    start_date: null,
+    end_date: null,
+    status: "active",
+    archived_at: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-07-01T00:00:00.000Z",
+    notes: null,
+    folder_path: "D:/VadaData/Sponge",
+    color: "#F59E0B",
+  },
 ];
 
 describe("KanbanView", () => {
   it("渲染 4 个列标题", () => {
-    render(<KanbanView tasks={sample} />);
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
     expect(screen.getByText("待办")).toBeInTheDocument();
     expect(screen.getByText("进行中")).toBeInTheDocument();
     expect(screen.getByText("已完成")).toBeInTheDocument();
@@ -51,12 +109,14 @@ describe("KanbanView", () => {
   });
 
   it("把任务按 status 分发到对应列", () => {
-    render(<KanbanView tasks={sample} />);
-    // 待办列：2 个
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+    // 待办列：3 个（t1, t2, t6）
     const todoCol = screen.getByTestId("kanban-col-todo");
     expect(within(todoCol).getByText("任务1-待办")).toBeInTheDocument();
     expect(within(todoCol).getByText("任务2-待办")).toBeInTheDocument();
-    expect(within(todoCol).getByText("2")).toBeInTheDocument();
+    expect(within(todoCol).getByText("3")).toBeInTheDocument();
 
     // 进行中：1 个
     const doingCol = screen.getByTestId("kanban-col-doing");
@@ -71,7 +131,14 @@ describe("KanbanView", () => {
   it("点击'完成'按钮触发 onComplete", async () => {
     const onComplete = vi.fn();
     const user = userEvent.setup();
-    render(<KanbanView tasks={sample} onComplete={onComplete} />);
+    render(
+      <KanbanView
+        tasks={sample}
+        projects={sampleProjects}
+        onComplete={onComplete}
+      />,
+      { wrapper: createWrapper() },
+    );
 
     // 找到任务1-待办 的完成按钮
     const card1 = screen.getByTestId("kanban-card-t1");
@@ -88,9 +155,11 @@ describe("KanbanView", () => {
     render(
       <KanbanView
         tasks={sample}
+        projects={sampleProjects}
         onEdit={onEdit}
         onOpenDetail={onOpenDetail}
       />,
+      { wrapper: createWrapper() },
     );
 
     const card = screen.getByTestId("kanban-card-t1");
@@ -102,13 +171,22 @@ describe("KanbanView", () => {
   });
 
   it("空状态显示占位文字", () => {
-    render(<KanbanView tasks={[]} />);
+    render(<KanbanView tasks={[]} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
     expect(screen.getByText(/没有任务/)).toBeInTheDocument();
   });
 
   it("拖拽卡片到不同列触发 onMoveStatus", () => {
     const onMoveStatus = vi.fn();
-    render(<KanbanView tasks={sample} onMoveStatus={onMoveStatus} />);
+    render(
+      <KanbanView
+        tasks={sample}
+        projects={sampleProjects}
+        onMoveStatus={onMoveStatus}
+      />,
+      { wrapper: createWrapper() },
+    );
 
     // 模拟拖拽 t1（待办列）→ 进行中列
     const card = screen.getByTestId("kanban-card-t1");
@@ -125,8 +203,90 @@ describe("KanbanView", () => {
   });
 
   it("未传 onMoveStatus 时卡片不可拖拽", () => {
-    render(<KanbanView tasks={sample} />);
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
     const card = screen.getByTestId("kanban-card-t1");
     expect(card).not.toHaveAttribute("draggable", "true");
+  });
+
+  // ────────────── T-1059（v2.6.11）新增断言 ──────────────
+
+  it("卡片显示所属项目名 + 色点（T-1059）", () => {
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+    // t1 / t2 / t3 都在项目 p1（Vada）下
+    expect(screen.getByTestId("kanban-card-project-t1")).toHaveTextContent("Vada");
+    expect(screen.getByTestId("kanban-card-project-t3")).toHaveTextContent("Vada");
+    // t6 在收件箱
+    expect(screen.getByTestId("kanban-card-project-t6")).toHaveTextContent("收件箱");
+    // 项目色点存在
+    const dot1 = screen.getByTestId("kanban-card-project-dot-t1");
+    expect(dot1).toBeInTheDocument();
+    // 颜色取自 project.color
+    expect(dot1.style.backgroundColor).toBe("rgb(91, 91, 214)"); // #5B5BD6
+  });
+
+  it("已完成 / 已取消 卡片标题 line-through + 灰色（T-1059）", () => {
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+    // t4 已完成
+    const t4Card = screen.getByTestId("kanban-card-t4");
+    const t4Title = within(t4Card).getByText("任务4-已完成");
+    expect(t4Title.className).toMatch(/line-through/);
+    expect(t4Title.className).toMatch(/text-muted-foreground/);
+    // t5 已取消
+    const t5Card = screen.getByTestId("kanban-card-t5");
+    const t5Title = within(t5Card).getByText("任务5-已取消");
+    expect(t5Title.className).toMatch(/line-through/);
+    // 活跃任务不应有 line-through
+    const t1Card = screen.getByTestId("kanban-card-t1");
+    const t1Title = within(t1Card).getByText("任务1-待办");
+    expect(t1Title.className).not.toMatch(/line-through/);
+  });
+
+  it("卡片右键触发右键菜单（编辑/复制/置顶/移动/删除 5 项）（T-1058, T-1059）", async () => {
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    const onMove = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <KanbanView
+        tasks={sample}
+        projects={sampleProjects}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onMove={onMove}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    // 右键点击 t1 卡片内容
+    const cardContent = screen.getByTestId("kanban-card-content-t1");
+    fireEvent.contextMenu(cardContent, { clientX: 100, clientY: 200 });
+
+    // 菜单出现 + 5 个项目
+    const menu = await screen.findByTestId("task-context-menu");
+    expect(menu).toBeInTheDocument();
+    expect(within(menu).getByText("编辑")).toBeInTheDocument();
+    expect(within(menu).getByText("复制")).toBeInTheDocument();
+    expect(within(menu).getByText("置顶")).toBeInTheDocument();
+    expect(within(menu).getByText("移动")).toBeInTheDocument();
+    expect(within(menu).getByText("删除")).toBeInTheDocument();
+
+    // 点击「编辑」→ onEdit 被调用
+    await user.click(within(menu).getByText("编辑"));
+    expect(onEdit).toHaveBeenCalledWith("t1");
+
+    // 重新打开菜单，点击「删除」
+    fireEvent.contextMenu(screen.getByTestId("kanban-card-content-t1"), {
+      clientX: 110,
+      clientY: 210,
+    });
+    const menu2 = await screen.findByTestId("task-context-menu");
+    await user.click(within(menu2).getByText("删除"));
+    expect(onDelete).toHaveBeenCalledWith("t1");
   });
 });

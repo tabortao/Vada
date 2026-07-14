@@ -163,10 +163,16 @@ export function Tasks() {
           ) : viewMode === "kanban" ? (
             <KanbanView
               tasks={sortedTasks}
+              projects={projects}
               onComplete={(id) =>
                 completeTask.mutate({ id, complete: true })
               }
               onEdit={handleEdit}
+              onDelete={(id) => {
+                const t = tasks.find((x) => x.id === id);
+                if (t) handleDelete(t);
+              }}
+              onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
               onOpenDetail={handleOpenDetail}
               onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
             />

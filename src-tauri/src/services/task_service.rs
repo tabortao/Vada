@@ -64,6 +64,8 @@ impl TaskService {
         }
 
         let rows: Vec<TaskModel> = q
+            // 收藏（is_favorite = 1）排在最前，呼应右键「置顶」（T-1058）
+            .order_by_desc(Column::IsFavorite)
             .order_by_asc(Column::Status)
             .order_by_asc(Column::Priority)
             .order_by_asc(Column::DueDate)
@@ -582,5 +584,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(updated.started_at.as_deref(), Some("2026-01-15T09:00:00Z"));
+    }
+
+    /// T-1058：右键「置顶」要真把任务排到列表最前。
+    /// 验证 list 排序第一优先级是 `is_favorite DESC`。
+    #[tokio::test]
+    async fn list_orders_favorite_first() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        // 创建 3 个非收藏任务
+        let a = svc.create(sample_input("A 普通 1")).await.unwrap();
+        let b = svc.create(sample_input("B 普通 2")).await.unwrap();
+        let c = svc.create(sample_input("C 普通 3")).await.unwrap();
+        // 把 b 设为收藏（置顶）
+        let b2 = svc
+            .update(
+                &b.id,
+                TaskUpdate {
+                    is_favorite: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(b2.is_favorite);
+        // 列表 → b 应在第一位
+        let list = svc.list(TaskFilter::default()).await.unwrap();
+        let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids.first().copied(), Some(b.id.as_str()), "收藏任务必须排在最前");
+        // a / c 顺序：按 created_at desc 倒序
+        let pos_a = ids.iter().position(|x| *x == a.id).unwrap();
+        let pos_c = ids.iter().position(|x| *x == c.id).unwrap();
+        assert!(pos_c < pos_a, "C 后创建 → 排 A 之前（created_at desc）");
     }
 }
