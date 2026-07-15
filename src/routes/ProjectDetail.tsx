@@ -24,7 +24,7 @@ import {
 import { formatDate } from "@/lib/format";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
@@ -39,6 +39,8 @@ import { ProjectReviewsPanel } from "@/components/features/projects/ProjectRevie
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
+import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { buildStandardThenCustomOrder, STANDARD_STATUS_FALLBACK, type TaskStatusLite } from "@/lib/taskStatusOrder";
 
 export function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
@@ -468,25 +470,62 @@ function InfoRow({
 }
 
 /**
- * 项目内部任务看板：2 行 2 列布局，支持拖拽切换任务状态。
+ * 项目内部任务看板：按"5 标准状态 + 自定义"分组（v2.6.22 T-1073）
  *
- * - 第 1 行：待办 + 进行中（始终展开）
- * - 第 2 行：已完成 + 已取消（可折叠，默认折叠）
- * - 拖拽（v1.9.0）：任务卡片可拖到不同状态列，松手调用 onMoveStatus 切换状态
+ * - 列定义：从 task_statuses 字典动态生成
+ *   - 5 标准（进行中 / 短期 / 长期 / 已完成 / 已取消）固定显示 + emoji 图标
+ *   - 自定义状态按 sort_order 追加
+ * - 每列：
+ *   - 左侧显示状态 emoji + 3px 状态色竖线（与 ProjectView 状态分组保持一致）
+ *   - 头部可点击折叠/展开（默认 active 展开，completed/cancelled 折叠）
+ *   - 容器作为 drop 目标，TaskItem 拖拽切换状态
+ *
+ * v2.6.22 升级点：
+ * - 之前 4 列硬编码（待办 / 进行中 / 已完成 / 已取消），与新 5 状态体系不符
+ * - 现在改用字典驱动，5 标准 + 自定义
  */
-type ProjectTaskStatus = "todo" | "doing" | "done" | "cancelled";
+type ProjectTaskStatus = string;
 
-const PROJECT_KANBAN_COLS: {
-  key: ProjectTaskStatus;
-  title: string;
-  defaultCollapsed?: boolean;
-  testId: string;
-}[] = [
-  { key: "todo", title: "待办", testId: "project-col-todo" },
-  { key: "doing", title: "进行中", testId: "project-col-doing" },
-  { key: "done", title: "已完成", defaultCollapsed: true, testId: "project-col-done" },
-  { key: "cancelled", title: "已取消", defaultCollapsed: true, testId: "project-col-cancelled" },
-];
+interface ProjectColumn extends TaskStatusLite {
+  /** 是否是兜底 fallback（statusMap 缺失时） */
+  isFallback: boolean;
+}
+
+/** 5 标准 fallback（statusMap 加载失败 / 字典缺失时使用） */
+const FALLBACK_COLUMNS: ProjectColumn[] = (
+  Object.values(STANDARD_STATUS_FALLBACK) as Array<{
+    value: string; label: string; icon: string; color: string; kind: "active" | "completed" | "cancelled"; sort_order: number;
+  }>
+).map((s) => ({
+  id: `fallback_${s.value}`,
+  value: s.value,
+  label: s.label,
+  icon: s.icon,
+  color: s.color,
+  kind: s.kind,
+  sort_order: s.sort_order,
+  is_system: true,
+  created_at: "2026-07-15T00:00:00Z",
+  isFallback: true,
+}));
+
+/** 把 statusOptions 转为 ProjectColumn[]，并按"标准 5 状态 + 自定义"顺序排 */
+function buildColumns(options: ReturnType<typeof useTaskStatusOptions>): ProjectColumn[] {
+  if (options.length === 0) return FALLBACK_COLUMNS;
+  return buildStandardThenCustomOrder(
+    options.map((o) => ({
+      id: o.value,
+      value: o.value,
+      label: o.label,
+      icon: o.icon ?? "",
+      color: o.color,
+      kind: o.kind,
+      sort_order: o.sort_order,
+      is_system: o.is_system,
+      created_at: "2026-07-15T00:00:00Z",
+    })),
+  ).map((s) => ({ ...s, isFallback: false }));
+}
 
 function ProjectTaskList({
   tasks,
@@ -501,65 +540,62 @@ function ProjectTaskList({
   onComplete: (t: Task) => void;
   onEdit: (t: Task) => void;
   onDelete: (t: Task) => void;
-  onMoveStatus?: (taskId: string, status: ProjectTaskStatus) => void;
+  onMoveStatus?: (taskId: string, status: string) => void;
   onOpenDetail?: (taskId: string) => void;
   project: Project;
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<ProjectTaskStatus | null>(null);
 
-  const buckets: Record<ProjectTaskStatus, Task[]> = {
-    todo: [],
-    doing: [],
-    done: [],
-    cancelled: [],
-  };
+  // v2.6.22 T-1073：从状态字典拉取列定义（5 标准 + 自定义）
+  const statusOptions = useTaskStatusOptions();
+  const columns = useMemo(() => buildColumns(statusOptions), [statusOptions]);
+
+  // 任务按 status value 分桶
+  const buckets: Record<string, Task[]> = {};
+  for (const c of columns) buckets[c.value] = [];
   for (const t of tasks) {
-    const k = t.status as ProjectTaskStatus;
-    if (buckets[k]) buckets[k].push(t);
+    if (!buckets[t.status]) buckets[t.status] = [];
+    buckets[t.status].push(t);
   }
 
-  const renderCol = (c: (typeof PROJECT_KANBAN_COLS)[number]) => (
-    <ProjectTaskColumn
-      key={c.key}
-      statusKey={c.key}
-      title={c.title}
-      tasks={buckets[c.key]}
-      onComplete={onComplete}
-      onEdit={onEdit}
-      onDelete={onDelete}
-      onMoveStatus={onMoveStatus}
-      onOpenDetail={onOpenDetail}
-      project={project}
-      defaultCollapsed={c.defaultCollapsed}
-      testId={c.testId}
-      draggingId={draggingId}
-      setDraggingId={setDraggingId}
-      isDragOver={dragOverCol === c.key}
-      setDragOverCol={setDragOverCol}
-    />
-  );
-
   return (
-    <div className="space-y-3" data-testid="project-task-list">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {PROJECT_KANBAN_COLS.slice(0, 2).map(renderCol)}
-      </div>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {PROJECT_KANBAN_COLS.slice(2).map(renderCol)}
-      </div>
+    <div
+      className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3"
+      data-testid="project-task-list"
+    >
+      {columns.map((c) => (
+        <ProjectTaskColumn
+          key={c.value}
+          column={c}
+          tasks={buckets[c.value] ?? []}
+          onComplete={onComplete}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          onMoveStatus={onMoveStatus}
+          onOpenDetail={onOpenDetail}
+          project={project}
+          draggingId={draggingId}
+          setDraggingId={setDraggingId}
+          isDragOver={dragOverCol === c.value}
+          setDragOverCol={setDragOverCol}
+        />
+      ))}
     </div>
   );
 }
 
 /**
- * 项目任务看板单列：标题 + 计数 + 可折叠 + 拖拽放置目标。
- * - defaultCollapsed=true 的列（已完成 / 已取消）默认收起，点击标题展开
- * - onMoveStatus 存在时，列容器成为 drop 目标，TaskItem 外层 draggable
+ * 项目任务看板单列：状态 emoji + 状态色条 + 标题 + 任务数 + 可折叠 + 拖拽放置目标。
+ *
+ * v2.6.22 T-1073：
+ * - 状态 emoji 在左侧（用户可在状态管理中自定义）
+ * - 3px 状态色竖线标识状态色
+ * - completed / cancelled 状态的列默认折叠（与 ProjectView 保持一致）
+ * - active / custom 状态的列默认展开
  */
 function ProjectTaskColumn({
-  statusKey,
-  title,
+  column,
   tasks,
   onComplete,
   onEdit,
@@ -567,39 +603,37 @@ function ProjectTaskColumn({
   onMoveStatus,
   onOpenDetail,
   project,
-  defaultCollapsed = false,
-  testId,
   draggingId,
   setDraggingId,
   isDragOver,
   setDragOverCol,
 }: {
-  statusKey: ProjectTaskStatus;
-  title: string;
+  column: ProjectColumn;
   tasks: Task[];
   onComplete: (t: Task) => void;
   onEdit: (t: Task) => void;
   onDelete: (t: Task) => void;
-  onMoveStatus?: (taskId: string, status: ProjectTaskStatus) => void;
+  onMoveStatus?: (taskId: string, status: string) => void;
   onOpenDetail?: (taskId: string) => void;
   project: Project;
-  defaultCollapsed?: boolean;
-  testId: string;
   draggingId: string | null;
   setDraggingId: (id: string | null) => void;
   isDragOver: boolean;
-  setDragOverCol: (col: ProjectTaskStatus | null) => void;
+  setDragOverCol: (col: string | null) => void;
 }) {
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  // completed / cancelled 默认折叠；active / 其他默认展开
+  const [collapsed, setCollapsed] = useState(
+    column.kind === "completed" || column.kind === "cancelled",
+  );
 
   return (
     <div
-      data-testid={testId}
+      data-testid={`project-col-${column.value}`}
       onDragOver={(e) => {
         if (!onMoveStatus) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-        setDragOverCol(statusKey);
+        setDragOverCol(column.value);
       }}
       onDragLeave={(e) => {
         if (e.currentTarget === e.target) setDragOverCol(null);
@@ -608,19 +642,20 @@ function ProjectTaskColumn({
         e.preventDefault();
         setDragOverCol(null);
         const tid = e.dataTransfer?.getData("text/plain") ?? "";
-        if (tid && onMoveStatus) onMoveStatus(tid, statusKey);
+        if (tid && onMoveStatus) onMoveStatus(tid, column.value);
         setDraggingId(null);
       }}
       className={cn(
         "flex flex-col rounded-lg border border-border bg-card transition-colors",
-        isDragOver && "border-primary bg-primary/5 ring-1 ring-primary/30"
+        isDragOver && "border-primary bg-primary/5 ring-1 ring-primary/30",
       )}
     >
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
-        className="flex items-center justify-between border-b border-border px-3 py-2 text-left text-xs font-medium hover:bg-secondary/40"
+        className="flex items-center justify-between rounded-t-lg border-b border-border px-3 py-2 text-left text-xs font-medium hover:bg-secondary/40"
         aria-expanded={!collapsed}
+        data-testid={`project-col-toggle-${column.value}`}
       >
         <span className="flex items-center gap-1.5">
           {collapsed ? (
@@ -628,9 +663,30 @@ function ProjectTaskColumn({
           ) : (
             <ChevronDown className="h-3 w-3" />
           )}
-          {title}
+          {/* v2.6.22 T-1073：状态 emoji 图标（用户自定义） */}
+          {column.icon && !column.icon.startsWith("lucide:") ? (
+            <span
+              className="text-sm leading-none"
+              aria-hidden
+              data-testid={`project-col-icon-${column.value}`}
+            >
+              {column.icon}
+            </span>
+          ) : null}
+          {/* v2.6.22 T-1073：3px 状态色竖线 */}
+          <span
+            className="h-3 w-[3px] flex-shrink-0 rounded-full"
+            style={{ backgroundColor: column.color }}
+            aria-hidden
+          />
+          <span>{column.label}</span>
         </span>
-        <span className="text-[10px] tabular-nums text-muted-foreground">{tasks.length}</span>
+        <span
+          className="text-[10px] tabular-nums text-muted-foreground"
+          data-testid={`project-col-count-${column.value}`}
+        >
+          {tasks.length}
+        </span>
       </button>
       {!collapsed && (
         <div className="space-y-1 p-2">

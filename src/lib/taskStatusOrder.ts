@@ -31,16 +31,16 @@ export type TaskStatusLite = Pick<
   "id" | "value" | "label" | "icon" | "color" | "kind" | "sort_order" | "is_system" | "created_at"
 >;
 
-/** 标准状态 value → TaskStatus 缺失时的兜底展示（T-1072：马卡龙色） */
+/** 标准状态 value → TaskStatus 缺失时的兜底展示（T-1073 v2.6.22：淡淡浅色系） */
 export const STANDARD_STATUS_FALLBACK: Record<
   string,
   { value: string; label: string; icon: string; color: string; kind: TaskStatusKind; sort_order: number }
 > = {
-  doing: { value: "doing", label: "进行中", icon: "⏳", color: "#A7D8F0", kind: "active", sort_order: 0 },
-  short_term: { value: "short_term", label: "短期", icon: "📋", color: "#E5D4F1", kind: "active", sort_order: 1 },
-  long_term: { value: "long_term", label: "长期", icon: "🤔", color: "#FFD1DC", kind: "active", sort_order: 2 },
-  done: { value: "done", label: "已完成", icon: "✅", color: "#B5EAD7", kind: "completed", sort_order: 3 },
-  cancelled: { value: "cancelled", label: "已取消", icon: "🚫", color: "#FFDAC1", kind: "cancelled", sort_order: 4 },
+  doing: { value: "doing", label: "进行中", icon: "⏳", color: "#D6EAF8", kind: "active", sort_order: 0 },
+  short_term: { value: "short_term", label: "短期", icon: "📋", color: "#EBE0F2", kind: "active", sort_order: 1 },
+  long_term: { value: "long_term", label: "长期", icon: "🤔", color: "#FCE4EC", kind: "active", sort_order: 2 },
+  done: { value: "done", label: "已完成", icon: "✅", color: "#D6F0E5", kind: "completed", sort_order: 3 },
+  cancelled: { value: "cancelled", label: "已取消", icon: "🚫", color: "#FCE5D2", kind: "cancelled", sort_order: 4 },
 };
 
 /**

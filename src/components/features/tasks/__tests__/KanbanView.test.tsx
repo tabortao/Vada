@@ -21,15 +21,16 @@ import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 
 // v2.6.20：mock 任务状态字典（默认 5 个：进行中/短期/长期/已完成/已取消）
-// 这些 value 涵盖 KanbanView 测试用例中使用的 todo/doing/done/cancelled
+// v2.6.22（T-1073）：颜色升级为"淡淡"浅色系（与 STANDARD_STATUS_FALLBACK 保持一致）
+//   包含 1 个自定义状态 "todo"（待办），用于验证自定义列换行
 vi.mock("@/hooks/useTaskStatuses", () => {
   const sampleStatuses = [
-    { id: "s1", value: "todo", label: "待办", icon: "⏳", color: "#64748B", kind: "active", sort_order: 0, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
-    { id: "s2", value: "doing", label: "进行中", icon: "📋", color: "#3B82F6", kind: "active", sort_order: 1, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
-    { id: "s3", value: "short_term", label: "短期", icon: "📋", color: "#06B6D4", kind: "active", sort_order: 2, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
-    { id: "s4", value: "long_term", label: "长期", icon: "🤔", color: "#8B5CF6", kind: "active", sort_order: 3, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
-    { id: "s5", value: "done", label: "已完成", icon: "✅", color: "#10B981", kind: "completed", sort_order: 4, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
-    { id: "s6", value: "cancelled", label: "已取消", icon: "🚫", color: "#EF4444", kind: "cancelled", sort_order: 5, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s1", value: "todo", label: "待办", icon: "📝", color: "#E5E7EB", kind: "active", sort_order: 5, is_system: false, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s2", value: "doing", label: "进行中", icon: "⏳", color: "#D6EAF8", kind: "active", sort_order: 0, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s3", value: "short_term", label: "短期", icon: "📋", color: "#EBE0F2", kind: "active", sort_order: 1, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s4", value: "long_term", label: "长期", icon: "🤔", color: "#FCE4EC", kind: "active", sort_order: 2, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s5", value: "done", label: "已完成", icon: "✅", color: "#D6F0E5", kind: "completed", sort_order: 3, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s6", value: "cancelled", label: "已取消", icon: "🚫", color: "#FCE5D2", kind: "cancelled", sort_order: 4, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
   ];
   return {
     useTaskStatuses: () => ({ data: sampleStatuses }),
@@ -130,14 +131,19 @@ describe("KanbanView", () => {
     }
   });
 
-  it("渲染 4 个列标题", () => {
+  it("渲染 5 个列标题（v2.6.22：默认窗口下隐藏已取消，自定义 todo 列追加）", () => {
     render(<KanbanView tasks={sample} projects={sampleProjects} />, {
       wrapper: createWrapper(),
     });
+    // v2.6.22 T-1073：jsdom 容器宽度默认为 0 < 1500 → 隐藏"已取消"，
+    // 标准 5 - 1 + 1 自定义 todo = 5 个列
     expect(screen.getByText("待办")).toBeInTheDocument();
     expect(screen.getByText("进行中")).toBeInTheDocument();
+    expect(screen.getByText("短期")).toBeInTheDocument();
+    expect(screen.getByText("长期")).toBeInTheDocument();
     expect(screen.getByText("已完成")).toBeInTheDocument();
-    expect(screen.getByText("已取消")).toBeInTheDocument();
+    // 已取消默认窗口下不渲染
+    expect(screen.queryByText("已取消")).not.toBeInTheDocument();
   });
 
   it("把任务按 status 分发到对应列", () => {
@@ -202,15 +208,17 @@ describe("KanbanView", () => {
     expect(onEdit).not.toHaveBeenCalled();
   });
 
-  it("空状态显示占位文字", () => {
+  it("空状态显示占位文字（v2.6.22：默认窗口下不渲染已取消）", () => {
     render(<KanbanView tasks={[]} projects={sampleProjects} />, {
       wrapper: createWrapper(),
     });
-    // v2.6.20：空状态显示空列 + 每列「暂无」占位
-    const cols = ["todo", "doing", "short_term", "long_term", "done", "cancelled"];
+    // v2.6.22 T-1073：默认窗口宽度 < 1500，隐藏"已取消"；剩余 4 标准 + 1 自定义 = 5 列
+    const cols = ["doing", "short_term", "long_term", "done", "todo"];
     for (const c of cols) {
       expect(screen.getByTestId(`kanban-col-${c}`)).toBeInTheDocument();
     }
+    // 已取消列不渲染
+    expect(screen.queryByTestId("kanban-col-cancelled")).not.toBeInTheDocument();
     expect(screen.getAllByText("暂无").length).toBeGreaterThan(0);
   });
 
@@ -329,20 +337,36 @@ describe("KanbanView", () => {
 
   // ────────────── T-1072（v2.6.21）新增断言 ──────────────
 
-  it("列头部显示状态 emoji 图标（T-1072）", () => {
+  it("列头部显示状态 emoji 图标（T-1072，v2.6.22：默认窗口下已取消不显示）", () => {
     render(<KanbanView tasks={sample} projects={sampleProjects} />, {
       wrapper: createWrapper(),
     });
-    // mock 数据里 doing 的 icon = "📋"
-    expect(screen.getByTestId("kanban-col-icon-doing")).toHaveTextContent("📋");
-    // short_term 的 icon = "📋"
+    // v2.6.22 T-1073：默认窗口下不渲染已取消列，所以无法断言其 icon
+    // 用 filterStatus="cancelled" 单独验证已取消列的 icon
+    expect(screen.getByTestId("kanban-col-icon-doing")).toHaveTextContent("⏳");
     expect(screen.getByTestId("kanban-col-icon-short_term")).toHaveTextContent("📋");
-    // long_term 的 icon = "🤔"
     expect(screen.getByTestId("kanban-col-icon-long_term")).toHaveTextContent("🤔");
-    // done 的 icon = "✅"
     expect(screen.getByTestId("kanban-col-icon-done")).toHaveTextContent("✅");
-    // cancelled 的 icon = "🚫"
+    // 已取消列默认窗口下不渲染 → 用 filterStatus 单独验证
+    render(
+      <KanbanView tasks={sample} projects={sampleProjects} filterStatus="cancelled" />,
+      { wrapper: createWrapper() },
+    );
     expect(screen.getByTestId("kanban-col-icon-cancelled")).toHaveTextContent("🚫");
+  });
+
+  // v2.6.22 T-1073：核心新功能 - 宽度阈值控制"已取消"列显示
+  it("filterStatus=cancelled 时强制显示已取消列（T-1073）", () => {
+    render(
+      <KanbanView tasks={sample} projects={sampleProjects} filterStatus="cancelled" />,
+      { wrapper: createWrapper() },
+    );
+    // 即便 jsdom 宽度 = 0 < 1500，filterStatus 模式下也强制显示"已取消"列
+    expect(screen.getByTestId("kanban-col-cancelled")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-icon-cancelled")).toHaveTextContent("🚫");
+    // 其他列不渲染
+    expect(screen.queryByTestId("kanban-col-doing")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kanban-col-done")).not.toBeInTheDocument();
   });
 
   it("点击列头部可折叠/展开该列任务（T-1072）", async () => {
@@ -353,31 +377,50 @@ describe("KanbanView", () => {
 
     // 默认展开：能看到 t1 卡片
     expect(screen.getByTestId("kanban-card-t1")).toBeInTheDocument();
-    // 点击 todo 列头部（折叠 todo 列）
-    await user.click(screen.getByTestId("kanban-col-header-todo"));
+    // v2.6.22 T-1073：点击 todo 列头部按钮（折叠 todo 列）
+    //   bug 修复：之前 click 事件冒泡到列头 draggable 容器，触发其他列也跟着折叠
+    await user.click(screen.getByTestId("kanban-col-header-btn-todo"));
     // 折叠后该列卡片消失
     expect(screen.queryByTestId("kanban-card-t1")).not.toBeInTheDocument();
     // 再次点击（展开）
-    await user.click(screen.getByTestId("kanban-col-header-todo"));
+    await user.click(screen.getByTestId("kanban-col-header-btn-todo"));
     // 卡片恢复
     expect(screen.getByTestId("kanban-card-t1")).toBeInTheDocument();
   });
 
-  it("折叠列后 aria-expanded 切换（T-1072）", async () => {
+  // v2.6.22 T-1073：核心 bug 修复回归测试
+  it("点击短期列折叠不影响其他列（T-1073 bug 修复）", async () => {
+    const user = userEvent.setup();
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+
+    // 默认全部展开
+    expect(screen.getByTestId("kanban-card-t1")).toBeInTheDocument(); // todo
+    expect(screen.getByTestId("kanban-card-t3")).toBeInTheDocument(); // doing
+    expect(screen.getByTestId("kanban-card-t4")).toBeInTheDocument(); // done
+
+    // 点击 short_term 列头部（短期列在 mock 里没有任务，但需验证其他列不受影响）
+    await user.click(screen.getByTestId("kanban-col-header-btn-short_term"));
+
+    // 其他列任务仍然显示
+    expect(screen.getByTestId("kanban-card-t1")).toBeInTheDocument(); // todo 仍展开
+    expect(screen.getByTestId("kanban-card-t3")).toBeInTheDocument(); // doing 仍展开
+    expect(screen.getByTestId("kanban-card-t4")).toBeInTheDocument(); // done 仍展开
+  });
+
+  it("折叠列后 aria-expanded 切换（T-1072，v2.6.22：aria 在 button 上）", async () => {
     const user = userEvent.setup();
     render(<KanbanView tasks={sample} projects={sampleProjects} />, {
       wrapper: createWrapper(),
     });
 
     // 默认展开
-    expect(
-      screen.getByTestId("kanban-col-header-doing"),
-    ).toHaveAttribute("aria-expanded", "true");
+    const headerBtn = screen.getByTestId("kanban-col-header-btn-doing");
+    expect(headerBtn).toHaveAttribute("aria-expanded", "true");
     // 点击折叠
-    await user.click(screen.getByTestId("kanban-col-header-doing"));
-    expect(
-      screen.getByTestId("kanban-col-header-doing"),
-    ).toHaveAttribute("aria-expanded", "false");
+    await user.click(headerBtn);
+    expect(headerBtn).toHaveAttribute("aria-expanded", "false");
   });
 
   it("filterStatus 传入时只显示该状态列（T-1072）", () => {

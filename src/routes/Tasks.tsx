@@ -404,13 +404,13 @@ function StatusDistribution({
   for (const t of tasks) {
     counts[t.status] = (counts[t.status] ?? 0) + 1;
   }
-  // 兜底：字典未加载时按 5 个标准状态建表（v2.6.21：马卡龙色系）
+  // 兜底：字典未加载时按 5 个标准状态建表（v2.6.22：淡淡浅色系）
   const fallback: { value: string; label: string; color: string; kind: string }[] = [
-    { value: "doing", label: "进行中", color: "#A7D8F0", kind: "active" },
-    { value: "short_term", label: "短期", color: "#E5D4F1", kind: "active" },
-    { value: "long_term", label: "长期", color: "#FFD1DC", kind: "active" },
-    { value: "done", label: "已完成", color: "#B5EAD7", kind: "completed" },
-    { value: "cancelled", label: "已取消", color: "#FFDAC1", kind: "cancelled" },
+    { value: "doing", label: "进行中", color: "#D6EAF8", kind: "active" },
+    { value: "short_term", label: "短期", color: "#EBE0F2", kind: "active" },
+    { value: "long_term", label: "长期", color: "#FCE4EC", kind: "active" },
+    { value: "done", label: "已完成", color: "#D6F0E5", kind: "completed" },
+    { value: "cancelled", label: "已取消", color: "#FCE5D2", kind: "cancelled" },
   ];
   const options =
     statusOptions.length > 0

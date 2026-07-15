@@ -32,13 +32,14 @@ CREATE INDEX IF NOT EXISTS idx_task_statuses_sort
 -- 5 个默认状态（仅在表为空时插入 → 兼容老 DB 已有的自定义项）
 -- v2.6.21（T-1072）：颜色升级为马卡龙色系（pastel，高明度低饱和度）
 -- 老用户由 0012_task_statuses_macaron.sql 迁移到新色；新用户直接得到马卡龙色
+-- v2.6.22（T-1073）：同步种子数据颜色为"淡淡"浅色系
 INSERT OR IGNORE INTO task_statuses (id, value, label, icon, color, kind, sort_order, is_system, created_at)
 VALUES
-    ('ts_default_doing',     'doing',     '进行中', '⏳', '#A7D8F0', 'active',     0, 1, '2026-07-15T00:00:00Z'),
-    ('ts_default_short',     'short_term', '短期',  '📋', '#E5D4F1', 'active',     1, 1, '2026-07-15T00:00:00Z'),
-    ('ts_default_long',      'long_term',  '长期',  '🤔', '#FFD1DC', 'active',     2, 1, '2026-07-15T00:00:00Z'),
-    ('ts_default_done',      'done',       '已完成','✅', '#B5EAD7', 'completed',  3, 1, '2026-07-15T00:00:00Z'),
-    ('ts_default_cancelled', 'cancelled',  '已取消','🚫', '#FFDAC1', 'cancelled', 4, 1, '2026-07-15T00:00:00Z');
+    ('ts_default_doing',     'doing',     '进行中', '⏳', '#D6EAF8', 'active',     0, 1, '2026-07-15T00:00:00Z'),
+    ('ts_default_short',     'short_term', '短期',  '📋', '#EBE0F2', 'active',     1, 1, '2026-07-15T00:00:00Z'),
+    ('ts_default_long',      'long_term',  '长期',  '🤔', '#FCE4EC', 'active',     2, 1, '2026-07-15T00:00:00Z'),
+    ('ts_default_done',      'done',       '已完成','✅', '#D6F0E5', 'completed',  3, 1, '2026-07-15T00:00:00Z'),
+    ('ts_default_cancelled', 'cancelled',  '已取消','🚫', '#FCE5D2', 'cancelled', 4, 1, '2026-07-15T00:00:00Z');
 
 -- 老数据迁移：v2.6.19 及之前 task.status='todo'（待办）映射到 'short_term'（短期）
 UPDATE tasks SET status = 'short_term' WHERE status = 'todo';
