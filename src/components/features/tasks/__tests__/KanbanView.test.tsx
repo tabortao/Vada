@@ -123,6 +123,13 @@ const sampleProjects: Project[] = [
 ];
 
 describe("KanbanView", () => {
+  // v2.6.21 T-1072：每次测试前清空 localStorage，避免上一次的折叠状态污染本次
+  beforeEach(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.clear();
+    }
+  });
+
   it("渲染 4 个列标题", () => {
     render(<KanbanView tasks={sample} projects={sampleProjects} />, {
       wrapper: createWrapper(),
@@ -318,5 +325,107 @@ describe("KanbanView", () => {
     const menu2 = await screen.findByTestId("task-context-menu");
     await user.click(within(menu2).getByText("删除"));
     expect(onDelete).toHaveBeenCalledWith("t1");
+  });
+
+  // ────────────── T-1072（v2.6.21）新增断言 ──────────────
+
+  it("列头部显示状态 emoji 图标（T-1072）", () => {
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+    // mock 数据里 doing 的 icon = "📋"
+    expect(screen.getByTestId("kanban-col-icon-doing")).toHaveTextContent("📋");
+    // short_term 的 icon = "📋"
+    expect(screen.getByTestId("kanban-col-icon-short_term")).toHaveTextContent("📋");
+    // long_term 的 icon = "🤔"
+    expect(screen.getByTestId("kanban-col-icon-long_term")).toHaveTextContent("🤔");
+    // done 的 icon = "✅"
+    expect(screen.getByTestId("kanban-col-icon-done")).toHaveTextContent("✅");
+    // cancelled 的 icon = "🚫"
+    expect(screen.getByTestId("kanban-col-icon-cancelled")).toHaveTextContent("🚫");
+  });
+
+  it("点击列头部可折叠/展开该列任务（T-1072）", async () => {
+    const user = userEvent.setup();
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+
+    // 默认展开：能看到 t1 卡片
+    expect(screen.getByTestId("kanban-card-t1")).toBeInTheDocument();
+    // 点击 todo 列头部（折叠 todo 列）
+    await user.click(screen.getByTestId("kanban-col-header-todo"));
+    // 折叠后该列卡片消失
+    expect(screen.queryByTestId("kanban-card-t1")).not.toBeInTheDocument();
+    // 再次点击（展开）
+    await user.click(screen.getByTestId("kanban-col-header-todo"));
+    // 卡片恢复
+    expect(screen.getByTestId("kanban-card-t1")).toBeInTheDocument();
+  });
+
+  it("折叠列后 aria-expanded 切换（T-1072）", async () => {
+    const user = userEvent.setup();
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+
+    // 默认展开
+    expect(
+      screen.getByTestId("kanban-col-header-doing"),
+    ).toHaveAttribute("aria-expanded", "true");
+    // 点击折叠
+    await user.click(screen.getByTestId("kanban-col-header-doing"));
+    expect(
+      screen.getByTestId("kanban-col-header-doing"),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("filterStatus 传入时只显示该状态列（T-1072）", () => {
+    render(
+      <KanbanView
+        tasks={sample}
+        projects={sampleProjects}
+        filterStatus="doing"
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    // 只显示 doing 列
+    expect(screen.getByTestId("kanban-col-doing")).toBeInTheDocument();
+    // 其他列不再渲染
+    expect(screen.queryByTestId("kanban-col-todo")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kanban-col-short_term")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kanban-col-long_term")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kanban-col-done")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kanban-col-cancelled")).not.toBeInTheDocument();
+  });
+
+  it("filterStatus 不影响 doing 列内的任务渲染（T-1072）", () => {
+    render(
+      <KanbanView
+        tasks={sample}
+        projects={sampleProjects}
+        filterStatus="doing"
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    // doing 列有 t3（任务3-进行中）
+    const doingCol = screen.getByTestId("kanban-col-doing");
+    expect(within(doingCol).getByText("任务3-进行中")).toBeInTheDocument();
+  });
+
+  it("filterStatus 为空时显示所有列（T-1072）", () => {
+    render(
+      <KanbanView tasks={sample} projects={sampleProjects} />,
+      { wrapper: createWrapper() },
+    );
+
+    expect(screen.getByTestId("kanban-col-todo")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-doing")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-short_term")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-long_term")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-done")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-cancelled")).toBeInTheDocument();
   });
 });

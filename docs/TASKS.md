@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-15（v2.6.20：任务状态字典化 + 状态管理 UI + 项目色点修复）
+> 上次更新：2026-07-15（v2.6.21：项目-任务 Tab 状态分组 + 看板横向滚动 + 筛选单列 + 状态色马卡龙）
 
 ---
 
@@ -2554,6 +2554,75 @@
   - **`kind` 字段的判别力 > `value` 字符串匹配**：v2.6.19 之前 UI 判定"已完成"用 `task.status === "done"` —— 用户改名为"完成"后所有判定全部失效；v2.6.20 解决：用 `status.kind === "completed"` 而非 `status.value === "done"` —— 业务分类（语义）和标识符（value）解耦；**架构原则**：枚举类数据应有 `value`（机器读）+ `label`（人读）+ `kind`（业务分类）三层 —— 修改 label 不影响业务逻辑
   - **Tauri 命令参数命名风格一致性**：Rust 端 SeaORM 习惯用 `input: TaskStatusInput`；前端 Tauri IPC 调用习惯用 `{ input: {...} }`；v2.6.20 创建命令 `task_status_create` 显式接收 `{ input }` 参数（而非直接接收字段）—— 便于将来扩展为 batch create
 
+### T-1072：项目-任务 Tab 状态分组 + 看板横向滚动 + 筛选单列 + 状态色马卡龙（v2.6.21） ✅
+
+- **状态**：✅ 已完成（2026-07-15，v2.6.21）
+- **目标**（用户需求）：
+  1. **项目-任务 Tab**：新建的任务在项目-任务 Tab 中要能正常显示（无日期任务不再落到 1970 看不见的兜底 bug），项目内按"进行中 / 短期 / 长期 / 已完成 / 已取消 / 自定义状态"分类，每个分类左侧显示对应图标
+  2. **看板 Tab**：5 个标准状态列必须在页面中正常显示；自定义状态超过容器宽度时可横向拖动；状态列左侧显示状态图标 + 状态色（颜色太深需改为马卡龙色系）；点击列头可折叠/展开该列任务
+  3. **看板 Tab 筛选**：用户在筛选器选"进行中"，则看板只显示"进行中"列，其他列不显示
+- **核心实现**：
+  - **修复项目-任务 Tab 新建任务不显示 bug**（T-1072）：
+    - **v2.6.20 及之前**：[`groupByWeekProject.ts`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) `anchorToYearWeek` 锚定日期（`due_date ?? started_at ?? created_at`）为空时返回 null → 任务被丢弃，**新建任务若三字段都为 null 永远不显示**
+    - **v2.6.21 解决**：
+      - 新增 "无日期" 桶（`year: null, week: 0, label: "无日期"`），无锚点任务归入此桶
+      - 年份列表排序时 `null` 排在最前面（`a.year === null ? -1 : 1`）
+      - [`ProjectView.tsx::YearSection`](file:///d:/Code/Rust/Vada/src/components/features/tasks/ProjectView.tsx) 渲染时用 `<CalendarOff />` 图标 + "无日期" label 区别于正常年份
+      - [`ProjectView.tsx::collectAllTasks / collectAllTasksWeek / collectProjectTasks`](file:///d:/Code/Rust/Vada/src/components/features/tasks/ProjectView.tsx) 兼容 `statusGroups`（启用状态分组）和 `tasks`（无字典）两种数据结构
+  - **新增项目内按状态分组**（T-1072）：
+    - [`groupByWeekProject.ts::StatusGroup`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) 新增状态分组接口（`statusValue` / `statusLabel` / `statusIcon` / `statusColor` / `tasks`）
+    - [`groupByWeekProject.ts::buildStatusGroups`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) 按"5 标准 + 自定义"顺序生成状态分组，过滤空分组；脏数据（status value 不在字典里）兜底归入"未分类"组
+    - [`groupByWeekProject.ts::ProjectGroup`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) 启用状态分组时 `tasks: []`，任务在 `statusGroups` 里
+    - [`ProjectView.tsx::StatusGroupSection`](file:///d:/Code/Rust/Vada/src/components/features/tasks/ProjectView.tsx) 新增状态分组 section：左侧 emoji 图标（用户自定义）+ 3px 状态色竖线 + label + 任务数 badge；整段可点击折叠/展开，状态变更时自动重新挂载
+    - 折叠状态持久化到 `localStorage["tasks.projectTab.collapsedStatuses"]`（按 `年-周-项目-statusValue` 命名空间避免冲突）
+  - **看板列头部显示状态图标 + 可折叠 + 横向滚动**（T-1072）：
+    - [`KanbanView.tsx::KanbanColumn`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 列头改为 `<button>`，可点击切换折叠：
+      - 左侧：`chevron (展开/折叠) + emoji 状态图标 + label`
+      - 右侧：任务数 badge
+      - `aria-expanded` / `aria-label` 完整支持屏幕阅读器
+      - 头部背景色基于状态色 `darken(25%)` 保证白字可读
+    - 折叠状态持久化到 `localStorage["tasks.kanban.collapsedStatuses"]`
+    - 列容器从 `grid gap-4` 改为 `flex gap-4 overflow-x-auto` + `min-width: N * 280px`（N = 列数）—— 5 个标准列按 `flex: 1 1 280px` 平铺；自定义列超过容器宽度时横向滚动
+  - **看板筛选单列**（T-1072）：
+    - [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 新增 `filterStatus?: string | null` prop：
+      - 传入状态 value 时 `visibleColumns` 只保留该状态列
+      - `visibleTasks` 严格按 `task.status === filterStatus` 过滤（防 prop 误用导致跨列任务被兜底到第一列）
+    - [`Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) 集成 `filterStatus={extra.status ?? null}` 透传，筛选某状态时看板自动单列显示
+  - **状态色升级马卡龙色系**（pastel，高明度低饱和度）（T-1072）：
+    - **v2.6.20 及之前**：5 个默认状态色（`#2563EB` 蓝 / `#64748B` 灰 / `#7C3AED` 紫 / `#059669` 绿 / `#DC2626` 红）颜色过深、对比度过强，长时间观看易疲劳
+    - **v2.6.21 解决**：
+      - 新增 [`migrations/0012_task_statuses_macaron.sql`](file:///d:/Code/Rust/Vada/src-tauri/migrations/0012_task_statuses_macaron.sql) —— 升级 `is_system=1` 的 5 个状态色为马卡龙色（已有用户的迁移）
+      - [`migrations/0011_task_statuses.sql`](file:///d:/Code/Rust/Vada/src-tauri/migrations/0011_task_statuses.sql) 种子数据同步更新为马卡龙色（新装用户直接得到新色）
+      - [`lib/format.ts::TASK_STATUS_COLORS`](file:///d:/Code/Rust/Vada/src/lib/format.ts) fallback 颜色同步升级为马卡龙色（即使 `task_statuses` 字典未加载，渲染时也用 pastel 颜色）
+      - 配色方案：
+        - 进行中 `#A7D8F0`（粉蓝 powder blue）
+        - 短期 `#E5D4F1`（浅紫 light purple）
+        - 长期 `#FFD1DC`（浅粉 light pink）
+        - 已完成 `#B5EAD7`（薄荷 mint）
+        - 已取消 `#FFDAC1`（桃 peach）
+  - **新增 [`taskStatusOrder.ts`](file:///d:/Code/Rust/Vada/src/lib/taskStatusOrder.ts) 工具函数**（T-1072）：
+    - `STANDARD_STATUS_VALUES`：5 个标准状态的 value 顺序常量
+    - `STANDARD_STATUS_FALLBACK`：5 个标准状态的兜底（label/icon/color/kind/sort_order）
+    - `buildStandardThenCustomOrder(statuses)`：标准 5 状态按 `STANDARD_STATUS_VALUES` 顺序，缺失时用 fallback 顶替；自定义状态按 `sort_order` 升序追加
+    - `resolveStatus(value, statusMap)`：单个状态的展示信息（label/icon/color/kind）解析，缺失时三级兜底（statusMap → fallback → "未知"灰色）
+- **修改文件**：
+  - 后端：`migrations/0011_task_statuses.sql`（种子色更新） / `migrations/0012_task_statuses_macaron.sql`（新增：升级已存在用户的色）
+  - 前端逻辑：`lib/groupByWeekProject.ts`（StatusGroup + buildStatusGroups + 兼容数据收集 + 无日期桶） / `lib/format.ts`（fallback 颜色升级） / `lib/taskStatusOrder.ts`（新增：状态排序与展示解析工具）
+  - 前端 UI：`components/features/tasks/ProjectView.tsx`（StatusGroupSection + 无日期年份渲染） / `components/features/tasks/KanbanView.tsx`（列头可点击按钮 + 折叠 + 横向滚动 + filterStatus） / `routes/Tasks.tsx`（filterStatus 透传）
+  - 测试：`components/features/tasks/__tests__/KanbanView.test.tsx`（新增 6 个 T-1072 用例 + `beforeEach(localStorage.clear)` 隔离）
+- **测试结果**：
+  - 前端 `pnpm test:run` 62 个测试文件 / **800 个测试**（v2.6.20 的 794 → v2.6.21 的 800，新增 6 个看板用例）
+  - **1 个 pre-existing 失败**（`ReminderPopup.test.tsx` mock 日期 `2026-07-13` 配今天 `2026-07-15` 导致"今天"断言失败）——**与本次 T-1072 无关**
+  - 后端 `cargo check` ✅
+  - `pnpm tauri build` ✅ — 生成 `Vada_2.6.21_x64-setup.exe` 安装包
+- **教训**：
+  - **"无日期"任务桶是必须的设计——不能丢任务**：v2.6.20 `anchorToYearWeek(null)` 返回 null → 任务在 `weekMap` 里没桶，直接被丢弃，**新建任务三字段都为 null 时永远不显示**；v2.6.21 关键修复：把"无日期"作为一个特殊的年份（`year: null, week: 0, label: "无日期"`）放在年份列表最前面 —— 任何任务至少落一个桶，不会丢；架构原则：**分组逻辑必须保证数据完整性，不能因为"分组失败"就丢弃数据**
+  - **"项目内按状态分组"比"按 status 排序"更清晰**：v2.6.20 之前 ProjectView 在每个项目下平铺所有任务 —— 用户难以一眼看清"哪些状态还有多少任务"；v2.6.21 状态分组：按"5 标准 + 自定义"分组，每组含 emoji 图标 + 状态色 + 任务数 badge + 可折叠 —— 视觉层次从"任务列表"升级为"状态统计面板"；KISS 折衷：状态分组用 Map 桶排序而非完整排序函数 —— 桶间顺序固定（标准→自定义），桶内任务保持原顺序
+  - **横向滚动的正确姿势：`flex` + `overflow-x-auto` + `min-width`：v2.6.20 之前看板用 `grid gap-4` —— 5 列平铺没问题，6+ 列后容器溢出但**没有横向滚动条**（grid 会自动压缩列宽导致文字截断）；v2.6.21 解决：`flex gap-4 overflow-x-auto` + `min-width: ${N * 280pxpx}` —— 5 列平铺，6+ 列超出时显示滚动条；关键点：**flex 子元素必须设 `min-width` 才能保持列宽不被压缩**
+  - **看板列头可点击 + 折叠 = "用户自定义列视图"**：v2.6.20 看板列头只是装饰 div —— 用户无法快速"收起不关心的列"；v2.6.21 改为 `<button>` + `aria-expanded` —— 头部整个可点击，折叠状态持久化到 localStorage；架构原则：**可点击交互必须用 `<button>`（语义化）而非 `<div onClick>`**（a11y + 键盘 + 屏幕阅读器原生支持）
+  - **filterStatus 必须在两边都过滤（列 + 任务）**：v2.6.21 实现 filterStatus 时第一次只过滤了 `visibleColumns`（只显示 1 列）—— 但 `tasks` 还是全部传入，tasks 走 `bucketize` 函数时**其他状态任务会被兜底到第一个可见列**（因为 `columns.find((c) => c.value === t.status)` 找不到）—— 表现就是"筛选进行中"时"进行中"列显示了所有任务；v2.6.21 修复：新增 `visibleTasks` 严格按 `t.status === filterStatus` 过滤；教训：**filter prop 必须同时过滤"容器"和"内容"**，不能只过滤一边
+  - **马卡龙色系（pastel）的关键——高明度低饱和度**：v2.6.20 默认色饱和度过高（`#2563EB` 等同 Tailwind blue-600，sRGB 饱和度 ~80%）—— 长时间观看易疲劳；v2.6.21 马卡龙色饱和度 ~30-40%，明度 ~80% —— 视觉柔和不刺眼；选色参考：进行中 = 粉蓝（清凉的"进行"感），短期 = 浅紫（短暂的"快"感），长期 = 浅粉（温馨的"等"感），已完成 = 薄荷（清爽的"结"感），已取消 = 桃（柔和的"弃"感）
+
 ---
 
 ## 完成度统计
@@ -2606,11 +2675,12 @@
 | T-1069 | 1   | 1    | 100% | （v2.6.18 日历-周视图行优先布局 + "+N" 提示：移除时间范围 + 3 行垂直堆叠 + 超出显示 +N）
 | T-1070 | 1   | 1    | 100% | （v2.6.19 工作台单屏布局：去 ScrollArea + 4 StatCard 区域可点击跳转 + 周报对接 + 紧凑 EnergyPanel + 取消本周周报/最近动态）
 | T-1071 | 1   | 1    | 100% | （v2.6.20 任务状态字典化：task_statuses 表 + 5 默认状态 + Settings 状态管理 UI + resolveStatusDisplay fallback + 项目色点修复）
-| **合计** | 79  | 79   | 100% |
+| T-1072 | 1   | 1    | 100% | （v2.6.21 项目-任务 Tab 状态分组 + 看板横向滚动 + 筛选单列 + 状态色马卡龙）
+| **合计** | 80  | 80   | 100% |
 
 **测试统计**：
-- 前端 vitest：62 个测试文件，**772 → 795** 个测试（v2.6.19 新增 23 个 = Dashboard v2.6.19 15 + EnergyPanel v2.6.19 8），v2.6.20 调整后 794 个（重构部分旧用例 mock 字典，净减少 1 个；实际新增更多用例 + 删除/合并部分旧用例）
-- 后端 cargo test：157 个测试（v2.6.19 无 Rust 代码改动）
+- 前端 vitest：62 个测试文件，**772 → 800** 个测试（v2.6.19 新增 23 个 = Dashboard v2.6.19 15 + EnergyPanel v2.6.19 8，v2.6.20 调整后 794 个，v2.6.21 新增 6 个 = KanbanView T-1072 6）
+- 后端 cargo test：157 个测试（v2.6.21 无 Rust 代码改动）
 
 ---
 

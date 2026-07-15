@@ -6,6 +6,107 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.6.21] - 2026-07-15
+
+### 新增（Added）
+
+- **任务台-项目 Tab：状态分组（5 标准 + 自定义 + 左侧图标 + 颜色 + 可折叠）**（T-1072）：
+  - **v2.6.20 及之前**：[`ProjectView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/ProjectView.tsx) 在每个项目下平铺所有任务（`p.tasks`），用户难以一眼看清"哪些状态还有多少任务"；新建任务落到"无日期"组时容易漏看
+  - **v2.6.21 解决**：
+    - [`groupByWeekProject.ts`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) 新增 `StatusGroup` 接口 + `buildStatusGroups` 函数：当传入 `statusMap` 时，按"标准 5 状态（进行中/短期/长期/已完成/已取消）+ 自定义状态"顺序生成 `statusGroups`；空状态分组自动过滤
+    - [`groupByWeekProject.ts`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) `anchorToYearWeek` 返回 null 时改为归入"无日期"组（`year: null, week: 0, label: "无日期"`）并置于所有年份之上——**解决新建任务无 `due_date` 落到 1970 看不见的 bug**
+    - [`ProjectView.tsx::StatusGroupSection`](file:///d:/Code/Rust/Vada/src/components/features/tasks/ProjectView.tsx) 新增状态分组 section：左侧 emoji 图标（用户自定义）+ 3px 状态色竖线 + label + 任务数 badge；整段可点击折叠/展开，状态变更时自动重新挂载
+    - [`ProjectView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/ProjectView.tsx) 折叠状态持久化到 `localStorage["tasks.projectTab.collapsedStatuses"]`（按 `年-周-项目-statusValue` 命名空间）
+  - **新增任务正常显示**：T-1072 修复"无日期"组后，新建任务（无 `due_date`）会进入 `year: null` 周组并显示在年份列表最上方，不再落到 1970 看不见
+
+- **任务台-看板 Tab：状态图标 + 横向滚动 + 顶部折叠 + 筛选单列**（T-1072）：
+  - **v2.6.20 及之前**：[`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 列头只显示"label + 任务数"，无状态图标；当用户自定义状态超过 5 个后容器溢出无横向滚动；用户点击"筛选 → 进行中"后其他列依然全部显示（用户期望"只看进行中"）
+  - **v2.6.21 解决**：
+    - [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 列头改为可点击按钮：左侧依次显示 `chevron + 状态 emoji 图标 + label`、右侧任务数 badge；`aria-expanded` / `aria-label` 完整支持屏幕阅读器
+    - 折叠状态持久化到 `localStorage["tasks.kanban.collapsedStatuses"]`
+    - 列容器从 `grid` 改为 `flex` + `overflow-x-auto`：5 个标准列按 `flex: 1 1 280px` 平铺，自定义状态超过容器宽度时横向滚动
+    - 新增 `filterStatus` prop：传入状态 value 时只显示该状态列（`Tasks.tsx` 集成 `extra.status` 透传，筛选时自动单列显示）
+    - [`taskStatusOrder.ts::buildStandardThenCustomOrder`](file:///d:/Code/Rust/Vada/src/lib/taskStatusOrder.ts) 复用：5 个标准状态按 `STANDARD_STATUS_VALUES` 顺序，自定义状态按 `sort_order` 升序追加
+    - [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 新增 `visibleTasks` 派生：筛选时按 `task.status === filterStatus` 严格过滤，防止脏数据兜底到第一列
+
+- **任务状态马卡龙色系（pastel，高明度低饱和度）**（T-1072）：
+  - **v2.6.20 及之前**：5 个默认状态色（`#2563EB` / `#64748B` / `#7C3AED` / `#059669` / `#DC2626`）颜色过深、对比度过强，长时间观看易疲劳
+  - **v2.6.21 解决**：
+    - 新增 [`migrations/0012_task_statuses_macaron.sql`](file:///d:/Code/Rust/Vada/src-tauri/migrations/0012_task_statuses_macaron.sql) — 升级 `is_system=1` 的 5 个状态色为马卡龙色
+    - [`migrations/0011_task_statuses.sql`](file:///d:/Code/Rust/Vada/src-tauri/migrations/0011_task_statuses.sql) 种子数据更新为马卡龙色（新用户直接得到新色）
+    - [`lib/format.ts::TASK_STATUS_COLORS`](file:///d:/Code/Rust/Vada/src/lib/format.ts) fallback 颜色同步升级为马卡龙色（即使 `task_statuses` 字典未加载，渲染时也用 pastel 色）
+    - 配色方案：
+      - 进行中 `#A7D8F0`（粉蓝 powder blue）
+      - 短期 `#E5D4F1`（浅紫 light purple）
+      - 长期 `#FFD1DC`（浅粉 light pink）
+      - 已完成 `#B5EAD7`（薄荷 mint）
+      - 已取消 `#FFDAC1`（桃 peach）
+
+- **任务状态排序与分组工具** [`taskStatusOrder.ts`](file:///d:/Code/Rust/Vada/src/lib/taskStatusOrder.ts)（T-1072）：
+  - `STANDARD_STATUS_VALUES`：5 个标准状态的 value 顺序常量
+  - `STANDARD_STATUS_FALLBACK`：5 个标准状态的兜底（label/icon/color/kind/sort_order）
+  - `buildStandardThenCustomOrder(statuses)`：标准 5 状态按 `STANDARD_STATUS_VALUES` 顺序，缺失时用 fallback 占位；自定义状态按 `sort_order` 升序追加
+  - `resolveStatus(value, statusMap)`：单个状态的展示信息（label/icon/color/kind）解析，缺失时三级兜底（statusMap → fallback → "未知"灰色）
+
+### 修复（Fixed）
+
+- **看板 Tab 列排序丢失问题**（T-1072）：
+  - **v2.6.20 及之前**：[`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 直接用 `useTaskStatusOptions()` 返回的顺序，依赖后端 `sort_order`，导致"已完成/已取消"在 `kind=completed/cancelled` 之后被折叠到右边，但用户期望固定 5 标准在前、自定义在后
+  - **v2.6.21 解决**：复用 [`taskStatusOrder.ts::buildStandardThenCustomOrder`](file:///d:/Code/Rust/Vada/src/lib/taskStatusOrder.ts)，强制"5 标准 + 自定义"固定顺序
+
+### 变更（Changed）
+
+- [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 布局：列容器从 `grid gap-4` 改为 `flex gap-4 overflow-x-auto` + `min-width: N × 280px`（N = 列数）以支持横向滚动
+- [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 列头从 `<div>` 改为 `<button>`，可点击 + `aria-expanded` + `aria-label`（无障碍增强）
+- [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 列头样式：左侧增加状态 emoji 图标（`kanban-col-icon-{value}` testid）
+- [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) FALLBACK_COLUMNS 从手写数组改为基于 `STANDARD_STATUS_FALLBACK` 派生（避免硬编码两处）
+- [`Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) 看板集成：新增 `filterStatus={extra.status ?? null}` 透传；筛选某状态时只渲染该列
+- [`groupByWeekProject.ts::ProjectGroup`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) `tasks` 字段语义变更：启用 `statusMap` 时 `tasks: []`（任务在 `statusGroups` 里）；不传 `statusMap` 时保持旧行为（`statusGroups: []`，任务在 `tasks` 里）
+- [`groupByWeekProject.ts`](file:///d:/Code/Rust/Vada/src/lib/groupByWeekProject.ts) `collectProjectTasks` 工具函数：兼容 `statusGroups` + `tasks` 两种结构，统一返回项目下所有任务
+
+### 测试
+
+- 前端：`pnpm test:run` **800 个测试通过 1 个失败**（v2.6.20 的 794 → v2.6.21 实际新增/更新更多用例 + 看板新增功能 6 个新用例），**1 个 pre-existing 失败**（`ReminderPopup.test.tsx` mock 日期 `2026-07-13` 配今天 `2026-07-15` 导致"今天"断言失败）——**与本次 T-1072 无关**
+- 新增断言（[`KanbanView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/KanbanView.test.tsx)）：
+  - 列头部显示状态 emoji 图标（5 个标准状态各 1 个）
+  - 点击列头部可折叠/展开该列任务
+  - 折叠列后 `aria-expanded` 切换为 false
+  - `filterStatus="doing"` 传入时只显示 doing 列
+  - `filterStatus` 不影响 doing 列内的任务渲染（任务内容正常显示）
+  - `filterStatus` 为空时显示所有列
+- 新增 `beforeEach(() => window.localStorage.clear())` 避免上一次的折叠状态污染本次测试
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓（1 个 pre-existing 失败）/ `pnpm build` ✓ / `cargo check` ✓ / `pnpm tauri build` ✓
+- 集成验证：`pnpm tauri dev` 中任务台-项目 Tab 按状态分组显示，状态图标 + 状态色 + 折叠展开正常；任务台-看板 Tab 5 列全部显示，自定义状态横向滚动，列头点击折叠，筛选"进行中"后只显示该列
+
+### 教训（Lessons）
+
+- **状态字典用 emoji icon 而不是 svg 图标**：
+  - v2.6.20 引入了 emoji icon 字段（`task_statuses.icon`），但只在 StatusBadge / TaskFormDialog 等单任务展示场景生效
+  - v2.6.21 把 emoji 图标推到"看板列头 + 项目 Tab 状态分组头"两处，**用户自定义 emoji 后所有列表/看板自动同步**——状态视觉一致性大幅提升
+  - **KISS 原则**：emoji 是单字符文本，不需要 svg sprite / lucide-react 库，跨平台渲染一致
+
+- **看板列排序要"前端强制"而不是"依赖后端"**：
+  - v2.6.20 依赖 `useTaskStatusOptions()` 返回的 `sort_order` 顺序——后端用 `kind` 分组（active 在前、completed/cancelled 在后），但用户期望"5 标准固定在前"
+  - v2.6.21 用 `STANDARD_STATUS_VALUES` 常量在 `buildStandardThenCustomOrder` 强制固定顺序——**前端不依赖后端排序，避免"用户改 sort_order 反而打乱固定 5 状态"的副作用**
+
+- **横向滚动 vs 缩窄列宽**：
+  - 用户场景：自定义状态可能 5-10 个，列宽固定 280px，5 个标准列就 1400px——超出大多数窗口宽度
+  - v2.6.20 用 `grid repeat(N, minmax(220px, 1fr))`：N 变大时列宽被强制缩窄，文字溢出
+  - v2.6.21 改用 `flex` + `overflow-x-auto` + `min-width: N × 280px`：5 个标准列保持 280px 平铺，自定义列横向滚动
+  - **设计原则**：固定列宽 + 横向滚动 > 自适应列宽（列宽窄时信息密度过低）
+
+- **筛选单列显示 vs 客户端隐藏**：
+  - v2.6.20 的看板筛选只在 `Tasks.tsx::filterByExtra` 里过滤 `tasks` 数组——但 5 个列容器依然全部渲染，只是卡片为空
+  - v2.6.21 在 `KanbanView` 里通过 `filterStatus` prop 二次过滤 `visibleColumns` + `visibleTasks`——列容器本身也消失，**视觉上"真的只显示进行中"**
+  - **教训**：筛选的本质是"用户期望视图聚焦"，**列容器也要过滤**，否则空列占位
+
+- **localStorage 折叠状态需要测试隔离**：
+  - v2.6.21 用 localStorage 持久化列折叠状态，jsdom 测试间会共享 localStorage
+  - 第一次 `beforeEach(() => window.localStorage.clear())` 缺失时，第二个测试看到第一个测试设置的折叠状态——**测试隔离失败**
+  - **解决**：每个 `describe` 块加 `beforeEach(() => localStorage.clear())`，避免跨测试污染
+
+---
+
 ## [2.6.17] - 2026-07-14
 
 ### 修复（Fixed）

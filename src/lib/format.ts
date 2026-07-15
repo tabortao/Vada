@@ -103,13 +103,22 @@ export const TASK_STATUS_LABELS: Record<string, string> = {
  * v2.6.20 起：状态字典由数据库 task_statuses 动态维护，label/color/icon 都可由用户改。
  * 此处保留的 fallback 仅用于"动态数据未就绪"或"任务引用了已删除状态的脏数据"时的兜底。
  *
+ * v2.6.21（T-1072）：fallback 颜色升级为马卡龙色系（与 0012 migration 保持一致）
+ * 即使 task_statuses 字典未加载，渲染时也用 pastel 色，避免深色冲击。
+ *
+ * bg: 浅色背景（用于 badge / 卡片底色）
+ * text: 同色系深一档文字（用于前景文本）
+ * dot: 圆形色点（用于列表 / 看板左侧竖条）
+ *
  * 推荐在组件里使用 `useTaskStatus(value)` 拿到的 TaskStatus，再走 `getStatusDisplay()` 渲染。
  */
 export const TASK_STATUS_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
-  todo: { bg: "bg-slate-100 dark:bg-slate-800", text: "text-slate-700 dark:text-slate-300", dot: "#64748B" },
-  doing: { bg: "bg-blue-100 dark:bg-blue-900/40", text: "text-blue-700 dark:text-blue-300", dot: "#2563EB" },
-  done: { bg: "bg-emerald-100 dark:bg-emerald-900/40", text: "text-emerald-700 dark:text-emerald-300", dot: "#059669" },
-  cancelled: { bg: "bg-red-100 dark:bg-red-900/40", text: "text-red-700 dark:text-red-300", dot: "#DC2626" },
+  todo: { bg: "bg-[#D4D4D8]/30 dark:bg-[#D4D4D8]/20", text: "text-[#52525B] dark:text-[#A1A1AA]", dot: "#A7D8F0" },
+  doing: { bg: "bg-[#A7D8F0]/40 dark:bg-[#A7D8F0]/20", text: "text-[#1E40AF] dark:text-[#93C5FD]", dot: "#A7D8F0" },
+  short_term: { bg: "bg-[#E5D4F1]/40 dark:bg-[#E5D4F1]/20", text: "text-[#6D28D9] dark:text-[#C4B5FD]", dot: "#E5D4F1" },
+  long_term: { bg: "bg-[#FFD1DC]/40 dark:bg-[#FFD1DC]/20", text: "text-[#9D174D] dark:text-[#F9A8D4]", dot: "#FFD1DC" },
+  done: { bg: "bg-[#B5EAD7]/40 dark:bg-[#B5EAD7]/20", text: "text-[#047857] dark:text-[#6EE7B7]", dot: "#B5EAD7" },
+  cancelled: { bg: "bg-[#FFDAC1]/40 dark:bg-[#FFDAC1]/20", text: "text-[#9A3412] dark:text-[#FDBA74]", dot: "#FFDAC1" },
 };
 
 /** 状态图标组件（16×16 内联 svg） */

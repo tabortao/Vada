@@ -177,6 +177,8 @@ export function Tasks() {
               onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
               onOpenDetail={handleOpenDetail}
               onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
+              // v2.6.21 T-1072：筛选某状态时，看板只显示该状态列
+              filterStatus={extra.status ?? null}
             />
           ) : viewMode === "project" ? (
             <ProjectView
@@ -402,12 +404,13 @@ function StatusDistribution({
   for (const t of tasks) {
     counts[t.status] = (counts[t.status] ?? 0) + 1;
   }
-  // 兜底：字典未加载时按 4 个经典状态建表
+  // 兜底：字典未加载时按 5 个标准状态建表（v2.6.21：马卡龙色系）
   const fallback: { value: string; label: string; color: string; kind: string }[] = [
-    { value: "todo", label: "待办", color: "#64748B", kind: "active" },
-    { value: "doing", label: "进行中", color: "#3B82F6", kind: "active" },
-    { value: "done", label: "已完成", color: "#10B981", kind: "completed" },
-    { value: "cancelled", label: "已取消", color: "#EF4444", kind: "cancelled" },
+    { value: "doing", label: "进行中", color: "#A7D8F0", kind: "active" },
+    { value: "short_term", label: "短期", color: "#E5D4F1", kind: "active" },
+    { value: "long_term", label: "长期", color: "#FFD1DC", kind: "active" },
+    { value: "done", label: "已完成", color: "#B5EAD7", kind: "completed" },
+    { value: "cancelled", label: "已取消", color: "#FFDAC1", kind: "cancelled" },
   ];
   const options =
     statusOptions.length > 0
