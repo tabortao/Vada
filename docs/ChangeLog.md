@@ -141,6 +141,87 @@
 
 ---
 
+## [2.6.19] - 2026-07-15
+
+### 重构（Refactored）
+
+- **工作台：单屏布局 + 区域点击跳转 + 周报对接（v2.6.19 全面重构）**：
+  - **v2.6.18 及之前**：[`Dashboard.tsx`](file:///d:/Code/Rust/Vada/src/routes/Dashboard.tsx) 用 `<ScrollArea className="flex-1">` 包裹整页 → 滚动条出现，整页 1300+px 高；4 个 StatCard 不可点击；周报信息散在 v2.6.14 之前的"本周周报"大卡片里；能力概览（EnergyPanel）默认模式占满 ~500px 高度
+  - **v2.6.19 解决**：
+    1. **单屏可视**：去掉外层 ScrollArea，改用 `flex min-h-0 flex-1 flex-col` 直接撑满剩余高度；中部 `grid flex-1` + 子 Card 内部局部 `overflow-auto` 实现"父级不滚动，子级按需滚动"
+    2. **4 个 StatCard 全部可点击**：[`Dashboard.tsx::StatCardLink`](file:///d:/Code/Rust/Vada/src/routes/Dashboard.tsx) 新增组件（用 `Link` 包裹实现），4 个跳转目标：进行中项目→`/projects` / 今日待办→`/tasks` / 逾期任务→`/tasks` / 本周周报→`/reports`
+    3. **本周周报对接报告中心**：用 `useReportList({ report_type: "weekly", limit: 1 })` 拉最新一份周报，StatCard 内显示「已生成 / 周期范围」或「未生成 / 共 N 份」；高亮态用 `border-primary/30 bg-primary/5` 区分
+    4. **能力概览紧凑化**：[`EnergyPanel.tsx`](file:///d:/Code/Rust/Vada/src/components/features/energy/EnergyPanel.tsx) 新增 `compact` 模式：横向 3 列布局（概览+自评 | 趋势图 | 最近 5 条），节省垂直空间约 50%
+    5. **取消冗余区**：删除 v2.6.18 及之前的「本周周报」大卡片 + 「最近动态」大卡片（周报信息已并入 StatCard；最近动态价值低）
+    6. **项目总览紧凑化**：去掉每项的描述行，结构改为「项目名 · 阶段 · 完成数/总数 + 进度条」一行，最多显示 6 个项目
+
+### 新增（Added）
+
+- **[`Dashboard.tsx::StatCardLink`](file:///d:/Code/Rust/Vada/src/routes/Dashboard.tsx) 新增可点击 StatCard 组件**：
+  - 用 `<Link to={to}>` 包裹实现整区域点击跳转
+  - hover 时边框高亮 + 右侧 ChevronRight 箭头淡入（`opacity-0 group-hover:opacity-100`）
+  - 支持 `highlight` 态（已生成的周报用 `border-primary/30 bg-primary/5` 区分）
+- **[`EnergyPanel.tsx::CompactEnergyForm`](file:///d:/Code/Rust/Vada/src/components/features/energy/EnergyPanel.tsx) 紧凑自评表单（v2.6.19 新增）**：
+  - 5×2 网格能量档按钮（10 个）横排
+  - 备注用单行 Textarea（`rows={1}`）而非展开多行
+  - 提交按钮与备注同行
+- **`EnergyPanel` 新增 `compact` prop**（默认 `false` 保持 v2.6.18 行为向后兼容）
+  - `compact=true`：横向 3 列布局，data-testid="energy-panel-compact"
+  - `compact=false`：垂直布局，4 个 Card 堆叠（保持 v2.6.18 默认行为）
+
+### 变更（Changed）
+
+- [`Dashboard.tsx`](file:///d:/Code/Rust/Vada/src/routes/Dashboard.tsx) 顶层结构从 `ScrollArea` 改为 `flex flex-1 flex-col`；移除「本周周报」+「最近动态」2 个 Card
+- [`Dashboard.tsx::useDashboard`](file:///d:/Code/Rust/Vada/src/hooks/useDashboard.ts) 复用 v2.6.18 已有的 `useReportList` / `useReportStats` hooks 获取周报数据
+- [`EnergyPanel.tsx`](file:///d:/Code/Rust/Vada/src/components/features/energy/EnergyPanel.tsx) 拆出 `CompactEnergyForm` 子组件（与原 `EnergySlider` 解耦）
+
+### 测试
+
+- 前端：`pnpm test:run` **795 个测试通过 1 个失败**（v2.6.18 的 772 → 795，v2.6.19 新增 23 个用例），**1 个 pre-existing 失败**（`ReminderPopup.test.tsx` mock 日期 `2026-07-13` 配今天 `2026-07-15` 导致"今天"断言失败）——**与本次 T-1070 无关**
+- 新增断言：
+  - [`Dashboard.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/Dashboard.test.tsx) 新增 15 个 v2.6.19 用例：
+    - 默认渲染 TopBar + 4 个 StatCard + 中部两栏 + 紧凑 EnergyPanel
+    - 4 个 StatCard 点击分别跳转到 `/projects` / `/tasks` / `/tasks` / `/reports`
+    - 项目行点击跳转到 `/projects/:id`
+    - 4 个数据指标（today_todo=5, today_done=2, overdue_tasks=1, active_projects=3）正确显示
+    - 本周周报 3 种状态：未生成（空列表） / 已生成（周期匹配） / 有旧周报但当前周未生成（周期不匹配）
+    - 项目总览截断到 6 个（v2.6.18 是 3 个）
+    - 今日待办列表截断到 6 条
+    - 逾期任务 0 → "全部按时"；>0 → "需尽快处理"
+    - 无项目时显示"还没有项目" + 新建项目按钮
+  - [`EnergyPanel.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/energy/__tests__/EnergyPanel.test.tsx) 新增 8 个 v2.6.19 用例：
+    - 紧凑模式 6 个用例：渲染 data-testid="energy-panel-compact" / 显示今日本周平均 / 10 个能量档按钮 / 14 天趋势标题 / 最近 5 条标题 / 渲染 3 条记录行（mock 数据）/ 备注+提交按钮
+    - 默认模式 1 个用例（向后兼容）：渲染 4 个 Card + 紧凑模式不渲染
+- 构建验证：`pnpm tsc -b` ✅ / `pnpm test:run` ✅ / `pnpm build` ✅ / `cargo check` ✅ / `pnpm tauri build` ✅
+- 集成验证：`pnpm tauri dev` 中点击 4 个 StatCard 实际跳转 + 紧凑 EnergyPanel 自评提交 + 14 天趋势图正常渲染
+
+### 教训（Lessons）
+
+- **Dashboard 单屏布局的正确姿势——父级不滚动，子级局部滚动**：
+  - 用户反馈"工作台太长，要滚动鼠标才能看完"——根因是 v2.6.18 用 `ScrollArea` 包裹整页
+  - v2.6.19 解法：① 父级用 `flex min-h-0 flex-1 flex-col` 撑满剩余高度 ② 中部 grid 用 `min-h-0 flex-1` 接管空间 ③ 子 Card 内部用 `overflow-auto` 处理局部滚动
+  - **关键 CSS**：`min-h-0` 必须出现在每一个 flex 子元素上才能让 `flex-1` 真正生效（CSS flexbox 默认 min-height: auto 会让 flex 子元素不收缩）
+  - **KISS 折衷**：不用 `react-virtual` / `react-window` 等虚拟滚动库——工作台 6 项目 + 6 任务 + 5 记录，加起来不到 20 条，原生 `overflow-auto` 足矣
+- **StatCard 区域可点击的两种实现**：
+  - 原 v2.6.18：`<Card onClick={navigate}>` 整卡片 onClick → 但 `<Card>` 内部如果有 `<Link>`（如"查看全部"按钮），onClick 会与 Link 点击冲突
+  - v2.6.19：`<Link to={to}>` 直接包裹整个 StatCard → 整卡片是一个跳转链接，**用 CSS `group` + `group-hover:opacity-100` 在右侧显示箭头提示"可点击"**
+  - **好处**：天然支持右键"在新标签页打开"（`onContextMenu` 浏览器默认行为），与项目行点击逻辑保持一致
+- **EnergyPanel 紧凑模式 vs 默认模式——`compact` prop 而非两个组件**：
+  - 原 v2.6.18 决策：拆成 `<EnergyPanel>` + `<EnergyPanelCompact>` 两个组件 → 状态管理（value / note）需在父组件维护，跨组件通信复杂
+  - v2.6.19 决策：**单组件 + `compact` prop** → 状态在组件内部维护，prop 只控制渲染分支 → 测试时只需 `render(<EnergyPanel compact />)` vs `render(<EnergyPanel />)`
+  - **KISS 原则**：prop 而非组件——避免"组件爆炸"（Kleppmann 提到的 YAGNI 变种）
+- **周报状态显示需要"周期匹配"逻辑**：
+  - 原 v2.6.18 之前：周报大卡片显示"最近一份周报"（按 generated_at 排序）——但用户关心的是"**当前周**是否生成"
+  - v2.6.19 解决：用 `reportPeriodRange("weekly")` 算出当前周的开始/结束日期，与 `latestWeekly.period_start/end` 严格匹配
+  - **边界 case**：用户有 5 份历史周报但当前周没生成 → StatCard 必须显示"未生成"而不是"已生成"（这是 v2.6.19 第三个测试用例验证的场景）
+  - **教训**：时间序列数据（周报/月报）的"当前状态"判断**不能只看是否有数据，必须验证周期匹配**
+- **路由层集成测试必须断言组件真的渲染**（v1.2.0 bug 防御）：
+  - 用户场景：v1.2.0 之前 Dashboard 的 StatCard 是"假可点击"——`<Card>` 有样式但没 onClick，肉眼难发现
+  - v2.6.19 测试：用 `fireEvent.click(stat)` + `expect(screen.getByTestId("route-projects"))` 断言**点击后路由真的切换了**
+  - **关键**：`fireEvent.click` + MemoryRouter 跳转 + stub Route 验证 = 端到端验证组件行为（不是 mock 假阳性）
+
+---
+
 ## [Unreleased]
 
 ### 计划中

@@ -43,3 +43,4 @@ Thumbs.db
 .nezha/config.toml
 
 /docs/Reference/*
+test-output.txt
