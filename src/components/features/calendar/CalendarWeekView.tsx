@@ -1,5 +1,5 @@
 /**
- * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.15 重构 / v2.6.16 增强 / v2.6.17 重叠修复）
+ * CalendarWeekView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.6.15 重构 / v2.6.16 增强 / v2.6.17 重叠修复 / v2.6.18 行优先重构）
  *
  * 日历周视图：7 列（周一-周日）× 15 段时间轴。
  *
@@ -15,7 +15,7 @@
  * - 任务块：基于 taskTimeKey + WEEK_TIME_SLOTS 提取的 slot 位置计算 Y 坐标
  *   - 顶部：项目色色块（"▍" 视觉风格，参考滴答清单）
  *   - 中部：项目色背景（10% 透明）+ 标题
- *   - 底部：时间范围（如 "8:30 - 9:30"）
+ *   - **v2.6.18 重构**：**移除时间范围显示**（"8:30 - 9:30"），节省空间
  *   - 不同项目用不同背景色（v2.6.15 增强）
  * - 任务块点击 → onOpenDetail（fallback onEdit）
  *
@@ -45,6 +45,15 @@
  *   `colInSlot / totalInSlot` 索引。任务块 left 用百分比定位，单任务时回退到 `left-0.5 right-0.5`。
  * - 不再依赖手算 topOffset / taskHeight（v2.6.15 之前的 `slotInfo * SLOT_HEIGHT + ...` 内联代码删除），
  *   全部由 `layoutWeekTasks` 返回的 `WeekTaskLayout` 驱动
+ *
+ * v2.6.18 重构（T-1069）：
+ * - **行优先布局**（用户需求"类似月视图"）：
+ *   - 移除任务块底部的时间范围（"8:30 - 9:30"）→ 节省空间
+ *   - 同 slot（小时）多任务**垂直堆叠**到 3 行（每行 ≈ 18-19px）
+ *   - 超出 3 个的任务 → 在第 4 行显示 `+N` 提示（与月视图 `MAX_TASKS_PER_CELL=3` 行为一致）
+ * - 工具函数升级：`layoutWeekTasks` 返回的 `WeekTaskLayout` 字段从 `colInSlot / totalInSlot`
+ *   改为 `rowInSlot / totalRows / hiddenCount`，任务块用 `top: rowInSlot * rowHeight` 定位
+ * - 任务块左侧 3px 色条 + 顶部 3px 色块保留（视觉一致性）
  */
 import { useMemo } from "react";
 import {
@@ -97,27 +106,6 @@ function taskBgColor(color: string): string {
   if (color.startsWith("rgb")) return color;
   // hex 颜色加 1A = 10% 透明
   return `${color}1A`;
-}
-
-/**
- * 任务结束时间（分钟数）—— 用于显示 "8:30 - 9:30"
- *
- * v2.6.15：暂时默认 1 小时。后续 T-1065 计划让用户可设置任务时长（小时 + 分钟），
- * 然后这里就能从 task 字段读取真实结束时间。
- */
-function calcEndMinutes(t: Task, startMinutes: number): number {
-  // 默认 1 小时
-  return startMinutes + 60;
-}
-
-/**
- * 格式化分钟数为 "HH:mm"
- */
-function formatMinutes(totalMinutes: number): string {
-  const wrappedMinutes = ((totalMinutes % (24 * 60)) + 24 * 60) % (24 * 60);
-  const hh = Math.floor(wrappedMinutes / 60);
-  const mm = wrappedMinutes % 60;
-  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }
 
 export function CalendarWeekView({
@@ -259,79 +247,102 @@ export function CalendarWeekView({
                   />
                 ))}
                 {(() => {
-                  // v2.6.17 修复（T-1066）：用 layoutWeekTasks 计算每个任务的
-                  // (colInSlot, totalInSlot)，同 slot 多任务横向并排
+                  // v2.6.18 重构（T-1069）：用 layoutWeekTasks 计算每个任务的
+                  // (rowInSlot, totalRows, hiddenCount)，同 slot 多任务**垂直堆叠**
                   const layouts = layoutWeekTasks(timed, SLOT_HEIGHT);
-                  return layouts.map((layout) => {
-                    const t = layout.task;
-                    const time = layout.time;
-                    const topOffset = layout.topOffset;
-                    const taskHeight = layout.taskHeight;
-                    const colInSlot = layout.colInSlot;
-                    const totalInSlot = layout.totalInSlot;
-                    // v2.6.17：收件箱任务也用 INBOX_COLOR
-                    const color = getTaskDisplayColor(t, projectColorMap);
+                  // 收集需要渲染 "+N" 提示的 slot 索引（去重 + 提前计算，避免 .map 副作用）
+                  const moreSlots = new Set<number>();
+                  for (const l of layouts) {
+                    if (l.hiddenCount > 0) moreSlots.add(l.slotIdx);
+                  }
+                  return (
+                    <>
+                      {layouts.map((layout) => {
+                        const t = layout.task;
+                        const time = layout.time;
+                        const topOffset = layout.topOffset;
+                        const taskHeight = layout.taskHeight;
+                        const rowInSlot = layout.rowInSlot;
+                        const totalRows = layout.totalRows;
+                        const hiddenCount = layout.hiddenCount;
+                        // v2.6.17：收件箱任务也用 INBOX_COLOR
+                        const color = getTaskDisplayColor(t, projectColorMap);
 
-                    // 任务开始/结束时间（用于显示 "8:30 - 9:30"）
-                    const [hhStr, mmStr] = time.split(":");
-                    const startMinutes =
-                      parseInt(hhStr, 10) * 60 + parseInt(mmStr, 10);
-                    const endMinutes = calcEndMinutes(t, startMinutes);
-                    const timeRange = `${time} - ${formatMinutes(endMinutes)}`;
+                        // v2.6.18：垂直堆叠 → 整行宽度
+                        // - 单任务（totalRows=3）回退到 left-0.5 right-0.5（保持原视觉）
+                        // - 多任务：去掉 left-0.5/right-0.5（已用 rowHeight 均分）
+                        const horizontalStyle =
+                          totalRows === 3
+                            ? {}
+                            : { left: 0, right: 0 };
 
-                    // v2.6.17 横向布局：
-                    // - 单任务（totalInSlot=1）回退到 left-0.5 right-0.5（保持原视觉）
-                    // - 多任务：每个占 100%/N 宽度，left 用百分比定位
-                    // - 多任务时去掉 left-0.5/right-0.5 的内 padding（已用百分比均分）
-                    const horizontalStyle =
-                      totalInSlot > 1
-                        ? {
-                            left: `${(colInSlot / totalInSlot) * 100}%`,
-                            right: `${((totalInSlot - colInSlot - 1) / totalInSlot) * 100}%`,
-                          }
-                        : {};
-
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
-                        className={cn(
-                          "absolute cursor-pointer overflow-hidden rounded px-1.5 py-1 text-left text-[10px] hover:opacity-90 z-10",
-                          totalInSlot === 1 && "left-0.5 right-0.5",
-                          t.status === "done" && "line-through opacity-60"
-                        )}
-                        style={{
-                          top: topOffset,
-                          height: Math.max(taskHeight, 24),
-                          // v2.6.15 增强：项目色背景（10% 透明）+ 项目色左侧 3px 色条
-                          // v2.6.17：收件箱用 taskBgColor 处理（rgb 不加 1A）
-                          backgroundColor: color
-                            ? taskBgColor(color)
-                            : "var(--muted)",
-                          borderLeft: color ? `3px solid ${color}` : undefined,
-                          ...horizontalStyle,
-                        }}
-                        title={`${timeRange} · ${t.title}`}
-                        data-testid={`cal-week-task-${t.id}`}
-                        data-col-in-slot={colInSlot}
-                        data-total-in-slot={totalInSlot}
-                      >
-                        {/* v2.6.15：项目色顶部色块（参考滴答清单"▍" 视觉） */}
-                        {color && (
+                        return (
+                          <button
+                            key={t.id}
+                            onClick={() => (onOpenDetail ?? onEdit)?.(t.id)}
+                            className={cn(
+                              "absolute cursor-pointer overflow-hidden rounded px-1.5 py-0.5 text-left text-[10px] hover:opacity-90 z-10",
+                              totalRows === 3 && "left-0.5 right-0.5",
+                              t.status === "done" && "line-through opacity-60"
+                            )}
+                            style={{
+                              top: topOffset,
+                              height: Math.max(taskHeight, 14),
+                              // v2.6.15 增强：项目色背景（10% 透明）+ 项目色左侧 3px 色条
+                              // v2.6.17：收件箱用 taskBgColor 处理（rgb 不加 1A）
+                              backgroundColor: color
+                                ? taskBgColor(color)
+                                : "var(--muted)",
+                              borderLeft: color ? `3px solid ${color}` : undefined,
+                              ...horizontalStyle,
+                            }}
+                            title={`${time} · ${t.title}`}
+                            data-testid={`cal-week-task-${t.id}`}
+                            data-row-in-slot={rowInSlot}
+                            data-total-rows={totalRows}
+                            data-hidden-count={hiddenCount}
+                          >
+                            {/* v2.6.15：项目色顶部色块（参考滴答清单"▍" 视觉）
+                                v2.6.18：行高变小后顶部色块缩窄到 2px */}
+                            {color && (
+                              <div
+                                className="h-0.5 w-3 rounded-sm"
+                                style={{ backgroundColor: color }}
+                              />
+                            )}
+                            <div className="truncate font-medium leading-tight">
+                              {t.title}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {/* v2.6.18 新增：超出 MAX_WEEK_TASKS_PER_SLOT（3）的 "+N" 提示
+                          - 渲染位置：同 slot 第 3 个任务正下方（rowInSlot=3）
+                          - 提前用 Set 去重每个 slot 只渲染一次 */}
+                      {Array.from(moreSlots).map((slotIdx) => {
+                        // 找该 slot 的第一个 layout 读取 hiddenCount / totalRows
+                        const ref = layouts.find((l) => l.slotIdx === slotIdx);
+                        if (!ref) return null;
+                        const rowHeight = SLOT_HEIGHT / ref.totalRows;
+                        const moreTopOffset =
+                          ref.slotIdx * SLOT_HEIGHT + 3 * rowHeight;
+                        return (
                           <div
-                            className="mb-0.5 h-1 w-3 rounded-sm"
-                            style={{ backgroundColor: color }}
-                          />
-                        )}
-                        <div className="truncate font-medium leading-tight">
-                          {t.title}
-                        </div>
-                        <div className="text-[9px] text-muted-foreground leading-tight">
-                          {timeRange}
-                        </div>
-                      </button>
-                    );
-                  });
+                            key={`__more_${ref.slotIdx}`}
+                            data-testid={`cal-week-more-${col.key}-${ref.slotIdx}`}
+                            className="absolute left-0.5 right-0.5 z-10 truncate rounded px-1.5 text-[10px] text-muted-foreground"
+                            style={{
+                              top: moreTopOffset,
+                              height: rowHeight - 2,
+                              lineHeight: `${rowHeight - 2}px`,
+                            }}
+                          >
+                            +{ref.hiddenCount}
+                          </div>
+                        );
+                      })}
+                    </>
+                  );
                 })()}
               </div>
             </div>

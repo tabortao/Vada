@@ -507,11 +507,22 @@ export function groupAgendaByDay(tasks: Task[]): AgendaDay[] {
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
- * 周视图任务块定位信息（v2.6.17 新增）
+ * 周视图一行最大显示任务数（v2.6.18 新增）
  *
- * 用于"同一时段多任务横向并排"渲染：
- * - `colInSlot` / `totalInSlot`：该任务在所在 slot 内的横向索引 + 该 slot 总任务数
- * - 调用方根据 `colInSlot / totalInSlot` 计算 left + width（百分比），让 N 个任务并排
+ * **设计依据**：与月视图 `MAX_TASKS_PER_CELL = 3` 保持一致
+ * - 同小时 1-3 个任务 → 全部显示，每行 ≈ SLOT_HEIGHT / 3
+ * - 同小时 ≥ 4 个任务 → 前 3 个显示 + 第 4 行显示 `+N` 提示
+ */
+export const MAX_WEEK_TASKS_PER_SLOT = 3;
+
+/**
+ * 周视图任务块定位信息（v2.6.17 新增 / v2.6.18 重构：行优先 + +N）
+ *
+ * 用于"同一小时多任务垂直堆叠 + 超出显示 +N"渲染：
+ * - `rowInSlot` / `totalRows`：该任务在所在 slot 内的纵向行号 + 该 slot 占用的行数
+ *   - `totalRows` 始终为 `MAX_WEEK_TASKS_PER_SLOT`（3）除非有 `hiddenCount` 才 +1（4）
+ * - `hiddenCount`：因超出 `MAX_WEEK_TASKS_PER_SLOT` 而被隐藏的任务数；
+ *   调用方在 `rowInSlot === 0` 的任务下方绘制 `+hiddenCount` 提示
  */
 export interface WeekTaskLayout {
   task: Task;
@@ -523,19 +534,24 @@ export interface WeekTaskLayout {
   topOffset: number;
   /** 任务块高度（像素） */
   taskHeight: number;
-  /** 在所在 slot 内的横向索引（0-indexed） */
-  colInSlot: number;
-  /** 所在 slot 内的总任务数（>= 1） */
-  totalInSlot: number;
+  /** 在所在 slot 内的纵向行号（0-indexed，0..totalRows-1） */
+  rowInSlot: number;
+  /** 所在 slot 占用的总行数（3 或 4） */
+  totalRows: number;
+  /** 因超出 MAX_WEEK_TASKS_PER_SLOT 而被隐藏的任务数（同 slot 所有 visible 任务的值相同） */
+  hiddenCount: number;
 }
 
 /**
- * 给定一列的有时间任务列表，计算每个任务在周视图里的定位（v2.6.17 新增）
+ * 给定一列的有时间任务列表，计算每个任务在周视图里的定位（v2.6.17 新增 / v2.6.18 重构）
  *
- * **重叠检测**：
+ * **行优先布局（v2.6.18 重构）**：
  * - 把所有任务按 `taskTimeKey` 映射到 slot（用 `hhmmToSlot`）
- * - **同 slot 的任务**视为冲突组，组内任务横向并排显示
- * - **不同 slot 的任务**纵向不重叠（slot 内 minuteOffset 不同 → top 不同），无需处理
+ * - **同 slot 的任务**视为一个分组，组内**垂直堆叠**到 `MAX_WEEK_TASKS_PER_SLOT`（3）行
+ * - 超出 3 个的任务**不返回**（组件根据 `hiddenCount` 渲染 `+N` 提示）
+ * - 视觉上每个任务块 top = `slotIdx * slotHeight + rowInSlot * rowHeight`
+ *   - `rowHeight = slotHeight / 3`（3 行时）或 `slotHeight / 4`（3 任务 + 1 +N 时）
+ * - **不同 slot 的任务**纵向不重叠（slot 内 rowInSlot 不同 → top 不同），无需处理
  *
  * **组内排序**：按 `startMinutes` 升序；同 startMinutes 时按 `task.id` 字典序升序（稳定）。
  * 这样 `task.id` 相同前缀的多个任务会按 ID 自然排序，渲染顺序可预测。
@@ -543,7 +559,7 @@ export interface WeekTaskLayout {
  * @param tasks 有时间任务列表（建议先用 `taskTimeKey` 过滤掉全天任务）
  * @param slotHeight 每个 slot 的行高（像素），与 CalendarWeekView 的 SLOT_HEIGHT 一致
  * @param defaultDurationMinutes 单个任务的默认时长（分钟），用于计算 height。默认 60。
- * @returns WeekTaskLayout[]，按 (slotIdx, colInSlot) 升序
+ * @returns WeekTaskLayout[]，按 (slotIdx, rowInSlot) 升序（最多 `MAX_WEEK_TASKS_PER_SLOT` 个/slot）
  */
 export function layoutWeekTasks(
   tasks: Task[],
@@ -579,32 +595,35 @@ export function layoutWeekTasks(
     bySlot.set(slotInfo.slotIdx, list);
   }
 
-  // 2. 每个 slot 内部排序（startMinutes 升序 → task.id 升序）
+  // 2. 每个 slot 内部排序（startMinutes 升序 → task.id 升序）并生成布局
   const out: WeekTaskLayout[] = [];
   for (const [slotIdx, items] of bySlot) {
     items.sort((a, b) => {
       if (a.startMinutes !== b.startMinutes) return a.startMinutes - b.startMinutes;
       return a.task.id.localeCompare(b.task.id);
     });
-    const slot = WEEK_TIME_SLOTS[slotIdx];
-    // slotDuration 用于"slot 内分钟偏移"换算为 top 偏移量
-    // 注意：合并段（00-07、21-24）的 slotDuration 跨多个小时，但 KISS 设计下我们
-    // 仍然按"统一 1 行高"渲染，所以 top 偏移按"实际显示高度"= slotHeight 计算。
-    // minuteRatio 仅用于在该 slot 内做内部分位（KISS 简化：minuteRatio * slotHeight）
-    const slotDuration = (slot.endHour - slot.startHour) * 60;
-    const total = items.length;
-    items.forEach((item, idx) => {
-      const minuteRatio = item.minuteOffset / slotDuration;
-      const topOffset = slotIdx * slotHeight + minuteRatio * slotHeight;
-      const taskHeight = (defaultDurationMinutes / 60) * slotHeight - 4;
+    // v2.6.18：仅保留前 MAX_WEEK_TASKS_PER_SLOT 个，超出部分计入 hiddenCount
+    const visibleItems = items.slice(0, MAX_WEEK_TASKS_PER_SLOT);
+    const hiddenCount = items.length - visibleItems.length;
+    // totalRows：3 个任务时 = 3；有 +N 时 = 4（给 "+N" 提示留 1 行）
+    const totalRows = hiddenCount > 0 ? MAX_WEEK_TASKS_PER_SLOT + 1 : MAX_WEEK_TASKS_PER_SLOT;
+    // rowHeight = slotHeight / totalRows，3 行时每行 ≈ 56/3 ≈ 18.67，4 行时 ≈ 14
+    const rowHeight = slotHeight / totalRows;
+    // v2.6.18 重构：同 slot 任务**垂直堆叠**到 rowHeight 行高
+    // - top = slotIdx * slotHeight + rowInSlot * rowHeight
+    // - 不再依赖 minuteRatio（v2.6.17 横向并排时的小幅偏移在垂直堆叠下意义不大）
+    visibleItems.forEach((item, idx) => {
+      const topOffset = slotIdx * slotHeight + idx * rowHeight;
+      const taskHeight = rowHeight - 2; // 减 2px 间隙（上下各 1px）
       out.push({
         task: item.task,
         time: item.time,
         slotIdx,
         topOffset,
         taskHeight,
-        colInSlot: idx,
-        totalInSlot: total,
+        rowInSlot: idx,
+        totalRows,
+        hiddenCount,
       });
     });
   }

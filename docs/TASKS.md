@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-14（v2.6.17：周视图多任务不重叠 + 收件箱专属颜色 + 取消侧边栏"资料库"页面）
+> 上次更新：2026-07-15（v2.6.18：周视图行优先布局 + "+N" 提示（参考月视图））
 
 ---
 
@@ -2375,6 +2375,58 @@
   - **路由保护的"安全网"**：`<Route path="*" element={<Navigate to="/" replace />} />` 是关键，**遗留书签/旧链接**会自动重定向到首页
   - **替代方案思考**：用 React Router 的 `useRoutes` 配置集中化路由 → 删除更安全（KISS 妥协：保留 JSX 路由 + 通配重定向）
 
+### T-1069：日历-周视图行优先布局 + "+N" 提示（v2.6.18） ✅
+
+- **状态**：✅ 已完成（2026-07-15，v2.6.18）
+- **目标**（用户需求）：
+  - 周视图任务块**不再显示底部时间范围**（如 "8:30 - 9:30"）→ 节省垂直空间
+  - 同一小时内有多个任务时，**垂直堆叠 3 行**（与月视图 `MAX_TASKS_PER_CELL=3` 行为一致）
+  - 多出 3 个任务显示 `+N` 提示
+- **核心实现**：
+  - **新增 [`calendarGrid.ts::MAX_WEEK_TASKS_PER_SLOT = 3`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts)** 常量（与月视图 `MAX_TASKS_PER_CELL = 3` 对齐）
+  - **重构 [`calendarGrid.ts::WeekTaskLayout`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 接口**：
+    - 移除字段：`colInSlot`、`totalInSlot`（v2.6.17 横向并排用）
+    - 新增字段：`rowInSlot`（slot 内行号 0-3）、`totalRows`（3 或 4）、`hiddenCount`（被隐藏的任务数）
+  - **重构 [`calendarGrid.ts::layoutWeekTasks`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 函数**：
+    - 同 slot 任务**仅保留前 3 个**（`visibleItems = items.slice(0, MAX_WEEK_TASKS_PER_SLOT)`）
+    - `hiddenCount = items.length - visibleItems.length`（剩余数量）
+    - `totalRows = hiddenCount > 0 ? 4 : 3`（有 +N 时占 1 行）
+    - 任务块 top 偏移 = `slotIdx * slotHeight + rowInSlot * (slotHeight / totalRows)`
+  - **重构 [`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 任务块渲染**：
+    - 移除任务块底部时间范围显示（v2.6.15 之前的 "8:30 - 9:30"）
+    - 任务块高度 = `SLOT_HEIGHT / totalRows - 2`（`SLOT_HEIGHT = 56`，3 行时 ≈ 16.67px，4 行时 ≈ 12px）
+    - 单任务（`totalRows=3`）时回退到 `left-0.5 right-0.5`（保持 v2.6.17 视觉）
+    - 多任务时去掉内边距改用整行宽度
+  - **新增 `+N` 提示组件**：
+    - 渲染位置：同 slot 第 3 个任务正下方（`rowInSlot=3`）
+    - 用 `Set<slotIdx>` 去重每个 slot 只渲染一次
+    - 高度 = `rowHeight - 2`，行高 = `rowHeight - 2`
+    - 文案：`+{hiddenCount}`（如 `+1`、`+2`）
+- **新增 4 个 v2.6.18 测试用例**（[CalendarWeekView.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarWeekView.test.tsx)）：
+  - 任务块不再显示时间范围（"8:30 - 9:30" 已移除，title 提示也只显示开始时间 + 标题）
+  - 单任务 → 任务块高度 = `SLOT_HEIGHT / 3 - 2 ≈ 16.67px`
+  - 同 slot 2 任务 → 垂直堆叠 2 行（`rowInSlot=0/1, totalRows=3`）
+  - 同 slot 3 任务 → 垂直堆叠 3 行（`rowInSlot=0/1/2, totalRows=3`）
+  - 同 slot 4 任务 → 显示 3 行 + `+1` 提示（`hiddenCount=1, totalRows=4`）
+- **新增 4 个 v2.6.18 单元测试**（[calendarGrid.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts)）：
+  - `MAX_WEEK_TASKS_PER_SLOT` 常量值 = 3
+  - 同 slot 4 任务 → 前 3 个显示 + `hiddenCount=1, totalRows=4`
+  - 同 slot 5 任务 → 前 3 个显示 + `hiddenCount=2, totalRows=4`
+  - `WeekTaskLayout` 接口字段完整（`rowInSlot` / `totalRows` / `hiddenCount`）
+- **修改文件**：
+  - `src/lib/calendarGrid.ts` — v2.6.18 新增 `MAX_WEEK_TASKS_PER_SLOT` 常量 + 重构 `WeekTaskLayout` 接口（移除 colInSlot / totalInSlot，新增 rowInSlot / totalRows / hiddenCount）+ 重构 `layoutWeekTasks` 函数（行优先 + hiddenCount 计数）
+  - `src/components/features/calendar/CalendarWeekView.tsx` — v2.6.18 移除任务块底部时间范围显示 + 改用 `rowInSlot * rowHeight` 定位 + 新增 `+N` 提示渲染
+  - `src/components/features/calendar/__tests__/CalendarWeekView.test.tsx` — v2.6.18 新增 4 个用例（移除时间范围 / 单任务高度 / 2 任务垂直 / 3 任务垂直 / 4 任务 + +1）
+  - `src/lib/__tests__/calendarGrid.test.ts` — v2.6.18 新增 4 个用例（MAX_WEEK_TASKS_PER_SLOT / 4 任务 / 5 任务 / 接口字段）
+- **测试结果**：
+  - 前端 `pnpm test:run` 60 个测试文件 / **772 个测试**（v2.6.17 的 768 → v2.6.18 的 772，新增 4 个）
+  - **1 个 pre-existing 失败**（ReminderPopup mock 日期问题，与本次 T-1069 无关）
+  - 后端 `cargo test` 157 个测试（v2.6.18 无 Rust 代码改动）
+- **教训**：
+  - **行优先 vs 列优先**——视觉密度与可读性的平衡：v2.6.17 列优先（横向并排）→ 任务块宽度变窄，标题被截断；v2.6.18 行优先（垂直堆叠）→ 任务块保持整行宽度，标题完整显示，且与月视图 `MAX_TASKS_PER_CELL=3` 行为一致
+  - **行高计算用 `SLOT_HEIGHT / N - 2`**——`-2` 是上 + 下 各留 1px 间隙的简写（KISS），避免引入额外 `gap` flex 容器
+  - **`+N` 提示用 Set 去重**——避免同 slot 渲染多个 `+N` 提示（之前用 `layouts.map` 会渲染 3 次）
+
 ---
 
 ## 完成度统计
@@ -2424,11 +2476,12 @@
 | T-1066 | 1   | 1    | 100% | （v2.6.17 日历-周视图多任务同时段不重叠：layoutWeekTasks 工具函数 + 同 slot 横向并排）
 | T-1067 | 1   | 1    | 100% | （v2.6.17 收件箱专属颜色：INBOX_COLOR = rgb(244, 238, 225) + getTaskDisplayColor 三级优先级）
 | T-1068 | 1   | 1    | 100% | （v2.6.17 取消侧边栏"资料库"页面：移除 PrimaryNav 项 + 删除 /library 路由）
-| **合计** | 77  | 77   | 100% |
+| T-1069 | 1   | 1    | 100% | （v2.6.18 日历-周视图行优先布局 + "+N" 提示：移除时间范围 + 3 行垂直堆叠 + 超出显示 +N）
+| **合计** | 78  | 78   | 100% |
 
 **测试统计**：
-- 前端 vitest：60 个测试文件，**715 → 768** 个测试（v2.6.17 新增 53 个 = CalendarWeekView v2.6.17 5 + calendarGrid 6 + projectColors 24 + PrimaryNav + App.routes 调整 + 其他 = **净增 53**）
-- 后端 cargo test：157 个测试（v2.6.17 无 Rust 代码改动）
+- 前端 vitest：60 个测试文件，**768 → 772** 个测试（v2.6.18 新增 4 个 = CalendarWeekView v2.6.18 4 + calendarGrid 4 - 部分用例重命名 = **净增 4**）
+- 后端 cargo test：157 个测试（v2.6.18 无 Rust 代码改动）
 
 ---
 

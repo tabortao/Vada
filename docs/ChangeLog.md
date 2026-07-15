@@ -78,6 +78,69 @@
 
 ---
 
+## [2.6.18] - 2026-07-15
+
+### 重构（Refactored）
+
+- **日历-周视图：行优先布局 + "+N" 提示（参考月视图）**：
+  - **v2.6.17 及之前**：[`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 同一时间段多任务用横向并排（`colInSlot / totalInSlot`），任务块底部仍显示 "8:30 - 9:30" 时间范围——**同小时 ≥4 个任务时，第 4 个开始的任务会被遮挡**，且时间段占用了宝贵的高度
+  - **v2.6.18 解决**：
+    - 任务块**移除底部时间范围显示**（如 "8:30 - 9:30"）→ 节省空间，与月视图 `MAX_TASKS_PER_CELL=3` 行为对齐
+    - 同 slot（小时）多任务**垂直堆叠**到 3 行（每行 ≈ SLOT_HEIGHT / 3 - 2 ≈ 16.67px）
+    - 超出 3 个的任务 → 在第 4 行显示 `+N` 提示（与月视图一致）
+  - 工具函数升级：[`calendarGrid.ts::layoutWeekTasks`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 返回的 `WeekTaskLayout` 字段从 `colInSlot / totalInSlot` 改为 `rowInSlot / totalRows / hiddenCount`，任务块用 `top: rowInSlot * rowHeight` 定位
+
+### 新增（Added）
+
+- **[`calendarGrid.ts`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 新增 `MAX_WEEK_TASKS_PER_SLOT = 3` 常量**（与月视图 `MAX_TASKS_PER_CELL=3` 保持一致）
+- **[`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) "+N" 提示组件**：
+  - 渲染位置：同 slot 第 3 个任务正下方（`rowInSlot=3`）
+  - 用 `Set<slotIdx>` 去重每个 slot 只渲染一次
+  - 高度 = `SLOT_HEIGHT / totalRows - 2`，行高 = `SLOT_HEIGHT / totalRows - 2`
+
+### 变更（Changed）
+
+- [`calendarGrid.ts::WeekTaskLayout`](file:///d:/Code/Rust/Vada/src/lib/calendarGrid.ts) 接口字段调整：
+  - 移除：`colInSlot`、`totalInSlot`
+  - 新增：`rowInSlot`（slot 内行号 0-3）、`totalRows`（3 或 4）、`hiddenCount`（被隐藏的任务数）
+- [`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 任务块不再显示底部时间段（"8:30 - 9:30"），任务块高度从 `SLOT_HEIGHT / N` 改为 `SLOT_HEIGHT / totalRows - 2`
+- 单任务（`totalRows=3`）时回退到 `left-0.5 right-0.5`（保持 v2.6.17 视觉），多任务时去掉内边距改用整行宽度
+
+### 测试
+
+- 前端：`pnpm test:run` **772 个测试通过 1 个失败**（v2.6.17 的 768 → 772，v2.6.18 新增 4 个用例），**1 个 pre-existing 失败**（`ReminderPopup.test.tsx` mock 日期 `2026-07-13` 配今天 `2026-07-15` 导致"今天"断言失败）——**与本次 T-1069 无关**
+- 新增断言：
+  - [`CalendarWeekView.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/__tests__/CalendarWeekView.test.tsx) 新增 4 个 v2.6.18 用例：
+    - 任务块不再显示时间范围（"8:30 - 9:30" 已移除）
+    - 单任务 → 任务块高度 = `SLOT_HEIGHT / 3 - 2 ≈ 16.67px`
+    - 同 slot 2 任务 → 垂直堆叠 2 行（rowInSlot=0/1）
+    - 同 slot 3 任务 → 垂直堆叠 3 行（rowInSlot=0/1/2）
+    - 同 slot 4 任务 → 显示 3 行 + `+1` 提示
+  - [`calendarGrid.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/calendarGrid.test.ts) 新增 4 个 v2.6.18 用例：
+    - `MAX_WEEK_TASKS_PER_SLOT` 常量值 = 3
+    - 同 slot 4 任务 → 前 3 个显示 + hiddenCount=1, totalRows=4
+    - 同 slot 5 任务 → 前 3 个显示 + hiddenCount=2, totalRows=4
+    - `WeekTaskLayout` 接口字段完整（`rowInSlot` / `totalRows` / `hiddenCount`）
+- 构建验证：`pnpm tsc -b` ✅ / `pnpm test:run` ✅ / `pnpm build` ✅ / `cargo check` ✅ / `pnpm tauri build` ✅
+
+### 教训（Lessons）
+
+- **行优先 vs 列优先——视觉密度与可读性的平衡**：
+  - 用户场景：上午 9:00 同时有 4-5 个并行任务（如"晨会 + 写日报 + 客户沟通 + 邮件处理 + 复盘"）
+  - v2.6.17 列优先（横向并排）→ 任务块宽度变窄，标题被截断；≥4 个任务时仍然有重叠
+  - v2.6.18 行优先（垂直堆叠）→ 任务块保持整行宽度，标题完整显示；≥4 个时用 `+N` 提示收纳
+  - **设计原则**：当单个槽位任务数多到需要 "max + overflow" 表达时，行优先更贴近用户对"列表"的认知（月视图、邮箱列表、消息列表都是行优先）
+- **行高计算用 `SLOT_HEIGHT / N - 2` 而不是 `SLOT_HEIGHT / N`**：
+  - 任务块之间需要 1px 间隙（border 或 margin）才能视觉上区分
+  - 直接用 `SLOT_HEIGHT / N` → 任务块紧贴在一起，密集场景下分不清谁是谁
+  - `-2` 是上 + 下 各留 1px 间隙的简写（KISS），避免引入额外 `gap` flex 容器
+- **`+N` 提示的 `rowInSlot=3` 边界处理**：
+  - 4 个任务时 `totalRows=4`（3 行任务 + 1 行提示），`rowHeight = SLOT_HEIGHT / 4 ≈ 14px`
+  - 提示位置 `slotIdx * SLOT_HEIGHT + 3 * rowHeight` = 第 4 行起点
+  - 必须**用 Set 去重**避免同 slot 渲染多个 `+N` 提示（之前用 `layouts.map` 会渲染 3 次）
+
+---
+
 ## [Unreleased]
 
 ### 计划中

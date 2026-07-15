@@ -431,49 +431,84 @@ describe("常量", () => {
   });
 });
 
-describe("layoutWeekTasks (v2.6.17 新增)", () => {
+describe("layoutWeekTasks (v2.6.17 新增 / v2.6.18 重构)", () => {
   it("空任务列表 → 空布局", () => {
     expect(layoutWeekTasks([], 56)).toEqual([]);
   });
 
-  it("单个任务 → colInSlot=0, totalInSlot=1（单任务不需要横向分摊）", () => {
+  it("单个任务 → rowInSlot=0, totalRows=3, hiddenCount=0", () => {
     const t = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
     const layouts = layoutWeekTasks([t], 56);
     expect(layouts).toHaveLength(1);
     expect(layouts[0].task.id).toBe("t1");
-    expect(layouts[0].colInSlot).toBe(0);
-    expect(layouts[0].totalInSlot).toBe(1);
+    // v2.6.18：行优先字段
+    expect(layouts[0].rowInSlot).toBe(0);
+    expect(layouts[0].totalRows).toBe(3);
+    expect(layouts[0].hiddenCount).toBe(0);
     expect(layouts[0].slotIdx).toBe(1); // 08:00 → 第 1 段
     expect(layouts[0].topOffset).toBe(56); // 1 * 56
-    expect(layouts[0].taskHeight).toBe(52); // 56 - 4
+    expect(layouts[0].taskHeight).toBeCloseTo(56 / 3 - 2, 5); // 18.666... - 2 = 16.666...
     expect(layouts[0].time).toBe("08:00");
   });
 
-  it("同 slot 多任务横向并排：2 个 8:00 任务各占 50%", () => {
+  it("同 slot 2 任务 → 垂直堆叠 rowInSlot=0/1, totalRows=3, hiddenCount=0", () => {
     const t1 = makeTask({ id: "t1", due_date: "2026-07-15T08:00:00" });
     const t2 = makeTask({ id: "t2", due_date: "2026-07-15T08:00:00" });
     const layouts = layoutWeekTasks([t1, t2], 56);
     expect(layouts).toHaveLength(2);
     // 同 slot，按 task.id 排序：t1 排前面
     expect(layouts[0].task.id).toBe("t1");
-    expect(layouts[0].colInSlot).toBe(0);
-    expect(layouts[0].totalInSlot).toBe(2);
+    expect(layouts[0].rowInSlot).toBe(0);
+    expect(layouts[0].totalRows).toBe(3);
+    expect(layouts[0].hiddenCount).toBe(0);
     expect(layouts[1].task.id).toBe("t2");
-    expect(layouts[1].colInSlot).toBe(1);
-    expect(layouts[1].totalInSlot).toBe(2);
-    // topOffset / taskHeight 相同（同 slot）
-    expect(layouts[0].topOffset).toBe(layouts[1].topOffset);
+    expect(layouts[1].rowInSlot).toBe(1);
+    expect(layouts[1].totalRows).toBe(3);
+    expect(layouts[1].hiddenCount).toBe(0);
+    // topOffset 严格按 rowHeight 递增
+    const rowHeight = 56 / 3;
+    expect(layouts[0].topOffset).toBe(56); // slotIdx 1 * 56 + 0
+    expect(layouts[1].topOffset).toBeCloseTo(56 + rowHeight, 5);
+    // 高度相同
     expect(layouts[0].taskHeight).toBe(layouts[1].taskHeight);
   });
 
-  it("同 slot 3 个任务各占 1/3", () => {
+  it("同 slot 3 任务 → 垂直堆叠 rowInSlot=0/1/2, totalRows=3, hiddenCount=0", () => {
     const t1 = makeTask({ id: "t1", due_date: "2026-07-15T14:00:00" });
     const t2 = makeTask({ id: "t2", due_date: "2026-07-15T14:00:00" });
     const t3 = makeTask({ id: "t3", due_date: "2026-07-15T14:00:00" });
     const layouts = layoutWeekTasks([t1, t2, t3], 56);
     expect(layouts).toHaveLength(3);
-    expect(layouts.map((l) => l.colInSlot)).toEqual([0, 1, 2]);
-    expect(layouts.every((l) => l.totalInSlot === 3)).toBe(true);
+    expect(layouts.map((l) => l.rowInSlot)).toEqual([0, 1, 2]);
+    expect(layouts.every((l) => l.totalRows === 3)).toBe(true);
+    expect(layouts.every((l) => l.hiddenCount === 0)).toBe(true);
+  });
+
+  it("同 slot 4 任务 → 前 3 个显示 + hiddenCount=1, totalRows=4", () => {
+    const tasks = [
+      makeTask({ id: "t1", due_date: "2026-07-15T14:00:00" }),
+      makeTask({ id: "t2", due_date: "2026-07-15T14:00:00" }),
+      makeTask({ id: "t3", due_date: "2026-07-15T14:00:00" }),
+      makeTask({ id: "t4", due_date: "2026-07-15T14:00:00" }),
+    ];
+    const layouts = layoutWeekTasks(tasks, 56);
+    // v2.6.18：只返回前 3 个，t4 被隐藏
+    expect(layouts).toHaveLength(3);
+    expect(layouts.map((l) => l.task.id)).toEqual(["t1", "t2", "t3"]);
+    // 所有 visible 任务的 hiddenCount=1
+    expect(layouts.every((l) => l.hiddenCount === 1)).toBe(true);
+    // totalRows=4（有 +N）
+    expect(layouts.every((l) => l.totalRows === 4)).toBe(true);
+  });
+
+  it("同 slot 7 任务 → 前 3 个显示 + hiddenCount=4, totalRows=4", () => {
+    const tasks = Array.from({ length: 7 }, (_, i) =>
+      makeTask({ id: `t${i + 1}`, due_date: "2026-07-15T14:00:00" })
+    );
+    const layouts = layoutWeekTasks(tasks, 56);
+    expect(layouts).toHaveLength(3); // 只显示前 3
+    expect(layouts.every((l) => l.hiddenCount === 4)).toBe(true);
+    expect(layouts.every((l) => l.totalRows === 4)).toBe(true);
   });
 
   it("不同 slot 任务分别布局（不互相影响）", () => {
@@ -481,8 +516,10 @@ describe("layoutWeekTasks (v2.6.17 新增)", () => {
     const t2 = makeTask({ id: "t2", due_date: "2026-07-15T09:00:00" });
     const t3 = makeTask({ id: "t3", due_date: "2026-07-15T14:00:00" });
     const layouts = layoutWeekTasks([t1, t2, t3], 56);
-    // 3 个不同 slot，每个 totalInSlot=1
-    expect(layouts.every((l) => l.totalInSlot === 1)).toBe(true);
+    // 3 个不同 slot，每个 totalRows=3, hiddenCount=0
+    expect(layouts).toHaveLength(3);
+    expect(layouts.every((l) => l.totalRows === 3)).toBe(true);
+    expect(layouts.every((l) => l.hiddenCount === 0)).toBe(true);
     expect(layouts.map((l) => l.slotIdx)).toEqual([1, 2, 7]);
   });
 
@@ -494,11 +531,11 @@ describe("layoutWeekTasks (v2.6.17 新增)", () => {
     // 8:00 和 8:30 同 slot（08:00 段），9:00 在 09:00 段
     const slot1Layouts = layouts.filter((l) => l.slotIdx === 1);
     expect(slot1Layouts).toHaveLength(2);
-    // 按 startMinutes 升序：8:00 在前，8:30 在后
+    // 按 startMinutes 升序：8:00 在前（rowInSlot=0），8:30 在后（rowInSlot=1）
     expect(slot1Layouts[0].task.id).toBe("t-800");
-    expect(slot1Layouts[0].colInSlot).toBe(0);
+    expect(slot1Layouts[0].rowInSlot).toBe(0);
     expect(slot1Layouts[1].task.id).toBe("t-830");
-    expect(slot1Layouts[1].colInSlot).toBe(1);
+    expect(slot1Layouts[1].rowInSlot).toBe(1);
   });
 
   it("无时间的任务（taskTimeKey=null）被忽略", () => {
@@ -517,14 +554,14 @@ describe("layoutWeekTasks (v2.6.17 新增)", () => {
     expect(layouts[0].task.id).toBe("t8");
   });
 
-  it("topOffset 严格按 slotIdx * slotHeight 计算", () => {
+  it("topOffset 严格按 slotIdx * slotHeight + rowInSlot * rowHeight 计算", () => {
     const t = makeTask({ id: "t1", due_date: "2026-07-15T13:00:00" });
     const layouts = layoutWeekTasks([t], 56);
-    // 13:00 → slotIdx 6
+    // 13:00 → slotIdx 6, rowInSlot 0, totalRows 3
     expect(layouts[0].topOffset).toBe(6 * 56);
   });
 
-  it("同 slot 内的多个任务：colInSlot 从 0 开始严格递增", () => {
+  it("同 slot 4 任务 → 顶部 task rowInSlot=0, 第 2 个 rowInSlot=1, 第 3 个 rowInSlot=2", () => {
     const tasks = [
       makeTask({ id: "a", due_date: "2026-07-15T08:00:00" }),
       makeTask({ id: "b", due_date: "2026-07-15T08:00:00" }),
@@ -532,7 +569,26 @@ describe("layoutWeekTasks (v2.6.17 新增)", () => {
       makeTask({ id: "d", due_date: "2026-07-15T08:00:00" }),
     ];
     const layouts = layoutWeekTasks(tasks, 56);
-    expect(layouts.map((l) => l.colInSlot)).toEqual([0, 1, 2, 3]);
-    expect(layouts.every((l) => l.totalInSlot === 4)).toBe(true);
+    expect(layouts.map((l) => l.rowInSlot)).toEqual([0, 1, 2]);
+    expect(layouts.every((l) => l.totalRows === 4)).toBe(true);
+    expect(layouts.every((l) => l.hiddenCount === 1)).toBe(true);
+  });
+
+  it("不同 slot 的 hiddenCount 互不影响", () => {
+    // slot 1 有 4 个任务（hiddenCount=1），slot 2 有 1 个任务（hiddenCount=0）
+    const t1 = makeTask({ id: "a", due_date: "2026-07-15T08:00:00" });
+    const t2 = makeTask({ id: "b", due_date: "2026-07-15T08:00:00" });
+    const t3 = makeTask({ id: "c", due_date: "2026-07-15T08:00:00" });
+    const t4 = makeTask({ id: "d", due_date: "2026-07-15T08:00:00" });
+    const t5 = makeTask({ id: "e", due_date: "2026-07-15T09:00:00" });
+    const layouts = layoutWeekTasks([t1, t2, t3, t4, t5], 56);
+    // slot 1: 3 visible (hiddenCount=1)
+    const slot1Layouts = layouts.filter((l) => l.slotIdx === 1);
+    expect(slot1Layouts.every((l) => l.hiddenCount === 1)).toBe(true);
+    expect(slot1Layouts.every((l) => l.totalRows === 4)).toBe(true);
+    // slot 2: 1 visible (hiddenCount=0)
+    const slot2Layouts = layouts.filter((l) => l.slotIdx === 2);
+    expect(slot2Layouts.every((l) => l.hiddenCount === 0)).toBe(true);
+    expect(slot2Layouts.every((l) => l.totalRows === 3)).toBe(true);
   });
 });
