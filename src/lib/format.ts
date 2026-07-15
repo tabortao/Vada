@@ -99,7 +99,12 @@ export const TASK_STATUS_LABELS: Record<string, string> = {
   cancelled: "已取消",
 };
 
-/** 状态配色：用于 Badge 的背景 + 文字色 */
+/**
+ * v2.6.20 起：状态字典由数据库 task_statuses 动态维护，label/color/icon 都可由用户改。
+ * 此处保留的 fallback 仅用于"动态数据未就绪"或"任务引用了已删除状态的脏数据"时的兜底。
+ *
+ * 推荐在组件里使用 `useTaskStatus(value)` 拿到的 TaskStatus，再走 `getStatusDisplay()` 渲染。
+ */
 export const TASK_STATUS_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
   todo: { bg: "bg-slate-100 dark:bg-slate-800", text: "text-slate-700 dark:text-slate-300", dot: "#64748B" },
   doing: { bg: "bg-blue-100 dark:bg-blue-900/40", text: "text-blue-700 dark:text-blue-300", dot: "#2563EB" },
@@ -115,6 +120,14 @@ export const TASK_STATUS_ICONS: Record<string, React.ComponentType<{ className?:
   done: CheckCircle2,
   cancelled: XCircle,
 };
+
+/** v2.6.20 兜底：用于 TaskStatus 不在 fallback 表中时 */
+export const FALLBACK_STATUS_ICON = Circle;
+
+/** v2.6.20 兜底：取状态显示图标（fallback 表里没有就用 FALLBACK_STATUS_ICON） */
+export function getFallbackStatusIcon(value: string): React.ComponentType<{ className?: string }> {
+  return TASK_STATUS_ICONS[value] ?? FALLBACK_STATUS_ICON;
+}
 
 export const PRIORITY_LABELS: Record<number, string> = {
   0: "P0 紧急",

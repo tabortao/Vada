@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
+import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
@@ -20,7 +21,6 @@ import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
 import { filterByExtra, filterByView, type TaskExtraFilter } from "@/lib/filter";
 import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
-import { TASK_STATUS_LABELS } from "@/lib/format";
 import type { TaskViewKey } from "@/stores/feature";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 
@@ -79,8 +79,11 @@ export function Tasks() {
   const projectName = (id: string | null) =>
     id ? projectMap.get(id)?.name : "收件箱";
 
-  // 分离活跃 / 已完成 / 已取消三组任务（v1.8.0：已取消单独折叠区，默认折叠）
-  const { active: activeSorted, done: completedSorted, cancelled: cancelledSorted } = splitTasks(sortedTasks);
+  // 任务状态字典（v2.6.20：用 statusMap 查 kind，不再硬编码 status value）
+  const statusMap = useTaskStatusMap();
+
+  // 分离活跃 / 已完成 / 已取消三组任务（v2.6.20：kind 由状态字典动态判定）
+  const { active: activeSorted, done: completedSorted, cancelled: cancelledSorted } = splitTasks(sortedTasks, statusMap);
   const groups = groupByProject(activeSorted, projects);
 
   const handleEdit = (taskId: string) => {
@@ -306,18 +309,32 @@ export function Tasks() {
  * 分离活跃 / 已完成 / 已取消三组任务
  *
  * 列表视图下：
- * - active（todo / doing）→ 项目分组展示
- * - done → 已完成折叠区（默认展开）
- * - cancelled → 已取消折叠区（默认折叠，v1.8.0）
+ * - active（kind=active）→ 项目分组展示
+ * - completed（kind=completed） → 已完成折叠区（默认展开）
+ * - cancelled（kind=cancelled） → 已取消折叠区（默认折叠）
+ *
+ * v2.6.20：kind 从 statusMap 动态解析，避免硬编码 status value。
+ * statusMap 尚未加载（首屏）时按 fallback 启发：value 为 "done" / "cancelled"
+ * 走老逻辑，保证老数据不丢。
  */
-function splitTasks(tasks: Task[]): { active: Task[]; done: Task[]; cancelled: Task[] } {
+function splitTasks(
+  tasks: Task[],
+  statusMap: Map<string, { value: string; kind: "active" | "completed" | "cancelled" }>,
+): { active: Task[]; done: Task[]; cancelled: Task[] } {
   const active: Task[] = [];
   const done: Task[] = [];
   const cancelled: Task[] = [];
   for (const t of tasks) {
-    if (t.status === "done") done.push(t);
-    else if (t.status === "cancelled") cancelled.push(t);
-    else active.push(t);
+    const kind = statusMap.get(t.status)?.kind;
+    if (kind === "completed") done.push(t);
+    else if (kind === "cancelled") cancelled.push(t);
+    else if (kind === "active") active.push(t);
+    else {
+      // 兜底：statusMap 还没加载或脏数据 → 仍按历史约定分类
+      if (t.status === "done") done.push(t);
+      else if (t.status === "cancelled") cancelled.push(t);
+      else active.push(t);
+    }
   }
   return { active, done, cancelled };
 }
@@ -367,6 +384,9 @@ function groupByProject(tasks: Task[], projects: { id: string; name: string }[])
 /**
  * 状态分布统计条：水平展示当前视图/筛选下各状态任务数量。
  * 每个 Badge = 状态色点 + 中文 + 数量。
+ *
+ * v2.6.20：状态选项从 useTaskStatusOptions() 拉取，颜色用 TaskStatus.color
+ * 而非硬编码 Tailwind class，保证用户改色后立即生效。
  */
 function StatusDistribution({
   tasks,
@@ -375,12 +395,24 @@ function StatusDistribution({
   tasks: Task[];
   view: TaskViewKey;
 }) {
-  // 按状态累加
-  const counts: Record<string, number> = { todo: 0, doing: 0, done: 0, cancelled: 0 };
+  // v2.6.20：状态选项 + 颜色从字典动态取
+  const statusOptions = useTaskStatusOptions();
+  // 按 status value 累加（未在 statusOptions 里的归为"未分类"）
+  const counts: Record<string, number> = {};
   for (const t of tasks) {
-    if (counts[t.status] !== undefined) counts[t.status]++;
-    else counts[t.status] = 1;
+    counts[t.status] = (counts[t.status] ?? 0) + 1;
   }
+  // 兜底：字典未加载时按 4 个经典状态建表
+  const fallback: { value: string; label: string; color: string; kind: string }[] = [
+    { value: "todo", label: "待办", color: "#64748B", kind: "active" },
+    { value: "doing", label: "进行中", color: "#3B82F6", kind: "active" },
+    { value: "done", label: "已完成", color: "#10B981", kind: "completed" },
+    { value: "cancelled", label: "已取消", color: "#EF4444", kind: "cancelled" },
+  ];
+  const options =
+    statusOptions.length > 0
+      ? statusOptions.map((o) => ({ value: o.value, label: o.label, color: o.color, kind: o.kind }))
+      : fallback;
   const total = tasks.length;
 
   // 视图中文
@@ -403,19 +435,21 @@ function StatusDistribution({
         <span className="tabular-nums font-medium text-foreground">共 {total}</span>
       </span>
       <span className="flex items-center gap-2">
-        {Object.entries(TASK_STATUS_LABELS).map(([k, label]) => {
-          const n = counts[k] ?? 0;
-          if (n === 0 && (k === "cancelled" || k === "done")) return null;
-          const colorMap: Record<string, string> = {
-            todo: "bg-slate-500",
-            doing: "bg-blue-500",
-            done: "bg-emerald-500",
-            cancelled: "bg-red-500",
-          };
+        {options.map((o) => {
+          const n = counts[o.value] ?? 0;
+          // 已完成 / 已取消数为 0 时不展示，保持简洁
+          if (n === 0 && (o.kind === "completed" || o.kind === "cancelled")) return null;
           return (
-            <span key={k} className="flex items-center gap-1 text-muted-foreground">
-              <span className={cn("h-1.5 w-1.5 rounded-full", colorMap[k] ?? "bg-slate-500")} />
-              <span>{label}</span>
+            <span
+              key={o.value}
+              className="flex items-center gap-1 text-muted-foreground"
+              data-testid={`status-distribution-${o.value}`}
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: o.color }}
+              />
+              <span>{o.label}</span>
               <span className="tabular-nums font-medium text-foreground">{n}</span>
             </span>
           );

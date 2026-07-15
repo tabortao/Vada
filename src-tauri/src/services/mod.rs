@@ -15,3 +15,4 @@ pub mod project_note_service;
 pub mod project_review_service;
 pub mod reminder_service;
 pub mod sub_task_service;
+pub mod task_status_service;

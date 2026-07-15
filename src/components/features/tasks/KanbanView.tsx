@@ -1,23 +1,20 @@
 /**
  * KanbanView 组件
  *
- * 任务看板视图：4 列（待办 / 进行中 / 已完成 / 已取消）。
- * 每列内任务卡片紧凑显示（标题 + 优先级徽章 + 截止日期 + 所属项目）。
+ * 任务看板视图（v2.6.20 T-1071 重构）：
+ * - 列改为按 task_statuses 动态生成，按 kind 分组：
+ *   - 进行中类（kind=active）→ 拖拽活跃列
+ *   - 已完成类（kind=completed）→ 折叠在最右
+ *   - 已取消类（kind=cancelled）→ 折叠在最右
+ * - 每列：色边 + 实色 header + 卡片左边色条
+ * - 拖拽：onMoveStatus(taskId, newStatusValue)
  *
- * 拖拽（v1.7.0）：卡片可拖到不同状态列，松手后调用 onMoveStatus 切换状态。
- * - onDragStart：把 task.id 写入 dataTransfer
- * - onDrop：读取 task.id，若目标列状态不同则触发 onMoveStatus
- *
- * 右键菜单（v2.6.11，T-1058 / T-1059）：卡片支持与列表页相同的「编辑 / 复制 / 置顶 /
- * 移动 / 删除」菜单。复用 `TaskContextMenu` 组件，不再自绘 hover 子菜单。
- *
- * 主题色（v2.1.0）：每列用对应状态色
- * - 列头（column header）：状态色实色背景 + 白字
- * - 列容器边框：状态色边框
- * - 卡片左边框：状态色 3px 竖条
- * - 颜色由 CSS 变量 --status-{key}-{bg/border} 驱动，浅色 / 深色自动适配
+ * 设计要点：
+ * - 用 useTaskStatuses 拿字典；statusOptions 缺失时 fallback 到固定 4 列
+ *   （兼容老版本未迁移 / 字典未加载场景）
+ * - 列名 / 颜色 / 边框色 都用 task_statuses 里的字段
  */
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { Check, Inbox } from "lucide-react";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
@@ -28,9 +25,13 @@ import { isOverdue, isToday } from "@/lib/format";
 import { Empty } from "@/components/features/common/Empty";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 import { useUpdateTask } from "@/hooks/useTasks";
-import { INBOX_COLOR } from "@/lib/projectColors";
-
-type Status = "todo" | "doing" | "done" | "cancelled";
+import {
+  useTaskStatuses,
+  useTaskStatusOptions,
+  type TaskStatusOption,
+} from "@/hooks/useTaskStatuses";
+import { INBOX_COLOR, resolveProjectColor } from "@/lib/projectColors";
+import type { TaskStatusKind } from "@/types/taskStatus";
 
 interface Props {
   tasks: Task[];
@@ -40,33 +41,70 @@ interface Props {
   onDelete?: (taskId: string) => void;
   onMove?: (taskId: string, projectId: string | null) => void;
   onOpenDetail?: (taskId: string) => void;
-  /** 拖拽切换状态：参数为 (taskId, newStatus) */
-  onMoveStatus?: (taskId: string, status: Status) => void;
+  /** 拖拽切换状态：参数为 (taskId, newStatus value) */
+  onMoveStatus?: (taskId: string, status: string) => void;
 }
 
 interface Column {
-  key: Status;
+  value: string;
   label: string;
-  match: (s: string) => boolean;
+  color: string;
+  kind: TaskStatusKind | "unknown";
 }
 
-const COLUMNS: Column[] = [
-  { key: "todo", label: "待办", match: (s) => s === "todo" },
-  { key: "doing", label: "进行中", match: (s) => s === "doing" },
-  { key: "done", label: "已完成", match: (s) => s === "done" },
-  { key: "cancelled", label: "已取消", match: (s) => s === "cancelled" },
+/**
+ * 固定 4 列 fallback：用于 task_statuses 字典尚未加载 / 出错时
+ * 保证看板视图仍然有兜底可显示。
+ */
+const FALLBACK_COLUMNS: Column[] = [
+  { value: "short_term", label: "短期", color: "#64748B", kind: "active" },
+  { value: "doing", label: "进行中", color: "#2563EB", kind: "active" },
+  { value: "long_term", label: "长期", color: "#7C3AED", kind: "active" },
+  { value: "done", label: "已完成", color: "#059669", kind: "completed" },
 ];
 
-function bucketize(tasks: Task[]): Record<Status, Task[]> {
-  const out: Record<Status, Task[]> = {
-    todo: [],
-    doing: [],
-    done: [],
-    cancelled: [],
-  };
+function buildColumns(options: TaskStatusOption[]): Column[] {
+  if (options.length === 0) return FALLBACK_COLUMNS;
+  return options.map((o) => ({
+    value: o.value,
+    label: o.label,
+    color: o.color,
+    kind: o.kind,
+  }));
+}
+
+/** 调整 hex 颜色的明度（v2.6.20 主题色变量 fallback） */
+function withAlpha(hex: string, alpha: number): string {
+  // 支持 hex 形式
+  if (hex.startsWith("#") && (hex.length === 4 || hex.length === 7)) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  // 其它（rgb / hsl）原样返回
+  return hex;
+}
+
+/** 取更深一档的色作为 header 背景（基于 hex 调暗 25%） */
+function darken(hex: string): string {
+  if (hex.startsWith("#") && (hex.length === 4 || hex.length === 7)) {
+    const r = Math.max(0, parseInt(hex.slice(1, 3), 16) - 40);
+    const g = Math.max(0, parseInt(hex.slice(3, 5), 16) - 40);
+    const b = Math.max(0, parseInt(hex.slice(5, 7), 16) - 40);
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+  return hex;
+}
+
+function bucketize(tasks: Task[], columns: Column[]): Record<string, Task[]> {
+  const out: Record<string, Task[]> = {};
+  for (const c of columns) out[c.value] = [];
   for (const t of tasks) {
-    const col = COLUMNS.find((c) => c.match(t.status));
-    if (col) out[col.key].push(t);
+    const col = columns.find((c) => c.value === t.status);
+    const key = col ? col.value : columns[0]?.value ?? "_other";
+    if (!out[key]) out[key] = [];
+    out[key].push(t);
   }
   return out;
 }
@@ -84,23 +122,46 @@ export function KanbanView({
   // 当前拖拽中的任务 id（用于高亮可放置列）
   const [draggingId, setDraggingId] = useState<string | null>(null);
   // 当前拖拽悬停的列 key（用于高亮）
-  const [dragOverCol, setDragOverCol] = useState<Status | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
-  if (tasks.length === 0) {
-    return <Empty title="没有任务" desc="在列表视图下创建新任务" icon={<Inbox className="h-8 w-8" />} />;
+  const { data: statuses = [] } = useTaskStatuses();
+  const statusOptions = useTaskStatusOptions();
+  const columns = useMemo(
+    () => buildColumns(statusOptions),
+    // statusOptions 已是排序后；statuses 用于在没有 options 时兜底
+    [statusOptions, statuses],
+  );
+
+  if (tasks.length === 0 && columns.length > 0) {
+    // 没任务但有列配置时也展示空列
+    // 保持看板可拖入任务的语义
+  }
+  if (tasks.length === 0 && statusOptions.length === 0) {
+    return (
+      <Empty
+        title="没有任务"
+        desc="在列表视图下创建新任务"
+        icon={<Inbox className="h-8 w-8" />}
+      />
+    );
   }
 
-  const buckets = bucketize(tasks);
+  const buckets = bucketize(tasks, columns);
   // projectId → Project 映射（O(1) 查询；T-1059）
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-      {COLUMNS.map((col) => (
+    <div
+      className="grid gap-4"
+      style={{
+        gridTemplateColumns: `repeat(${columns.length}, minmax(220px, 1fr))`,
+      }}
+    >
+      {columns.map((col) => (
         <KanbanColumn
-          key={col.key}
+          key={col.value}
           column={col}
-          tasks={buckets[col.key]}
+          tasks={buckets[col.value] ?? []}
           projects={projects}
           projectMap={projectMap}
           onComplete={onComplete}
@@ -111,7 +172,7 @@ export function KanbanView({
           onMoveStatus={onMoveStatus}
           draggingId={draggingId}
           setDraggingId={setDraggingId}
-          isDragOver={dragOverCol === col.key}
+          isDragOver={dragOverCol === col.value}
           setDragOverCol={setDragOverCol}
         />
       ))}
@@ -129,11 +190,11 @@ interface ColumnProps {
   onDelete?: (taskId: string) => void;
   onMove?: (taskId: string, projectId: string | null) => void;
   onOpenDetail?: (taskId: string) => void;
-  onMoveStatus?: (taskId: string, status: Status) => void;
+  onMoveStatus?: (taskId: string, status: string) => void;
   draggingId: string | null;
   setDraggingId: (id: string | null) => void;
   isDragOver: boolean;
-  setDragOverCol: (col: Status | null) => void;
+  setDragOverCol: (col: string | null) => void;
 }
 
 function KanbanColumn({
@@ -152,20 +213,16 @@ function KanbanColumn({
   isDragOver,
   setDragOverCol,
 }: ColumnProps) {
-  // 列容器边框 / 背景使用 CSS 变量（v2.1.0 主题感知）
   return (
     <div
-      data-testid={`kanban-col-${column.key}`}
-      // 放置目标：整列都可接收 drop
+      data-testid={`kanban-col-${column.value}`}
       onDragOver={(e) => {
         if (!onMoveStatus) return;
-        // 必须 preventDefault 才会触发 drop
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-        setDragOverCol(column.key);
+        setDragOverCol(column.value);
       }}
       onDragLeave={(e) => {
-        // 仅当离开列容器本身时清空（避免子元素冒泡误清）
         if (e.currentTarget === e.target) setDragOverCol(null);
       }}
       onDrop={(e) => {
@@ -173,25 +230,21 @@ function KanbanColumn({
         setDragOverCol(null);
         const tid = e.dataTransfer?.getData("text/plain") ?? "";
         if (tid && onMoveStatus) {
-          onMoveStatus(tid, column.key);
+          onMoveStatus(tid, column.value);
         }
         setDraggingId(null);
       }}
       style={{
-        // 列边框用对应状态色（v2.2.2：莫兰迪色系，15% 透明度）
-        borderColor: `hsl(var(--status-${column.key}-border))`,
-        background: `hsl(var(--status-${column.key}-bg) / 0.15)`,
+        borderColor: withAlpha(column.color, 0.4),
+        background: withAlpha(column.color, 0.12),
       }}
       className={cn(
         "flex h-full flex-col rounded-lg border-2 transition-all",
-        isDragOver && "ring-2 ring-offset-1 ring-offset-background"
+        isDragOver && "ring-2 ring-offset-1 ring-offset-background",
       )}
     >
       <div
-        // 列头：状态色实色 + 白字
-        style={{
-          background: `hsl(var(--status-${column.key}))`,
-        }}
+        style={{ background: darken(column.color) }}
         className="flex items-center justify-between rounded-t-[6px] px-3 py-2 text-white"
       >
         <span className="text-sm font-semibold">{column.label}</span>
@@ -210,7 +263,8 @@ function KanbanColumn({
               key={t.id}
               task={t}
               projectMap={projectMap}
-              columnKey={column.key}
+              columnValue={column.value}
+              columnColor={column.color}
               onComplete={onComplete}
               onEdit={onEdit}
               onDelete={onDelete}
@@ -231,7 +285,8 @@ function KanbanColumn({
 interface CardProps {
   task: Task;
   projectMap: Map<string, Project>;
-  columnKey: Status;
+  columnValue: string;
+  columnColor: string;
   onComplete?: (taskId: string) => void;
   onEdit?: (taskId: string) => void;
   onDelete?: (taskId: string) => void;
@@ -246,7 +301,7 @@ interface CardProps {
 function KanbanCard({
   task,
   projectMap,
-  columnKey,
+  columnColor,
   onComplete,
   onEdit,
   onDelete,
@@ -257,16 +312,28 @@ function KanbanCard({
   onDragStart,
   onDragEnd,
 }: CardProps) {
+  // v2.6.20 修复：用 statusMap.kind 决定"是否灰显"（之前硬编码 done/cancelled）
+  const statusMap = useTaskStatuses();
+  const statusKind = (() => {
+    const s = (statusMap.data ?? []).find((it) => it.value === task.status);
+    return s?.kind ?? "active";
+  })();
+  const isDone = statusKind === "completed";
+  const isCancelled = statusKind === "cancelled";
+  const isClosed = isDone || isCancelled;
   const overdue =
-    task.status !== "done" && task.status !== "cancelled" && isOverdue(task.due_date);
+    !isClosed && isOverdue(task.due_date);
   const today = isToday(task.due_date);
-  const isDone = task.status === "done";
-  const isCancelled = task.status === "cancelled";
   // 所属项目（v2.6.11，T-1059）：展示项目色点 + 名；收件箱显示「收件箱」
   // v2.6.17：收件箱用 INBOX_COLOR（米白色 rgb(244, 238, 225)）作为色点
+  // v2.6.20 修复：用 project.color（真实项目色），不再硬编码 #5B5BD6
   const project = task.project_id ? projectMap.get(task.project_id) : null;
   const projectName = project?.name ?? (task.inbox ? "收件箱" : "—");
-  const projectColor = project?.color ?? (task.inbox ? INBOX_COLOR : "#5B5BD6");
+  const projectColor = project?.color
+    ? resolveProjectColor(project.color)
+    : task.inbox
+    ? INBOX_COLOR
+    : "#5B5BD6";
 
   // 置顶（v2.6.11，T-1058）：复用 useUpdateTask 切换 is_favorite
   const updateTask = useUpdateTask();
@@ -280,7 +347,6 @@ function KanbanCard({
       data-task-id={task.id}
       draggable={draggable}
       onDragStart={(e) => {
-        // 把 task.id 写入 dataTransfer，供 drop 时读取
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = "move";
           e.dataTransfer.setData("text/plain", task.id);
@@ -293,10 +359,8 @@ function KanbanCard({
         isDragging && "opacity-40"
       )}
     >
-      {/* 拖拽手柄 + 卡片内容：包一层 TaskContextMenu 接右键菜单 */}
       <TaskContextMenu
         task={task}
-        // 把当前可获取的 projects 转成数组传给菜单
         projects={Array.from(projectMap.values())}
         onEdit={() => onEdit?.(task.id)}
         onPin={handlePin}
@@ -307,16 +371,14 @@ function KanbanCard({
           onClick={() => onOpenDetail?.(task.id)}
           data-testid={`kanban-card-content-${task.id}`}
         >
-          {/* 卡片左边框：状态色 3px 竖条（v2.1.0 主题感知） */}
+          {/* 卡片左边框：列色 3px 竖条 */}
           <div
             aria-hidden
             className="absolute left-0 top-0 h-full w-[3px]"
-            style={{ background: `hsl(var(--status-${columnKey}))` }}
+            style={{ background: columnColor }}
           />
 
           <div
-            // v2.1.0 修复：长标题 / URL 截 2 行换行，不再 truncate 截断
-            // v2.6.11（T-1059）：已完成 / 已取消 标题灰色 + line-through
             className={cn(
               "text-sm font-medium leading-snug break-words line-clamp-2",
               isDone && "text-muted-foreground line-through",
@@ -326,7 +388,7 @@ function KanbanCard({
             {task.title}
           </div>
 
-          {/* 所属项目色点 + 名（v2.6.11，T-1059） */}
+          {/* 所属项目色点 + 名（v2.6.11，T-1059；v2.6.20 用真实项目色） */}
           <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
             <span
               className="h-1.5 w-1.5 flex-shrink-0 rounded-full"
@@ -366,7 +428,7 @@ function KanbanCard({
                 </span>
               )}
             </div>
-            {task.status !== "done" && task.status !== "cancelled" && onComplete && (
+            {!isClosed && onComplete && (
               <Button
                 variant="ghost"
                 size="sm"

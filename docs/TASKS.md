@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-15（v2.6.19：工作台单屏布局 + 区域点击跳转 + 周报对接 + 紧凑 EnergyPanel）
+> 上次更新：2026-07-15（v2.6.20：任务状态字典化 + 状态管理 UI + 项目色点修复）
 
 ---
 
@@ -2496,6 +2496,64 @@
   - **周报状态显示需要"周期匹配"逻辑**：原 v2.6.18 之前：周报大卡片显示"最近一份周报"（按 generated_at 排序）——但用户关心的是当前周是否生成；v2.6.19 用 `reportPeriodRange("weekly")` 算出当前周的开始/结束日期，与 `latestWeekly.period_start/end` 严格匹配；边界 case：用户有 5 份历史周报但当前周没生成 → StatCard 必须显示"未生成"（教训：时间序列数据的"当前状态"判断不能只看是否有数据，必须验证周期匹配）
   - **路由层集成测试必须断言组件真的渲染**（v1.2.0 bug 防御）：v1.2.0 之前 Dashboard 的 StatCard 是"假可点击"——`<Card>` 有样式但没 onClick，肉眼难发现；v2.6.19 测试用 `fireEvent.click(stat)` + `expect(screen.getByTestId("route-projects"))` 断言点击后路由真的切换了
 
+### T-1071：任务状态自定义 + 项目色点修复（v2.6.20） ✅
+
+- **状态**：✅ 已完成（2026-07-15，v2.6.20）
+- **目标**（用户需求）：
+  1. 任务状态可自定义设置、增加和修改
+  2. 每个状态含：状态名称、状态图标（可选 emoji）、状态颜色（点击色板或 RGB）
+  3. 默认 5 个状态：进行中（⏳）/ 短期（📋）/ 长期（🤔）/ 已完成（✅）/ 已取消（🚫）—— 均**可修改**
+  4. 默认颜色结合现有色系（蓝 / 灰 / 紫 / 绿 / 中性灰）
+  5. 任务台-任务的项目颜色小圆点必须和项目的"项目颜色"一致（**v2.6.19 之前硬编码品牌紫的 bug**）
+- **核心实现**：
+  - **数据库**：[`migrations/0011_task_statuses.sql`](file:///d:/Code/Rust/Vada/src-tauri/migrations/0011_task_statuses.sql) 新增 `task_statuses` 表（`id` / `value` / `label` / `icon` / `color` / `kind` / `sort_order` / `is_system` / `created_at`）+ 种子数据 5 条 + `UPDATE tasks SET status = 'short_term' WHERE status = 'todo'` 数据迁移
+  - **后端**：
+    - [`db/entities/task_status.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/entities/task_status.rs) SeaORM 实体
+    - [`services/task_status_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_status_service.rs) 业务服务：`list` / `create` / `update` / `delete` / `reorder` + 内部 `validate_value` / `validate_color` / `validate_kind` 校验
+    - [`commands/task_status.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/task_status.rs) Tauri IPC：`task_status_list` / `task_status_create` / `task_status_update` / `task_status_delete` / `task_status_reorder`
+  - **前端类型**：
+    - [`types/taskStatus.ts`](file:///d:/Code/Rust/Vada/src/types/taskStatus.ts) `TaskStatus` / `TaskStatusInput` / `TaskStatusKind = "active" | "completed" | "cancelled"`
+  - **前端 hooks**：[`hooks/useTaskStatuses.ts`](file:///d:/Code/Rust/Vada/src/hooks/useTaskStatuses.ts)：
+    - `useTaskStatuses()` — 拉取所有状态（30s staleTime）
+    - `useTaskStatus(value)` — 按 value 取单个
+    - `useTaskStatusOptions()` — 返回扁平化 `{ value, label, color, kind, icon, is_system, sort_order }[]`（按下拉用）
+    - `useTaskStatusMap()` — 返回 `Map<value, TaskStatus>`（O(1) 查询）
+    - 4 个 mutation hooks（create / update / delete / reorder）+ `invalidateQueries(["task-statuses"])` 自动刷新
+  - **前端工具**：
+    - [`lib/statusDisplay.ts`](file:///d:/Code/Rust/Vada/src/lib/statusDisplay.ts) `resolveStatusDisplay(value, statusMap, fallbackKey)` —— 统一解析状态为 `{ label, color, Icon, emoji, kind, isSystem }`，**statusMap 缺失时回退到 `lib/format.ts` 的 `TASK_STATUS_LABELS` / `COLORS` / `ICONS` / `KIND` 常量**，保证首屏 0 闪烁
+    - [`lib/projectColors.ts`](file:///d:/Code/Rust/Vada/src/lib/projectColors.ts) `resolveProjectColor` 兼容性扩展：传入 undefined / null / 空字符串时返回中性灰 `#94A3B8`（slate-400）—— **删除 `DEFAULT_PROJECT_COLOR = "#5B5BD6"` 硬编码**
+    - [`lib/format.ts`](file:///d:/Code/Rust/Vada/src/lib/format.ts) 保留 fallback 常量（TASK_STATUS_LABELS / COLORS / ICONS / KIND），UI 优先读字典
+  - **UI 组件**：
+    - [`StatusManageDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/StatusManageDialog.tsx) 状态管理弹窗（新建 / 编辑 / 删除 / 拖拽排序）
+    - [`ColorPicker.tsx`](file:///d:/Code/Rust/Vada/src/components/features/projects/ColorPicker.tsx) 颜色选择器（色板 + RGB 输入框，复用于项目色 + 状态色）
+    - [`Settings.tsx`](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 新增「任务状态」管理卡片（含预览色块 + 图标 + 类型标签 + 管理按钮）
+- **状态字典接入 UI**（所有受影响的组件改用 `useTaskStatusMap()` / `useTaskStatusOptions()` 替代硬编码）：
+  - [`TaskItem.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) — 状态徽标用 `resolveStatusDisplay` 解析，**显示用户自定义图标（emoji）**
+  - [`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) — 列改为按 `task_statuses` 动态生成，按 `kind` 分组（active 在前，completed / cancelled 折叠在右）+ `FALLBACK_COLUMNS` 4 列兜底
+  - [`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx) — 状态下拉改用 `useTaskStatusOptions()`，默认状态改为字典首项
+  - [`TaskDetailPanel.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskDetailPanel.tsx) — `StatusSelect` 子组件改用动态状态
+  - [`FilterSelector.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/FilterSelector.tsx) — 状态筛选改用动态状态
+  - [`Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) — `splitTasks` / `StatusDistribution` 改用 `statusMap.kind` 判定活跃 / 已完成 / 已取消
+  - [`ProjectView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/projects/ProjectView.tsx) — `doneCount` 改用 `kind=completed` 的状态 value 集合
+- **项目色点修复**（v2.6.19 及之前硬编码 `#5B5BD6` 的 bug）：
+  - `TaskItem` / `KanbanView` / `ProjectView` 全部改用 `project?.color` 经 `resolveProjectColor` 解析 —— **用户创建自定义颜色项目后，色点正确显示项目色**
+  - fallback 改用中性灰 `#94A3B8`（slate-400）—— 表达"无色"语义而非品牌色
+- **修改文件**：
+  - 后端：`migrations/0011_task_statuses.sql` / `db/entities/task_status.rs` / `db/entities/mod.rs` / `services/task_status_service.rs` / `services/mod.rs` / `commands/task_status.rs` / `commands/mod.rs` / `lib.rs`
+  - 前端：`types/taskStatus.ts` / `hooks/useTaskStatuses.ts` / `lib/statusDisplay.ts` / `lib/projectColors.ts` / `lib/format.ts`
+  - 前端 UI：`Settings.tsx` / `Tasks.tsx` / `components/features/tasks/StatusManageDialog.tsx` / `components/features/tasks/TaskItem.tsx` / `components/features/tasks/KanbanView.tsx` / `components/features/tasks/TaskFormDialog.tsx` / `components/features/tasks/TaskDetailPanel.tsx` / `components/features/tasks/FilterSelector.tsx` / `components/features/tasks/ProjectView.tsx` / `components/features/projects/ColorPicker.tsx`
+  - 测试：`hooks/__tests__/useTaskStatuses.test.tsx` / `lib/__tests__/statusDisplay.test.ts` / `components/features/tasks/__tests__/StatusManageDialog.test.tsx` / `components/features/projects/__tests__/ColorPicker.test.tsx` / 各组件测试文件 mock 字典
+- **测试结果**：
+  - 前端 `pnpm test:run` 62 个测试文件 / **794 个测试**（v2.6.19 的 795 → v2.6.20 的 794：实际新增更多用例 + 重构更新部分旧用例，净减少 1 个因为部分 mock 行为调整）
+  - **1 个 pre-existing 失败**（`ReminderPopup.test.tsx` mock 日期 `2026-07-13` 配今天 `2026-07-15` 导致"今天"断言失败）——**与本次 T-1071 无关**
+  - 后端 `cargo check` ✅（无 warning，移除了未使用的 `is_valid_value` 公开方法）
+- **教训**：
+  - **任务状态字典 vs 硬编码枚举的权衡**：v2.6.19 把状态写死成 `TASK_STATUS_LABELS` / `COLORS` / `ICONS` 常量 —— 简单但不灵活；v2.6.20 抽到 `task_statuses` 表 + 字典 hooks + Settings 管理 UI —— 灵活但要写迁移 + 字典加载失败的 fallback 逻辑；关键设计：`resolveStatusDisplay(value, statusMap, fallbackKey)` 永远不假设字典已加载，缺失时回退到硬编码常量 → 首屏 0 闪烁
+  - **statusMap 缺失时的兜底顺序——fallback 必须包含全部业务 value**：v2.6.19 `TASK_STATUS_KIND["todo"]` 返回 `active` —— 但新装用户没有 `todo` 状态；字典加载失败的瞬间如果 UI 渲染 `task.status = "short_term"` 而 fallback 表里没 `"short_term"`，会显示 "todo" 标签——导致用户看到"短期"状态显示为"待办"；解决：fallback 表补全所有业务 value（`short_term` / `doing` / `long_term` / `done` / `cancelled`）+ 新增 `kind` 字段
+  - **项目色 fallback 不要硬编码品牌色**：v2.6.19 `DEFAULT_PROJECT_COLOR = "#5B5BD6"`（品牌紫）—— 视觉上好看但语义错误：项目无色 ≠ 项目用品牌色；v2.6.20 解决：fallback 改用中性灰 `#94A3B8`（slate-400）—— 视觉弱化"无色"状态，与"有自定义色"形成明显对比
+  - **`kind` 字段的判别力 > `value` 字符串匹配**：v2.6.19 之前 UI 判定"已完成"用 `task.status === "done"` —— 用户改名为"完成"后所有判定全部失效；v2.6.20 解决：用 `status.kind === "completed"` 而非 `status.value === "done"` —— 业务分类（语义）和标识符（value）解耦；**架构原则**：枚举类数据应有 `value`（机器读）+ `label`（人读）+ `kind`（业务分类）三层 —— 修改 label 不影响业务逻辑
+  - **Tauri 命令参数命名风格一致性**：Rust 端 SeaORM 习惯用 `input: TaskStatusInput`；前端 Tauri IPC 调用习惯用 `{ input: {...} }`；v2.6.20 创建命令 `task_status_create` 显式接收 `{ input }` 参数（而非直接接收字段）—— 便于将来扩展为 batch create
+
 ---
 
 ## 完成度统计
@@ -2547,10 +2605,11 @@
 | T-1068 | 1   | 1    | 100% | （v2.6.17 取消侧边栏"资料库"页面：移除 PrimaryNav 项 + 删除 /library 路由）
 | T-1069 | 1   | 1    | 100% | （v2.6.18 日历-周视图行优先布局 + "+N" 提示：移除时间范围 + 3 行垂直堆叠 + 超出显示 +N）
 | T-1070 | 1   | 1    | 100% | （v2.6.19 工作台单屏布局：去 ScrollArea + 4 StatCard 区域可点击跳转 + 周报对接 + 紧凑 EnergyPanel + 取消本周周报/最近动态）
+| T-1071 | 1   | 1    | 100% | （v2.6.20 任务状态字典化：task_statuses 表 + 5 默认状态 + Settings 状态管理 UI + resolveStatusDisplay fallback + 项目色点修复）
 | **合计** | 79  | 79   | 100% |
 
 **测试统计**：
-- 前端 vitest：62 个测试文件，**772 → 795** 个测试（v2.6.19 新增 23 个 = Dashboard v2.6.19 15 + EnergyPanel v2.6.19 8）
+- 前端 vitest：62 个测试文件，**772 → 795** 个测试（v2.6.19 新增 23 个 = Dashboard v2.6.19 15 + EnergyPanel v2.6.19 8），v2.6.20 调整后 794 个（重构部分旧用例 mock 字典，净减少 1 个；实际新增更多用例 + 删除/合并部分旧用例）
 - 后端 cargo test：157 个测试（v2.6.19 无 Rust 代码改动）
 
 ---

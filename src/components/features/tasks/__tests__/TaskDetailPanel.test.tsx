@@ -12,6 +12,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
 import { TaskDetailPanel } from "../TaskDetailPanel";
 import type { Task } from "@/types/task";
@@ -19,6 +21,14 @@ import type { Task } from "@/types/task";
 const mockStartFocus = vi.fn().mockResolvedValue({ id: "s1" });
 const mockCloseFloatingBall = vi.fn();
 const mockSendFloatingBallState = vi.fn();
+
+/** 为所有 render 提供 QueryClientProvider（v2.6.20：useTaskStatusOptions 内部走 useQuery） */
+function createWrapper() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  };
+}
 
 // mock 依赖（避免拉起 Tauri webview / focus hook / 设置 hook / 悬浮球）
 vi.mock("@/components/features/attachments/AttachmentPanel", () => ({
@@ -72,6 +82,30 @@ vi.mock("@/lib/floatingBall", () => ({
   closeFloatingBall: (...args: unknown[]) => mockCloseFloatingBall(...args),
   sendFloatingBallState: (...args: unknown[]) => mockSendFloatingBallState(...args),
 }));
+
+// v2.6.20：mock 任务状态字典
+vi.mock("@/hooks/useTaskStatuses", () => {
+  const sampleStatuses = [
+    { id: "s1", value: "todo", label: "待办", icon: "⏳", color: "#64748B", kind: "active", sort_order: 0, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s2", value: "doing", label: "进行中", icon: "📋", color: "#3B82F6", kind: "active", sort_order: 1, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s3", value: "short_term", label: "短期", icon: "📋", color: "#06B6D4", kind: "active", sort_order: 2, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s4", value: "long_term", label: "长期", icon: "🤔", color: "#8B5CF6", kind: "active", sort_order: 3, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s5", value: "done", label: "已完成", icon: "✅", color: "#10B981", kind: "completed", sort_order: 4, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+    { id: "s6", value: "cancelled", label: "已取消", icon: "🚫", color: "#EF4444", kind: "cancelled", sort_order: 5, is_system: true, created_at: "2026-01-01T00:00:00.000Z" },
+  ];
+  return {
+    useTaskStatuses: () => ({ data: sampleStatuses }),
+    useTaskStatus: () => null,
+    useTaskStatusOptions: () => sampleStatuses.map((s) => ({
+      value: s.value, label: s.label, color: s.color, kind: s.kind, icon: s.icon, is_system: s.is_system, sort_order: s.sort_order,
+    })),
+    useTaskStatusMap: () => new Map(sampleStatuses.map((s) => [s.value, s])),
+    useCreateTaskStatus: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
+    useUpdateTaskStatus: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
+    useDeleteTaskStatus: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
+    useReorderTaskStatuses: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
+  };
+});
 
 const sampleTask: Task = {
   id: "t1",

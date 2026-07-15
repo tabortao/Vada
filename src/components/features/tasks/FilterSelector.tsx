@@ -1,8 +1,12 @@
 /**
  * FilterSelector 组件
  *
- * 任务筛选选择器（受控组件）。
+ * 任务筛选选择器（受控组件，v2.6.20 T-1071 改造）。
  * 4 个分组：状态、优先级、仅逾期、仅收藏。
+ * - 状态组：动态从 task_statuses 字典拉取（useTaskStatusOptions）
+ * - 优先级组：固定 4 档
+ * - 逾期/收藏 是开关
+ *
  * 每组是「互斥单选」：状态/优先级 单选可取消；逾期/收藏 是开关。
  */
 import { Filter } from "lucide-react";
@@ -16,7 +20,7 @@ import {
   DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/cn";
-import { TASK_STATUS_LABELS } from "@/lib/format";
+import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import type { TaskExtraFilter } from "@/lib/filter";
 
 interface Props {
@@ -34,10 +38,13 @@ const PRIORITY_OPTIONS: { value: number; label: string }[] = [
 ];
 
 /** 触发器文本：当前筛选的简短摘要 */
-function buildTriggerLabel(v: TaskExtraFilter): string {
+function buildTriggerLabel(
+  v: TaskExtraFilter,
+  statusLabel: (val: string) => string,
+): string {
   const parts: string[] = [];
   if (v.status) {
-    parts.push(TASK_STATUS_LABELS[v.status] ?? v.status);
+    parts.push(statusLabel(v.status));
   }
   if (v.priority !== undefined) {
     parts.push(`P${v.priority}`);
@@ -48,6 +55,11 @@ function buildTriggerLabel(v: TaskExtraFilter): string {
 }
 
 export function FilterSelector({ value, onChange, className }: Props) {
+  const statusOptions = useTaskStatusOptions();
+  // 用 value → label 查表；找不到就显示原 value
+  const labelFor = (val: string) =>
+    statusOptions.find((s) => s.value === val)?.label ?? val;
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -58,28 +70,41 @@ export function FilterSelector({ value, onChange, className }: Props) {
           aria-label="筛选"
         >
           <Filter className="h-3 w-3" />
-          {buildTriggerLabel(value)}
+          {buildTriggerLabel(value, labelFor)}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
+      <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuLabel>状态</DropdownMenuLabel>
-        {Object.entries(TASK_STATUS_LABELS).map(([k, label]) => (
-          <DropdownMenuCheckboxItem
-            key={k}
-            checked={value.status === k}
-            onCheckedChange={() => {
-              const next: TaskExtraFilter = { ...value };
-              if (value.status === k) {
-                delete next.status;
-              } else {
-                next.status = k;
-              }
-              onChange(next);
-            }}
-          >
-            {label}
-          </DropdownMenuCheckboxItem>
-        ))}
+        {statusOptions.length === 0 ? (
+          <div className="px-2 py-1 text-[10px] text-muted-foreground">加载中…</div>
+        ) : (
+          statusOptions.map((s) => (
+            <DropdownMenuCheckboxItem
+              key={s.value}
+              checked={value.status === s.value}
+              onCheckedChange={() => {
+                const next: TaskExtraFilter = { ...value };
+                if (value.status === s.value) {
+                  delete next.status;
+                } else {
+                  next.status = s.value;
+                }
+                onChange(next);
+              }}
+              data-testid={`filter-status-${s.value}`}
+            >
+              {s.icon && !s.icon.startsWith("lucide:") ? (
+                <span className="mr-1 text-sm leading-none">{s.icon}</span>
+              ) : (
+                <span
+                  className="mr-1 h-2 w-2 rounded-full"
+                  style={{ background: s.color }}
+                />
+              )}
+              {s.label}
+            </DropdownMenuCheckboxItem>
+          ))
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuLabel>优先级</DropdownMenuLabel>
         {PRIORITY_OPTIONS.map((p) => (

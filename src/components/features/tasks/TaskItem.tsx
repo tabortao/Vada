@@ -1,3 +1,14 @@
+/**
+ * TaskItem 任务行组件
+ *
+ * v2.6.20（T-1071）：状态从硬编码 TASK_STATUS_LABELS / COLORS / ICONS 改为
+ * 从 task_statuses 字典动态拉取，label / color / icon 用户可改。
+ *
+ * - 状态色点 / 徽章：从 statusMap 查 → fallback 字典
+ * - 状态下拉选项：useTaskStatusOptions() 动态渲染
+ * - 项目色点（v2.6.20 修复）：用 project.color（如果传入）或 INBOX_COLOR
+ *   而不是固定的 `bg-primary`
+ */
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,10 +31,10 @@ import {
   isOverdue,
   PRIORITY_COLORS,
   PRIORITY_LABELS,
-  TASK_STATUS_COLORS,
-  TASK_STATUS_ICONS,
-  TASK_STATUS_LABELS,
 } from "@/lib/format";
+import { resolveStatusDisplay } from "@/lib/statusDisplay";
+import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { resolveProjectColor, INBOX_COLOR } from "@/lib/projectColors";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
@@ -56,11 +67,14 @@ export function TaskItem({
   onOpenDetail,
   projects,
 }: Props) {
-  const isDone = task.status === "done";
-  const isCancelled = task.status === "cancelled";
+  // v2.6.20：从 task_statuses 字典拉取
+  const statusMap = useTaskStatusMap();
+  const statusOptions = useTaskStatusOptions();
+  const disp = resolveStatusDisplay(task.status, statusMap, "todo");
+  // 状态类型决定是否"灰显"（completed / cancelled）
+  const isDone = disp.kind === "completed";
+  const isCancelled = disp.kind === "cancelled";
   const dimmed = isDone || isCancelled;
-  const statusColor = TASK_STATUS_COLORS[task.status] ?? TASK_STATUS_COLORS.todo;
-  const StatusIcon = TASK_STATUS_ICONS[task.status] ?? TASK_STATUS_ICONS.todo;
 
   // 提醒
   const [reminderOpen, setReminderOpen] = useState(false);
@@ -75,6 +89,14 @@ export function TaskItem({
   const { data: stats } = useFocusStats();
   const startFocus = useStartFocus();
   const stopFocus = useStopFocus();
+
+  // v2.6.20 修复：项目色点 = 真实项目色（project.color），不再硬编码 bg-primary
+  const project = task.project_id ? projects.find((p) => p.id === task.project_id) : null;
+  const projectColor = project?.color
+    ? resolveProjectColor(project.color)
+    : task.inbox
+    ? INBOX_COLOR
+    : "#5B5BD6";
 
   /** 启动自由计时 */
   const handleStartFree = useCallback(async (e: React.MouseEvent) => {
@@ -163,21 +185,27 @@ export function TaskItem({
             {task.title}
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+            {/* 状态徽章：v2.6.20 用动态 color / icon / label */}
             <span
-              className={cn(
-                "inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium",
-                statusColor.bg,
-                statusColor.text
-              )}
-              title={`状态: ${TASK_STATUS_LABELS[task.status] ?? task.status}`}
+              className="inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium"
+              style={{ background: `${disp.color}26`, color: disp.color }}
+              title={`状态: ${disp.label}`}
               data-testid="task-status-badge"
             >
-              <StatusIcon className="h-2.5 w-2.5" />
-              {TASK_STATUS_LABELS[task.status] ?? task.status}
+              {disp.emoji ? (
+                <span className="text-xs leading-none">{disp.emoji}</span>
+              ) : (
+                <disp.Icon className="h-2.5 w-2.5" />
+              )}
+              {disp.label}
             </span>
             {projectName && (
               <span className="flex items-center gap-1">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ background: projectColor }}
+                  data-testid="task-item-project-dot"
+                />
                 {projectName}
               </span>
             )}
@@ -271,7 +299,7 @@ export function TaskItem({
           </DropdownMenuRadix>
         </div>
 
-        {/* 状态下拉 */}
+        {/* 状态下拉：v2.6.20 动态选项 */}
         <div onClick={(e) => e.stopPropagation()}>
           <DropdownMenuRadix>
             <DropdownMenuTrigger asChild>
@@ -279,29 +307,36 @@ export function TaskItem({
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7 opacity-0 group-hover:opacity-100"
-                title={`状态: ${TASK_STATUS_LABELS[task.status] ?? task.status}`}
+                title={`状态: ${disp.label}`}
                 data-testid="status-btn"
               >
-                <StatusIcon className="h-4 w-4" />
+                {disp.emoji ? (
+                  <span className="text-sm leading-none">{disp.emoji}</span>
+                ) : (
+                  <disp.Icon className="h-4 w-4" style={{ color: disp.color }} />
+                )}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuLabel>设置状态</DropdownMenuLabel>
-              {(["todo", "doing", "done", "cancelled"] as const).map((s) => {
-                const c = TASK_STATUS_COLORS[s];
-                const I = TASK_STATUS_ICONS[s];
-                return (
-                  <DropdownMenuItem
-                    key={s}
-                    onSelect={() => handleStatusChange(s)}
-                    className={cn(task.status === s && "font-medium")}
-                  >
-                    <I className={cn("mr-2 h-4 w-4", c.text)} />
-                    {TASK_STATUS_LABELS[s]}
-                    {task.status === s && " ✓"}
-                  </DropdownMenuItem>
-                );
-              })}
+              {statusOptions.map((s) => (
+                <DropdownMenuItem
+                  key={s.value}
+                  onSelect={() => handleStatusChange(s.value)}
+                  className={cn(task.status === s.value && "font-medium")}
+                >
+                  {s.icon && !s.icon.startsWith("lucide:") ? (
+                    <span className="mr-2 text-sm leading-none">{s.icon}</span>
+                  ) : (
+                    <span
+                      className="mr-2 h-2.5 w-2.5 rounded-full"
+                      style={{ background: s.color }}
+                    />
+                  )}
+                  {s.label}
+                  {task.status === s.value && " ✓"}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenuRadix>
         </div>

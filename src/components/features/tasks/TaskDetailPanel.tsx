@@ -17,14 +17,12 @@ import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/h
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
 import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { Textarea } from "@/components/ui/textarea";
 import { sendFloatingBallState } from "@/lib/floatingBall";
 import {
   PRIORITY_LABELS,
   PRIORITY_COLORS,
-  TASK_STATUS_LABELS,
-  TASK_STATUS_COLORS,
-  TASK_STATUS_ICONS,
   formatDate,
   formatDateTime,
   isOverdue,
@@ -104,7 +102,6 @@ function TaskDetailPanelInner({
   const isDone = task.status === "done";
   const hasProject = !!task.project_id;
   const displayProjectName = projectName ?? project?.name ?? "收件箱";
-
   // 描述 inline 编辑
   const [isEditingDesc, setIsEditingDesc] = useState(false);
   const [descDraft, setDescDraft] = useState("");
@@ -403,16 +400,19 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 }
 
 /**
- * 状态下拉选择器（任务详情面板内）
+ * 状态下拉选择器（任务详情面板内，v2.6.20 重构）
  *
- * - 选项：待办 / 进行中 / 已完成 / 已取消
+ * - 选项：useTaskStatusOptions() 动态拉取（5 个默认 + 用户自定义）
  * - 选中即调用 `task_set_status` IPC，状态变更后由 React Query 刷新
- * - 触发器展示当前状态彩色图标 + 中文标签
+ * - 触发器展示当前状态彩色图标 + 中文 label
  */
 function StatusSelect({ taskId, status }: { taskId: string; status: string }) {
   const mutation = useSetTaskStatus();
-  const color = TASK_STATUS_COLORS[status] ?? TASK_STATUS_COLORS.todo;
-  const Icon = TASK_STATUS_ICONS[status] ?? TASK_STATUS_ICONS.todo;
+  const statusOptions = useTaskStatusOptions();
+  const current = statusOptions.find((s) => s.value === status);
+  const currentColor = current?.color ?? "#5B5BD6";
+  const currentLabel = current?.label ?? status;
+  const currentIcon = current?.icon;
 
   return (
     <Select
@@ -422,29 +422,45 @@ function StatusSelect({ taskId, status }: { taskId: string; status: string }) {
       }}
     >
       <SelectTrigger
-        className="h-7 w-[120px] text-xs"
+        className="h-7 w-[140px] text-xs"
         data-testid="task-status-select"
       >
         <SelectValue>
-          <span className={cn("flex items-center gap-1", color.text)}>
-            <Icon className="h-3 w-3" />
-            {TASK_STATUS_LABELS[status] ?? status}
+          <span className="flex items-center gap-1" style={{ color: currentColor }}>
+            {currentIcon && !currentIcon.startsWith("lucide:") ? (
+              <span className="text-sm leading-none">{currentIcon}</span>
+            ) : (
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ background: currentColor }}
+              />
+            )}
+            {currentLabel}
           </span>
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
-        {(["todo", "doing", "done", "cancelled"] as const).map((s) => {
-          const c = TASK_STATUS_COLORS[s];
-          const I = TASK_STATUS_ICONS[s];
-          return (
-            <SelectItem key={s} value={s}>
-              <span className={cn("flex items-center gap-1", c.text)}>
-                <I className="h-3 w-3" />
-                {TASK_STATUS_LABELS[s]}
+        {statusOptions.length === 0 ? (
+          <SelectItem value={status} disabled>
+            加载中…
+          </SelectItem>
+        ) : (
+          statusOptions.map((s) => (
+            <SelectItem key={s.value} value={s.value}>
+              <span className="flex items-center gap-1" style={{ color: s.color }}>
+                {s.icon && !s.icon.startsWith("lucide:") ? (
+                  <span className="text-sm leading-none">{s.icon}</span>
+                ) : (
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ background: s.color }}
+                  />
+                )}
+                {s.label}
               </span>
             </SelectItem>
-          );
-        })}
+          ))
+        )}
       </SelectContent>
     </Select>
   );

@@ -18,4 +18,5 @@ pub mod review;
 pub mod settings;
 pub mod tag;
 pub mod task;
+pub mod task_status;
 pub mod util;

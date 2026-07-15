@@ -94,7 +94,7 @@ impl TaskService {
     /// 创建任务（含 tag_ids 关联）
     ///
     /// - `started_at` 不传则默认为创建时间（now_iso）
-    /// - 新建任务 `status` 固定为 `todo`
+    /// - 新建任务 `status` 固定为 `short_term`（T-1071 v2.6.20：5 个默认状态之一）
     pub async fn create(&self, input: TaskInput) -> CmdResult<Task> {
         let now = now_iso();
         let id = new_uuid();
@@ -108,7 +108,7 @@ impl TaskService {
             title: Set(input.title),
             description: Set(input.description),
             priority: Set(input.priority),
-            status: Set("todo".to_string()),
+            status: Set("short_term".to_string()),
             due_date: Set(input.due_date),
             started_at: Set(Some(started_at)),
             completed_at: Set(None),
@@ -213,10 +213,12 @@ impl TaskService {
         let now = now_iso();
         let mut active: TaskActive = m.into_active_model();
         if completed {
+            // T-1071 v2.6.20：完成 → status='done'（task_statuses 中 kind=completed）
             active.status = Set("done".to_string());
             active.completed_at = Set(Some(now.clone()));
         } else {
-            active.status = Set("todo".to_string());
+            // 重开 → 回到 'short_term'（active 类；用户可在 UI 调整）
+            active.status = Set("short_term".to_string());
             active.completed_at = Set(None);
         }
         active.updated_at = Set(now);
@@ -227,18 +229,25 @@ impl TaskService {
         self.get(id).await
     }
 
-    /// 设置任务状态（状态机：todo / doing / done / cancelled）
+    /// 设置任务状态
     ///
+    /// - T-1071 v2.6.20：去掉硬编码白名单，改为校验 value 是否存在于 task_statuses 表
     /// - `done` → 写入 `completed_at = now`
     /// - 从 `done` 转为其它状态 → 清空 `completed_at`
     /// - `cancelled` → 保留原 `completed_at`（若有），便于恢复
-    ///
-    /// 用于下拉选择 / 看板拖拽状态切换
     pub async fn set_status(&self, id: &str, status: &str) -> CmdResult<Task> {
-        let normalized = match status {
-            "todo" | "doing" | "done" | "cancelled" => status,
-            _ => return Err(AppError::Invalid(format!("不支持的任务状态: {status}"))),
-        };
+        use crate::db::entities::task_status::{Column as TaskStatusColumn, Entity as TaskStatusEntity};
+        // 校验 status 在字典中存在
+        let s = TaskStatusEntity::find()
+            .filter(TaskStatusColumn::Value.eq(status.to_string()))
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| {
+                AppError::Invalid(format!(
+                    "任务状态不存在于字典: {status}（请在「设置 → 任务状态」中添加）"
+                ))
+            })?;
+        let normalized = s.value.as_str();
         let m = TaskEntity::find_by_id(id.to_string())
             .one(self.db.as_ref())
             .await?
@@ -249,7 +258,7 @@ impl TaskService {
         active.status = Set(normalized.to_string());
         // 仅在状态真正变化时维护 completed_at
         if prev_status != normalized {
-            if normalized == "done" {
+            if s.kind == "completed" {
                 active.completed_at = Set(Some(now.clone()));
             } else if prev_status == "done" {
                 // 从已完成转为其它状态 → 清空 completed_at
@@ -331,8 +340,10 @@ mod tests {
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
     use tempfile::tempdir;
 
-    /// 构造内存 SQLite + 应用 schema（projects + tasks + task_tags）的连接
+    /// 构造内存 SQLite + 应用 schema（projects + tasks + task_tags + task_statuses）的连接
+    /// 并预填 5 个默认任务状态（与迁移 0011 一致）
     async fn build_test_db() -> Arc<DatabaseConnection> {
+        use crate::db::entities::task_status::Entity as TaskStatusEntity;
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let backend = DbBackend::Sqlite;
         let schema = Schema::new(backend);
@@ -340,9 +351,34 @@ mod tests {
             schema.create_table_from_entity(project::Entity),
             schema.create_table_from_entity(TaskEntity),
             schema.create_table_from_entity(TaskTagEntity),
+            schema.create_table_from_entity(TaskStatusEntity),
         ];
         for stmt in stmts {
             db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        // 预填 5 个默认状态
+        use crate::db::entities::task_status::ActiveModel as StatusActive;
+        let now = now_iso();
+        for (id, value, label, color, kind, so) in [
+            ("ts_d1", "doing", "进行中", "#2563EB", "active", 0),
+            ("ts_d2", "short_term", "短期", "#64748B", "active", 1),
+            ("ts_d3", "long_term", "长期", "#7C3AED", "active", 2),
+            ("ts_d4", "done", "已完成", "#059669", "completed", 3),
+            ("ts_d5", "cancelled", "已取消", "#DC2626", "cancelled", 4),
+        ] {
+            let _ = StatusActive {
+                id: Set(id.to_string()),
+                value: Set(value.to_string()),
+                label: Set(label.to_string()),
+                icon: Set(None),
+                color: Set(color.to_string()),
+                kind: Set(kind.to_string()),
+                sort_order: Set(so),
+                is_system: Set(1),
+                created_at: Set(now.clone()),
+            }
+            .insert(db.as_ref())
+            .await;
         }
         Arc::new(db)
     }

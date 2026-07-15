@@ -38,21 +38,26 @@ impl DashboardService {
         .await?;
 
         // 2) 今日待办 / 今日已完成
+        // T-1071 v2.6.20：用 task_statuses.kind 替换硬编码 status 列表
+        //   - 今日待办：kind = 'active' 的任务
+        //   - 今日已完成：kind = 'completed' 且 completed_at 是今天
         let (today_todo, today_done) = scalar_two(
             &self.db,
             "SELECT \
-                 SUM(CASE WHEN status IN ('todo','doing') THEN 1 ELSE 0 END), \
-                 SUM(CASE WHEN status='done' AND date(completed_at)=date('now','localtime') THEN 1 ELSE 0 END) \
-             FROM tasks",
+                 SUM(CASE WHEN ts.kind = 'active' THEN 1 ELSE 0 END), \
+                 SUM(CASE WHEN ts.kind = 'completed' AND date(t.completed_at)=date('now','localtime') THEN 1 ELSE 0 END) \
+             FROM tasks t \
+             JOIN task_statuses ts ON ts.value = t.status",
         )
         .await?;
 
-        // 3) 逾期任务
+        // 3) 逾期任务（active 类 + due_date 已过）
         let overdue_tasks = scalar_count(
             &self.db,
             &format!(
-                "SELECT COUNT(*) FROM tasks \
-                 WHERE status IN ('todo','doing') AND due_date IS NOT NULL AND due_date < '{now}'",
+                "SELECT COUNT(*) FROM tasks t \
+                 JOIN task_statuses ts ON ts.value = t.status \
+                 WHERE ts.kind = 'active' AND t.due_date IS NOT NULL AND t.due_date < '{now}'",
                 now = now.replace('\'', "''")
             ),
         )
@@ -61,8 +66,9 @@ impl DashboardService {
         // 4) 本周完成
         let week_done = scalar_count(
             &self.db,
-            "SELECT COUNT(*) FROM tasks \
-             WHERE status='done' AND completed_at >= date('now','localtime','-7 days')",
+            "SELECT COUNT(*) FROM tasks t \
+             JOIN task_statuses ts ON ts.value = t.status \
+             WHERE ts.kind = 'completed' AND t.completed_at >= date('now','localtime','-7 days')",
         )
         .await?;
 
@@ -91,10 +97,12 @@ impl DashboardService {
         let sql = format!(
             "SELECT p.id, p.name, p.phase, p.type, p.end_date, \
                     COUNT(t.id) AS total, \
-                    SUM(CASE WHEN t.status='done' THEN 1 ELSE 0 END) AS completed, \
-                    SUM(CASE WHEN t.status IN ('todo','doing') AND t.due_date IS NOT NULL AND t.due_date < '{now}' THEN 1 ELSE 0 END) AS overdue, \
-                    SUM(CASE WHEN t.status IN ('todo','doing') AND date(t.due_date)=date('now','localtime') THEN 1 ELSE 0 END) AS week_tasks \
-             FROM projects p LEFT JOIN tasks t ON t.project_id = p.id \
+                    SUM(CASE WHEN ts.kind = 'completed' THEN 1 ELSE 0 END) AS completed, \
+                    SUM(CASE WHEN ts.kind = 'active' AND t.due_date IS NOT NULL AND t.due_date < '{now}' THEN 1 ELSE 0 END) AS overdue, \
+                    SUM(CASE WHEN ts.kind = 'active' AND date(t.due_date)=date('now','localtime') THEN 1 ELSE 0 END) AS week_tasks \
+             FROM projects p \
+             LEFT JOIN tasks t ON t.project_id = p.id \
+             LEFT JOIN task_statuses ts ON ts.value = t.status \
              WHERE p.status='active' \
              GROUP BY p.id \
              ORDER BY p.updated_at DESC \
@@ -112,8 +120,10 @@ impl DashboardService {
 
     async fn today_todo_list(&self) -> CmdResult<Vec<TaskListItem>> {
         let sql = "SELECT t.id, t.title, t.project_id, p.name, t.due_date, t.priority, t.status \
-                   FROM tasks t LEFT JOIN projects p ON p.id = t.project_id \
-                   WHERE t.status IN ('todo','doing') \
+                   FROM tasks t \
+                   LEFT JOIN projects p ON p.id = t.project_id \
+                   JOIN task_statuses ts ON ts.value = t.status \
+                   WHERE ts.kind = 'active' \
                    ORDER BY (t.due_date IS NULL) ASC, t.due_date ASC, t.priority ASC \
                    LIMIT 8";
         let stmt = Statement::from_string(DbBackend::Sqlite, sql);
@@ -134,18 +144,20 @@ impl DashboardService {
     }
 
     async fn recent_activities(&self) -> CmdResult<Vec<ActivityItem>> {
-        let sql = "SELECT t.id, t.title, t.project_id, p.name, t.status, t.updated_at \
-                   FROM tasks t LEFT JOIN projects p ON p.id = t.project_id \
+        let sql = "SELECT t.id, t.title, t.project_id, p.name, t.status, t.updated_at, ts.kind \
+                   FROM tasks t \
+                   LEFT JOIN projects p ON p.id = t.project_id \
+                   JOIN task_statuses ts ON ts.value = t.status \
                    ORDER BY t.updated_at DESC \
                    LIMIT 10";
         let stmt = Statement::from_string(DbBackend::Sqlite, sql);
         let rows = self.db.query_all(stmt).await?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let status: String = r.try_get_by("status").unwrap_or_default();
-            let kind = match status.as_str() {
-                "done" => "task_completed",
-                "doing" => "task_updated",
+            let kind_str: String = r.try_get_by("kind").unwrap_or_default();
+            let kind = match kind_str.as_str() {
+                "completed" => "task_completed",
+                "active" => "task_updated",
                 _ => "task_created",
             };
             out.push(ActivityItem {

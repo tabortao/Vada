@@ -22,6 +22,8 @@ import { AttachmentPanel } from "@/components/features/attachments/AttachmentPan
 import type { Project } from "@/types/project";
 import type { Task, TaskInput } from "@/types/task";
 import { toLocalDateTimeInputValue } from "@/lib/calendarGrid";
+import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { useTaskStatuses } from "@/hooks/useTaskStatuses";
 
 interface Props {
   open: boolean;
@@ -39,8 +41,11 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
   const [dueDate, setDueDate] = useState<string>("");
   // 开始时间：空字符串表示"用创建时间"（后端默认），用户可自定义
   const [startedAt, setStartedAt] = useState<string>("");
-  // 状态：仅编辑时可改；新建固定 todo
-  const [status, setStatus] = useState<string>("todo");
+  // v2.6.20：状态下拉改为动态字典；新建时 fallback 到 short_term（后端默认）
+  const statusOptions = useTaskStatusOptions();
+  const { data: statuses = [] } = useTaskStatuses();
+  const defaultStatus = statuses[0]?.value ?? "short_term";
+  const [status, setStatus] = useState<string>(defaultStatus);
 
   useEffect(() => {
     if (task) {
@@ -63,9 +68,10 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       setDueDate("");
       // 新建时开始时间留空 → 后端默认用创建时间
       setStartedAt("");
-      setStatus("todo");
+      // v2.6.20：动态 defaultStatus（task_statuses 表第一个 active 状态）
+      setStatus(defaultStatus);
     }
-  }, [task, open]);
+  }, [task, open, defaultStatus]);
 
   const submit = async () => {
     if (!title.trim()) return;
@@ -84,7 +90,7 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       // 同上：started_at 也不做 UTC 转换
       started_at: startedAt || null,
       inbox: !projectId,
-      // 仅编辑时传 status（新建固定 todo 由后端处理）
+      // 仅编辑时传 status（新建固定 short_term 由后端处理）
       ...(task ? { status } : {}),
     });
     onOpenChange(false);
@@ -185,7 +191,7 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
             </div>
           </div>
 
-          {/* 状态：仅编辑时可改（新建固定 todo） */}
+          {/* 状态：仅编辑时可改（新建固定 short_term 由后端处理） */}
           {isEditing && (
             <div>
               <Label className="mb-1.5 block">状态</Label>
@@ -194,10 +200,27 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="todo">待办</SelectItem>
-                  <SelectItem value="doing">进行中</SelectItem>
-                  <SelectItem value="done">已完成</SelectItem>
-                  <SelectItem value="cancelled">已取消</SelectItem>
+                  {statusOptions.length === 0 ? (
+                    <SelectItem value={task.status} disabled>
+                      加载中…
+                    </SelectItem>
+                  ) : (
+                    statusOptions.map((s) => (
+                      <SelectItem key={s.value} value={s.value}>
+                        {s.icon && !s.icon.startsWith("lucide:") ? (
+                          <span className="mr-1 inline-block w-4 text-center text-sm">
+                            {s.icon}
+                          </span>
+                        ) : (
+                          <span
+                            className="mr-1 inline-block h-2 w-2 rounded-full"
+                            style={{ background: s.color }}
+                          />
+                        )}
+                        {s.label}
+                      </SelectItem>
+                    ))
+                  )}
                 </SelectContent>
               </Select>
             </div>

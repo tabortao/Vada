@@ -17,6 +17,7 @@ pub mod review;
 pub mod settings;
 pub mod tag;
 pub mod task;
-pub mod sub_task;
 pub mod task_reminder;
+pub mod task_status;
 pub mod task_tag;
+pub mod sub_task;

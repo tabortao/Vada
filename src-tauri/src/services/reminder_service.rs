@@ -18,6 +18,7 @@ use crate::db::entities::task_reminder::{
     ActiveModel as ReminderActive, Column as ReminderColumn, Entity as ReminderEntity,
     Model as ReminderModel,
 };
+use crate::db::entities::task_status::{Column as TaskStatusColumn, Entity as TaskStatusEntity};
 use crate::db::models::reminder::{
     DueReminder, ReminderInput, ReminderSnoozeInput, TaskReminder,
 };
@@ -178,7 +179,15 @@ impl ReminderService {
                 .one(self.db.as_ref())
                 .await?;
             if let Some(task) = task {
-                if task.status == "todo" || task.status == "doing" {
+                // T-1071 v2.6.20：用 task_statuses.kind 判断"是否进行中类"
+                // 老逻辑：status == "todo" || status == "doing"
+                // 新逻辑：查 task_statuses.kind = 'active'（兼容 5 种默认 + 用户自定义 active 状态）
+                let status = TaskStatusEntity::find()
+                    .filter(TaskStatusColumn::Value.eq(task.status.clone()))
+                    .one(self.db.as_ref())
+                    .await?;
+                let kind = status.as_ref().map(|s| s.kind.as_str()).unwrap_or("");
+                if kind == "active" {
                     // v2.6.4 / 任务 41-18：app_icon_data_url 由 reminder.rs 弹窗构建时填充
                     // （编译期嵌入的 32x32.png base64），service 层不持有图标数据
                     result.push(DueReminder {
@@ -193,7 +202,8 @@ impl ReminderService {
                     tracing::info!(
                         task_id = %r.task_id,
                         status = %task.status,
-                        "check_due: 任务状态非待办/进行中，跳过"
+                        kind = %kind,
+                        "check_due: 任务状态非 active 类，跳过"
                     );
                 }
             }

@@ -198,6 +198,12 @@ pub fn run() {
             commands::sub_task::sub_task_update,
             commands::sub_task::sub_task_toggle_complete,
             commands::sub_task::sub_task_delete,
+            // T-1071 / v2.6.20：任务状态自定义字典
+            commands::task_status::task_status_list,
+            commands::task_status::task_status_create,
+            commands::task_status::task_status_update,
+            commands::task_status::task_status_delete,
+            commands::task_status::task_status_reorder,
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");

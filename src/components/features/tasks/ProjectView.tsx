@@ -16,7 +16,7 @@
  * - 移动项目：菜单中选项目
  * - 打开详情：点击任务行
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Inbox, CalendarDays } from "lucide-react";
 import { TaskItem } from "./TaskItem";
 import {
@@ -30,6 +30,7 @@ import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
+import { useTaskStatusMap } from "@/hooks/useTaskStatuses";
 
 interface Props {
   tasks: Task[];
@@ -114,6 +115,17 @@ export function ProjectView({
   const projectNameMap = projectNameMapFromList(projects);
   const tree = groupTasksByWeekProject(tasks, projectNameMap);
 
+  // v2.6.20：从状态字典拉取"已完成" value 集合（kind=completed），
+  // 替代硬编码 `t.status === "done"`，保证用户改状态后统计不漏数。
+  const statusMap = useTaskStatusMap();
+  const completedValues = useMemo(() => {
+    const set = new Set<string>(["done"]); // 兜底：首屏 statusMap 未加载
+    for (const s of statusMap.values()) {
+      if (s.kind === "completed") set.add(s.value);
+    }
+    return set;
+  }, [statusMap]);
+
   return (
     <div className="space-y-4" data-testid="project-view">
       {tree.map((yearGroup) => (
@@ -132,6 +144,7 @@ export function ProjectView({
           onToggleWeek={(k) => setCollapsedWeeks((s) => toggleKey(s, k))}
           collapsedProjects={collapsedProjects}
           onToggleProject={(k) => setCollapsedProjects((s) => toggleKey(s, k))}
+          completedValues={completedValues}
         />
       ))}
     </div>
@@ -152,6 +165,7 @@ function YearSection({
   onToggleWeek,
   collapsedProjects,
   onToggleProject,
+  completedValues,
 }: {
   yearGroup: YearGroup;
   projects: Project[];
@@ -166,13 +180,15 @@ function YearSection({
   onToggleWeek: (key: string) => void;
   collapsedProjects: Set<string>;
   onToggleProject: (key: string) => void;
+  /** v2.6.20：kind=completed 的 status value 集合（替代硬编码 "done"） */
+  completedValues: Set<string>;
 }) {
   // 任务统计
   const totalTasks = yearGroup.weeks.flatMap((w) => w.projects).flatMap((p) => p.tasks).length;
   const doneCount = yearGroup.weeks
     .flatMap((w) => w.projects)
     .flatMap((p) => p.tasks)
-    .filter((t) => t.status === "done").length;
+    .filter((t) => completedValues.has(t.status)).length;
 
   return (
     <div data-testid={`project-year-${yearGroup.year}`} className="space-y-2">
@@ -216,6 +232,7 @@ function YearSection({
               onToggle={() => onToggleWeek(`w-${yearGroup.year}-${week.week}`)}
               collapsedProjects={collapsedProjects}
               onToggleProject={onToggleProject}
+              completedValues={completedValues}
             />
           ))}
         </div>
@@ -237,6 +254,7 @@ function WeekSection({
   onToggle,
   collapsedProjects,
   onToggleProject,
+  completedValues,
 }: {
   weekGroup: WeekGroup;
   year: number;
@@ -250,11 +268,13 @@ function WeekSection({
   onToggle: () => void;
   collapsedProjects: Set<string>;
   onToggleProject: (key: string) => void;
+  /** v2.6.20：kind=completed 的 status value 集合 */
+  completedValues: Set<string>;
 }) {
   const totalTasks = weekGroup.projects.flatMap((p) => p.tasks).length;
   const doneCount = weekGroup.projects
     .flatMap((p) => p.tasks)
-    .filter((t) => t.status === "done").length;
+    .filter((t) => completedValues.has(t.status)).length;
 
   return (
     <div data-testid={`project-week-${year}-${weekGroup.week}`}>
@@ -296,6 +316,7 @@ function WeekSection({
               onOpenDetail={onOpenDetail}
               isCollapsed={collapsedProjects.has(`p-${year}-${weekGroup.week}-${pg.projectId}`)}
               onToggle={() => onToggleProject(`p-${year}-${weekGroup.week}-${pg.projectId}`)}
+              completedValues={completedValues}
             />
           ))}
         </div>
@@ -316,6 +337,7 @@ function ProjectSection({
   onOpenDetail,
   isCollapsed,
   onToggle,
+  completedValues,
 }: {
   projectGroup: ProjectGroup;
   year: number;
@@ -328,10 +350,12 @@ function ProjectSection({
   onOpenDetail: (taskId: string) => void;
   isCollapsed: boolean;
   onToggle: () => void;
+  /** v2.6.20：kind=completed 的 status value 集合 */
+  completedValues: Set<string>;
 }) {
   const isInbox = projectGroup.projectId === "_inbox";
   const Icon = isInbox ? Inbox : isCollapsed ? Folder : FolderOpen;
-  const doneCount = projectGroup.tasks.filter((t) => t.status === "done").length;
+  const doneCount = projectGroup.tasks.filter((t) => completedValues.has(t.status)).length;
   const total = projectGroup.tasks.length;
   const doneRate = total > 0 ? Math.round((doneCount / total) * 100) : 0;
 
