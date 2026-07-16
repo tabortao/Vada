@@ -377,7 +377,7 @@ mod tests {
                 is_system: Set(1),
                 created_at: Set(now.clone()),
             }
-            .insert(db.as_ref())
+            .insert(&db)
             .await;
         }
         Arc::new(db)

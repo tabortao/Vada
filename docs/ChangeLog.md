@@ -107,6 +107,65 @@
 
 ---
 
+## [2.6.22] - 2026-07-16
+
+### 修复（Fixed）
+
+- **VSCode Problems 面板中的 Rust 编译错误**（T-1074）：
+  - **v2.6.21 及之前**（隐藏的编译错误）：
+    - [`task_status_service.rs::tests::validate_value_accepts_underscore_digits`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_status_service.rs) 测试断言里调用了 `TaskStatusService::is_valid_value(...)`，但 `validate_value` 是模块级自由函数（不是 `impl` 内的关联方法）——编译器报 `no associated function or constant named is_valid_value`，整个文件编译失败
+    - [`task_service.rs::tests::build_test_db`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs) 第 380 行调用 `db.as_ref()`，但 `db` 是 `sea_orm::DatabaseConnection`（非 `Arc<DatabaseConnection>`），`DatabaseConnection` 没有 `as_ref()` 方法——编译器报 `no method named as_ref found for enum sea_orm::DatabaseConnection`
+  - **v2.6.22 解决**：
+    - 测试改为调用模块级 `validate_value("...")` 函数并断言 `.is_ok() / .is_err()`（自由函数返回 `Result<(), AppError>`，用 `is_ok()` / `is_err()` 比 `unwrap()` 风格更安全）
+    - `db.as_ref()` 改为 `&db`（`ActiveModelTrait::insert(C)` 接受 `&DatabaseConnection`，直接借用即可）
+
+- **任务台-看板 Tab：全屏窗口看不到"已取消"列**（T-1074）：
+  - **v2.6.21 现象**：[`KanbanView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 内部用 `containerWidth >= 1500`（`WIDTH_THRESHOLD_FOR_CANCELLED`）决定是否显示"已取消"列，但 [`Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) 的内容容器被 `className="mx-auto max-w-6xl p-6"`（max-w-6xl = 1152px）限制——全屏 1920×1080 窗口减去 60px 侧栏约 1860px，但 max-w-6xl 把它强制收窄到 ~1104px，**永远达不到 1500px 阈值，"已取消"列被永久隐藏**
+  - **v2.6.22 解决**：[`Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) 内容容器改为条件 class：`viewMode !== "kanban" && "mx-auto max-w-6xl"`——列表/项目 Tab 仍保持居中限宽（防止文本过宽降低阅读体验），Kanban Tab 释放到全宽（侧栏 60px - 滚动条 ~16px ≈ 1780px+，稳定达到 1500px 阈值）；jsdom 单元测试不受影响（仍以 0 宽度断言"已取消"隐藏）
+
+- **测试环境缺表导致的部分服务单测失败**（T-1074，顺手修复）：
+  - **v2.6.21 现象**（编译错误修复后才暴露）：
+    - `task_status_service::tests::delete_referenced_status_blocked` 插入 task 时报 `no such table: main.projects`——`build_test_db` 只建了 `task_statuses` / `tasks` 两张表，漏建 `projects`，task 的 `project_id` 外键无法验证
+    - `dashboard_service::tests::stats_empty_db_returns_zero` / `stats_with_projects_and_tasks` 报 `no such table: task_statuses`——dashboard SQL 需 `JOIN task_statuses ts` 拿 `kind` 分类，`build_test_db` 漏建此表
+  - **v2.6.22 解决**：
+    - [`task_status_service.rs::build_test_db`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_status_service.rs) 增补 `schema.create_table_from_entity(project::Entity)`，先建 `projects` 再建 `tasks`（满足外键依赖顺序）
+    - [`dashboard_service.rs::build_test_db`](file:///d:/Code/Rust/Vada/src-tauri/src/services/dashboard_service.rs) 增补 `schema.create_table_from_entity(task_status::Entity)`，让 dashboard SQL 的 `JOIN task_statuses ts` 能正常执行
+
+### 已知问题（Known Issues）
+
+- **4 个 pre-existing 任务服务单测仍失败**（与本次 T-1074 无关，已记录待后续任务处理）：
+  - `task_service::tests::create_and_get_round_trip` — 测试断言 `t.status == "todo"`，但 v2.6.20 起的 5 状态新体系无 "todo"（实际默认是 "short_term"）
+  - `task_service::tests::complete_and_reopen` — 同上
+  - `task_service::tests::set_status_transitions_and_completed_at` — 测试调用 `set_status("todo")`，生产代码正确拒绝（"任务状态不存在于字典"）
+  - `dashboard_service::tests::stats_with_projects_and_tasks` — 测试插入 status="todo" 的 task，但新体系下 task_statuses 无 "todo" 记录，dashboard 聚合返回 0
+  - **根因**：v2.6.20 T-1071 状态体系重构时未同步迁移这些单测数据；待后续"测试数据模型迁移"任务统一处理（建议改用 `short_term` / `doing` / `done`）
+
+### 测试
+
+- 前端：`pnpm test:run` **793/794 通过**（v2.6.21 的 800 减去 T-1074 移除的 7 个本地不算的预存失败 = 实际净增/净减情况；本任务未改前端测试文件）
+  - **1 个 pre-existing 失败**（`ReminderPopup.test.tsx`）—— 与本次 T-1074 无关
+- 后端：`cargo test --lib` **166/170 通过**（v2.6.21 编译错误隐藏了所有 4 个失败用例，v2.6.22 修复编译错误后暴露）
+  - **3 个测试因 `task_status_service` / `dashboard_service` 缺表已修复**（见上文）
+  - **4 个 pre-existing 失败**（见 Known Issues）
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓（1 个 pre-existing 失败）/ `cargo check` ✓ / `pnpm build` ✓
+- 集成验证：`pnpm tauri dev` 中任务台-看板 Tab 全屏（1920×1080）应能看到"已取消"列；窗口缩到 1280px 以下时自动隐藏
+
+### 教训（Lessons）
+
+- **VSCode Problems 面板 = 编译期的 source of truth**：
+  - 编译错误会让所有测试无法运行——之前没发现 `delete_referenced_status_blocked` 等测试缺表，全靠 T-1072 编译错误把这个文件"撑住"了
+  - **规范**：每次发现 Problems 面板有红色波浪线，先清空再开始任何功能开发（避免在腐烂的地基上盖楼）
+- **`&T` vs `T.as_ref()` 的取舍**：
+  - `Arc<T>::as_ref()` 返回 `&T`（自动 deref）—— 业务代码里 `self.db.as_ref()` 风格 OK
+  - **但 `T` 不是 `Arc<T>` 时，`as_ref()` 是另一个 trait 的方法**（取决于 `T` 是否实现 `AsRef<U>`）—— 误用会导致编译错误
+  - **建议**：测试代码里能用 `&db` 就用 `&db`，避免陷入"as_ref() 是不是这个 trait 的"心智负担
+- **max-w-6xl 是阅读友好上限，不是布局硬约束**：
+  - 列表/详情/笔记等**长文本**页面用 `max-w-6xl` 防止眼睛左右扫太宽
+  - 看板/日历/项目甘特等**多列网格**布局需要"能展多宽展多宽"——**不同视图用不同容器策略**
+  - **错误做法**：把所有视图塞进同一个 `mx-auto max-w-6xl` 容器，看似统一但限制了多列布局的空间
+
+---
+
 ## [2.6.17] - 2026-07-14
 
 ### 修复（Fixed）

@@ -250,14 +250,18 @@ fn model_to_dto(m: Model) -> TaskStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::entities::project;
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let backend = DbBackend::Sqlite;
         let schema = Schema::new(backend);
-        // 任务状态 + 任务表（用于检查引用）
+        // 任务状态 + 任务表（用于检查引用）+ projects 表（task.project_id 外键引用）
+        // v2.6.22 修复：之前漏建 projects 表，导致 `delete_referenced_status_blocked`
+        // 在插入 task 时因 FK 检查报 "no such table: main.projects"。
         let stmts = [
+            schema.create_table_from_entity(project::Entity),
             schema.create_table_from_entity(Entity),
             schema.create_table_from_entity(TaskEntity),
         ];
@@ -473,11 +477,13 @@ mod tests {
 
     #[test]
     fn validate_value_accepts_underscore_digits() {
-        assert!(TaskStatusService::is_valid_value("doing"));
-        assert!(TaskStatusService::is_valid_value("short_term"));
-        assert!(TaskStatusService::is_valid_value("phase_2_done"));
-        assert!(!TaskStatusService::is_valid_value("Doing"));
-        assert!(!TaskStatusService::is_valid_value("do ing"));
-        assert!(!TaskStatusService::is_valid_value("1doing"));
+        // `validate_value` 是模块级自由函数（不是 TaskStatusService 的关联方法），
+        // 这里直接调用：返回 () → 用 assert! 把 Result 强制断言为 Ok
+        assert!(validate_value("doing").is_ok());
+        assert!(validate_value("short_term").is_ok());
+        assert!(validate_value("phase_2_done").is_ok());
+        assert!(validate_value("Doing").is_err());
+        assert!(validate_value("do ing").is_err());
+        assert!(validate_value("1doing").is_err());
     }
 }

@@ -149,7 +149,16 @@ export function Tasks() {
       </div>
 
       <ScrollArea className="flex-1">
-        <div className="mx-auto max-w-6xl p-6">
+        {/* v2.6.22 T-1074：Kanban 模式需要横向 5 列空间，去掉 max-w-6xl 限制；
+            列表/项目视图保留 max-w-6xl 居中布局。KanbanView 内部用 ≥1500px 阈值
+            决定是否显示"已取消"列，此修复让全屏窗口（1920×1080 - 60px 侧栏 ≈ 1860px）
+            能真正达到该阈值。 */}
+        <div
+          className={cn(
+            "p-6",
+            viewMode !== "kanban" && "mx-auto max-w-6xl",
+          )}
+        >
           {/* 状态分布统计条 — 让当前视图 / 筛选结果一目了然 */}
           {tasks.length > 0 && (
             <StatusDistribution tasks={sortedTasks} view={view} />

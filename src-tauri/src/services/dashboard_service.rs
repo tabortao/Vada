@@ -252,7 +252,7 @@ async fn scalar_two(db: &DatabaseConnection, sql: &str) -> CmdResult<(i64, i64)>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::{project, task};
+    use crate::db::entities::{project, task, task_status};
     use sea_orm::{ActiveModelTrait, DbBackend, Schema, Set};
     use sea_orm::ConnectionTrait;
 
@@ -260,9 +260,11 @@ mod tests {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let backend = DbBackend::Sqlite;
         let schema = Schema::new(backend);
+        // v2.6.22 修复：补建 task_statuses 表（dashboard SQL 需 JOIN ts.kind 分类 active/completed/cancelled）
         for stmt in [
             schema.create_table_from_entity(project::Entity),
             schema.create_table_from_entity(task::Entity),
+            schema.create_table_from_entity(task_status::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
