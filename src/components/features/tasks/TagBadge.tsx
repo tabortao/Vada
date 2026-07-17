@@ -1,10 +1,15 @@
 /**
- * 标签徽章（v2.6.23 T-1077）
+ * 标签徽章（v2.6.23 T-1077 → T-1078 文字色修复）
  *
  * - 底纹：color + 18% alpha（lightenColor）
- * - 文字：color 本身（饱和度保留）
+ * - 文字：**深色**（接近黑色 #111827）— 浅底纹上保证可读性
+ *   v2.6.22 之前用 `color: tag.color` 让文字色和底纹同色，在浅色标签上几乎看不清
  * - emoji + name
  * - 可选 onClick / onRemove
+ *
+ * v2.6.23 T-1078 修复（用户反馈 #2）：
+ * - **之前**：文字色 = `tag.color`（与底纹同色），在浅色标签上完全看不清
+ * - **现在**：文字色 = `#111827`（深色），保证可读性
  */
 
 import { X } from "lucide-react";
@@ -32,7 +37,7 @@ export function TagBadge({ tag, size = "sm", onClick, onRemove, className }: Pro
         onClick && "cursor-pointer hover:opacity-80",
         className,
       )}
-      style={{ backgroundColor: bg, color: tag.color }}
+      style={{ backgroundColor: bg, color: "#111827" }}
       onClick={onClick}
       data-testid={`tag-badge-${tag.id}`}
     >

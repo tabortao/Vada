@@ -30,9 +30,10 @@ describe("TagBadge", () => {
     expect(screen.getByText("编程")).toBeInTheDocument();
     const badge = screen.getByTestId("tag-badge-t1");
     // 底纹 = color + 18% alpha（lightenColor）
+    // 文字色 = #111827（v2.6.23 T-1078：深色，浅底纹上保证可读性；之前是 color: tag.color 同色看不清）
     expect(badge).toHaveStyle({
       backgroundColor: "rgba(91, 91, 214, 0.18)",
-      color: "rgb(91, 91, 214)",
+      color: "rgb(17, 24, 39)",
     });
   });
 

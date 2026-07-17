@@ -147,7 +147,7 @@ export function TagSuggestPopover({ open, query, tags, onSelect, onCreate, onClo
             <span className="flex-1 truncate">{tag.name}</span>
             <span
               className="rounded-full px-1.5 text-[10px]"
-              style={{ backgroundColor: lightenColor(tag.color, 0.18), color: tag.color }}
+              style={{ backgroundColor: lightenColor(tag.color, 0.18), color: "#111827" }}
             >
               {tag.parent_id ? "子" : "根"}
             </span>

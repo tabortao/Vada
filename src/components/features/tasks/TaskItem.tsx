@@ -193,10 +193,11 @@ export function TaskItem({
             {task.title}
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-            {/* 状态徽章：v2.6.20 用动态 color / icon / label */}
+            {/* 状态徽章：v2.6.20 用动态 color / icon / label
+                v2.6.23 T-1078：文字色改为深色 #111827（之前 color: disp.color 在浅色状态上完全看不清） */}
             <span
               className="inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium"
-              style={{ background: `${disp.color}26`, color: disp.color }}
+              style={{ background: `${disp.color}26`, color: "#111827" }}
               title={`状态: ${disp.label}`}
               data-testid="task-status-badge"
             >

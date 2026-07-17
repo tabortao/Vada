@@ -33,6 +33,43 @@
 
 ### 修复（Fixed）
 
+- **任务台-任务输入框：`#xxx` 标签选择后保留 # 文本、不显示右侧 chip**（T-1078，用户反馈 #1）：
+  - **v2.6.23 现象**：用户输入 `#收藏 测试标签功能` → 弹窗弹出 → 点选标签 → 文本框中 `#收藏` 被剥离、右侧出现 `#收藏` chip → 用户感觉"标签出现在了输入框的右侧，输入框中还有一个#"
+  - **v2.6.23 解决**：[`TaskInputBar.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 重构：
+    - `handleSelectTag` / `handleCreateTag` 不再调用 `stripTagFromValue`，**input 文本保留不动**
+    - 删除 `pendingTag` state + `pendingBadge` chip + `pendingTag` 提示文字
+    - `submit` 函数统一用 [`parseHashInput()`](file:///d:/Code/Rust/Vada/src/lib/tags.ts) 解析行尾 `#xxx` → 提取 `tagName` + `title`
+  - **新工作流**：输入 `#Code 编程任务` + Enter → 创建"编程任务"任务，标签"Code"（不弹窗，直接回车即可）
+  - **测试更新**：[`TaskInputBar.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx) 改写 2 个用例，覆盖"选完标签后 input 文本保留 + Enter 解析提交"
+
+- **任务卡片-状态徽章 + 标签徽章：文字色改为深色**（T-1078，用户反馈 #2）：
+  - **v2.6.23 现象**：用户报告"任务状态、热门标签的文字看不清"——根因是文字色 = `tag.color` / `disp.color`（与底纹同色），在浅色标签/状态上完全无法阅读
+  - **v2.6.23 解决**：所有用同色作文字色 + 浅色作底纹的地方，**文字色统一改为深色 `#111827`**：
+    - [`TagBadge.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagBadge.tsx) — 标签徽章（任务卡片上的标签 chip）
+    - [`TagSuggestPopover.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx) — 弹窗里"子/根"角标
+    - [`TaskItem.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) — 任务状态徽章（`task-status-badge`）
+  - **测试更新**：[`TagBadge.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TagBadge.test.tsx) 断言改为 `color: "rgb(17, 24, 39)"`
+
+- **Emoji 选择器：扩充 emoji 数量 + 修复 ZWJ 复合 emoji 渲染成两个图标**（T-1078，用户反馈 #3 二次修复）：
+  - **现象 A**：用户报告"导航员、厨师（🧑‍🍳）等点击后会出现两个图标"
+  - **现象 B**：emoji 数量还是太少
+  - **现象 A 的真实根因（关键洞察）**：**ZWJ (Zero-Width Joiner) 复合 emoji** 在 Windows Tauri webview 字体**不支持 ZWJ 序列**，会渲染成多个独立 emoji：
+    - `🧑‍🍳` (U+1F9D1 + U+200D + U+1F373) → 渲染成 `🧑🍳` 看起来像两个图标
+    - `🧑‍💻` / `🧑‍🎨` / `🧑‍🔧` / `🧑‍🚀` / `🧑‍🎤` / `👨‍💼` / `👩‍🏫` 全部受影响
+  - **v2.6.23 解决**：[`EmojiPicker.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tags/EmojiPicker.tsx) 第四次迭代：
+    - **移除所有 ZWJ 复合 emoji**，统一改用**单 codepoint emoji**（语义相关）：
+      - `🧑‍🍳` (厨师) → `🍳` (煎蛋 + 厨)
+      - `🧑‍💻` (程序员) → `💻` (笔记本)
+      - `🧑‍🚀` (宇航员/导航员) → `🚀` (火箭) / `🧭` (指南针/导航)
+      - `🧑‍🎨` (设计师) → `🎨` (调色板)
+      - `🧑‍🔧` (维修) → `🛠️` (工具)
+      - `🧑‍🎤` (歌手) → `🎤` (麦克风)
+      - `👨‍💼` (白领) → `💼` (公文包)
+      - `👩‍🏫` (老师) → `📚` (书本)
+    - **扩充数量**：分类 6 → **9**（新增**活动 / 物体 / 旅行**），每类 18 → **24**，总 **~216 个 emoji**
+  - **后续如果要支持完整 ZWJ 复合 emoji**：需在 Tauri 端打包 Noto Color Emoji 字体（issue tracker 后续优化）
+  - **前次修复概要**（v2.6.23 #3 第一次，已被二次修复覆盖）：emoji 每类 8 → 18 个 + 修复 ⭐ 重复 key 冲突 + `Map<char, entry>` 去重 + React key 改用 `${activeCategory}-${e.char}` 形式
+
 - **`db/migrations.rs::MIGRATIONS` 漏注册 3 个迁移，导致标签功能运行时 `no such column: tags.icon`**（T-1078，hotfix）：
   - **v2.6.23 现象**：用户首次新建标签时后端抛错 `数据库错误: Query Error: error returned from database: (code: 1) no such column: tags.icon`
   - **v2.6.22 根因**：[`migrations.rs::MIGRATIONS`](file:///d:/Code/Rust/Vada/src-tauri/src/db/migrations.rs) 数组只注册到 `0011_task_statuses`，**漏掉** `0012_task_statuses_macaron` / `0013_task_statuses_pastel_v2` / `0014_tags_v2` —— 迁移 SQL 文件存在但 Rust 端没 `include_str!` 进来

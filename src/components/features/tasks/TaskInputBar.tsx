@@ -1,15 +1,16 @@
 /**
- * 任务输入框（v2.6.23 T-1077）
+ * 任务输入框（v2.6.23 T-1077 → T-1078 重构）
  *
  * 功能：
  * - 输入 `#xxx` 触发 TagSuggestPopover（行尾匹配）
- * - 弹窗选择 / 创建标签后，把 `#xxx` 从输入框中剥离，保留 title
- * - 回车提交时，若有 pending tag，则 `tag_ids: [pendingId]`
+ * - 弹窗选择 / 创建标签后，**保留**输入框中的 `#xxx` 文本（不让用户觉得"标签被吃了"）
+ * - 回车提交时，**统一**用 `parseHashInput` 解析行尾 `#xxx` → 提取 title + tag_id
  *
- * 行为细节：
- * - `#` 必须在行尾（前面是空格或行首）；中段 `#xxx` 不会触发弹窗
- * - 仅 `#xxx` 无 title 时，提交会提示"标签后需要任务标题"
- * - 弹窗打开时回车由 popover 内部处理（↑/↓ + Enter）；不被外层 input 拦截
+ * v2.6.23 T-1078 行为变更（用户反馈 #1）：
+ * - **之前**：选完标签后，`#xxx` 文本从 input 中被剥离，input 右侧显示 `#xxx` chip（pendingBadge）
+ *   → 用户感觉"标签出现在了输入框的右侧，输入框中还有一个#"
+ * - **现在**：选完标签后，input 中的 `#xxx` 文本**保留不动**，回车时再统一解析
+ *   → 符合用户原话："输入 `#收藏 测试标签功能`，任务框中应正常显示 `#收藏 测试标签功能`"
  */
 
 import { useState, useRef, useCallback } from "react";
@@ -24,7 +25,7 @@ import {
 } from "@/components/ui/select";
 import { useTags, useCreateTag } from "@/hooks/useTags";
 import { TagSuggestPopover } from "@/components/features/tasks/TagSuggestPopover";
-import { detectTagTrigger, isValidTagName } from "@/lib/tags";
+import { detectTagTrigger, parseHashInput, isValidTagName } from "@/lib/tags";
 import { toast } from "sonner";
 import type { Project } from "@/types/project";
 import type { TaskInput } from "@/types/task";
@@ -45,7 +46,6 @@ export function TaskInputBar({ projects, onCreate }: Props) {
   // 标签选择 popover 状态
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
-  const [pendingTag, setPendingTag] = useState<Tag | null>(null);
   // input 元素的引用，用于在外层点击触发 popover 聚焦
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -67,36 +67,22 @@ export function TaskInputBar({ projects, onCreate }: Props) {
   }, [popoverOpen]);
 
   /**
-   * 从输入框 value 中移除行尾的 `#xxx` 段，剩余文本作为 title
-   *
-   * `#Code 编程任务` → 移除 `#Code ` → `编程任务`
-   * `#Code`         → 移除 `#Code` → ``
+   * v2.6.23 T-1078：选完标签后**不再剥离** input 文本
+   * - 之前：stripTagFromValue + setTitle(stripped) + setPendingTag → 用户看到 "右侧多出一个 chip"
+   * - 现在：仅关闭弹窗，input 文字保持原样 `#收藏 测试标签功能`
+   * - 回车时由 `parseHashInput` 统一解析
    */
-  const stripTagFromValue = (value: string): { stripped: string; tagName: string | null } => {
-    const m = value.match(/(?:\s|^)#(\S+)\s*$/);
-    if (!m) return { stripped: value, tagName: null };
-    const tagName = m[1];
-    // m[0] 是匹配到的整段（含前面的空格或行首），从 value 中删掉
-    const start = m.index ?? 0;
-    const stripped = (value.slice(0, start) + value.slice(start + m[0].length)).trimEnd();
-    return { stripped, tagName };
-  };
-
-  /** TagSuggestPopover 选中已有 tag：把 `#xxx` 从 input 中剥离，记录 pendingTagId */
   const handleSelectTag = useCallback(
-    (tag: Tag) => {
-      const { stripped } = stripTagFromValue(title);
-      setTitle(stripped);
-      setPendingTag(tag);
+    (_tag: Tag) => {
       setPopoverOpen(false);
       setTagQuery("");
       // 重新聚焦到 input
       requestAnimationFrame(() => inputRef.current?.focus());
     },
-    [title],
+    [],
   );
 
-  /** TagSuggestPopover 创建新 tag：调接口，剥离 `#xxx` 文本 */
+  /** v2.6.23 T-1078：创建新标签后同样不剥离文本（仅记录到缓存，submit 时用） */
   const handleCreateTag = useCallback(
     async (name: string): Promise<Tag> => {
       if (!isValidTagName(name)) {
@@ -108,72 +94,61 @@ export function TaskInputBar({ projects, onCreate }: Props) {
         scope: "task",
         parent_id: null,
       });
-      const { stripped } = stripTagFromValue(title);
-      setTitle(stripped);
-      setPendingTag(newTag);
       setPopoverOpen(false);
       setTagQuery("");
       requestAnimationFrame(() => inputRef.current?.focus());
       return newTag;
     },
-    [createTag, title],
+    [createTag],
   );
 
+  /**
+   * 提交任务：统一用 `parseHashInput` 解析行尾 `#xxx`
+   *
+   * 输入：可能是 `测试标签功能` 或 `#收藏 测试标签功能` 或 `#编程`
+   * 输出：{ finalTitle, useTagId }
+   */
   const submit = async () => {
     const raw = title.trim();
     if (!raw) return;
 
-    // 若 input 还包含 #xxx（用户没选弹窗直接 Enter），走 split 逻辑
-    let finalTitle = raw;
+    const { tag: tagName, title: titleFromHash } = parseHashInput(raw);
+
+    // 仅有 #xxx 无 title：提示用户补充
+    if (tagName && !titleFromHash) {
+      toast.error("标签后需要任务标题（例：#收藏 测试任务）");
+      return;
+    }
+
+    let finalTitle: string;
     let useTagId: string | null = null;
 
-    if (pendingTag) {
-      // 已经选了 tag，raw 就是纯 title
-      finalTitle = raw;
-      useTagId = pendingTag.id;
-    } else {
-      // 兜底：解析 raw 中的 #xxx
-      const hashMatch = raw.match(/(?:\s|^)#(\S+)(\s+[\s\S]+)?$/);
-      if (hashMatch) {
-        const tagName = hashMatch[1];
-        const titleAfter = (hashMatch[2] ?? "").trim();
-        if (!titleAfter) {
-          toast.error("标签后需要任务标题");
+    if (tagName) {
+      // 解析出有标签，title 来自 titleFromHash（已 trim）
+      finalTitle = titleFromHash!;
+      // 查找或创建标签
+      let tag = tags.find((t) => t.name === tagName);
+      if (!tag) {
+        if (!isValidTagName(tagName)) {
+          toast.error(`标签名包含禁用字符: ${tagName}`);
           return;
         }
-        // 命中已有 tag / 否则静默创建
-        let tag = tags.find((t) => t.name === tagName);
-        if (!tag) {
-          if (!isValidTagName(tagName)) {
-            toast.error(`标签名包含禁用字符: ${tagName}`);
-            return;
-          }
-          try {
-            tag = await createTag.mutateAsync({
-              name: tagName,
-              color: DEFAULT_TAG_COLOR,
-              scope: "task",
-              parent_id: null,
-            });
-          } catch (e) {
-            toast.error(`标签创建失败：${e}`);
-            return;
-          }
+        try {
+          tag = await createTag.mutateAsync({
+            name: tagName,
+            color: DEFAULT_TAG_COLOR,
+            scope: "task",
+            parent_id: null,
+          });
+        } catch (e) {
+          toast.error(`标签创建失败：${e}`);
+          return;
         }
-        // 移除行尾 #xxx 段
-        const hashStart = hashMatch.index ?? 0;
-        const hashLen = hashMatch[0].length;
-        finalTitle = (raw.slice(0, hashStart) + raw.slice(hashStart + hashLen)).trimEnd();
-        // titleAfter 已经在 finalTitle 里了；上面 regex 已经把 #xxx + 后面的空格保留
-        // 实际上 hashMatch[0] = "#xxx 编程任务"（包括后面的空格 + title），
-        // 所以 finalTitle 会包含 titleAfter，但会去掉前导空格部分。修正：
-        finalTitle = (raw.slice(0, hashStart) + titleAfter).trim();
-        useTagId = tag.id;
-      } else {
-        // 没有 #，老行为
-        finalTitle = raw;
-        useTagId = null;
       }
+      useTagId = tag.id;
+    } else {
+      // 无 # 段：原样作为 title
+      finalTitle = raw;
     }
 
     if (!finalTitle) {
@@ -191,7 +166,6 @@ export function TaskInputBar({ projects, onCreate }: Props) {
         tag_ids: useTagId ? [useTagId] : undefined,
       });
       setTitle("");
-      setPendingTag(null);
     } finally {
       setSubmitting(false);
     }
@@ -202,31 +176,6 @@ export function TaskInputBar({ projects, onCreate }: Props) {
     setPopoverOpen(false);
     setTagQuery("");
   }, []);
-
-  // 暂存 tag 时，在 input 后面显示一个小 chip
-  const pendingBadge = pendingTag ? (
-    <span
-      className="ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
-      style={{
-        backgroundColor: `rgba(167, 216, 240, 0.18)`,
-        color: pendingTag.color,
-      }}
-      data-testid="task-input-pending-tag"
-    >
-      {pendingTag.icon && <span aria-hidden>{pendingTag.icon}</span>}
-      <span>#{pendingTag.name}</span>
-      <button
-        type="button"
-        onClick={() => setPendingTag(null)}
-        className="ml-0.5 text-muted-foreground hover:text-foreground"
-        title="移除暂存标签"
-        data-testid="task-input-pending-tag-remove"
-        aria-label="移除暂存标签"
-      >
-        ✕
-      </button>
-    </span>
-  ) : null;
 
   return (
     <div className="flex flex-col gap-1">
@@ -261,7 +210,6 @@ export function TaskInputBar({ projects, onCreate }: Props) {
             onClose={handlePopoverClose}
           />
         </div>
-        {pendingBadge}
         <Select value={projectId} onValueChange={setProjectId}>
           <SelectTrigger className="w-[160px]" data-testid="task-input-project-select">
             <SelectValue placeholder="选择项目" />
@@ -284,11 +232,7 @@ export function TaskInputBar({ projects, onCreate }: Props) {
           添加
         </Button>
       </div>
-      {pendingTag && (
-        <p className="text-[10px] text-muted-foreground" data-testid="task-input-pending-hint">
-          已暂存标签 <span className="font-medium">#{pendingTag.name}</span>，回车即可创建带此标签的任务
-        </p>
-      )}
     </div>
   );
 }
+
