@@ -1,22 +1,24 @@
 /**
- * 任务输入框（v2.6.23 T-1078 第三次重构）
+ * 任务输入框（v2.6.24 T-1079 第七次重构）
  *
- * 用户需求（v2.6.23 第三次重构）：
- * 1. 输入 `#` → 弹窗弹出，**下拉选择标签**（不搜索）—— 显示所有标签
- * 2. 点击标签 → input 末尾**追加** `#标签名`
+ * 用户需求（v2.6.24 第七次重构）：
+ * 1. 输入 `#` → 弹窗弹出，**按输入字符筛选**标签（如「#标」筛出「标签a / 标签b」）
+ * 2. 点击标签 → input 末尾**追加** `#标签名` + **一个空格**（光标停在空格后）
  * 3. 直接输入 `#标签A` + Enter → 自动创建标签"标签A"（无 title 时弹 toast）
  * 4. 直接输入 `标签A/子标签a` + Enter → 创建任务 + 一级标签"标签A" + 二级标签"子标签a"
  * 5. 直接输入 `#标签A 任务测试` + Enter → 创建任务"任务测试"，标签"标签A"
- * 6. 输入普通文字 + Enter → 创建任务（无标签）
+ * 6. 输入 `<前文> #标签A <后文>` + Enter → 创建任务"<前文> <后文>"，标签"标签A"（文内标签）
+ * 7. 输入 `<前文> #标签A` + Enter → 创建任务"<前文>"，标签"标签A"（末尾标签）
+ * 8. 输入普通文字 + Enter → 创建任务（无标签）
  *
  * 关键逻辑：
  * - `detectTagTrigger(text)` 检测行尾 `(?:\s|^)#\S*` 模式 → 弹窗
- * - 选标签 → `appendHashToTitle(title, tagName)` 把 `#tagName` 拼到末尾
- * - 提交 → `parseHashInput(text)` 解析（支持 #xxx / A/a / 普通 title）
+ * - 选标签 → `appendHashToTitle(title, tagName)` 把 `#tagName ` 拼到末尾（带一个空格）
+ * - 提交 → `parseHashInput(text)` 解析（支持 7 种格式：#xxx / A/a / 文内 #xxx / 末尾 #xxx / 普通 title）
  * - 标签不存在 → 静默创建（一级或二级，根据 parent）
  */
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,9 +52,30 @@ export function TaskInputBar({ projects, onCreate }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  /**
+   * 标记"刚刚由弹窗选中了标签"——用于在 useEffect 中显式把光标设到末尾
+   * 背景：单纯 `focus()` 在 Tauri webview / Radix Popover 关闭时偶发会让光标回到位置 0
+   * 解决：`setSelectionRange(value.length, value.length)` 强制钉在末尾
+   */
+  const justSelectedTagRef = useRef(false);
 
   const { data: tags = [] } = useTags();
   const createTag = useCreateTag();
+
+  /**
+   * 选中标签后（title 因 setState 变化时）把光标显式设到 value 末尾
+   * - 仅当 `justSelectedTagRef.current === true` 时触发，避免误伤用户正常输入
+   * - 必须在 useEffect 内（DOM 已提交），不能放在 handleSelectTag 同步代码里
+   */
+  useEffect(() => {
+    if (!justSelectedTagRef.current) return;
+    justSelectedTagRef.current = false;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
+  }, [title]);
 
   /** 输入框文字变化时，检测是否进入 `#` 触发模式（行尾 `(?:\s|^)#\S*`） */
   const handleChange = useCallback((value: string) => {
@@ -70,9 +93,10 @@ export function TaskInputBar({ projects, onCreate }: Props) {
   }, [popoverOpen]);
 
   /**
-   * 选完标签后把 `#标签名` 拼接到 input 末尾
+   * 选完标签后把 `#标签名 `（带一个空格）拼接到 input 末尾
    * - 如果末尾已经有 `#xxx` 段（含独立 `#xxx` 起始）→ 替换为新标签
-   * - 否则 → 追加 ` #标签名`（前面带空格）
+   * - 否则 → 追加 ` #标签名 `
+   * - **末尾固定追加一个空格**（用户可立即继续输入任务名，光标停在空格后）
    *
    * 设计要点：
    * - 正则同时匹配 `xx #yyy`（行中带空格的尾部 hash 段）与 `xx#yyy` / `#yyy`（行尾直接 # 起始）
@@ -82,12 +106,13 @@ export function TaskInputBar({ projects, onCreate }: Props) {
     // 检查末尾是否已有 `#xxx` 段（允许前导空格或行首直接 # 起始）
     // 捕获组 1：前导文本；捕获组 2：末尾的 `#xxx` 段（可能为空）
     const m = currentTitle.match(/(.*?)(\s#\S*|#\S*)?$/);
-    if (m && m[2]) {
+    const base = m && m[2]
       // 替换末尾的 `#xxx` 段：trim 处理 m[1] 为空时多出的前导空格
-      return (m[1] + ` #${tagName}`).trim();
-    }
-    // 末尾无 `#xxx` → 追加
-    return (currentTitle + ` #${tagName}`).trimEnd();
+      ? (m[1] + ` #${tagName}`).trim()
+      // 末尾无 `#xxx` → 追加
+      : (currentTitle + ` #${tagName}`).trimEnd();
+    // 末尾固定追加一个空格：用户可立即输入任务名，光标默认停在末尾（空格后）
+    return base + " ";
   }, []);
 
   const handleSelectTag = useCallback(
@@ -95,8 +120,8 @@ export function TaskInputBar({ projects, onCreate }: Props) {
       setTitle((t) => appendHashToTitle(t, tag.name));
       setPopoverOpen(false);
       setTagQuery("");
-      // 重新聚焦到 input
-      requestAnimationFrame(() => inputRef.current?.focus());
+      // 标记"刚选了标签"——useEffect 监听到 title 变化时把光标设到末尾
+      justSelectedTagRef.current = true;
     },
     [appendHashToTitle],
   );

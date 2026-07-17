@@ -149,6 +149,31 @@ describe("parseHashInput", () => {
     });
   });
 
+  // v2.6.24 T-1079：弹窗选标签后 input 末尾带空格，光标停在空格后
+  it("#xxx + 尾随空格（无 title）→ 弹 toast 提示需 title", () => {
+    expect(parseHashInput("#标签a ")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: null,
+    });
+  });
+
+  it("#xxx + 尾随空格 + title → tag + title（normalize 掉前导空格）", () => {
+    expect(parseHashInput("#标签a  测试标签正常")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: "测试标签正常",
+    });
+  });
+
+  it("A/a + 尾随空格（无 title）→ 父子标签 + null title", () => {
+    expect(parseHashInput("标签A/子标签a ")).toEqual({
+      tag: "子标签a",
+      parentTag: "标签A",
+      title: null,
+    });
+  });
+
   // v2.6.23 T-1078 第三次升级：A/a 一级/二级标签格式
   it("A/a + 空格 + title → 父子标签 + title", () => {
     expect(parseHashInput("标签A/子标签a 任务测试")).toEqual({
@@ -180,6 +205,93 @@ describe("parseHashInput", () => {
       tag: null,
       parentTag: null,
       title: "标签A/#子标签a 任务",
+    });
+  });
+
+  // v2.6.24 T-1079 第六次升级：标签在末尾 <text> #<tag>
+  it("末尾 #xxx 形式（用户原话）：'我是来测试标签的 #标签a'", () => {
+    expect(parseHashInput("我是来测试标签的 #标签a")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: "我是来测试标签的",
+    });
+  });
+
+  it("末尾 #xxx + 多个空格", () => {
+    expect(parseHashInput("hello world  #urgent")).toEqual({
+      tag: "urgent",
+      parentTag: null,
+      title: "hello world",
+    });
+  });
+
+  it("末尾 #xxx（无前导 text）→ 不匹配末尾形式（被 #xxx 开头形式截胡）", () => {
+    // 仅 #标签a（无前导 text）由第一个 #xxx 形式处理
+    expect(parseHashInput("#标签a")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: null,
+    });
+  });
+
+  // v2.6.24 T-1079 第七次升级：标签在文内 <text1> #<tag> <text2>
+  it("文内 #xxx 形式（用户原话）：'我是来测试标签的 #标签a 文内标签'", () => {
+    expect(parseHashInput("我是来测试标签的 #标签a 文内标签")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: "我是来测试标签的 文内标签",
+    });
+  });
+
+  it("文内 #xxx 形式：英文 + 空格 + #tag + 空格 + 英文", () => {
+    expect(parseHashInput("hello #urgent world")).toEqual({
+      tag: "urgent",
+      parentTag: null,
+      title: "hello world",
+    });
+  });
+
+  it("文内 #xxx 形式：短前文 + #tag + 短后文（升级前会被降级为普通 title）", () => {
+    // v2.6.24 第七次升级前：`我 #标签a 又回来了` 被识别为普通 title（无标签）
+    // v2.6.24 第七次升级后：识别为文内 #xxx，tag="标签a", title="我 又回来了"
+    expect(parseHashInput("我 #标签a 又回来了")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: "我 又回来了",
+    });
+  });
+
+  it("文内 #xxx 形式：多个 # 时仅取第一个", () => {
+    // `a #x b #y` → text1="a", tag="x", text2="b #y"（第一个 #x 满足前后都有内容）
+    expect(parseHashInput("a #x b #y")).toEqual({
+      tag: "x",
+      parentTag: null,
+      title: "a b #y",
+    });
+  });
+
+  it("文内 #xxx 形式：多个空格被 trim 为单个", () => {
+    expect(parseHashInput("前文   #标签a    后文")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: "前文 后文",
+    });
+  });
+
+  it("文内 #xxx 形式：去掉行首行尾空白后仍正确", () => {
+    expect(parseHashInput("  前文 #标签a 后文  ")).toEqual({
+      tag: "标签a",
+      parentTag: null,
+      title: "前文 后文",
+    });
+  });
+
+  it("文内 #xxx 形式：# 紧贴前文（无空格）→ 降级为普通 title", () => {
+    // `#` 前后必须有空格，否则不识别为标签
+    expect(parseHashInput("前文#标签a 后文")).toEqual({
+      tag: null,
+      parentTag: null,
+      title: "前文#标签a 后文",
     });
   });
 });

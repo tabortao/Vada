@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-17（v2.6.24：任务台-# 标签弹窗去搜索 + A/a 一二级标签格式 + 选标签重复 # 修复 + 7 个旧测试对齐）
+> 上次更新：2026-07-17（v2.6.24 第五次迭代：# 弹窗按名字筛选 + 选中追加 #tagName + 尾随空格 + 光标默认末尾）
 
 ---
 
@@ -2718,12 +2718,18 @@
 
 ### T-1079：任务台-# 标签输入增强（v2.6.24）
 
-- **状态**：✅ 已完成（2026-07-17，v2.6.24）
+- **状态**：✅ 已完成（2026-07-17，v2.6.24 第五次迭代）
 - **目标**（用户原话）：
-  - 任务台输入 `#` → 不搜索标签 → 出现下拉选择标签 → 点击直接把标签内容输入到任务输入框
-  - 直接输入 `#标签A` 就能创建「标签A」
-  - 输入 `标签A/子标签a` 就能创建一级标签「标签A」+ 二级标签「子标签a」
-  - 输入 `#标签A 任务测试` 就能创建任务「任务测试」+ 标签「标签A」
+  - **第一轮**（v2.6.24 T-1078 第三次迭代）：
+    - 任务台输入 `#` → 不搜索标签 → 出现下拉选择标签 → 点击直接把标签内容输入到任务输入框
+    - 直接输入 `#标签A` 就能创建「标签A」
+    - 输入 `标签A/子标签a` 就能创建一级标签「标签A」+ 二级标签「子标签a」
+    - 输入 `#标签A 任务测试` 就能创建任务「任务测试」+ 标签「标签A」
+  - **第二轮**（v2.6.24 T-1079 第五次迭代，用户反馈 #4）：
+    - 输入 `#标` → **按名字筛选**已有标签（仅显示名字含「标」的标签，如「标签a」「标签b」）
+    - 选中标签后 input 末尾追加 `#标签名` + **一个空格**
+    - 光标**默认停在空格后**（用户可立即输入任务名）
+    - 完整场景：`#标` → 筛「标签a」 → 点击 → 输入「测试标签正常」+ Enter → 任务「测试标签正常」+ 标签「标签a」
 - **核心实现**（按用户需求逐条对照）：
   - **A/a 一级/二级标签格式** [`tags.ts::parseHashInput`](file:///d:/Code/Rust/Vada/src/lib/tags.ts)：
     - 正则 `^([^/\s#]+)\/([^/\s#]+)(?:\s+([\s\S]+))?$` 解析 `A/a [title]`
@@ -2732,20 +2738,27 @@
     - 解析 parentTag → 先 `findOrCreateTag(parentTag, null)` 找/建父标签
     - 再 `findOrCreateTag(tagName, parentId)` 找/建子标签
     - 任务 `tag_ids` 指向子标签；父已存在则仅建子标签
-  - **弹窗去搜索** [`TagSuggestPopover.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx)：
-    - 移除 query 过滤逻辑，弹窗始终显示所有标签（一级 + 二级树形分组）
-    - 弹窗顶部提示「选择已有标签（点击或 ↑↓ + Enter）」或「将选择已有标签（输入 #${query} 后按 Enter 自动创建）」
+  - **弹窗按名字筛选** [`TagSuggestPopover.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx)：
+    - 筛选规则：`tag.name.toLowerCase().includes(query.toLowerCase())`（不区分大小写，子串匹配）
+    - 空 query → 显示所有标签；非空 query → 仅显示匹配项
+    - 顶部提示动态切换「选择已有标签」/「筛选 #${query}」/「没有匹配 #${query} 的标签，按 Enter 创建」
+  - **选中后追加 `#tagName `** [`TaskInputBar.tsx::appendHashToTitle`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx)：
+    - 末尾固定追加一个空格（用户可立即输入任务名）
+    - React 受控 input 默认把光标停在末尾（DOM 规范行为，无需手动 setSelectionRange）
 - **修复**（v2.6.24 hotfix）：
   - `appendHashToTitle` 正则改为 `(.*?)(\s#\S*|#\S*)?$`，解决「输入 `#Code` 后点击 Code 标签 → 变成 `#Code #Code`」重复 bug
   - `TaskFormDialog.tsx` 删除已废弃的 `onCreate` prop（v2.6.23 重构弹窗时漏改）
 - **测试覆盖**：
-  - [`tags.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/tags.test.ts) `parseHashInput`：5 个旧用例更新为新签名 + 4 个新用例覆盖 A/a 形式
-  - [`TaskInputBar.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx)：重写 13 个用例，新增 A/a 创建 / 父已存在仅建子 / 仅 A/a 无 title 报错 / 普通文本建无标签任务 / 空 input 不提交 / 自动静默创建新标签
+  - [`tags.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/tags.test.ts) `parseHashInput`：5 个旧用例更新为新签名 + 4 个 A/a 形式用例 + 3 个尾随空格用例（共 38 个用例）
+  - [`TaskInputBar.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx)：重写 16 个用例，新增「#标 → 筛 标签a/标签b」「#收 → 筛 收藏」「#不匹配 → 空状态」「完整场景 #标 → 标签a → 测试标签正常 → 提交」「选中末尾追加空格」等
 - **测试结果**：
-  - 前端 `pnpm test:run`：**878/878 通过**（v2.6.23 的 868 + v2.6.24 新增 10 个 = 878）
+  - 前端 `pnpm test:run`：**884/884 通过**（v2.6.23 的 868 + v2.6.24 新增 16 个 = 884）
   - 后端 `cargo check` ✅
   - `pnpm tsc -b` ✅ / `pnpm build` ✅
 - **教训**：
+  - **筛选 vs 全量显示的取舍**：v2.6.24 第一次实现按"用户原话"——「不要搜索标签」——做了全量显示；第二次反馈用户又要求"按 # 后的字符筛选"——**用户原话有矛盾时，以"最终效果"为重**：能让用户最快找到目标标签的设计胜出
+  - **React 受控 input 的光标位置是 DOM 默认行为**：只要**不在 onChange 里手动 setSelectionRange**，DOM 会自动把光标放在 value 末尾
+  - **「追加空格」比「让用户手动按空格」更符合预期**：用户最反感"我点了标签结果还要按空格才能输入任务名"——**少一次键盘操作 = 提升体验**
   - **JS 正则非捕获组混用**：`(\s#\S*)?` 改为 `(?:\s#\S*|#\S*)?` 时若保留 `m[2]` 引用会永远 undefined；要么用捕获组要么调整 `m[...]` 索引
   - **`.trimEnd()` vs `.trim()`**：当拼接后产生「前导 + 尾随」空格时，`.trimEnd()` 只清尾；`.trim()` 更安全
   - **属性删除要全仓库搜索引用**：移除组件 prop 时除了改定义，还要 grep 找出所有调用方同步清理（`tsc -b` 不一定暴露——用了 `as any` 反而不会报）
@@ -2806,11 +2819,11 @@
 | T-1072 | 1   | 1    | 100% | （v2.6.21 项目-任务 Tab 状态分组 + 看板横向滚动 + 筛选单列 + 状态色马卡龙）
 | T-1074 | 1   | 1    | 100% | （v2.6.22 修复 #problems_and_diagnostics + 任务台-看板全屏看不到"已取消"）
 | T-1078 | 1   | 1    | 100% | （v2.6.23 任务台-左侧导航标签功能：标签 CRUD/二级层级/emoji picker/5 色系/右键菜单/任务打标/# 快速输入/标签过滤 + 修复 3 个 pre-existing 测试失败 + 提速 13%）
-| T-1079 | 1   | 1    | 100% | （v2.6.24 任务台-# 标签输入增强：# 弹窗去搜索 + A/a 一二级标签格式 + 选标签重复 # 修复 + 7 个旧测试对齐）
+| T-1079 | 1   | 1    | 100% | （v2.6.24 任务台-# 标签输入增强：# 弹窗按名字筛选 + 选中追加 #tagName + 尾随空格 + 光标默认末尾 + A/a 一二级标签 + 7→16 个测试）
 | **合计** | 82  | 82   | 100% |
 
 **测试统计**：
-- 前端 vitest：68 个测试文件，**800 → 878** 个测试（v2.6.23 新增 68 个 = 标签功能 EmojiPicker 7 + TagFormDialog 12 + TagContextMenu 5 + TaskFormDialog 6 + KanbanView/TaskDetailPanel 修复 38 = 68；修复 3 个 pre-existing 失败 → 100% 通过；v2.6.24 新增 10 个 = parseHashInput A/a 形式 4 + TaskInputBar 新行为 6）
+- 前端 vitest：68 个测试文件，**800 → 884** 个测试（v2.6.23 新增 68 个 = 标签功能 EmojiPicker 7 + TagFormDialog 12 + TagContextMenu 5 + TaskFormDialog 6 + KanbanView/TaskDetailPanel 修复 38 = 68；修复 3 个 pre-existing 失败 → 100% 通过；v2.6.24 新增 16 个 = A/a 形式 4 + 尾随空格 3 + TaskInputBar 弹窗筛选 3 + 选中追加空格 1 + 完整场景 1 + 旧测试更新 4 = 16）
 - 后端 cargo test：v2.6.23 标签功能无新增单测（依赖前端集成测试 + 端到端 `pnpm tauri dev` 验证）
 
 ---

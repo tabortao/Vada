@@ -132,21 +132,37 @@ export function lightenColor(color: string, alpha = 0.18): string {
 }
 
 /**
- * 解析任务输入框内容（v2.6.23 T-1078 第三次升级）
+ * 解析任务输入框内容（v2.6.24 T-1079 第七次升级）
  *
  * **支持的格式**（用户原话）：
- * 1. `#标签A 任务名`     → tag="标签A", title="任务名"
- * 2. `#标签A`           → tag="标签A", title=null（弹 toast 提示需要 title）
- * 3. `标签A/子标签a 任务名` → tag="子标签a", parentTag="标签A", title="任务名"
- * 4. `标签A/子标签a`     → tag="子标签a", parentTag="标签A", title=null
- * 5. `普通任务名`        → tag=null, title="普通任务名"
+ * 1. `#标签A 任务名`       → tag="标签A", title="任务名"
+ * 2. `#标签A`             → tag="标签A", title=null（弹 toast 提示需要 title）
+ * 3. `标签A/子标签a 任务名`  → tag="子标签a", parentTag="标签A", title="任务名"
+ * 4. `标签A/子标签a`       → tag="子标签a", parentTag="标签A", title=null
+ * 5. `<前文> #标签A <后文>` → tag="标签A", title="<前文> <后文>"（v2.6.24 用户反馈：标签在文内）
+ * 6. `普通任务名 #标签A`     → tag="标签A", title="普通任务名"（v2.6.24 用户反馈：标签在末尾）
+ * 7. `普通任务名`          → tag=null, title="普通任务名"
  *
  * **规则**：
  * - `#xxx` 形式：标签名是 # 后到第一个空格之间的内容
  * - `A/a` 形式：必须是行首；A 和 a 都不能含 `/` `#` 空格
  *   - 用 `^` 开头 + `[^/\s#]+` 限定，避免歧义
  *   - 例如 `搜索/A/B` 不会被误判（"搜索" 后面有空格）
+ * - 文内 `#xxx` 形式：`<text1> #xxx <text2>`，text1/text2 都至少 1 个字符，前后必须有空格
+ *   - 仅取**第一个**同时满足前后有内容的 #xxx 作为标签
+ *   - 例如 `我是来测试标签的 #标签a 文内标签` → title="我是来测试标签的 文内标签", tag="标签a"
+ *   - 多个 # 时：text2 包含后续 # 不影响（如 `a #x b #y` 仍按第一个 #x 处理，text2="b #y"）
+ * - 末尾 `#xxx` 形式：`<text> #xxx`，text 至少 1 个字符，前面必须有空格
+ *   - 仅取最后一个 `#xxx` 作为标签（多标签暂不支持）
+ *   - 例如 `我是来测试标签的 #标签a` → title="我是来测试标签的", tag="标签a"
  * - 缺 title：返回 title=null，由调用方决定（toast 提示）
+ *
+ * **匹配顺序**（关键）：
+ * 1. 行首 `#xxx`：最严格，优先
+ * 2. 行首 `A/a`：次严格
+ * 3. 文内 `<text1> #xxx <text2>`：中段
+ * 4. 末尾 `<text> #xxx`：收尾
+ * 5. 普通文本：兜底
  */
 export function parseHashInput(
   text: string,
@@ -154,7 +170,7 @@ export function parseHashInput(
   const trimmed = text.trim();
   if (!trimmed) return { tag: null, parentTag: null, title: null };
 
-  // #xxx [title] 形式
+  // #xxx [title] 形式（标签在开头）
   const hashMatch = trimmed.match(/^#(\S+)(?:\s+([\s\S]+))?$/);
   if (hashMatch) {
     return {
@@ -164,7 +180,7 @@ export function parseHashInput(
     };
   }
 
-  // A/a [title] 形式（一级/二级标签 + 可选 title）
+  // A/a [title] 形式（一级/二级标签 + 可选 title，标签在开头）
   // A 和 a 都禁止含 / # 空格
   const slashMatch = trimmed.match(/^([^/\s#]+)\/([^/\s#]+)(?:\s+([\s\S]+))?$/);
   if (slashMatch) {
@@ -172,6 +188,38 @@ export function parseHashInput(
       tag: slashMatch[2],
       parentTag: slashMatch[1],
       title: slashMatch[3] ? slashMatch[3].trim() : null,
+    };
+  }
+
+  // [text1] #xxx [text2] 形式（v2.6.24 用户反馈：标签在文内）
+  // 匹配 "前文(>=1字符) + 空白 + #xxx + 空白 + 后文(>=1字符)"
+  // 非贪婪：取第一个满足前后都有内容的 #xxx
+  // 例如 `我是来测试标签的 #标签a 文内标签` → text1="我是来测试标签的", tag="标签a", text2="文内标签"
+  // 又如 `a #x b #y` → text1="a", tag="x", text2="b #y"（仅取第一个 #）
+  const inlineHashMatch = trimmed.match(/^(.+?)\s+#(\S+)\s+(.+)$/);
+  if (inlineHashMatch) {
+    const text1 = inlineHashMatch[1].trim();
+    const tag = inlineHashMatch[2];
+    const text2 = inlineHashMatch[3].trim();
+    // 防御：text1/text2 必须非空（理论上前面的 \s+#\S+\s+ 已保证，但 trim 后可能空）
+    if (text1 && text2) {
+      return {
+        tag,
+        parentTag: null,
+        title: `${text1} ${text2}`,
+      };
+    }
+  }
+
+  // [title] #xxx 形式（v2.6.24 用户反馈：标签在末尾）
+  // 匹配 "任意文字(>=1字符) + 至少一个空白 + #xxx" 出现在行尾
+  // 仅取最后一个 #xxx（避免与 A/a 形式或普通文本混淆）
+  const trailingHashMatch = trimmed.match(/^(.+?)\s+#(\S+)$/);
+  if (trailingHashMatch) {
+    return {
+      tag: trailingHashMatch[2],
+      parentTag: null,
+      title: trailingHashMatch[1].trim(),
     };
   }
 

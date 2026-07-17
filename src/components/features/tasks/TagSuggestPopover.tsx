@@ -1,15 +1,16 @@
 /**
- * 标签选择下拉（v2.6.23 T-1078 重构）
+ * 标签选择下拉（v2.6.24 T-1079 第五次迭代）
  *
- * v2.6.23 用户需求：
- * - 输入 `#` 弹出**下拉选择标签**（**不搜索**）—— 显示所有已有标签
- * - 点击标签 → 在 TaskInputBar 中**追加/替换** `#标签名`
- * - 不再有"创建新标签"按钮（v2.6.23 #3 二次修复后）—— 用户直接输入 `#标签A` + Enter 自动创建
+ * 用户需求（v2.6.24 二次反馈）：
+ * - 输入 `#` → 弹窗弹出，**按输入字符筛选**已有标签（如「#标」→ 筛出「标签a / 标签b」）
+ * - 选中后**追加一个空格**到 input 末尾，光标停在空格后，用户可立即输入任务名
+ * - 选中后调 `onSelect(tag)` → `TaskInputBar.appendHashToTitle` 拼出 `#标签名 `
  *
  * 行为：
- * - 显示所有已有标签（一级 + 二级，分组）
- * - ↑/↓ 切换、Enter 选中、Esc 关闭
- * - 选中：调用 onSelect(tag) → TaskInputBar 写入 `#标签名`
+ * - 筛选规则：`tag.name` 含 `query`（不区分大小写）
+ * - 选中：调用 `onSelect(tag)` → TaskInputBar 写入 `#标签名` + 尾随空格
+ * - ↑/↓ 切换、Enter 选中、Esc 关闭（保留）
+ * - 空 query：显示所有标签（树形分组）
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +22,7 @@ import type { Tag } from "@/types/tag";
 
 interface Props {
   open: boolean;
-  /** 仍保留 query prop（TaskInputBar 传入），但仅用于显示"将创建 XXX"的提示，不再用于过滤 */
+  /** `#` 之后到光标处的字符（用于按名字筛选） */
   query?: string;
   tags: Tag[];
   onSelect: (tag: Tag) => void;
@@ -32,25 +33,38 @@ export function TagSuggestPopover({ open, query = "", tags, onSelect, onClose }:
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // v2.6.23 T-1078 重构：不再过滤，按树形分组显示
+  // v2.6.24 T-1079 第五次迭代：按 query 子串筛选（不区分大小写）+ 树形分组
   const grouped = useMemo(() => {
-    const roots = tags.filter((t) => !t.parent_id);
+    const q = query.trim().toLowerCase();
+    // 先按名字筛选（任何含 query 子串的标签），然后构建树
+    const matched = q
+      ? tags.filter((t) => t.name.toLowerCase().includes(q))
+      : tags;
+    const roots = matched.filter((t) => !t.parent_id);
     return roots
-      .sort((a, b) => (b.pinned - a.pinned) || a.sort_order - b.sort_order || a.name.localeCompare(b.name))
+      .sort(
+        (a, b) =>
+          (b.pinned - a.pinned) ||
+          a.sort_order - b.sort_order ||
+          a.name.localeCompare(b.name),
+      )
       .map((root) => ({
         root,
-        children: tags
+        children: matched
           .filter((t) => t.parent_id === root.id)
-          .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
+          .sort(
+            (a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name),
+          ),
       }));
-  }, [tags]);
+  }, [tags, query]);
 
   // 平铺用于键盘导航
   const flatList = useMemo(() => grouped.flatMap((g) => [g.root, ...g.children]), [grouped]);
 
+  // 弹窗打开或 query 变化时把高亮归零
   useEffect(() => {
     setHighlight(0);
-  }, [open]);
+  }, [open, query]);
 
   // 键盘事件
   useEffect(() => {
@@ -91,9 +105,9 @@ export function TagSuggestPopover({ open, query = "", tags, onSelect, onClose }:
       {/* 顶部提示 */}
       <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
         <Hash className="h-3.5 w-3.5 text-muted-foreground" />
-        <span className="flex-1 text-xs text-muted-foreground">
+        <span className="flex-1 text-xs text-muted-foreground" data-testid="tag-suggest-hint">
           {query
-            ? `将选择已有标签（输入 #${query} 后按 Enter 自动创建）`
+            ? `筛选 #${query}（点击或 ↑↓ + Enter 选择，输入 Enter 自动创建）`
             : "选择已有标签（点击或 ↑↓ + Enter）"}
         </span>
         <Button
@@ -110,7 +124,9 @@ export function TagSuggestPopover({ open, query = "", tags, onSelect, onClose }:
       {/* 树形列表 */}
       <div ref={listRef} className="py-1" data-testid="tag-suggest-list">
         {grouped.length === 0 && (
-          <p className="px-2 py-2 text-xs text-muted-foreground">暂无标签</p>
+          <p className="px-2 py-2 text-xs text-muted-foreground">
+            {query ? `没有匹配 #${query} 的标签，按 Enter 创建` : "暂无标签"}
+          </p>
         )}
         {grouped.map((g) => {
           const rootIdx = flatList.findIndex((t) => t.id === g.root.id);
