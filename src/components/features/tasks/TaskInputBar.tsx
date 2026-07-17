@@ -1,26 +1,32 @@
 /**
- * 任务输入框（v2.6.24 T-1079 第八次重构）
+ * 任务输入框（v2.6.26 T-1079 第十次迭代）
  *
- * 用户需求（v2.6.24 第八次重构）：
+ * 用户需求（v2.6.26 第十次迭代）：
  * 1. 输入 `#` → 弹窗弹出，**按输入字符筛选**标签（如「#标」筛出「标签a / 标签b」）
  * 2. 点击标签 → input 末尾**追加** `#标签名` + **一个空格**（光标停在空格后）
  * 3. 直接输入 `#标签A` + Enter → 自动创建标签"标签A"（无 title 时弹 toast）
- * 4. 直接输入 `标签A/子标签a` + Enter → 创建任务 + 一级标签"标签A" + 二级标签"子标签a"
- * 5. 直接输入 `#标签A 任务测试` + Enter → 创建任务"任务测试"，标签"标签A"
- * 6. 输入 `<前文> #标签A <后文>` + Enter → 创建任务"<前文> <后文>"，标签"标签A"（文内标签）
- * 7. 输入 `<前文> #标签A` + Enter → 创建任务"<前文>"，标签"标签A"（末尾标签）
- * 8. 输入普通文字 + Enter → 创建任务（无标签）
- * 9. **弹窗选中二级标签时复用已有 child tag，不创建新一级标签**（第八次重构核心）
+ * 4. 直接输入 `#标签A 任务测试` + Enter → 创建任务"任务测试"，标签"标签A"
+ * 5. 输入 `<前文> #标签A <后文>` + Enter → 创建任务"<前文> <后文>"，标签"标签A"（文内标签）
+ * 6. 输入 `<前文> #标签A` + Enter → 创建任务"<前文>"，标签"标签A"（末尾标签）
+ * 7. 输入普通文字 + Enter → 创建任务（无标签）
+ * 8. **弹窗选中二级标签时复用已有 child tag，不创建新一级标签**（v2.6.24 第八次重构核心）
  *    - 场景：用户有一级"A" + 二级"a"（A 的子），弹窗选 "a" → input = "#a 测试"
  *    - 旧行为：创建任务"测试" + 新的**一级**标签"a"（BUG）
  *    - 新行为：创建任务"测试" + 复用的**二级**标签"a"（A 的子）
  *    - 关键：通过 `selectedTagRef` 记住选中标签的 `parent_id`，submit 时用 parent_id 反查父标签名
  *
+ * **v2.6.26 第十次迭代变更**：
+ * - 取消 A/a 一级/二级标签快捷创建格式（输入 `标签A/子标签a` 会被识别为普通文本）
+ *   - 原因：用户反馈二级标签不应该用 `/` 方式快捷创建（与手动管理二级标签冲突）
+ *   - 二级标签应通过**标签管理面板**手动创建，或在弹窗中**选中已有二级标签**（复用 child）
+ * - placeholder 由"添加任务，回车创建（# 选标签，A/a 创建一二级标签）…"改为"准备做什么？"
+ *
  * 关键逻辑：
  * - `detectTagTrigger(text)` 检测行尾 `(?:\s|^)#\S*` 模式 → 弹窗
  * - 选标签 → `appendHashToTitle(title, tagName)` 把 `#tagName ` 拼到末尾（带一个空格）
- * - 提交 → `parseHashInput(text)` 解析（支持 7 种格式：#xxx / A/a / 文内 #xxx / 末尾 #xxx / 普通 title）
- * - 标签不存在 → 静默创建（一级或二级，根据 parent）
+ * - 提交 → `parseHashInput(text)` 解析（支持 4 种格式：#xxx / 文内 #xxx / 末尾 #xxx / 普通 title）
+ *   - **不再支持 A/a 形式**（v2.6.26 第十次迭代取消）
+ * - 标签不存在 → 静默创建一级标签（**不再创建二级标签**）
  * - **二级标签识别**：选标签时把 `{name, parent_id}` 存到 `selectedTagRef`，submit 时若 `parseHashInput`
  *   返回的 `tagName` 匹配 `ref.name` 且 `ref.parent_id` 非空 → 用 `parent_id` 反查父标签名补 `parentTag`
  */
@@ -218,8 +224,8 @@ export function TaskInputBar({ projects, onCreate }: Props) {
     // 提交后清空 ref，避免影响下一个任务
     selectedTagRef.current = null;
 
-    // 仅有 #xxx / A/a 无 title：提示用户补充
-    if ((tagName || parentTag) && !titleFromHash) {
+    // 仅有 #xxx 无 title：提示用户补充
+    if (tagName && !titleFromHash) {
       toast.error("标签后需要任务标题（例：#标签A 任务名）");
       return;
     }
@@ -289,7 +295,7 @@ export function TaskInputBar({ projects, onCreate }: Props) {
                 setTagQuery("");
               }
             }}
-            placeholder="添加任务，回车创建（# 选标签，A/a 创建一二级标签）…"
+            placeholder="准备做什么？"
             className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm outline-none focus:ring-1 focus:ring-ring"
             disabled={submitting}
             data-testid="task-input"

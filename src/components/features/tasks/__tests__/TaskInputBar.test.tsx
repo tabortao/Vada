@@ -1,26 +1,29 @@
 /**
- * TaskInputBar 组件测试（v2.6.24 T-1079 第八次重构）
+ * TaskInputBar 组件测试（v2.6.26 T-1079 第十次迭代）
  *
  * 覆盖：
- * - 渲染：默认 placeholder + 项目 select + 添加按钮
+ * - 渲染：默认 placeholder「准备做什么？」+ 项目 select + 添加按钮
  * - 输入 `#` → 弹窗显示**所有**标签
- * - 输入 `#标` → 弹窗**按名字筛选**（仅显示名字含"标"的标签）
+ * - 输入 `#标` → 弹窗**按名字筛选**（仅显示名字含"标"的标签，含二级标签）
  * - 弹窗选择 tag → input 末尾追加 `#tagName` + 一个空格（光标停在空格后）
  * - 输入 `#Code 编程任务` + Enter → onCreate 被调用，传入 tag_ids + title="编程任务"
  * - 输入 `#Code`（无 title）+ Enter → toast 错误，未提交
- * - 输入 "标签A/子标签a 任务测试" + Enter → 父标签 + 子标签 + 任务
- * - 输入 "标签A/子标签a"（无 title）+ Enter → toast 错误，未提交
  * - 输入普通文本 + Enter → 创建无标签任务
  * - **完整场景**：输入 `#标` → 筛选出 标签a/标签b → 点击 标签a → 输入「测试标签正常」+ Enter → 任务创建成功
- * - **第八次重构核心**：弹窗选二级标签时复用已有 child tag，不创建新一级标签
+ * - **v2.6.24 第八次重构核心**：弹窗选二级标签时复用已有 child tag，不创建新一级标签
+ * - **v2.6.25 第九次迭代核心**：一级+二级标签一起筛选，child 匹配时自动补回 parent
  *
- * 设计变更（v2.6.24 T-1079 第八次重构）：
+ * 设计变更（v2.6.24→2.6.26）：
  * - 弹窗**按名字子串筛选**（不区分大小写），空 query 显示所有
  * - 选完标签后**追加 `#tagName `**（带一个空格），光标停在空格后（React 默认行为）
- * - 标签不存在：直接输入 `#xxx` + Enter **自动静默创建**
+ * - 标签不存在：直接输入 `#xxx` + Enter **自动静默创建**（**仅创建一级标签**）
  * - **二级标签复用**：选标签时把 `{name, parent_id}` 存到 `selectedTagRef`；submit 时若
  *   `parseHashInput` 返回的 `tagName` 与 `ref.name` 一致且 `ref.parent_id` 非空，
  *   用 `parent_id` 反查父标签名补 `parentTag`
+ * - **v2.6.26 第十次迭代**：取消 A/a 一级/二级标签快捷创建格式
+ *   - 输入 `标签A/子标签a 任务测试` 不再解析为父子标签，识别为普通文本（含 `/` 字符）
+ *   - 二级标签应通过**标签管理面板**手动创建，或在弹窗中**选中已有二级标签**（复用 child）
+ *   - placeholder 由"添加任务，回车创建（# 选标签，A/a 创建一二级标签）…"改为"准备做什么？"
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -128,11 +131,13 @@ beforeEach(() => {
 });
 
 describe("TaskInputBar", () => {
-  it("默认渲染：placeholder + 项目 select + 添加按钮", () => {
+  it("默认渲染：placeholder =「准备做什么？」+ 项目 select + 添加按钮（v2.6.26 第十次迭代）", () => {
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
     const input = screen.getByTestId("task-input");
     expect(input).toBeInTheDocument();
-    expect(input.getAttribute("placeholder")).toContain("# 选标签");
+    // v2.6.26 第十次迭代：placeholder 由"添加任务，回车创建（# 选标签，A/a 创建一二级标签）…"
+    //                  简化为"准备做什么？"
+    expect(input.getAttribute("placeholder")).toBe("准备做什么？");
     expect(screen.getByTestId("task-input-submit")).toBeInTheDocument();
     expect(screen.getByTestId("task-input-project-select")).toBeInTheDocument();
   });
@@ -385,42 +390,41 @@ describe("TaskInputBar", () => {
     expect(call.tag_ids).toEqual(["new-新标签"]);
   });
 
-  // ---- A/a 一级/二级标签格式（用户需求 #4）----
+  // ---- v2.6.26 第十次迭代：取消 A/a 形式（A/a 走普通文本分支）----
 
-  it("标签A/子标签a 任务测试 + Enter → 创建父子标签 + 任务", async () => {
+  it("标签A/子标签a 任务测试 + Enter → 识别为普通文本，创建无标签任务（v2.6.26 取消 A/a 形式）", async () => {
+    // v2.6.24 行为：A/a 形式 → 创建父子标签 + 任务
+    // v2.6.26 行为：不再解析为父子标签，整个串作为任务标题（含 `/` 字符）
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
     const input = screen.getByTestId("task-input");
     fireEvent.change(input, { target: { value: "标签A/子标签a 任务测试" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
-      expect(mockCreateTag).toHaveBeenCalledTimes(2);
-    });
-    expect(mockCreateTag).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ name: "标签A", parent_id: null }),
-    );
-    expect(mockCreateTag).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ name: "子标签a", parent_id: "new-标签A" }),
-    );
-    await waitFor(() => {
       expect(mockCreate).toHaveBeenCalledTimes(1);
     });
     const call = mockCreate.mock.calls[0][0];
-    expect(call.title).toBe("任务测试");
-    expect(call.tag_ids).toEqual(["new-子标签a"]);
+    expect(call.title).toBe("标签A/子标签a 任务测试");
+    // 关键断言：不应该调用 createTag（没有 A/a 形式可触发自动创建父子标签）
+    expect(mockCreateTag).not.toHaveBeenCalled();
+    expect(call.tag_ids).toBeUndefined();
   });
 
-  it("仅 A/a（无 title）+ Enter → toast 错误，未提交", async () => {
+  it("仅 A/a（无 title）+ Enter → 识别为普通文本，创建无标签任务（v2.6.26 取消 A/a 形式）", async () => {
+    // v2.6.24 行为：仅 A/a → toast 错误（"标签后需要任务标题"）
+    // v2.6.26 行为：识别为普通文本，正常创建任务（无标签）
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
     const input = screen.getByTestId("task-input");
     fireEvent.change(input, { target: { value: "标签A/子标签a" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalled();
+      expect(mockCreate).toHaveBeenCalledTimes(1);
     });
-    expect(mockCreate).not.toHaveBeenCalled();
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.title).toBe("标签A/子标签a");
+    // 关键断言：不应该 toast 错误（因为是普通文本），也不应调用 createTag
+    expect(toast.error).not.toHaveBeenCalled();
     expect(mockCreateTag).not.toHaveBeenCalled();
+    expect(call.tag_ids).toBeUndefined();
   });
 
   // ---- 普通文本（用户需求 #6）----
@@ -653,5 +657,227 @@ describe("TaskInputBar - 弹窗选二级标签（v2.6.24 T-1079 第八次重构�
     expect(mockCreateTag).toHaveBeenCalledWith(
       expect.objectContaining({ name: "a", parent_id: null }),
     );
+  });
+});
+
+// ============================================================
+// v2.6.25 T-1079 第九次迭代：标签筛选支持一级 + 二级标签
+// ============================================================
+//
+// 场景：用户有一级标签 + 一级标签的二级标签
+// 输入 "#重" → 弹窗同时显示一级和二级标签（即使一级标签名不含 query）
+//
+// 核心逻辑（TagSuggestPopover.tsx::grouped useMemo）：
+// 1. directMatches = 名字含 query 的所有标签（一级 + 二级都查）
+// 2. 补回 child 的 parent（若 parent 不在 directMatches 中）
+// 3. 树形渲染：matched 中所有 parent 都是 root，child 挂在对应 parent 下
+//
+// 例：
+//   tags = [重要, A, 重点(子 of A)]
+//   query = "重"
+//   → directMatches = [重要, 重点]
+//   → 重点.parent_id = A, A 不在 directMatches → 补回 A
+//   → matched = [重要, A, 重点]
+//   → 渲染：重要（root） + A（root，下挂 重点）
+
+describe("TaskInputBar - 一级二级标签一起筛选（v2.6.25 T-1079 第九次迭代）", () => {
+  // 一级 "重要" + 一级 "A" + 二级 "重点"（A 的子）
+  const tieredFilterTags: Tag[] = [
+    {
+      id: "tag-zhongyao",
+      name: "重要",
+      color: "#EF4444",
+      scope: "task",
+      created_at: "2026-07-17T00:00:00.000Z",
+      sort_order: 0,
+      pinned: 0,
+      parent_id: null,
+    },
+    {
+      id: "tag-A",
+      name: "A",
+      color: "#10B981",
+      scope: "task",
+      created_at: "2026-07-17T00:00:00.000Z",
+      sort_order: 1,
+      pinned: 0,
+      parent_id: null,
+    },
+    {
+      id: "tag-zhongdian",
+      name: "重点",
+      color: "#F97316",
+      scope: "task",
+      created_at: "2026-07-17T00:00:00.000Z",
+      sort_order: 0,
+      pinned: 0,
+      parent_id: "tag-A",
+    },
+    {
+      id: "tag-fenxiang",
+      name: "分享",
+      color: "#06B6D4",
+      scope: "task",
+      created_at: "2026-07-17T00:00:00.000Z",
+      sort_order: 2,
+      pinned: 0,
+      parent_id: null,
+    },
+  ];
+
+  let originalMockTags: Tag[];
+
+  beforeEach(() => {
+    originalMockTags = [...mockTags];
+    mockTags.length = 0;
+    mockTags.push(...tieredFilterTags);
+  });
+
+  afterEach(() => {
+    mockTags.length = 0;
+    mockTags.push(...originalMockTags);
+  });
+
+  /**
+   * 场景 A（用户原话）：
+   * 有一级「重要」+ 一级「A」+ 二级「重点」（A 的子）
+   * 输入 `#重` → 重要、一级A、二级重点 都要筛出来
+   * 关键点：A 的名字不含「重」，但因为「重点」的 parent 是 A，A 也应被补回显示
+   */
+  it("场景 A（用户原话）：一级+二级同时匹配 + parent 名字不含 query → parent 也被补回显示", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "#重" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+
+    // 重要：含「重」，应直接显示
+    expect(screen.getByTestId("tag-suggest-item-tag-zhongyao")).toBeInTheDocument();
+    // 重点：含「重」，应直接显示
+    expect(screen.getByTestId("tag-suggest-item-tag-zhongdian")).toBeInTheDocument();
+    // A：名字不含「重」，但作为「重点」的 parent 应被**补回**显示
+    expect(screen.getByTestId("tag-suggest-item-tag-A")).toBeInTheDocument();
+    // 分享：不含「重」，不应显示
+    expect(screen.queryByTestId("tag-suggest-item-tag-fenxiang")).not.toBeInTheDocument();
+  });
+
+  /**
+   * 场景 B：child 含 query 但其 parent 完全不匹配 query
+   * 验证「补回 parent」逻辑本身——即使 parent 名字里完全没 query 字符
+   * 也要作为 root 显示（否则 child 就"消失"了）
+   */
+  it("场景 B：child 单独含 query → parent（不含 query）必须作为 root 被补回", async () => {
+    // 临时换掉数据：一级 "X" + 二级 "重点"(parent: X) + 一级 "其他"（不相关）
+    const data: Tag[] = [
+      {
+        id: "tag-X",
+        name: "X",
+        color: "#5B5BD6",
+        scope: "task",
+        created_at: "2026-07-17T00:00:00.000Z",
+        sort_order: 0,
+        pinned: 0,
+        parent_id: null,
+      },
+      {
+        id: "tag-zhongdian",
+        name: "重点",
+        color: "#F97316",
+        scope: "task",
+        created_at: "2026-07-17T00:00:00.000Z",
+        sort_order: 0,
+        pinned: 0,
+        parent_id: "tag-X",
+      },
+      {
+        id: "tag-qita",
+        name: "其他",
+        color: "#A7D8F0",
+        scope: "task",
+        created_at: "2026-07-17T00:00:00.000Z",
+        sort_order: 1,
+        pinned: 0,
+        parent_id: null,
+      },
+    ];
+    mockTags.length = 0;
+    mockTags.push(...data);
+
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "#重" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+
+    // 重点（child）：直接匹配 query
+    expect(screen.getByTestId("tag-suggest-item-tag-zhongdian")).toBeInTheDocument();
+    // X（parent）：不含「重」，但因 child 匹配被**补回**
+    expect(screen.getByTestId("tag-suggest-item-tag-X")).toBeInTheDocument();
+    // 其他：完全无关，不应显示
+    expect(screen.queryByTestId("tag-suggest-item-tag-qita")).not.toBeInTheDocument();
+  });
+
+  /**
+   * 场景 C：用户输入 `#重点`（完整 child 名字）
+   * 一级"重要"和一级"A"都不含「重点」
+   * 期望：child "重点" 匹配，parent "A" 被补回显示；不相关一级不显示
+   */
+  it("场景 C：输入完整 child 名 → parent 被补回，无关一级不显示", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "#重点" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+
+    // 重点（child）：含「重点」，应直接显示
+    expect(screen.getByTestId("tag-suggest-item-tag-zhongdian")).toBeInTheDocument();
+    // A（parent）：不含「重点」，但被补回
+    expect(screen.getByTestId("tag-suggest-item-tag-A")).toBeInTheDocument();
+    // 重要、分享、收藏、关注：都不含「重点」，不应显示
+    expect(screen.queryByTestId("tag-suggest-item-tag-zhongyao")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tag-suggest-item-tag-fenxiang")).not.toBeInTheDocument();
+  });
+
+  /**
+   * 场景 D：补回的 parent 上**没有匹配 query 的 child** 时，parent 仍应显示（作为无子节点的 root）
+   * 注意：这个场景下，parent 之所以被补回是因为「重点」是它的子，但「重点」可能因为 query 不匹配已被过滤
+   * → 但因为场景 A 中 query="重" 同时匹配了 "重要" 和 "重点"，所以这里专门构造一个
+   *   parent "A" 只有一个 child "重点" 的场景，query="重" → 重点 匹配 → A 补回 → A 下挂着 重点
+   */
+  it("场景 D：parent 被补回后，child 仍挂在 parent 下（树形结构完整）", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "#重" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+
+    // A 和 重点 都显示
+    expect(screen.getByTestId("tag-suggest-item-tag-A")).toBeInTheDocument();
+    expect(screen.getByTestId("tag-suggest-item-tag-zhongdian")).toBeInTheDocument();
+    // 验证提示文案为「筛选 #重」
+    expect(screen.getByTestId("tag-suggest-hint").textContent).toContain("#重");
+  });
+
+  /**
+   * 场景 E（对照）：空 query 显示所有标签（一级 + 二级 + 树形）
+   * 验证补回逻辑只在 q 非空时触发；空 query 走另一个分支
+   */
+  it("场景 E：空 query `#` → 显示所有标签（不触发补回逻辑）", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "#" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+
+    // 4 个标签都应显示
+    expect(screen.getByTestId("tag-suggest-item-tag-zhongyao")).toBeInTheDocument();
+    expect(screen.getByTestId("tag-suggest-item-tag-A")).toBeInTheDocument();
+    expect(screen.getByTestId("tag-suggest-item-tag-zhongdian")).toBeInTheDocument();
+    expect(screen.getByTestId("tag-suggest-item-tag-fenxiang")).toBeInTheDocument();
   });
 });

@@ -166,33 +166,42 @@ describe("parseHashInput", () => {
     });
   });
 
-  it("A/a + 尾随空格（无 title）→ 父子标签 + null title", () => {
+  it("A/a + 尾随空格 → 识别为普通文本（v2.6.26 第十次迭代取消 A/a 形式）", () => {
+    // v2.6.24 第五次迭代：A/a + 尾随空格 → 父子标签 + null title
+    // v2.6.26 第十次迭代：A/a 形式被取消，/ 是禁用字符，走普通文本分支
     expect(parseHashInput("标签A/子标签a ")).toEqual({
-      tag: "子标签a",
-      parentTag: "标签A",
-      title: null,
+      tag: null,
+      parentTag: null,
+      title: "标签A/子标签a",
     });
   });
 
   // v2.6.23 T-1078 第三次升级：A/a 一级/二级标签格式
-  it("A/a + 空格 + title → 父子标签 + title", () => {
+  // v2.6.26 T-1079 第十次迭代：A/a 形式被取消
+  it("A/a + 空格 + title → 识别为普通文本（v2.6.26 取消 A/a 形式）", () => {
+    // v2.6.24 行为：A/a + 空格 + title → 父子标签 + title
+    // v2.6.26 行为：不再解析为父子标签，识别为普通文本（无标签）
     expect(parseHashInput("标签A/子标签a 任务测试")).toEqual({
-      tag: "子标签a",
-      parentTag: "标签A",
-      title: "任务测试",
+      tag: null,
+      parentTag: null,
+      title: "标签A/子标签a 任务测试",
     });
   });
 
-  it("仅 A/a（无 title）→ 父子标签 + null title", () => {
+  it("仅 A/a → 识别为普通文本（v2.6.26 取消 A/a 形式）", () => {
+    // v2.6.24 行为：仅 A/a → 父子标签 + null title
+    // v2.6.26 行为：识别为普通文本
     expect(parseHashInput("标签A/子标签a")).toEqual({
-      tag: "子标签a",
-      parentTag: "标签A",
-      title: null,
+      tag: null,
+      parentTag: null,
+      title: "标签A/子标签a",
     });
   });
 
-  it("A/a 形式：父/子都不能含 / # 空格", () => {
-    // 搜索/A/B → "搜索" 后面有空格，被识别为普通 title（不匹配 A/a 形式）
+  it("含 / 的输入：识别为普通文本（/ 是禁用字符）", () => {
+    // 搜索/A/B → "搜索" 后面有空格，含 / 字符，被识别为普通 title
+    // v2.6.24 行为：也被识别为普通文本（"搜索" 后有空格不匹配 A/a 形式）
+    // v2.6.26 行为：所有含 / 的输入都走普通文本分支（不再有 A/a 形式可匹配）
     expect(parseHashInput("搜索/A/B")).toEqual({
       tag: null,
       parentTag: null,
@@ -200,11 +209,39 @@ describe("parseHashInput", () => {
     });
   });
 
-  it("A/a 形式含 # → 识别为普通 title（# 开头才是标签）", () => {
+  it("A/a 形式含 # → 识别为普通文本（v2.6.26 取消 A/a 形式）", () => {
+    // v2.6.24 行为：识别为普通文本（# 开头才是标签）
+    // v2.6.26 行为：仍然识别为普通文本（A/a 形式被取消后更明确）
     expect(parseHashInput("标签A/#子标签a 任务")).toEqual({
       tag: null,
       parentTag: null,
       title: "标签A/#子标签a 任务",
+    });
+  });
+
+  // v2.6.26 第十次迭代新增：含 / 的输入不再解析为父子标签
+  it("A/a 形式带 #xxx → 识别为普通文本（v2.6.26 新增）", () => {
+    // 输入 "标签A/#子标签a 任务"：
+    // - hashMatch ^# → 失败（不以 # 开头）
+    // - inlineHashMatch ^(.{1,}?)\s+#(\S+)\s+(.+)$ → 失败
+    //   （`#` 前面是 `/` 不是 `\s+`，所以 inlineHashMatch 不匹配）
+    // - trailingHashMatch → 失败（最后是 "任务" 不是 #xxx）
+    // - 走普通文本分支
+    // 关键：parentTag=null（不再解析为父子标签）
+    expect(parseHashInput("标签A/#子标签a 任务")).toEqual({
+      tag: null,
+      parentTag: null,
+      title: "标签A/#子标签a 任务",
+    });
+  });
+
+  it("A/B + 末尾 #xxx → 末尾 # 形式优先（v2.6.26 新增）", () => {
+    // 输入 "A/B #c" → 末尾 # 形式命中：tag="c", title="A/B"
+    // 验证：v2.6.26 取消 A/a 形式后，# 触发的标签解析能正常工作
+    expect(parseHashInput("A/B #c")).toEqual({
+      tag: "c",
+      parentTag: null,
+      title: "A/B",
     });
   });
 

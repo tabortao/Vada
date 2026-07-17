@@ -132,22 +132,23 @@ export function lightenColor(color: string, alpha = 0.18): string {
 }
 
 /**
- * 解析任务输入框内容（v2.6.24 T-1079 第七次升级）
+ * 解析任务输入框内容（v2.6.26 T-1079 第十次迭代：取消 A/a 形式）
  *
- * **支持的格式**（用户原话）：
+ * **支持的格式**（v2.6.26 取消 A/a 形式后的最终列表）：
  * 1. `#标签A 任务名`       → tag="标签A", title="任务名"
  * 2. `#标签A`             → tag="标签A", title=null（弹 toast 提示需要 title）
- * 3. `标签A/子标签a 任务名`  → tag="子标签a", parentTag="标签A", title="任务名"
- * 4. `标签A/子标签a`       → tag="子标签a", parentTag="标签A", title=null
- * 5. `<前文> #标签A <后文>` → tag="标签A", title="<前文> <后文>"（v2.6.24 用户反馈：标签在文内）
- * 6. `普通任务名 #标签A`     → tag="标签A", title="普通任务名"（v2.6.24 用户反馈：标签在末尾）
- * 7. `普通任务名`          → tag=null, title="普通任务名"
+ * 3. `<前文> #标签A <后文>` → tag="标签A", title="<前文> <后文>"（v2.6.24 用户反馈：标签在文内）
+ * 4. `普通任务名 #标签A`     → tag="标签A", title="普通任务名"（v2.6.24 用户反馈：标签在末尾）
+ * 5. `普通任务名`          → tag=null, title="普通任务名"
+ *
+ * **v2.6.26 第十次迭代取消**：
+ * - ~~`标签A/子标签a 任务名`~~ → 不再解析为父子标签，识别为**普通文本**（无标签）
+ * - ~~`标签A/子标签a`~~       → 不再解析为父子标签，识别为**普通文本**
+ * - 原因：用户反馈"二级标签用 `/` 方式快捷创建会有问题，不允许 `/`"
+ * - 二级标签应通过**标签管理面板**手动创建，或在弹窗中**选中已有二级标签**（复用 child）
  *
  * **规则**：
  * - `#xxx` 形式：标签名是 # 后到第一个空格之间的内容
- * - `A/a` 形式：必须是行首；A 和 a 都不能含 `/` `#` 空格
- *   - 用 `^` 开头 + `[^/\s#]+` 限定，避免歧义
- *   - 例如 `搜索/A/B` 不会被误判（"搜索" 后面有空格）
  * - 文内 `#xxx` 形式：`<text1> #xxx <text2>`，text1/text2 都至少 1 个字符，前后必须有空格
  *   - 仅取**第一个**同时满足前后有内容的 #xxx 作为标签
  *   - 例如 `我是来测试标签的 #标签a 文内标签` → title="我是来测试标签的 文内标签", tag="标签a"
@@ -156,13 +157,13 @@ export function lightenColor(color: string, alpha = 0.18): string {
  *   - 仅取最后一个 `#xxx` 作为标签（多标签暂不支持）
  *   - 例如 `我是来测试标签的 #标签a` → title="我是来测试标签的", tag="标签a"
  * - 缺 title：返回 title=null，由调用方决定（toast 提示）
+ * - `/` 是禁用字符，input 含 `/` 的输入会**直接走普通文本分支**（不会解析为父子标签）
  *
  * **匹配顺序**（关键）：
  * 1. 行首 `#xxx`：最严格，优先
- * 2. 行首 `A/a`：次严格
- * 3. 文内 `<text1> #xxx <text2>`：中段
- * 4. 末尾 `<text> #xxx`：收尾
- * 5. 普通文本：兜底
+ * 2. 文内 `<text1> #xxx <text2>`：中段
+ * 3. 末尾 `<text> #xxx`：收尾
+ * 4. 普通文本：兜底（**含 `/` 的输入都走这里**）
  */
 export function parseHashInput(
   text: string,
@@ -177,17 +178,6 @@ export function parseHashInput(
       tag: hashMatch[1],
       parentTag: null,
       title: hashMatch[2] ? hashMatch[2].trim() : null,
-    };
-  }
-
-  // A/a [title] 形式（一级/二级标签 + 可选 title，标签在开头）
-  // A 和 a 都禁止含 / # 空格
-  const slashMatch = trimmed.match(/^([^/\s#]+)\/([^/\s#]+)(?:\s+([\s\S]+))?$/);
-  if (slashMatch) {
-    return {
-      tag: slashMatch[2],
-      parentTag: slashMatch[1],
-      title: slashMatch[3] ? slashMatch[3].trim() : null,
     };
   }
 
@@ -223,7 +213,7 @@ export function parseHashInput(
     };
   }
 
-  // 普通任务名（无标签）
+  // 普通任务名（无标签）—— 含 `/` 的输入也走这里（v2.6.26 取消 A/a 形式）
   return { tag: null, parentTag: null, title: trimmed };
 }
 

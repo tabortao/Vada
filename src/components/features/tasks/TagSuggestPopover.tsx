@@ -1,15 +1,22 @@
 /**
- * 标签选择下拉（v2.6.24 T-1079 第五次迭代）
+ * 标签选择下拉（v2.6.24 T-1079 第九次迭代）
  *
- * 用户需求（v2.6.24 二次反馈）：
+ * 用户需求（v2.6.24 第九次迭代）：
  * - 输入 `#` → 弹窗弹出，**按输入字符筛选**已有标签（如「#标」→ 筛出「标签a / 标签b」）
+ * - **一级标签和二级标签一起筛选**（v2.6.24 用户反馈）：输入 `#重` 时，
+ *   一级「重要」+ 二级「重点」（不管它的父级是否匹配 query）都应被筛出
  * - 选中后**追加一个空格**到 input 末尾，光标停在空格后，用户可立即输入任务名
  * - 选中后调 `onSelect(tag)` → `TaskInputBar.appendHashToTitle` 拼出 `#标签名 `
  *
  * 行为：
  * - 筛选规则：`tag.name` 含 `query`（不区分大小写）
+ * - **补回父标签**：若 child 匹配但其 parent 不在 matched 中 → 把 parent 也加入 matched
+ *   - 原因：树形渲染要求 child 必须挂载在 parent 下；若 parent 不在 matched → child 会"消失"
+ *   - 例：tags = `[重要, A, 重点(子 of A)]`，query = `重` → matched = `[重要, A, 重点]`
+ *     - 重要：root，children = []
+ *     - A：root（被补回），children = [重点]
  * - 选中：调用 `onSelect(tag)` → TaskInputBar 写入 `#标签名` + 尾随空格
- * - ↑/↓ 切换、Enter 选中、Esc 关闭（保留）
+ * - ↑/↓ 切换、Enter 选中、Esc 关闭
  * - 空 query：显示所有标签（树形分组）
  */
 
@@ -33,13 +40,35 @@ export function TagSuggestPopover({ open, query = "", tags, onSelect, onClose }:
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // v2.6.24 T-1079 第五次迭代：按 query 子串筛选（不区分大小写）+ 树形分组
+  // v2.6.24 T-1079 第九次迭代：按 query 子串筛选（不区分大小写）+ 树形分组 + 补回父标签
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
-    // 先按名字筛选（任何含 query 子串的标签），然后构建树
-    const matched = q
+    // 先按名字筛选（任何含 query 子串的标签）
+    const directMatches = q
       ? tags.filter((t) => t.name.toLowerCase().includes(q))
       : tags;
+
+    // 关键：补回所有「匹配 child 的 parent」（树形渲染的 parent 必须在 matched 中）
+    // 否则若 parent.name 不含 query，它就不会出现在 roots，child 也就无法渲染
+    // 例：query="重"、directMatches=[重要, 重点(子 of A)]、A.name 不含"重"
+    //   → 补回 A，matched = [重要, A, 重点]，A 下挂载 重点
+    let matched = directMatches;
+    if (q) {
+      const childParentIds = new Set(
+        directMatches
+          .filter((t) => t.parent_id)
+          .map((t) => t.parent_id as string),
+      );
+      if (childParentIds.size > 0) {
+        const missingParents = tags.filter(
+          (t) => childParentIds.has(t.id) && !directMatches.includes(t),
+        );
+        if (missingParents.length > 0) {
+          matched = [...directMatches, ...missingParents];
+        }
+      }
+    }
+
     const roots = matched.filter((t) => !t.parent_id);
     return roots
       .sort(

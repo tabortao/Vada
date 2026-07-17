@@ -6,6 +6,83 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.6.26] - 2026-07-17
+
+### 修复（Fixed）
+
+- **任务台-取消 A/a 一级/二级标签快捷创建格式 + 简化 placeholder**（T-1079 第十次迭代，用户反馈）：
+  - **v2.6.25 现象**：
+    - 输入框 placeholder 仍带 `,A/a 创建一二级标签` 提示文案
+    - 输入 `标签A/子标签a 任务测试` 会被解析为父子标签（自动创建）+ 任务
+    - 输入 `标签A/子标签a`（无 title）会弹 toast 错误
+  - **用户原话反馈**：
+    > "取消输入框中的提示'，A/a创建一二级标签'，二级标签还是不要这种方式创建，会有问题，不允许'/'，直接手动创建二级标签。输入框的提示为'准备做什么？'"
+  - **v2.6.26 解决**：
+    - [TaskInputBar.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) placeholder：`添加任务，回车创建（# 选标签，A/a 创建一二级标签）…` → `准备做什么？`
+    - [tags.ts::parseHashInput](file:///d:/Code/Rust/Vada/src/lib/tags.ts) **移除 A/a 形式解析**：
+      - 删除正则 `^([^/\s#]+)\/([^/\s#]+)(?:\s+([\s\S]+))?$` 与对应匹配块
+      - 含 `/` 的输入（如 `标签A/子标签a 任务测试`）→ 走**普通文本**分支，识别为无标签任务
+    - [TaskInputBar.tsx::submit](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) toast 提示条件简化：
+      - 旧：`(tagName || parentTag) && !titleFromHash`（兼容 A/a 形式）
+      - 新：`tagName && !titleFromHash`（仅 #xxx 形式无 title 时提示）
+  - **二级标签创建方式变更**：
+    - **取消**：输入 `A/a` 快捷创建父子标签
+    - **保留**：通过**标签管理面板**手动创建二级标签
+    - **保留**：弹窗选中已有二级标签时复用 child tag（v2.6.24 第八次重构仍生效）
+  - **输入格式最终列表**（v2.6.26 之后）：
+    1. `#标签A 任务名`       → tag="标签A", title="任务名"
+    2. `#标签A`             → tag="标签A", title=null（弹 toast 提示需要 title）
+    3. `<前文> #标签A <后文>` → tag="标签A", title="<前文> <后文>"（文内标签）
+    4. `普通任务名 #标签A`     → tag="标签A", title="普通任务名"（末尾标签）
+    5. `普通任务名`          → tag=null, title="普通任务名"
+    6. ~~`标签A/子标签a 任务名`~~ → 普通文本（无标签）
+
+### 测试
+
+- 前端：`pnpm test:run` **908/908 通过**（v2.6.26 净增 2 个 = tags.test.ts 新增「A/a 形式带 #xxx → 识别为普通文本」+「A/B + 末尾 #xxx → 末尾 # 形式优先」；修改 7 个 = tags.test.ts 5 个 A/a 行为变更 + TaskInputBar.test.tsx 2 个 A/a 行为变更 + 1 个 placeholder 断言）
+- 后端：`cargo check` ✓（无编译错误）
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓ / `cargo check` ✓
+- 集成验证：需在 `pnpm tauri dev` 中确认 placeholder 文案 + 输入 `标签A/子标签a 任务测试` 不会创建父子标签
+
+### 教训（Lessons）
+
+- **「A/a 形式」是设计错误的回滚**：v2.6.24 提供 `A/a` 快捷创建父子标签看似便利，但与「二级标签应通过标签管理面板手动管理」的设计理念冲突——`/` 是禁用字符，让用户用禁用字符作为父子分隔符本身就违反规则。**v2.6.26 回滚此功能，让 A/a 形式彻底走普通文本分支**
+- **删除功能时测试要同步翻转**：移除 A/a 形式时，原来「创建父子标签」的 5 个测试断言都要改为「识别为普通文本」；不能只删实现不删测试，否则 5 个测试会失败
+- **placeholder 是用户的第一印象**：冗长带"功能说明"的 placeholder（如"添加任务，回车创建（# 选标签，A/a 创建一二级标签）…"）不如简短的"准备做什么？"——前者读起来像说明书，后者像对话。**KISS 原则在文案上同样适用**
+
+---
+
+## [2.6.25] - 2026-07-17
+
+### 修复（Fixed）
+
+- **任务台-标签筛选：支持一级 + 二级标签一起筛选，child 匹配时自动补回 parent**（T-1079 第九次迭代，用户反馈）：
+  - **v2.6.24 现象**：弹窗按 query 名字筛选时仅显示 `tag.name` 包含 query 的标签；若二级标签「重点」匹配而其一级父标签「A」名字不含「重」，「A」不会显示 → 树形渲染时「重点」会「消失」（因为它没有 parent 可挂载）
+  - **v2.6.25 解决**：[`TagSuggestPopover.tsx::grouped useMemo`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx) 新增「补回 parent」步骤：
+    1. `directMatches` = 名字含 query 的所有标签（一级 + 二级都查，不区分大小写子串匹配）
+    2. 收集所有 `directMatches` 中 child 的 `parent_id` → `childParentIds`
+    3. 若 `childParentIds` 非空，从完整 `tags` 中找出 parent 但不在 `directMatches` 中的 → 补回
+    4. `matched = [...directMatches, ...missingParents]` 树形渲染
+  - **用户原话场景**：有一级「重要」+ 一级「A」+ 二级「重点」（A 的子），输入 `#重`：
+    - `directMatches` = `[重要, 重点]`（都含「重」）
+    - 重点.parent_id = A，A 不在 `directMatches` → 补回 A
+    - `matched` = `[重要, A, 重点]` → 渲染：重要（root） + A（root，下挂重点）
+  - **空 query 不触发补回逻辑**：`#` 时走另一分支，显示所有标签（保留 v2.6.24 行为）
+
+### 测试
+
+- 前端：`pnpm test:run` **906/906 通过**（v2.6.25 新增 5 个用例 = 一级二级一起筛选 5 场景 = A 父子都匹配 + B 仅 child 匹配 + C 完整 child 名 + D 树形结构完整 + E 空 query 兜底）
+- 后端：`cargo check` ✓（无编译错误）
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓ / `cargo check` ✓
+- 集成验证：需在 `pnpm tauri dev` 中点击验证「一级+二级同时筛选 + parent 补回」场景
+
+### 教训（Lessons）
+
+- **「树形结构 + 过滤」的经典陷阱**：单纯按 `name.includes(query)` 过滤后渲染树，会让不匹配的 parent 节点的 child 全部「消失」——必须显式补回 parent 才能保留完整树形（同样的逻辑也出现在文件树、组织架构树、评论树等场景）
+- **测试要分「直接匹配」和「补回」两类断言**：只断言「child 显示」不够，必须同时断言「parent 显示」才能验证补回逻辑生效（v2.6.24 缺这层断言，本迭代补上）
+
+---
+
 ## [2.6.24] - 2026-07-17
 
 ### 新增（Added）
