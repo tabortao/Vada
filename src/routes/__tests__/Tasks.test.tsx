@@ -231,3 +231,31 @@ describe("Tasks route - 任务详情面板集成", () => {
     expect(screen.getByTestId("task-detail-title")).toHaveTextContent("复盘昨日");
   });
 });
+
+describe("Tasks route - 标签筛选（v2.6.27 T-1079 第十一次迭代）", () => {
+  /**
+   * v2.6.27 用户原话：
+   *   "点击侧边栏标签，直接筛选标签对应的任务，不需要显示「标签已筛选....」"
+   *
+   * 验证：URL 含 `?tag=<id>` 时**不**渲染"标签已筛选"banner（v2.6.23 T-1076 引入，v2.6.27 移除）
+   * 关键：URL 仍含 tag 参数 → 任务仍按 tag 筛选（不影响功能）
+   */
+  it("URL 含 ?tag=<id> 时，不显示「标签已筛选」banner（v2.6.27 移除）", () => {
+    // 关键断言：URL 带 tag 参数，但 banner 元素不应出现在 DOM 中
+    render(wrap("/tasks?tag=tag-aaa"));
+    // 任务列表按 tag 筛选（list hook 仍被以 tag=tag-aaa 调用），但 banner 不显示
+    expect(screen.queryByTestId("tag-filter-banner")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tag-filter-clear")).not.toBeInTheDocument();
+    // 关键文本「标签已筛选」不应在 DOM 中
+    expect(screen.queryByText("标签已筛选：")).not.toBeInTheDocument();
+  });
+
+  /**
+   * v2.6.27 防御性测试：v2.6.23 引入的 banner 元素**绝不能**在任意路径下出现
+   * （包括无 tag 参数的默认情况）
+   */
+  it("默认 URL（无 ?tag=）时，banner 元素也不应出现", () => {
+    render(wrap("/tasks"));
+    expect(screen.queryByTestId("tag-filter-banner")).not.toBeInTheDocument();
+  });
+});

@@ -3,7 +3,6 @@ import { useSearchParams } from "react-router-dom";
 import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
-import { useTags } from "@/hooks/useTags";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
@@ -91,9 +90,7 @@ export function Tasks() {
 
   // 任务状态字典（v2.6.20：用 statusMap 查 kind，不再硬编码 status value）
   const statusMap = useTaskStatusMap();
-  // v2.6.23 T-1076：标签字典（用于已选标签的提示条展示）
-  const { data: tags = [] } = useTags();
-  const selectedTag = tagParam ? tags.find((t) => t.id === tagParam) : null;
+  // v2.6.27 T-1079 第十一次迭代：移除 useTags / selectedTag（仅服务于"标签已筛选"提示条）
 
   // 分离活跃 / 已完成 / 已取消三组任务（v2.6.20：kind 由状态字典动态判定）
   const { active: activeSorted, done: completedSorted, cancelled: cancelledSorted } = splitTasks(sortedTasks, statusMap);
@@ -162,36 +159,12 @@ export function Tasks() {
       </div>
 
       <ScrollArea className="flex-1">
-        {/* v2.6.23 T-1076：标签已筛选提示条 */}
-        {selectedTag && (
-          <div
-            className="mx-auto mt-2 flex w-fit items-center gap-2 rounded-full border border-border bg-card/80 px-3 py-1 text-xs shadow-sm"
-            data-testid="tag-filter-banner"
-          >
-            <span className="text-muted-foreground">标签已筛选：</span>
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: selectedTag.color }}
-              aria-hidden
-            />
-            {selectedTag.icon && <span aria-hidden>{selectedTag.icon}</span>}
-            <span className="font-medium">{selectedTag.name}</span>
-            <button
-              type="button"
-              onClick={clearTag}
-              className="ml-1 text-muted-foreground hover:text-foreground"
-              data-testid="tag-filter-clear"
-              title="清除筛选"
-              aria-label="清除标签筛选"
-            >
-              ✕
-            </button>
-          </div>
-        )}
         {/* v2.6.22 T-1074：Kanban 模式需要横向 5 列空间，去掉 max-w-6xl 限制；
             列表/项目视图保留 max-w-6xl 居中布局。KanbanView 内部用 ≥1500px 阈值
             决定是否显示"已取消"列，此修复让全屏窗口（1920×1080 - 60px 侧栏 ≈ 1860px）
-            能真正达到该阈值。 */}
+            能真正达到该阈值。
+            v2.6.27 T-1079 第十一次迭代：移除"标签已筛选"提示条（点击侧边栏标签
+            → 直接筛选任务，不显示中间的提示 banner）*/}
         <div
           className={cn(
             "p-6",
