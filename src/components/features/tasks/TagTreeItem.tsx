@@ -1,0 +1,266 @@
+/**
+ * 标签树单项（v2.6.23 T-1076）
+ *
+ * 单行渲染：缩进 + emoji + 名称（左侧 3px 色条）+ 子标签折叠 chevron（仅一级）+ +按钮（仅一级）+ ⋯菜单
+ *
+ * 菜单项：
+ * - 一级：编辑 / 置顶 / 添加子标签 / 删除
+ * - 二级：编辑 / 置顶 / 删除
+ *
+ * 选中态：`?tag=<id>` URL 参数
+ */
+
+import { useState, useRef, useEffect } from "react";
+import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Pin, Trash2, Pencil } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/cn";
+import { useSetTagPinned, useDeleteTag } from "@/hooks/useTags";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
+import type { TagNode } from "@/lib/tags";
+import { toast } from "sonner";
+
+const COLLAPSED_KEY = "tags.tree.collapsed";
+
+interface Props {
+  /** 标签节点（必须含 children 字段以便递归渲染） */
+  node: TagNode;
+  /** 添加子标签 / 编辑时回调 */
+  onAddChild?: (parent: TagNode) => void;
+  onEdit?: (tag: TagNode) => void;
+  /** 嵌套深度（0 = 一级；1 = 二级） */
+  depth?: number;
+}
+
+export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selected = searchParams.get("tag") === node.id;
+  const isRoot = depth === 0;
+
+  // 折叠状态（仅一级有 children 时）
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    if (typeof window === "undefined") return new Set();
+    try {
+      const raw = window.localStorage.getItem(COLLAPSED_KEY);
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify(Array.from(collapsed)));
+    } catch {
+      /* ignore */
+    }
+  }, [collapsed]);
+
+  const setPinned = useSetTagPinned();
+  const deleteTag = useDeleteTag();
+  const confirm = useConfirm();
+
+  const handleSelect = () => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (selected) next.delete("tag");
+      else next.set("tag", node.id);
+      return next;
+    });
+  };
+
+  const handleDelete = async () => {
+    const ok = await confirm({
+      title: "删除标签",
+      description: `确定删除标签「${node.icon ?? ""}${node.name}」？\n\n此操作不可撤销。`,
+      variant: "danger",
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
+    try {
+      await deleteTag.mutateAsync(node.id);
+      toast.success("标签已删除");
+    } catch (e) {
+      toast.error(`删除失败：${e}`);
+    }
+  };
+
+  const hasChildren = isRoot && node.children.length > 0;
+  const isCollapsed = collapsed.has(node.id);
+
+  return (
+    <div>
+      <div
+        className={cn(
+          "group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-secondary/60",
+          selected && "bg-primary/15 text-primary",
+        )}
+        style={{ paddingLeft: `${8 + depth * 12}px` }}
+        onClick={handleSelect}
+        data-testid={`tag-tree-item-${node.id}`}
+        data-depth={depth}
+      >
+        {/* 折叠 chevron（仅一级有 children） */}
+        {isRoot ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCollapsed((s) => {
+                const n = new Set(s);
+                if (n.has(node.id)) n.delete(node.id);
+                else n.add(node.id);
+                return n;
+              });
+            }}
+            className="flex h-4 w-4 items-center justify-center text-muted-foreground hover:text-foreground"
+            data-testid={`tag-tree-toggle-${node.id}`}
+            aria-label={isCollapsed ? "展开" : "折叠"}
+          >
+            {hasChildren ? (
+              isCollapsed ? (
+                <ChevronRight className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )
+            ) : null}
+          </button>
+        ) : (
+          <span className="h-4 w-4" />
+        )}
+
+        {/* 3px 左侧色条 */}
+        <span
+          className="h-3.5 w-[3px] flex-shrink-0 rounded-full"
+          style={{ backgroundColor: node.color }}
+          aria-hidden
+        />
+
+        {/* emoji */}
+        {node.icon && (
+          <span className="text-sm leading-none" aria-hidden>
+            {node.icon}
+          </span>
+        )}
+
+        {/* 名称 */}
+        <span className="truncate font-medium" data-testid={`tag-tree-name-${node.id}`}>
+          {node.name}
+        </span>
+
+        {/* 置顶标记 */}
+        {node.pinned > 0 && (
+          <Pin className="h-3 w-3 flex-shrink-0 text-amber-500" aria-label="置顶" />
+        )}
+
+        {/* 右侧操作区（hover 显示） */}
+        <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+          {/* + 添加子标签（仅一级） */}
+          {isRoot && onAddChild && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-5 w-5"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddChild(node);
+              }}
+              title="添加子标签"
+              data-testid={`tag-tree-add-child-${node.id}`}
+            >
+              <Plus className="h-3 w-3" />
+            </Button>
+          )}
+
+          {/* ⋯ 菜单 */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-5 w-5"
+                onClick={(e) => e.stopPropagation()}
+                title="更多"
+                data-testid={`tag-tree-menu-${node.id}`}
+              >
+                <MoreHorizontal className="h-3 w-3" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" data-testid={`tag-tree-menu-content-${node.id}`}>
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  e.preventDefault();
+                  onEdit?.(node);
+                }}
+                data-testid={`tag-tree-edit-${node.id}`}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                编辑
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={async (e) => {
+                  e.preventDefault();
+                  try {
+                    await setPinned.mutateAsync({ id: node.id, pinned: node.pinned === 0 });
+                    toast.success(node.pinned > 0 ? "已取消置顶" : "已置顶");
+                  } catch (err) {
+                    toast.error(`操作失败：${err}`);
+                  }
+                }}
+                data-testid={`tag-tree-pin-${node.id}`}
+              >
+                <Pin className="h-3.5 w-3.5" />
+                {node.pinned > 0 ? "取消置顶" : "置顶"}
+              </DropdownMenuItem>
+              {isRoot && onAddChild && (
+                <DropdownMenuItem
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    onAddChild(node);
+                  }}
+                  data-testid={`tag-tree-menu-add-child-${node.id}`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  添加子标签
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={async (e) => {
+                  e.preventDefault();
+                  await handleDelete();
+                }}
+                className="text-destructive focus:text-destructive"
+                data-testid={`tag-tree-delete-${node.id}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+
+      {/* 子标签列表 */}
+      {isRoot && !isCollapsed && node.children.length > 0 && (
+        <div className="mt-0.5">
+          {node.children.map((child) => (
+            <TagTreeItem
+              key={child.id}
+              node={child}
+              onAddChild={onAddChild}
+              onEdit={onEdit}
+              depth={1}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

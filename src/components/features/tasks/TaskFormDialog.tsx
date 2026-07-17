@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Paperclip } from "lucide-react";
+import { Paperclip, Plus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -18,12 +18,16 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
+import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
+import { TagSuggestPopover } from "@/components/features/tasks/TagSuggestPopover";
 import type { Project } from "@/types/project";
 import type { Task, TaskInput } from "@/types/task";
 import { toLocalDateTimeInputValue } from "@/lib/calendarGrid";
 import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { useTaskStatuses } from "@/hooks/useTaskStatuses";
+import { useTags, useCreateTag } from "@/hooks/useTags";
 
 interface Props {
   open: boolean;
@@ -32,6 +36,9 @@ interface Props {
   projects: Project[];
   onSubmit: (input: TaskInput) => Promise<void>;
 }
+
+/** v2.6.23 T-1078.3：新建标签时默认色（与 TaskInputBar / TagManageDialog 保持一致） */
+const DEFAULT_TAG_COLOR = "#A7D8F0";
 
 export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }: Props) {
   const [title, setTitle] = useState("");
@@ -47,6 +54,12 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
   const defaultStatus = statuses[0]?.value ?? "short_term";
   const [status, setStatus] = useState<string>(defaultStatus);
 
+  // v2.6.23 T-1078.3：标签编辑
+  const { data: tags = [] } = useTags();
+  const createTag = useCreateTag();
+  const [tagIds, setTagIds] = useState<string[]>([]);
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
+
   useEffect(() => {
     if (task) {
       setTitle(task.title);
@@ -60,6 +73,8 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       setDueDate(toLocalDateTimeInputValue(task.due_date));
       setStartedAt(toLocalDateTimeInputValue(task.started_at));
       setStatus(task.status);
+      // v2.6.23 T-1078.3：初始化标签列表
+      setTagIds(task.tag_ids ?? []);
     } else {
       setTitle("");
       setDescription("");
@@ -70,6 +85,8 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       setStartedAt("");
       // v2.6.20：动态 defaultStatus（task_statuses 表第一个 active 状态）
       setStatus(defaultStatus);
+      // v2.6.23 T-1078.3：新建时无标签
+      setTagIds([]);
     }
   }, [task, open, defaultStatus]);
 
@@ -92,6 +109,8 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       inbox: !projectId,
       // 仅编辑时传 status（新建固定 short_term 由后端处理）
       ...(task ? { status } : {}),
+      // v2.6.23 T-1078.3：标签编辑（编辑 / 新建都传）
+      tag_ids: tagIds,
     });
     onOpenChange(false);
   };
@@ -225,6 +244,65 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
               </Select>
             </div>
           )}
+
+          {/* v2.6.23 T-1078.3：标签编辑（编辑 / 新建都可见） */}
+          <div>
+            <Label className="mb-1.5 block">标签</Label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <TagBadgeList
+                tagIds={tagIds}
+                tags={tags}
+                maxVisible={99}
+                onTagRemove={(tag) =>
+                  setTagIds((prev) => prev.filter((id) => id !== tag.id))
+                }
+                size="sm"
+              />
+              <Popover open={tagPickerOpen} onOpenChange={setTagPickerOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    data-testid="task-form-add-tag"
+                  >
+                    <Plus className="mr-1 h-3 w-3" /> 添加标签
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  className="w-72 p-0"
+                  align="start"
+                  data-testid="task-form-tag-popover"
+                >
+                  <TagSuggestPopover
+                    open={tagPickerOpen}
+                    query=""
+                    tags={tags}
+                    onSelect={(tag) => {
+                      setTagIds((prev) =>
+                        prev.includes(tag.id) ? prev : [...prev, tag.id],
+                      );
+                      setTagPickerOpen(false);
+                    }}
+                    onCreate={async (name) => {
+                      const newTag = await createTag.mutateAsync({
+                        name,
+                        color: DEFAULT_TAG_COLOR,
+                        scope: "task",
+                        parent_id: null,
+                      });
+                      return newTag;
+                    }}
+                    onClose={() => setTagPickerOpen(false)}
+                  />
+                </PopoverContent>
+              </Popover>
+            </div>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              任务输入框输入 # 也可快速选择 / 创建
+            </p>
+          </div>
 
           {/* 任务附件（v1.5.0：编辑模式下可上传 / 查看；v2.6.1 收件箱任务也支持） */}
           {isEditing && task && (

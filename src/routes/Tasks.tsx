@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { useTags } from "@/hooks/useTags";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
@@ -32,10 +33,19 @@ export function Tasks() {
   const [searchParams, setSearchParams] = useSearchParams();
   const viewParam = searchParams.get("view") ?? "all";
   const view: ViewKey = VALID_VIEWS.includes(viewParam as ViewKey) ? (viewParam as ViewKey) : "all";
+  // v2.6.23 T-1076：标签过滤（与 view 正交）
+  const tagParam = searchParams.get("tag");
   const setView = (v: ViewKey) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("view", v);
+      return next;
+    });
+  };
+  const clearTag = () => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("tag");
       return next;
     });
   };
@@ -48,7 +58,7 @@ export function Tasks() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
 
-  const filter = buildFilter(view, extra.status ?? null);
+  const filter = buildFilter(view, extra.status ?? null, tagParam);
   const { data: tasks = [], isLoading } = useTasks(filter);
   // 视图过滤：today/week 在客户端按 due_date ?? started_at ?? created_at 兜底分类
   // （后端不再用 due_after/due_before，否则会排除无 due_date 的任务）
@@ -81,6 +91,9 @@ export function Tasks() {
 
   // 任务状态字典（v2.6.20：用 statusMap 查 kind，不再硬编码 status value）
   const statusMap = useTaskStatusMap();
+  // v2.6.23 T-1076：标签字典（用于已选标签的提示条展示）
+  const { data: tags = [] } = useTags();
+  const selectedTag = tagParam ? tags.find((t) => t.id === tagParam) : null;
 
   // 分离活跃 / 已完成 / 已取消三组任务（v2.6.20：kind 由状态字典动态判定）
   const { active: activeSorted, done: completedSorted, cancelled: cancelledSorted } = splitTasks(sortedTasks, statusMap);
@@ -149,6 +162,32 @@ export function Tasks() {
       </div>
 
       <ScrollArea className="flex-1">
+        {/* v2.6.23 T-1076：标签已筛选提示条 */}
+        {selectedTag && (
+          <div
+            className="mx-auto mt-2 flex w-fit items-center gap-2 rounded-full border border-border bg-card/80 px-3 py-1 text-xs shadow-sm"
+            data-testid="tag-filter-banner"
+          >
+            <span className="text-muted-foreground">标签已筛选：</span>
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: selectedTag.color }}
+              aria-hidden
+            />
+            {selectedTag.icon && <span aria-hidden>{selectedTag.icon}</span>}
+            <span className="font-medium">{selectedTag.name}</span>
+            <button
+              type="button"
+              onClick={clearTag}
+              className="ml-1 text-muted-foreground hover:text-foreground"
+              data-testid="tag-filter-clear"
+              title="清除筛选"
+              aria-label="清除标签筛选"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {/* v2.6.22 T-1074：Kanban 模式需要横向 5 列空间，去掉 max-w-6xl 限制；
             列表/项目视图保留 max-w-6xl 居中布局。KanbanView 内部用 ≥1500px 阈值
             决定是否显示"已取消"列，此修复让全屏窗口（1920×1080 - 60px 侧栏 ≈ 1860px）
@@ -360,11 +399,17 @@ function splitTasks(
  *   原因：today/week 视图需要支持无 due_date 的任务按 created_at 兜底归入，
  *         如果用 due_after/due_before 后端过滤会把它们排除掉，导致新建任务进不了视图。
  */
-function buildFilter(view: TaskViewKey, status: string | null): TaskFilter {
+function buildFilter(
+  view: TaskViewKey,
+  status: string | null,
+  tagId: string | null,
+): TaskFilter {
   const f: TaskFilter = {};
   if (status) f.status = status;
   if (view === "inbox") f.inbox = true;
   else if (view === "doing") f.status = "doing";
+  // v2.6.23 T-1076：标签过滤（与 view / status 正交）
+  if (tagId) f.tag_id = tagId;
   // today / week / all：不传后端 filter，前端 filterByView 处理
   return f;
 }

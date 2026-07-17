@@ -1,5 +1,5 @@
 import { useState, useCallback } from "react";
-import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag, Clock, History, FileText } from "lucide-react";
+import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag, Clock, History, FileText, Hash } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -18,6 +18,8 @@ import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
 import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { useTags } from "@/hooks/useTags";
+import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
 import { Textarea } from "@/components/ui/textarea";
 import { sendFloatingBallState } from "@/lib/floatingBall";
 import {
@@ -106,6 +108,17 @@ function TaskDetailPanelInner({
   const [isEditingDesc, setIsEditingDesc] = useState(false);
   const [descDraft, setDescDraft] = useState("");
   const updateTask = useUpdateTask();
+  // v2.6.23 T-1077.4：标签数据（用于详情面板标签行）
+  const { data: tags = [] } = useTags();
+
+  /** 移除单个 tag：更新 task.tag_ids 数组 */
+  const handleRemoveTag = useCallback(
+    (tag: { id: string }) => {
+      const next = (task.tag_ids ?? []).filter((id) => id !== tag.id);
+      updateTask.mutate({ id: task.id, input: { tag_ids: next } });
+    },
+    [task.id, task.tag_ids, updateTask],
+  );
 
   /** 保存描述 */
   const handleSaveDesc = useCallback(() => {
@@ -352,6 +365,20 @@ function TaskDetailPanelInner({
                   {/* 状态：下拉选择（todo / doing / done / cancelled） */}
                   <FieldRow label="状态">
                     <StatusSelect taskId={task.id} status={task.status} />
+                  </FieldRow>
+                  {/* v2.6.23 T-1077.4：标签行（可移除） */}
+                  <FieldRow label="标签">
+                    {task.tag_ids && task.tag_ids.length > 0 ? (
+                      <TagBadgeList
+                        tagIds={task.tag_ids}
+                        tags={tags}
+                        maxVisible={99}
+                        onTagRemove={handleRemoveTag}
+                        size="sm"
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">未设置</span>
+                    )}
                   </FieldRow>
                   <FieldRow label="预估时长">
                     {task.estimated_minutes ? (

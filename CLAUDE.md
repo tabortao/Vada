@@ -66,7 +66,7 @@
   - `MAJOR`：不兼容的 API / 数据格式变更。
   - `MINOR`：向下兼容的功能新增（如 M2 阶段启动、新增模块）。
   - `PATCH`：向下兼容的问题修复、体验优化。
-- **每次完成一个原子任务** → 更新 `docs/ChangeLog.md` 版本号。
+- **用户提出更新ChangeLog.md ** → 更新 `docs/ChangeLog.md` 版本号，不需每次修改后就自动更新ChangeLog.md。
 - **每次更新 ChangeLog 版本号** → 必须同步更新以下两个文件，确保软件版本与文档一致：
   - `src-tauri/tauri.conf.json` 中的 `version`
   - `src-tauri/Cargo.toml` 中的 `package.version`
@@ -83,8 +83,8 @@
 3. 写测试 → 定义预期行为（RED）
 4. 写实现 → 让测试通过（GREEN）
 5. 重构 → 改善代码结构（保持测试通过）
-6. 验证 → tsc + build + test
-7. 更新文档 → TASKS.md 勾选 + ChangeLog.md 版本号
+6. 验证 → tsc + build + test (所有修改完成后再统一测试)
+7. 更新文档 → TASKS.md 勾选
 8. pnpm tauri build (自动构建)
 ```
 

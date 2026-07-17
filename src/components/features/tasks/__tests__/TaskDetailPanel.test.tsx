@@ -13,6 +13,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 
 import { TaskDetailPanel } from "../TaskDetailPanel";
@@ -22,13 +23,32 @@ const mockStartFocus = vi.fn().mockResolvedValue({ id: "s1" });
 const mockCloseFloatingBall = vi.fn();
 const mockSendFloatingBallState = vi.fn();
 
-/** 为所有 render 提供 QueryClientProvider（v2.6.20：useTaskStatusOptions 内部走 useQuery） */
+/**
+ * 为所有 render 提供 QueryClientProvider + BrowserRouter
+ * v2.6.23 T-1077.6：TaskDetailPanel 详情 Tab 渲染 TagBadgeList 需要 useTags，
+ * 内部 TagBadgeList 调用 onTagRemove 触发 useNavigate → 必须包 BrowserRouter。
+ */
 function createWrapper() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    return (
+      <QueryClientProvider client={qc}>
+        <BrowserRouter>{children}</BrowserRouter>
+      </QueryClientProvider>
+    );
   };
 }
+
+// v2.6.23 T-1077.6：mock 标签 hooks
+vi.mock("@/hooks/useTags", () => ({
+  useTags: () => ({ data: [] }),
+  useTagTree: () => ({ data: [] }),
+  useCreateTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useUpdateTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useDeleteTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useReorderTags: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useSetTagPinned: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+}));
 
 // mock 依赖（避免拉起 Tauri webview / focus hook / 设置 hook / 悬浮球）
 vi.mock("@/components/features/attachments/AttachmentPanel", () => ({
@@ -130,6 +150,7 @@ describe("TaskDetailPanel", () => {
   it("task 为 null 时不渲染", () => {
     const { container } = render(
       <TaskDetailPanel task={null} onClose={() => {}} />,
+      { wrapper: createWrapper() },
     );
     expect(container.firstChild).toBeNull();
   });
@@ -141,6 +162,7 @@ describe("TaskDetailPanel", () => {
         projectName="Vada"
         onClose={() => {}}
       />,
+      { wrapper: createWrapper() },
     );
     expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
     expect(screen.getByTestId("task-detail-title")).toHaveTextContent("写周报");
@@ -152,6 +174,7 @@ describe("TaskDetailPanel", () => {
     const inboxTask: Task = { ...sampleTask, project_id: null };
     render(
       <TaskDetailPanel task={inboxTask} onClose={() => {}} />,
+      { wrapper: createWrapper() },
     );
     expect(screen.getByText("收件箱")).toBeInTheDocument();
   });
@@ -159,7 +182,9 @@ describe("TaskDetailPanel", () => {
   it("关闭按钮触发 onClose", async () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
-    render(<TaskDetailPanel task={sampleTask} onClose={onClose} />);
+    render(<TaskDetailPanel task={sampleTask} onClose={onClose} />, {
+      wrapper: createWrapper(),
+    });
     await user.click(screen.getByTestId("task-detail-close"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -169,6 +194,7 @@ describe("TaskDetailPanel", () => {
     const user = userEvent.setup();
     render(
       <TaskDetailPanel task={sampleTask} onClose={() => {}} onEdit={onEdit} />,
+      { wrapper: createWrapper() },
     );
     await user.click(screen.getByTestId("task-detail-edit"));
     expect(onEdit).toHaveBeenCalledTimes(1);
@@ -176,7 +202,9 @@ describe("TaskDetailPanel", () => {
   });
 
   it("工作区 Tab 默认显示：描述 + 附件 + 专注启动器（番茄钟 / 自由计时）", () => {
-    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
     // 描述在工作区 Tab 顶部
     expect(screen.getByTestId("workspace-description-text")).toHaveTextContent("本周完成 M3-C");
     expect(screen.getByTestId("attachment-panel-stub")).toBeInTheDocument();
@@ -187,14 +215,18 @@ describe("TaskDetailPanel", () => {
 
   it("无项目时（收件箱）显示专注启动器", () => {
     const inboxTask: Task = { ...sampleTask, project_id: null };
-    render(<TaskDetailPanel task={inboxTask} onClose={() => {}} />);
+    render(<TaskDetailPanel task={inboxTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
     // 收件箱任务也显示专注启动器
     expect(screen.getByTestId("focus-launcher")).toBeInTheDocument();
   });
 
   it("详情 Tab 不再显示任务描述（已移到工作区 Tab）", async () => {
     const user = userEvent.setup();
-    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
     await user.click(screen.getByTestId("tab-details"));
     // 详情 Tab 不再有描述区块
     expect(screen.queryByTestId("task-detail-description")).toBeNull();
@@ -202,27 +234,35 @@ describe("TaskDetailPanel", () => {
 
   it("详情 Tab 状态下拉显示当前状态", async () => {
     const user = userEvent.setup();
-    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
     await user.click(screen.getByTestId("tab-details"));
     expect(screen.getByTestId("task-status-select")).toBeInTheDocument();
   });
 
   it("已完成任务标题加删除线", () => {
     const doneTask: Task = { ...sampleTask, status: "done" };
-    render(<TaskDetailPanel task={doneTask} onClose={() => {}} />);
+    render(<TaskDetailPanel task={doneTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
     expect(screen.getByTestId("task-detail-title")).toHaveClass("line-through");
   });
 
   it("点击专注启动器 - 番茄钟图标调用 focus_start（后端弹悬浮球）", async () => {
     const user = userEvent.setup();
-    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
     await user.click(screen.getByTestId("focus-launcher-pomodoro"));
     expect(mockStartFocus).toHaveBeenCalledWith({ task_id: "t1", mode: "pomodoro" });
   });
 
   it("点击专注启动器 - 自由计时图标调用 focus_start（后端弹悬浮球）", async () => {
     const user = userEvent.setup();
-    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />);
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
     await user.click(screen.getByTestId("focus-launcher-free"));
     expect(mockStartFocus).toHaveBeenCalledWith({ task_id: "t1", mode: "free" });
   });

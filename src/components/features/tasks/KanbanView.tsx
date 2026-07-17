@@ -42,6 +42,9 @@ import {
   STANDARD_STATUS_FALLBACK,
   type TaskStatusLite,
 } from "@/lib/taskStatusOrder";
+import { useTags } from "@/hooks/useTags";
+import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
+import { useNavigate } from "react-router-dom";
 
 interface Props {
   tasks: Task[];
@@ -638,6 +641,10 @@ function KanbanCard({
     updateTask.mutate({ id: task.id, input: { is_favorite: !task.is_favorite } });
   };
 
+  // v2.6.23 T-1077.3：标签数据 + 跳转
+  const { data: tags = [] } = useTags();
+  const navigate = useNavigate();
+
   return (
     <div
       data-testid={`kanban-card-${task.id}`}
@@ -699,6 +706,17 @@ function KanbanCard({
             >
               {projectName}
             </span>
+          </div>
+
+          {/* v2.6.23 T-1077.3：标签徽章列表（项目名行下方） */}
+          <div className="mt-1">
+            <TagBadgeList
+              tagIds={task.tag_ids}
+              tags={tags}
+              maxVisible={2}
+              onTagClick={(tag) => navigate(`/tasks?tag=${tag.id}`)}
+              size="sm"
+            />
           </div>
 
           <div className="mt-1 flex items-center justify-between gap-1 text-xs text-muted-foreground">

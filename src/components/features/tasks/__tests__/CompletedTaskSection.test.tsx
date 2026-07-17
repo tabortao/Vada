@@ -13,21 +13,41 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 
 import { CompletedTaskSection } from "../CompletedTaskSection";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 
-/** 为所有 render 提供 QueryClientProvider（TaskItem 内部使用 useReminder） */
+/**
+ * 为所有 render 提供 QueryClientProvider + BrowserRouter
+ * v2.6.23 T-1077.6：TaskItem 渲染 TagBadgeList 用 useTags + useNavigate，
+ * 必须包 BrowserRouter 才能用 useNavigate。
+ */
 function createWrapper() {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    return (
+      <QueryClientProvider client={qc}>
+        <BrowserRouter>{children}</BrowserRouter>
+      </QueryClientProvider>
+    );
   };
 }
+
+// v2.6.23 T-1077.6：mock 标签 hooks
+vi.mock("@/hooks/useTags", () => ({
+  useTags: () => ({ data: [] }),
+  useTagTree: () => ({ data: [] }),
+  useCreateTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useUpdateTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useDeleteTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useReorderTags: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+  useSetTagPinned: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+}));
 
 const sampleProjects: Project[] = [
   {

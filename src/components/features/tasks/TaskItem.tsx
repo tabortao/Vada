@@ -39,12 +39,15 @@ import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
 import { useState, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import { useReminder } from "@/hooks/useReminder";
 import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { useTags } from "@/hooks/useTags";
 import { useStartFocus, useStopFocus, useFocusStats } from "@/hooks/useFocus";
 import { sendFloatingBallState } from "@/lib/floatingBall";
 import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
+import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
 
 interface Props {
   task: Task;
@@ -97,6 +100,11 @@ export function TaskItem({
     : task.inbox
     ? INBOX_COLOR
     : "#5B5BD6";
+
+  // v2.6.23 T-1077.2：标签数据（用于卡片内显示 TagBadgeList）
+  const { data: tags = [] } = useTags();
+  // 点击标签 → 跳转到 /tasks?tag=<id>
+  const navigate = useNavigate();
 
   /** 启动自由计时 */
   const handleStartFree = useCallback(async (e: React.MouseEvent) => {
@@ -226,6 +234,14 @@ export function TaskItem({
                 {PRIORITY_LABELS[task.priority]}
               </Badge>
             )}
+            {/* v2.6.23 T-1077.2：标签徽章列表（点击跳转到标签筛选） */}
+            <TagBadgeList
+              tagIds={task.tag_ids}
+              tags={tags}
+              maxVisible={2}
+              onTagClick={(tag) => navigate(`/tasks?tag=${tag.id}`)}
+              size="sm"
+            />
           </div>
         </div>
 

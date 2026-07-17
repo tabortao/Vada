@@ -36,6 +36,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
     ("0009_sub_tasks", include_str!("../../migrations/0009_sub_tasks.sql"), None),
     ("0010_reminder_sub_task", include_str!("../../migrations/0010_reminder_sub_task.sql"), None),
     ("0011_task_statuses", include_str!("../../migrations/0011_task_statuses.sql"), None),
+    // v2.6.21 T-1072：马卡龙色系（pastel）
+    ("0012_task_statuses_macaron", include_str!("../../migrations/0012_task_statuses_macaron.sql"), None),
+    // v2.6.21 T-1072：pastel v2（更浅）
+    ("0013_task_statuses_pastel_v2", include_str!("../../migrations/0013_task_statuses_pastel_v2.sql"), None),
+    // v2.6.23 T-1075：标签增强（icon / parent_id / sort_order / pinned）
+    ("0014_tags_v2", include_str!("../../migrations/0014_tags_v2.sql"), None),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";
