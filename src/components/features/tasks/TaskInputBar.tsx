@@ -1,16 +1,19 @@
 /**
- * 任务输入框（v2.6.23 T-1077 → T-1078 重构）
+ * 任务输入框（v2.6.23 T-1078 第三次重构）
  *
- * 功能：
- * - 输入 `#xxx` 触发 TagSuggestPopover（行尾匹配）
- * - 弹窗选择 / 创建标签后，**保留**输入框中的 `#xxx` 文本（不让用户觉得"标签被吃了"）
- * - 回车提交时，**统一**用 `parseHashInput` 解析行尾 `#xxx` → 提取 title + tag_id
+ * 用户需求（v2.6.23 第三次重构）：
+ * 1. 输入 `#` → 弹窗弹出，**下拉选择标签**（不搜索）—— 显示所有标签
+ * 2. 点击标签 → input 末尾**追加** `#标签名`
+ * 3. 直接输入 `#标签A` + Enter → 自动创建标签"标签A"（无 title 时弹 toast）
+ * 4. 直接输入 `标签A/子标签a` + Enter → 创建任务 + 一级标签"标签A" + 二级标签"子标签a"
+ * 5. 直接输入 `#标签A 任务测试` + Enter → 创建任务"任务测试"，标签"标签A"
+ * 6. 输入普通文字 + Enter → 创建任务（无标签）
  *
- * v2.6.23 T-1078 行为变更（用户反馈 #1）：
- * - **之前**：选完标签后，`#xxx` 文本从 input 中被剥离，input 右侧显示 `#xxx` chip（pendingBadge）
- *   → 用户感觉"标签出现在了输入框的右侧，输入框中还有一个#"
- * - **现在**：选完标签后，input 中的 `#xxx` 文本**保留不动**，回车时再统一解析
- *   → 符合用户原话："输入 `#收藏 测试标签功能`，任务框中应正常显示 `#收藏 测试标签功能`"
+ * 关键逻辑：
+ * - `detectTagTrigger(text)` 检测行尾 `(?:\s|^)#\S*` 模式 → 弹窗
+ * - 选标签 → `appendHashToTitle(title, tagName)` 把 `#tagName` 拼到末尾
+ * - 提交 → `parseHashInput(text)` 解析（支持 #xxx / A/a / 普通 title）
+ * - 标签不存在 → 静默创建（一级或二级，根据 parent）
  */
 
 import { useState, useRef, useCallback } from "react";
@@ -46,77 +49,99 @@ export function TaskInputBar({ projects, onCreate }: Props) {
   // 标签选择 popover 状态
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
-  // input 元素的引用，用于在外层点击触发 popover 聚焦
   const inputRef = useRef<HTMLInputElement>(null);
 
   const { data: tags = [] } = useTags();
   const createTag = useCreateTag();
 
-  /** 当输入框文字变化时，检测是否进入 `#` 模式 */
+  /** 输入框文字变化时，检测是否进入 `#` 触发模式（行尾 `(?:\s|^)#\S*`） */
   const handleChange = useCallback((value: string) => {
     setTitle(value);
     const m = detectTagTrigger(value);
     if (m !== null) {
+      // `#` 后面的字符（可能为空）
       setTagQuery(m);
       setPopoverOpen(true);
     } else if (popoverOpen) {
-      // 已经离开了 `#` 模式（例如用户删掉了 #）→ 关闭弹窗
+      // 离开 `#` 模式 → 关闭弹窗
       setPopoverOpen(false);
       setTagQuery("");
     }
   }, [popoverOpen]);
 
   /**
-   * v2.6.23 T-1078：选完标签后**不再剥离** input 文本
-   * - 之前：stripTagFromValue + setTitle(stripped) + setPendingTag → 用户看到 "右侧多出一个 chip"
-   * - 现在：仅关闭弹窗，input 文字保持原样 `#收藏 测试标签功能`
-   * - 回车时由 `parseHashInput` 统一解析
+   * 选完标签后把 `#标签名` 拼接到 input 末尾
+   * - 如果末尾已经有 `#xxx` 段（含独立 `#xxx` 起始）→ 替换为新标签
+   * - 否则 → 追加 ` #标签名`（前面带空格）
+   *
+   * 设计要点：
+   * - 正则同时匹配 `xx #yyy`（行中带空格的尾部 hash 段）与 `xx#yyy` / `#yyy`（行尾直接 # 起始）
+   * - 避免用户输入 `#Code` 后点击 Code 标签导致 `#Code #Code` 重复
    */
+  const appendHashToTitle = useCallback((currentTitle: string, tagName: string): string => {
+    // 检查末尾是否已有 `#xxx` 段（允许前导空格或行首直接 # 起始）
+    // 捕获组 1：前导文本；捕获组 2：末尾的 `#xxx` 段（可能为空）
+    const m = currentTitle.match(/(.*?)(\s#\S*|#\S*)?$/);
+    if (m && m[2]) {
+      // 替换末尾的 `#xxx` 段：trim 处理 m[1] 为空时多出的前导空格
+      return (m[1] + ` #${tagName}`).trim();
+    }
+    // 末尾无 `#xxx` → 追加
+    return (currentTitle + ` #${tagName}`).trimEnd();
+  }, []);
+
   const handleSelectTag = useCallback(
-    (_tag: Tag) => {
+    (tag: Tag) => {
+      setTitle((t) => appendHashToTitle(t, tag.name));
       setPopoverOpen(false);
       setTagQuery("");
       // 重新聚焦到 input
       requestAnimationFrame(() => inputRef.current?.focus());
     },
-    [],
-  );
-
-  /** v2.6.23 T-1078：创建新标签后同样不剥离文本（仅记录到缓存，submit 时用） */
-  const handleCreateTag = useCallback(
-    async (name: string): Promise<Tag> => {
-      if (!isValidTagName(name)) {
-        throw new Error("标签名包含禁用字符或为空");
-      }
-      const newTag = await createTag.mutateAsync({
-        name,
-        color: DEFAULT_TAG_COLOR,
-        scope: "task",
-        parent_id: null,
-      });
-      setPopoverOpen(false);
-      setTagQuery("");
-      requestAnimationFrame(() => inputRef.current?.focus());
-      return newTag;
-    },
-    [createTag],
+    [appendHashToTitle],
   );
 
   /**
-   * 提交任务：统一用 `parseHashInput` 解析行尾 `#xxx`
-   *
-   * 输入：可能是 `测试标签功能` 或 `#收藏 测试标签功能` 或 `#编程`
-   * 输出：{ finalTitle, useTagId }
+   * 根据 parentId 找到/创建标签
+   * - 如果已存在同名同 parent 的标签，返回现有
+   * - 否则创建
+   */
+  const findOrCreateTag = useCallback(
+    async (name: string, parentId: string | null = null): Promise<Tag | null> => {
+      if (!isValidTagName(name)) {
+        toast.error(`标签名包含禁用字符: ${name}`);
+        return null;
+      }
+      const existing = tags.find((t) => t.name === name && (t.parent_id ?? null) === parentId);
+      if (existing) return existing;
+      try {
+        return await createTag.mutateAsync({
+          name,
+          color: DEFAULT_TAG_COLOR,
+          scope: "task",
+          parent_id: parentId,
+        });
+      } catch (e) {
+        toast.error(`标签创建失败：${e}`);
+        return null;
+      }
+    },
+    [tags, createTag],
+  );
+
+  /**
+   * 提交任务：统一用 `parseHashInput` 解析
+   * - 支持 #xxx / A/a / 普通 title 3 种格式
    */
   const submit = async () => {
     const raw = title.trim();
     if (!raw) return;
 
-    const { tag: tagName, title: titleFromHash } = parseHashInput(raw);
+    const { tag: tagName, parentTag, title: titleFromHash } = parseHashInput(raw);
 
-    // 仅有 #xxx 无 title：提示用户补充
-    if (tagName && !titleFromHash) {
-      toast.error("标签后需要任务标题（例：#收藏 测试任务）");
+    // 仅有 #xxx / A/a 无 title：提示用户补充
+    if ((tagName || parentTag) && !titleFromHash) {
+      toast.error("标签后需要任务标题（例：#标签A 任务名）");
       return;
     }
 
@@ -124,31 +149,21 @@ export function TaskInputBar({ projects, onCreate }: Props) {
     let useTagId: string | null = null;
 
     if (tagName) {
-      // 解析出有标签，title 来自 titleFromHash（已 trim）
       finalTitle = titleFromHash!;
-      // 查找或创建标签
-      let tag = tags.find((t) => t.name === tagName);
-      if (!tag) {
-        if (!isValidTagName(tagName)) {
-          toast.error(`标签名包含禁用字符: ${tagName}`);
-          return;
-        }
-        try {
-          tag = await createTag.mutateAsync({
-            name: tagName,
-            color: DEFAULT_TAG_COLOR,
-            scope: "task",
-            parent_id: null,
-          });
-        } catch (e) {
-          toast.error(`标签创建失败：${e}`);
-          return;
-        }
+      // 处理 parentTag：先创建/找到一级标签
+      let parentTagId: string | null = null;
+      if (parentTag) {
+        const parent = await findOrCreateTag(parentTag, null);
+        if (!parent) return;
+        parentTagId = parent.id;
       }
+      // 找到/创建子标签
+      const tag = await findOrCreateTag(tagName, parentTagId);
+      if (!tag) return;
       useTagId = tag.id;
     } else {
-      // 无 # 段：原样作为 title
-      finalTitle = raw;
+      // 普通 title，无标签
+      finalTitle = titleFromHash!;
     }
 
     if (!finalTitle) {
@@ -171,7 +186,6 @@ export function TaskInputBar({ projects, onCreate }: Props) {
     }
   };
 
-  /** 弹窗关闭：用户点取消 / Esc 关闭；保留 input 中的 # 文本不动（让用户继续编辑） */
   const handlePopoverClose = useCallback(() => {
     setPopoverOpen(false);
     setTagQuery("");
@@ -196,7 +210,7 @@ export function TaskInputBar({ projects, onCreate }: Props) {
                 setTagQuery("");
               }
             }}
-            placeholder="添加任务，回车创建（# 选标签）…"
+            placeholder="添加任务，回车创建（# 选标签，A/a 创建一二级标签）…"
             className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm outline-none focus:ring-1 focus:ring-ring"
             disabled={submitting}
             data-testid="task-input"
@@ -206,7 +220,6 @@ export function TaskInputBar({ projects, onCreate }: Props) {
             query={tagQuery}
             tags={tags}
             onSelect={handleSelectTag}
-            onCreate={handleCreateTag}
             onClose={handlePopoverClose}
           />
         </div>

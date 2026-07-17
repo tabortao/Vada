@@ -6,6 +6,66 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.6.24] - 2026-07-17
+
+### 新增（Added）
+
+- **任务台-任务输入框：`A/a` 一级/二级标签快捷创建格式**（T-1078 第四次迭代，用户需求）：
+  - **v2.6.23 现象**：仅支持 `#xxx [title]` 格式标签创建；用户希望直接输入 `标签A/子标签a` 也能创建父/子标签
+  - **v2.6.24 解决**：[`tags.ts::parseHashInput`](file:///d:/Code/Rust/Vada/src/lib/tags.ts) 新增 A/a 形式解析：
+    - 正则 `^([^/\s#]+)\/([^/\s#]+)(?:\s+([\s\S]+))?$`：父/子都不能含 `/` `#` 空格，避免歧义
+    - 返回签名扩展为 `{ tag, parentTag, title }` —— `parentTag` 为一级标签名（仅 A/a 形式时非 null）
+  - **TaskInputBar 提交流程**：[`TaskInputBar.tsx::submit`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 解析 `parentTag` 时先 `findOrCreateTag(parentTag, null)` 再 `findOrCreateTag(tagName, parentId)`，父标签已存在则复用，仅创建子标签
+  - **支持的输入格式（v2.6.24 完整版）**：
+    - `#标签A 任务名` → tag="标签A", title="任务名"
+    - `#标签A` → 弹 toast「标签后需要任务标题」
+    - `标签A/子标签a 任务名` → 父"标签A" + 子"子标签a" + 任务"任务名"
+    - `标签A/子标签a` → 弹 toast「标签后需要任务标题」
+    - `普通任务名` → 创建无标签任务
+
+- **任务台-标签选择下拉：去掉搜索框，统一显示所有标签（一级 + 二级分组）**（T-1078 第四次迭代，用户需求）：
+  - **v2.6.23 现象**：[`TagSuggestPopover.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx) 仍按 query 过滤显示，用户希望「输入 # 后直接看到所有标签供选择，不要搜索」
+  - **v2.6.24 解决**：
+    - 移除 query 过滤逻辑，弹窗始终显示所有标签（一级 + 二级树形分组）
+    - 弹窗顶部提示「选择已有标签（点击或 ↑↓ + Enter）」或「将选择已有标签（输入 #${query} 后按 Enter 自动创建）」
+    - 选完标签后 `appendHashToTitle` 把 `#tagName` 拼到 input 末尾（重复选同名标签不会变 `#Code #Code`）
+
+### 修复（Fixed）
+
+- **任务台-选完已有标签后 input 末尾追加重复 `#xxx` 段**（T-1078 hotfix）：
+  - **v2.6.24 现象**：用户输入 `#Code` → 弹窗弹出 → 点击 `Code` 标签 → input 变成 `#Code #Code`（重复）
+  - **根因**：[`TaskInputBar.tsx::appendHashToTitle`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 正则 `(.*?)(\s#\S*)?$` 要求 `#` 前必须有 `\s`（空格），但用户输入 `#Code` 时无前导空格 → m[2] = undefined → 进入"追加"分支 → 重复
+  - **v2.6.24 解决**：正则改为 `(.*?)(\s#\S*|#\S*)?$`，同时匹配「行中带空格的尾部 hash 段」与「行尾直接 # 起始」两种形式；m[1] 为空时 `.trimEnd()` 升级为 `.trim()` 处理前导空格
+
+- **TypeScript 编译错误：`TaskFormDialog` 给 `TagSuggestPopover` 传了已废弃的 `onCreate` 属性**（T-1078 hotfix）：
+  - **v2.6.24 现象**：`pnpm tsc -b` 报错 `Property 'onCreate' does not exist on type 'IntrinsicAttributes & Props'`
+  - **根因**：v2.6.23 重构弹窗时移除了「创建新标签」按钮与 `onCreate` prop，但 [`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx) 没同步清理
+  - **v2.6.24 解决**：删除 `onCreate` 属性及对应 `createTag.mutateAsync` 调用块（v2.6.24 弹窗只展示已有标签）
+
+- **测试套件 7 个失败用例与 v2.6.24 实现不同步**（T-1078 hotfix）：
+  - **v2.6.23 现象**：v2.6.23 标签功能提交后，5 个 `parseHashInput` 单测 + 2 个 `TaskInputBar` 组件测的断言已与最终实现不一致 —— 测试期望旧版 `{ tag, title }` 签名 / 旧版 chip 行为
+  - **v2.6.24 解决**：
+    - [`tags.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/tags.test.ts) `parseHashInput` 5 个用例更新为新签名 `{ tag, parentTag, title }`，新增 4 个用例覆盖 A/a 形式（带 title / 不带 title / 含空格降级为普通 title / 含 # 降级为普通 title）
+    - [`TaskInputBar.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx) 重写 13 个用例：
+      - 删掉引用已废弃 `tag-suggest-create` 按钮 / `task-input-pending-tag` chip 的 2 个用例
+      - 新增：A/a 创建父子标签 / 父已存在仅建子 / 仅 A/a 无 title 报错 / 普通文本创建无标签任务 / 空 input 不提交 / 自动静默创建新标签等
+
+### 测试
+
+- 前端：`pnpm test:run` **878/878 通过**（v2.6.23 的 868 用例 + v2.6.24 新增 10 个：A/a 形式 4 个 + TaskInputBar 新行为 6 个）
+- 后端：`cargo check` ✓（无编译错误）
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓ / `cargo check` ✓ / `pnpm build` ✓
+- 集成验证：任务台任务输入框 `#` / `#xxx` / `A/a` 三种格式需在 `pnpm tauri dev` 中实际点击验证
+
+### 教训（Lessons）
+
+- **JS 正则非捕获组与捕获组混用要谨慎**：`(\s#\S*)?` → `(?:\s#\S*|#\S*)?` 时若保留 `m[2]` 引用，会因捕获组消失而永远 undefined；正确做法是用捕获组 `(\s#\S*|#\S*)?` 或调整 `m[...]` 索引
+- **`.trimEnd()` vs `.trim()` 选错会引入隐蔽 bug**：当拼接后产生「前导 + 尾随」空格时，`.trimEnd()` 只清尾；用 `.trim()` 更安全（除非明确只想 trim 尾部）
+- **属性删除要全仓库搜索引用**：移除组件 prop 时除了改定义，还要 grep 找出所有调用方同步清理；否则 `tsc -b` 才会暴露问题（如果调用方用了 `as any` 反而不会报）
+- **测试与实现要同步提交**：v2.6.23 写实现 + 写测试时漏改了 `parseHashInput` 签名，导致 5 个单测一直挂着；规范：**改实现 + 改测试必须同一个 commit** —— 任何「实现完了但测试还没改」的状态都是负债
+
+---
+
 ## [2.6.23] - 2026-07-17
 
 ### 新增（Added）

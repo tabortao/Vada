@@ -285,15 +285,6 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
                       );
                       setTagPickerOpen(false);
                     }}
-                    onCreate={async (name) => {
-                      const newTag = await createTag.mutateAsync({
-                        name,
-                        color: DEFAULT_TAG_COLOR,
-                        scope: "task",
-                        parent_id: null,
-                      });
-                      return newTag;
-                    }}
                     onClose={() => setTagPickerOpen(false)}
                   />
                 </PopoverContent>

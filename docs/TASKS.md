@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-17（v2.6.23：任务台-左侧导航标签功能发布 + 测试配置提速）
+> 上次更新：2026-07-17（v2.6.24：任务台-# 标签弹窗去搜索 + A/a 一二级标签格式 + 选标签重复 # 修复 + 7 个旧测试对齐）
 
 ---
 
@@ -2716,6 +2716,41 @@
   - **vitest jsdom 启动是物理瓶颈**：68 个文件 × ~6s 启动 = 181s 累计；`isolate: false` 提速明显但有 mock 污染 325 失败；建议后续切 happy-dom 进一步提速
   - **测试断言要反映真实环境**：pre-existing 失败有时候是测试期望过严（如 doing count=2 是 jsdom 隐藏 cancelled 列的合理结果），不为了通过改生产代码
 
+### T-1079：任务台-# 标签输入增强（v2.6.24）
+
+- **状态**：✅ 已完成（2026-07-17，v2.6.24）
+- **目标**（用户原话）：
+  - 任务台输入 `#` → 不搜索标签 → 出现下拉选择标签 → 点击直接把标签内容输入到任务输入框
+  - 直接输入 `#标签A` 就能创建「标签A」
+  - 输入 `标签A/子标签a` 就能创建一级标签「标签A」+ 二级标签「子标签a」
+  - 输入 `#标签A 任务测试` 就能创建任务「任务测试」+ 标签「标签A」
+- **核心实现**（按用户需求逐条对照）：
+  - **A/a 一级/二级标签格式** [`tags.ts::parseHashInput`](file:///d:/Code/Rust/Vada/src/lib/tags.ts)：
+    - 正则 `^([^/\s#]+)\/([^/\s#]+)(?:\s+([\s\S]+))?$` 解析 `A/a [title]`
+    - 返回签名扩展为 `{ tag, parentTag, title }` —— parentTag 仅 A/a 形式时非 null
+  - **TaskInputBar 提交流程** [`TaskInputBar.tsx::submit`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx)：
+    - 解析 parentTag → 先 `findOrCreateTag(parentTag, null)` 找/建父标签
+    - 再 `findOrCreateTag(tagName, parentId)` 找/建子标签
+    - 任务 `tag_ids` 指向子标签；父已存在则仅建子标签
+  - **弹窗去搜索** [`TagSuggestPopover.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx)：
+    - 移除 query 过滤逻辑，弹窗始终显示所有标签（一级 + 二级树形分组）
+    - 弹窗顶部提示「选择已有标签（点击或 ↑↓ + Enter）」或「将选择已有标签（输入 #${query} 后按 Enter 自动创建）」
+- **修复**（v2.6.24 hotfix）：
+  - `appendHashToTitle` 正则改为 `(.*?)(\s#\S*|#\S*)?$`，解决「输入 `#Code` 后点击 Code 标签 → 变成 `#Code #Code`」重复 bug
+  - `TaskFormDialog.tsx` 删除已废弃的 `onCreate` prop（v2.6.23 重构弹窗时漏改）
+- **测试覆盖**：
+  - [`tags.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/tags.test.ts) `parseHashInput`：5 个旧用例更新为新签名 + 4 个新用例覆盖 A/a 形式
+  - [`TaskInputBar.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx)：重写 13 个用例，新增 A/a 创建 / 父已存在仅建子 / 仅 A/a 无 title 报错 / 普通文本建无标签任务 / 空 input 不提交 / 自动静默创建新标签
+- **测试结果**：
+  - 前端 `pnpm test:run`：**878/878 通过**（v2.6.23 的 868 + v2.6.24 新增 10 个 = 878）
+  - 后端 `cargo check` ✅
+  - `pnpm tsc -b` ✅ / `pnpm build` ✅
+- **教训**：
+  - **JS 正则非捕获组混用**：`(\s#\S*)?` 改为 `(?:\s#\S*|#\S*)?` 时若保留 `m[2]` 引用会永远 undefined；要么用捕获组要么调整 `m[...]` 索引
+  - **`.trimEnd()` vs `.trim()`**：当拼接后产生「前导 + 尾随」空格时，`.trimEnd()` 只清尾；`.trim()` 更安全
+  - **属性删除要全仓库搜索引用**：移除组件 prop 时除了改定义，还要 grep 找出所有调用方同步清理（`tsc -b` 不一定暴露——用了 `as any` 反而不会报）
+  - **测试与实现要同步提交**：v2.6.23 写实现时漏改 `parseHashInput` 签名测试，导致 5 个单测一直挂着；**改实现 + 改测试必须同一个 commit**
+
 ---
 
 ## 完成度统计
@@ -2771,10 +2806,11 @@
 | T-1072 | 1   | 1    | 100% | （v2.6.21 项目-任务 Tab 状态分组 + 看板横向滚动 + 筛选单列 + 状态色马卡龙）
 | T-1074 | 1   | 1    | 100% | （v2.6.22 修复 #problems_and_diagnostics + 任务台-看板全屏看不到"已取消"）
 | T-1078 | 1   | 1    | 100% | （v2.6.23 任务台-左侧导航标签功能：标签 CRUD/二级层级/emoji picker/5 色系/右键菜单/任务打标/# 快速输入/标签过滤 + 修复 3 个 pre-existing 测试失败 + 提速 13%）
+| T-1079 | 1   | 1    | 100% | （v2.6.24 任务台-# 标签输入增强：# 弹窗去搜索 + A/a 一二级标签格式 + 选标签重复 # 修复 + 7 个旧测试对齐）
 | **合计** | 82  | 82   | 100% |
 
 **测试统计**：
-- 前端 vitest：68 个测试文件，**800 → 868** 个测试（v2.6.23 新增 68 个 = 标签功能 EmojiPicker 7 + TagFormDialog 12 + TagContextMenu 5 + TaskFormDialog 6 + KanbanView/TaskDetailPanel 修复 38 = 68；修复 3 个 pre-existing 失败 → 100% 通过）
+- 前端 vitest：68 个测试文件，**800 → 878** 个测试（v2.6.23 新增 68 个 = 标签功能 EmojiPicker 7 + TagFormDialog 12 + TagContextMenu 5 + TaskFormDialog 6 + KanbanView/TaskDetailPanel 修复 38 = 68；修复 3 个 pre-existing 失败 → 100% 通过；v2.6.24 新增 10 个 = parseHashInput A/a 形式 4 + TaskInputBar 新行为 6）
 - 后端 cargo test：v2.6.23 标签功能无新增单测（依赖前端集成测试 + 端到端 `pnpm tauri dev` 验证）
 
 ---

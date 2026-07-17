@@ -132,36 +132,51 @@ export function lightenColor(color: string, alpha = 0.18): string {
 }
 
 /**
- * 解析 `#Tag 任务名` 输入
+ * 解析任务输入框内容（v2.6.23 T-1078 第三次升级）
  *
- * 支持：
- * - `#Code 编程任务` → { tag: "Code", title: "编程任务" }
- * - `#编程`         → { tag: "编程", title: null }  （提示用户需要 title）
- * - `普通任务`      → { tag: null, title: "普通任务" }
+ * **支持的格式**（用户原话）：
+ * 1. `#标签A 任务名`     → tag="标签A", title="任务名"
+ * 2. `#标签A`           → tag="标签A", title=null（弹 toast 提示需要 title）
+ * 3. `标签A/子标签a 任务名` → tag="子标签a", parentTag="标签A", title="任务名"
+ * 4. `标签A/子标签a`     → tag="子标签a", parentTag="标签A", title=null
+ * 5. `普通任务名`        → tag=null, title="普通任务名"
  *
- * 规则：
- * - `#` 必须在行首或空格后
- * - tag 名不能含空格（用 \S+ 匹配）
- * - tag 与 title 之间必须有空格
+ * **规则**：
+ * - `#xxx` 形式：标签名是 # 后到第一个空格之间的内容
+ * - `A/a` 形式：必须是行首；A 和 a 都不能含 `/` `#` 空格
+ *   - 用 `^` 开头 + `[^/\s#]+` 限定，避免歧义
+ *   - 例如 `搜索/A/B` 不会被误判（"搜索" 后面有空格）
+ * - 缺 title：返回 title=null，由调用方决定（toast 提示）
  */
-export function parseHashInput(text: string): { tag: string | null; title: string | null } {
+export function parseHashInput(
+  text: string,
+): { tag: string | null; parentTag: string | null; title: string | null } {
   const trimmed = text.trim();
-  if (!trimmed) return { tag: null, title: null };
+  if (!trimmed) return { tag: null, parentTag: null, title: null };
 
-  // 仅 #xxx（无 title）：`^\s*#(\S+)\s*$`
-  const onlyTagMatch = trimmed.match(/^#(\S+)\s*$/);
-  if (onlyTagMatch) {
-    return { tag: onlyTagMatch[1], title: null };
+  // #xxx [title] 形式
+  const hashMatch = trimmed.match(/^#(\S+)(?:\s+([\s\S]+))?$/);
+  if (hashMatch) {
+    return {
+      tag: hashMatch[1],
+      parentTag: null,
+      title: hashMatch[2] ? hashMatch[2].trim() : null,
+    };
   }
 
-  // #xxx 后跟 title：`^\s*#(\S+)\s+([\s\S]+)$`
-  const withTitleMatch = trimmed.match(/^#(\S+)\s+([\s\S]+)$/);
-  if (withTitleMatch) {
-    return { tag: withTitleMatch[1], title: withTitleMatch[2].trim() };
+  // A/a [title] 形式（一级/二级标签 + 可选 title）
+  // A 和 a 都禁止含 / # 空格
+  const slashMatch = trimmed.match(/^([^/\s#]+)\/([^/\s#]+)(?:\s+([\s\S]+))?$/);
+  if (slashMatch) {
+    return {
+      tag: slashMatch[2],
+      parentTag: slashMatch[1],
+      title: slashMatch[3] ? slashMatch[3].trim() : null,
+    };
   }
 
-  // 无 #：当作普通 title
-  return { tag: null, title: trimmed };
+  // 普通任务名（无标签）
+  return { tag: null, parentTag: null, title: trimmed };
 }
 
 /** 在输入过程中检测是否处于"# 输入模式"（用于 TaskInputBar 弹窗） */

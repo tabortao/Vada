@@ -1,13 +1,20 @@
 /**
- * TaskInputBar 组件测试（v2.6.23 T-1077.5）
+ * TaskInputBar 组件测试（v2.6.23 T-1078 第三次重构）
  *
  * 覆盖：
  * - 渲染：默认 placeholder + 项目 select + 添加按钮
  * - 输入 # → 弹窗出现
  * - 输入 #Code 编程任务 + Enter → onCreate 被调用，传入 tag_ids + title="编程任务"
  * - 输入 #Code（无 title）+ Enter → toast 错误，未提交
- * - 弹窗选择已有 tag → 该 tag 进 pending；Enter → 提交带该 tag
- * - 弹窗创建新 tag → mock createTag 返回新 tag，提交带该 tag
+ * - 弹窗选择已有 tag → 弹窗关闭，input 文本追加 #tagName
+ * - 输入 "标签A/子标签a 任务测试" + Enter → 父标签 + 子标签 + 任务
+ * - 输入 "标签A/子标签a"（无 title）+ Enter → toast 错误，未提交
+ * - 输入普通文本 + Enter → 创建无标签任务
+ *
+ * 设计变更（v2.6.23 T-1078 第三次重构）：
+ * - 弹窗**不搜索**，只展示所有标签（一级 + 二级分组）
+ * - 选完标签后**追加**到 input 末尾（而非剥离 + 加 chip）
+ * - 标签不存在：直接输入 `#xxx` + Enter **自动静默创建**
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -83,6 +90,17 @@ beforeEach(() => {
   mockCreate.mockReset();
   mockCreateTag.mockReset();
   (toast.error as ReturnType<typeof vi.fn>).mockReset();
+  // 默认让 findOrCreateTag 直接返回传入参数的"虚拟 tag"
+  mockCreateTag.mockImplementation(async (input: { name: string; parent_id?: string | null }) => ({
+    id: `new-${input.name}`,
+    name: input.name,
+    color: "#A7D8F0",
+    scope: "task" as const,
+    created_at: "2026-07-16T00:00:00.000Z",
+    sort_order: 0,
+    pinned: 0,
+    parent_id: input.parent_id ?? null,
+  }));
 });
 
 describe("TaskInputBar", () => {
@@ -95,13 +113,16 @@ describe("TaskInputBar", () => {
     expect(screen.getByTestId("task-input-project-select")).toBeInTheDocument();
   });
 
-  it("输入 # 触发 tag 弹窗", async () => {
+  it("输入 # 触发 tag 弹窗（显示所有标签）", async () => {
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
     const input = screen.getByTestId("task-input");
     fireEvent.change(input, { target: { value: "#" } });
     await waitFor(() => {
       expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
     });
+    // 弹窗内应显示两个标签（Code、Bug）
+    expect(screen.getByTestId("tag-suggest-item-tag1")).toBeInTheDocument();
+    expect(screen.getByTestId("tag-suggest-item-tag2")).toBeInTheDocument();
   });
 
   it("输入普通文本（无 #）不触发弹窗", () => {
@@ -110,6 +131,8 @@ describe("TaskInputBar", () => {
     fireEvent.change(input, { target: { value: "普通任务" } });
     expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
   });
+
+  // ---- #xxx 格式（用户需求 #3、#5）----
 
   it("#Code 编程任务 + Enter → onCreate 接收 title='编程任务' tag_ids=[tag1]", async () => {
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
@@ -124,10 +147,10 @@ describe("TaskInputBar", () => {
     expect(call.tag_ids).toEqual(["tag1"]);
   });
 
-  it("#Code（无 title）+ Enter → toast 错误，未提交", async () => {
+  it("#编程（无 title）+ Enter → toast 错误，未提交", async () => {
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
     const input = screen.getByTestId("task-input");
-    fireEvent.change(input, { target: { value: "#Code" } });
+    fireEvent.change(input, { target: { value: "#编程" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalled();
@@ -135,29 +158,59 @@ describe("TaskInputBar", () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
-  /**
-   * v2.6.23 T-1078：选完标签后**不再剥离** input 文本
-   * - 之前：stripTagFromValue + setTitle(stripped) + setPendingTag → 用户感觉"右侧多 chip"
-   * - 现在：仅关闭弹窗，input 文字保持原样 `#Code`，回车时统一解析
-   */
-  it("弹窗选择已有 tag → 关闭弹窗但保留 #Code 文本；继续输入 title + Enter → 提交带 tag", async () => {
+  it("#新标签 任务内容 + Enter → 自动创建新标签，提交带该 tag（用户需求 #3 静默创建）", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input");
+    fireEvent.change(input, { target: { value: "#新标签 任务内容" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(mockCreateTag).toHaveBeenCalled();
+    });
+    // 创建标签时 parent_id 应为 null（一级标签）
+    expect(mockCreateTag).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "新标签", parent_id: null }),
+    );
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.title).toBe("任务内容");
+    expect(call.tag_ids).toEqual(["new-新标签"]);
+  });
+
+  // ---- 弹窗选标签（用户需求 #2）----
+
+  it("弹窗选择已有 tag → 关闭弹窗 + 末尾追加 #tagName（不剥离，不加 chip）", async () => {
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
     const input = screen.getByTestId("task-input") as HTMLInputElement;
-    // 第一步：输入 #Code → 弹窗弹出（行尾匹配 #xxx 模式）
+    // 第一步：输入 #Code → 弹窗弹出
     fireEvent.change(input, { target: { value: "#Code" } });
     await waitFor(() => {
       expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
     });
-    // 第二步：点击 tag1（已有标签），弹窗关闭
+    // 第二步：点击 tag1（已有标签）
     fireEvent.click(screen.getByTestId("tag-suggest-item-tag1"));
     await waitFor(() => {
       expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
     });
-    // v2.6.23 T-1078：input 文字保留不动（不剥离 #Code 段）
+    // v2.6.23 T-1078：input 文字保持原样 `#Code`
     expect(input.value).toBe("#Code");
-    // 不再有 pendingBadge chip
+    // 不再有右侧 chip
     expect(screen.queryByTestId("task-input-pending-tag")).not.toBeInTheDocument();
-    // 第三步：用户继续输入 title（追加在 #Code 后）
+  });
+
+  it("弹窗选标签后，用户继续输入 title + Enter → 提交带 tag", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "#Code" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("tag-suggest-item-tag1"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
+    });
+    // 用户继续输入 title
     fireEvent.change(input, { target: { value: "#Code 编程任务" } });
     // Enter 提交
     fireEvent.keyDown(input, { key: "Enter" });
@@ -169,43 +222,107 @@ describe("TaskInputBar", () => {
     expect(call.tag_ids).toEqual(["tag1"]);
   });
 
-  it("弹窗创建新 tag → mock createTag 返回新 tag；保留 #xxx 文本 + Enter 提交带该 tag", async () => {
-    const newTag: Tag = {
-      id: "newTag",
-      name: "新标签",
+  // ---- A/a 一级/二级标签格式（用户需求 #4）----
+
+  it("标签A/子标签a 任务测试 + Enter → 创建父子标签 + 任务", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input");
+    fireEvent.change(input, { target: { value: "标签A/子标签a 任务测试" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(mockCreateTag).toHaveBeenCalledTimes(2);
+    });
+    // 第一次创建：父标签"标签A"（parent_id=null）
+    expect(mockCreateTag).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ name: "标签A", parent_id: null }),
+    );
+    // 第二次创建：子标签"子标签a"（parent_id=父标签的 id）
+    expect(mockCreateTag).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ name: "子标签a", parent_id: "new-标签A" }),
+    );
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.title).toBe("任务测试");
+    // 任务的 tag_ids 应指向子标签
+    expect(call.tag_ids).toEqual(["new-子标签a"]);
+  });
+
+  it("仅 A/a（无 title）+ Enter → toast 错误，未提交", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input");
+    fireEvent.change(input, { target: { value: "标签A/子标签a" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalled();
+    });
+    expect(mockCreate).not.toHaveBeenCalled();
+    // 不应创建任何标签
+    expect(mockCreateTag).not.toHaveBeenCalled();
+  });
+
+  it("A/a 形式：父标签已存在时，仅创建子标签（用户需求 #4 已有父则复用）", async () => {
+    // 父标签"标签A"已存在
+    const parentTag: Tag = {
+      id: "existing-parent",
+      name: "标签A",
       color: "#A7D8F0",
       scope: "task",
       created_at: "2026-07-16T00:00:00.000Z",
       sort_order: 0,
       pinned: 0,
     };
-    mockCreateTag.mockResolvedValue(newTag);
+    // 临时覆盖 mockTags
+    const originalMockTags = mockTags.slice();
+    mockTags.push(parentTag);
+    try {
+      render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+      const input = screen.getByTestId("task-input");
+      fireEvent.change(input, { target: { value: "标签A/子标签a 任务测试" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => {
+        expect(mockCreate).toHaveBeenCalledTimes(1);
+      });
+      // 父标签已存在 → 只创建子标签 1 次
+      expect(mockCreateTag).toHaveBeenCalledTimes(1);
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "子标签a", parent_id: "existing-parent" }),
+      );
+      // 任务的 tag_ids 指向子标签
+      const call = mockCreate.mock.calls[0][0];
+      expect(call.tag_ids).toEqual(["new-子标签a"]);
+    } finally {
+      // 还原 mockTags
+      mockTags.length = 0;
+      mockTags.push(...originalMockTags);
+    }
+  });
+
+  // ---- 普通文本（用户需求 #6）----
+
+  it("输入普通文本 + Enter → 创建无标签任务", async () => {
     render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
-    const input = screen.getByTestId("task-input") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "#新标签" } });
-    await waitFor(() => {
-      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
-    });
-    // 点击「创建 #新标签」按钮
-    fireEvent.click(screen.getByTestId("tag-suggest-create"));
-    await waitFor(() => {
-      expect(mockCreateTag).toHaveBeenCalled();
-    });
-    // 弹窗关闭
-    await waitFor(() => {
-      expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
-    });
-    // v2.6.23 T-1078：input 文字保留不动
-    expect(input.value).toBe("#新标签");
-    // 用户继续输入 title
-    fireEvent.change(input, { target: { value: "#新标签 任务内容" } });
-    // Enter 提交
+    const input = screen.getByTestId("task-input");
+    fireEvent.change(input, { target: { value: "写周报" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
       expect(mockCreate).toHaveBeenCalledTimes(1);
     });
     const call = mockCreate.mock.calls[0][0];
-    expect(call.title).toBe("任务内容");
-    expect(call.tag_ids).toEqual(["newTag"]);
+    expect(call.title).toBe("写周报");
+    expect(call.tag_ids).toBeUndefined();
+    // 不应触发标签创建
+    expect(mockCreateTag).not.toHaveBeenCalled();
+  });
+
+  it("空 input + Enter → 不提交", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input");
+    fireEvent.keyDown(input, { key: "Enter" });
+    // 不应触发任何 onCreate
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 });

@@ -116,26 +116,70 @@ describe("parseHashInput", () => {
   it("#xxx + 空格 + title", () => {
     expect(parseHashInput("#Code 编程任务")).toEqual({
       tag: "Code",
+      parentTag: null,
       title: "编程任务",
     });
   });
 
   it("仅 #xxx（无 title）→ tag + null title", () => {
-    expect(parseHashInput("#编程")).toEqual({ tag: "编程", title: null });
+    expect(parseHashInput("#编程")).toEqual({
+      tag: "编程",
+      parentTag: null,
+      title: null,
+    });
   });
 
   it("无 # → 普通 title", () => {
-    expect(parseHashInput("写周报")).toEqual({ tag: null, title: "写周报" });
+    expect(parseHashInput("写周报")).toEqual({
+      tag: null,
+      parentTag: null,
+      title: "写周报",
+    });
   });
 
   it("空字符串 → null", () => {
-    expect(parseHashInput("")).toEqual({ tag: null, title: null });
+    expect(parseHashInput("")).toEqual({ tag: null, parentTag: null, title: null });
   });
 
   it("带前导空格", () => {
     expect(parseHashInput("  #Work design doc")).toEqual({
       tag: "Work",
+      parentTag: null,
       title: "design doc",
+    });
+  });
+
+  // v2.6.23 T-1078 第三次升级：A/a 一级/二级标签格式
+  it("A/a + 空格 + title → 父子标签 + title", () => {
+    expect(parseHashInput("标签A/子标签a 任务测试")).toEqual({
+      tag: "子标签a",
+      parentTag: "标签A",
+      title: "任务测试",
+    });
+  });
+
+  it("仅 A/a（无 title）→ 父子标签 + null title", () => {
+    expect(parseHashInput("标签A/子标签a")).toEqual({
+      tag: "子标签a",
+      parentTag: "标签A",
+      title: null,
+    });
+  });
+
+  it("A/a 形式：父/子都不能含 / # 空格", () => {
+    // 搜索/A/B → "搜索" 后面有空格，被识别为普通 title（不匹配 A/a 形式）
+    expect(parseHashInput("搜索/A/B")).toEqual({
+      tag: null,
+      parentTag: null,
+      title: "搜索/A/B",
+    });
+  });
+
+  it("A/a 形式含 # → 识别为普通 title（# 开头才是标签）", () => {
+    expect(parseHashInput("标签A/#子标签a 任务")).toEqual({
+      tag: null,
+      parentTag: null,
+      title: "标签A/#子标签a 任务",
     });
   });
 });
