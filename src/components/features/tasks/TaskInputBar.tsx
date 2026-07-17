@@ -1,7 +1,7 @@
 /**
- * 任务输入框（v2.6.24 T-1079 第七次重构）
+ * 任务输入框（v2.6.24 T-1079 第八次重构）
  *
- * 用户需求（v2.6.24 第七次重构）：
+ * 用户需求（v2.6.24 第八次重构）：
  * 1. 输入 `#` → 弹窗弹出，**按输入字符筛选**标签（如「#标」筛出「标签a / 标签b」）
  * 2. 点击标签 → input 末尾**追加** `#标签名` + **一个空格**（光标停在空格后）
  * 3. 直接输入 `#标签A` + Enter → 自动创建标签"标签A"（无 title 时弹 toast）
@@ -10,12 +10,19 @@
  * 6. 输入 `<前文> #标签A <后文>` + Enter → 创建任务"<前文> <后文>"，标签"标签A"（文内标签）
  * 7. 输入 `<前文> #标签A` + Enter → 创建任务"<前文>"，标签"标签A"（末尾标签）
  * 8. 输入普通文字 + Enter → 创建任务（无标签）
+ * 9. **弹窗选中二级标签时复用已有 child tag，不创建新一级标签**（第八次重构核心）
+ *    - 场景：用户有一级"A" + 二级"a"（A 的子），弹窗选 "a" → input = "#a 测试"
+ *    - 旧行为：创建任务"测试" + 新的**一级**标签"a"（BUG）
+ *    - 新行为：创建任务"测试" + 复用的**二级**标签"a"（A 的子）
+ *    - 关键：通过 `selectedTagRef` 记住选中标签的 `parent_id`，submit 时用 parent_id 反查父标签名
  *
  * 关键逻辑：
  * - `detectTagTrigger(text)` 检测行尾 `(?:\s|^)#\S*` 模式 → 弹窗
  * - 选标签 → `appendHashToTitle(title, tagName)` 把 `#tagName ` 拼到末尾（带一个空格）
  * - 提交 → `parseHashInput(text)` 解析（支持 7 种格式：#xxx / A/a / 文内 #xxx / 末尾 #xxx / 普通 title）
  * - 标签不存在 → 静默创建（一级或二级，根据 parent）
+ * - **二级标签识别**：选标签时把 `{name, parent_id}` 存到 `selectedTagRef`，submit 时若 `parseHashInput`
+ *   返回的 `tagName` 匹配 `ref.name` 且 `ref.parent_id` 非空 → 用 `parent_id` 反查父标签名补 `parentTag`
  */
 
 import { useState, useRef, useCallback, useEffect } from "react";
@@ -58,6 +65,19 @@ export function TaskInputBar({ projects, onCreate }: Props) {
    * 解决：`setSelectionRange(value.length, value.length)` 强制钉在末尾
    */
   const justSelectedTagRef = useRef(false);
+  /**
+   * v2.6.24 T-1079 第八次重构：记住"刚刚由弹窗选中的标签"完整信息（name + parent_id）
+   * - **背景**：选中二级标签时 input 仅显示 `#a`（不带父级前缀），
+   *   `parseHashInput` 看到 `#a` 会误判为一级标签；`findOrCreateTag("a", null)`
+   *   会创建新的一级 "a"，而不是复用已有的二级 "a"
+   * - **解决**：选标签时把 `{name, parent_id}` 存到 ref；submit 时若
+   *   `parseHashInput` 返回的 `tagName` 与 `ref.name` 一致且 `ref.parent_id` 非空，
+   *   用 `parent_id` 反查父标签名并补到 `parentTag`，让 `findOrCreateTag` 能正确定位
+   * - **清除时机**：
+   *   1. `handleChange` 检测到 input 中 `#xxx` 段不再匹配 `ref.name`（用户改了/删了标签段）
+   *   2. `submit` 完成后清空（避免影响下一个任务）
+   */
+  const selectedTagRef = useRef<{ name: string; parent_id: string | null } | null>(null);
 
   const { data: tags = [] } = useTags();
   const createTag = useCreateTag();
@@ -80,6 +100,17 @@ export function TaskInputBar({ projects, onCreate }: Props) {
   /** 输入框文字变化时，检测是否进入 `#` 触发模式（行尾 `(?:\s|^)#\S*`） */
   const handleChange = useCallback((value: string) => {
     setTitle(value);
+    // v2.6.24 第八次重构：清除 selectedTagRef 当 input 中 `#xxx` 段不再匹配
+    // 场景：用户先选了二级标签"a" → 继续打字 / 删除 / 改其他标签段 → ref 应失效
+    // 仅当 input 中还含 `(^|\s)#<ref.name>(?=\s|$)` 段时保留 ref
+    if (selectedTagRef.current) {
+      const remembered = selectedTagRef.current;
+      const escaped = remembered.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const hasMatchingHash = new RegExp(`(^|\\s)#${escaped}(?=\\s|$)`).test(value);
+      if (!hasMatchingHash) {
+        selectedTagRef.current = null;
+      }
+    }
     const m = detectTagTrigger(value);
     if (m !== null) {
       // `#` 后面的字符（可能为空）
@@ -120,6 +151,12 @@ export function TaskInputBar({ projects, onCreate }: Props) {
       setTitle((t) => appendHashToTitle(t, tag.name));
       setPopoverOpen(false);
       setTagQuery("");
+      // v2.6.24 第八次重构：记住选中标签的完整信息（含 parent_id）
+      // submit 时若 tagName 匹配 ref.name 且 ref.parent_id 非空 → 复用为二级标签
+      selectedTagRef.current = {
+        name: tag.name,
+        parent_id: tag.parent_id ?? null,
+      };
       // 标记"刚选了标签"——useEffect 监听到 title 变化时把光标设到末尾
       justSelectedTagRef.current = true;
     },
@@ -156,13 +193,30 @@ export function TaskInputBar({ projects, onCreate }: Props) {
 
   /**
    * 提交任务：统一用 `parseHashInput` 解析
-   * - 支持 #xxx / A/a / 普通 title 3 种格式
+   * - 支持 #xxx / A/a / 文内 #xxx / 末尾 #xxx / 普通 title 5 种格式
+   * - v2.6.24 第八次重构：弹窗选二级标签时，用 `selectedTagRef` 补回 parentTag
    */
   const submit = async () => {
     const raw = title.trim();
     if (!raw) return;
 
-    const { tag: tagName, parentTag, title: titleFromHash } = parseHashInput(raw);
+    const parsed = parseHashInput(raw);
+    let { tag: tagName, parentTag, title: titleFromHash } = parsed;
+
+    // v2.6.24 第八次重构：弹窗选二级标签时，input 仅显示 `#a`（不带父级前缀），
+    // `parseHashInput` 不会返回 parentTag。这里用 selectedTagRef 里的 parent_id
+    // 反查父标签名并补到 parentTag，让 findOrCreateTag 能复用已有 child tag。
+    if (tagName && selectedTagRef.current) {
+      const remembered = selectedTagRef.current;
+      if (remembered.name === tagName && remembered.parent_id) {
+        const parent = tags.find((t) => t.id === remembered.parent_id);
+        if (parent) {
+          parentTag = parent.name;
+        }
+      }
+    }
+    // 提交后清空 ref，避免影响下一个任务
+    selectedTagRef.current = null;
 
     // 仅有 #xxx / A/a 无 title：提示用户补充
     if ((tagName || parentTag) && !titleFromHash) {

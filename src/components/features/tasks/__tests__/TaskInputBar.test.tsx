@@ -1,5 +1,5 @@
 /**
- * TaskInputBar 组件测试（v2.6.24 T-1079 第五次重构）
+ * TaskInputBar 组件测试（v2.6.24 T-1079 第八次重构）
  *
  * 覆盖：
  * - 渲染：默认 placeholder + 项目 select + 添加按钮
@@ -12,14 +12,18 @@
  * - 输入 "标签A/子标签a"（无 title）+ Enter → toast 错误，未提交
  * - 输入普通文本 + Enter → 创建无标签任务
  * - **完整场景**：输入 `#标` → 筛选出 标签a/标签b → 点击 标签a → 输入「测试标签正常」+ Enter → 任务创建成功
+ * - **第八次重构核心**：弹窗选二级标签时复用已有 child tag，不创建新一级标签
  *
- * 设计变更（v2.6.24 T-1079 第五次重构）：
+ * 设计变更（v2.6.24 T-1079 第八次重构）：
  * - 弹窗**按名字子串筛选**（不区分大小写），空 query 显示所有
  * - 选完标签后**追加 `#tagName `**（带一个空格），光标停在空格后（React 默认行为）
  * - 标签不存在：直接输入 `#xxx` + Enter **自动静默创建**
+ * - **二级标签复用**：选标签时把 `{name, parent_id}` 存到 `selectedTagRef`；submit 时若
+ *   `parseHashInput` 返回的 `tagName` 与 `ref.name` 一致且 `ref.parent_id` 非空，
+ *   用 `parent_id` 反查父标签名补 `parentTag`
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -440,5 +444,214 @@ describe("TaskInputBar", () => {
     const input = screen.getByTestId("task-input");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// v2.6.24 T-1079 第八次重构：弹窗选二级标签 → 复用已有 child tag
+// ============================================================
+//
+// 场景：用户有一级 "A" + 二级 "a"（A 的子）
+// 旧行为：弹窗选 "a" → input = "#a 测试二级标签" → 提交时创建新的**一级**"a"
+// 新行为：弹窗选 "a" → input = "#a 测试二级标签" → 提交时复用已有的**二级**"a"
+//
+// 通过 beforeEach/afterEach 临时清空并替换顶部 `mockTags` 数组
+// （vi.mock factory 直接引用该数组，重新渲染时 useTags 会返回替换后的数据）
+
+describe("TaskInputBar - 弹窗选二级标签（v2.6.24 T-1079 第八次重构）", () => {
+  // 一级 "A" + 二级 "a"（A 的子）
+  const childTagTestTags: Tag[] = [
+    {
+      id: "tag-A",
+      name: "A",
+      color: "#10B981",
+      scope: "task",
+      created_at: "2026-07-17T00:00:00.000Z",
+      sort_order: 0,
+      pinned: 0,
+      parent_id: null,
+    },
+    {
+      id: "tag-a",
+      name: "a",
+      color: "#F97316",
+      scope: "task",
+      created_at: "2026-07-17T00:00:00.000Z",
+      sort_order: 0,
+      pinned: 0,
+      parent_id: "tag-A",
+    },
+  ];
+
+  // 备份默认 mockTags，二级标签场景结束后恢复
+  let originalMockTags: Tag[];
+
+  beforeEach(() => {
+    // 备份并替换 mockTags（vi.mock factory 直接引用该数组）
+    originalMockTags = [...mockTags];
+    mockTags.length = 0;
+    mockTags.push(...childTagTestTags);
+  });
+
+  afterEach(() => {
+    // 恢复默认 mockTags
+    mockTags.length = 0;
+    mockTags.push(...originalMockTags);
+  });
+
+  /**
+   * 核心场景（用户原话）：
+   * 1. 弹窗选二级标签 "a" → input = "#a "（视觉与一级标签相同）
+   * 2. 用户继续输入 "测试二级标签" → input = "#a 测试二级标签"
+   * 3. Enter 提交
+   * 4. 期望：任务 "测试二级标签" + **已有的**二级标签 "a"（tag-A 的子），不创建新一级标签
+   */
+  it("弹窗选二级标签 → 提交时复用已有 child tag，不创建新一级标签", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+
+    // Step 1: 输入 "#a" → 弹窗弹出
+    fireEvent.change(input, { target: { value: "#a" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+
+    // Step 2: 点击二级标签 "a"（子标签）→ 弹窗关闭，input = "#a "
+    fireEvent.click(screen.getByTestId("tag-suggest-item-tag-a"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
+    });
+    expect(input.value).toBe("#a ");
+
+    // Step 3: 用户继续输入 "测试二级标签" → input = "#a 测试二级标签"
+    fireEvent.change(input, { target: { value: "#a 测试二级标签" } });
+    expect(input.value).toBe("#a 测试二级标签");
+
+    // Step 4: Enter 提交
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.title).toBe("测试二级标签");
+    // 关键断言：tag_ids 应该是 "tag-a"（已存在的二级标签），不是 "new-a"（新创建的一级标签）
+    expect(call.tag_ids).toEqual(["tag-a"]);
+    // 关键断言：不应该调用 createTag（因为 "a" 是已存在的二级标签，父 "A" 也已存在）
+    expect(mockCreateTag).not.toHaveBeenCalled();
+  });
+
+  /**
+   * 对照组：弹窗选一级标签 "A" 时，行为应保持原样
+   * - input = "#A 测试"
+   * - submit → task "测试" + 一级标签 "A"（tag-A）
+   * - 不应被 selectedTagRef 影响（ref.parent_id 是 null，不补 parentTag）
+   */
+  it("弹窗选一级标签 → 行为不变（ref.parent_id 为 null 时不补 parentTag）", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+
+    // 输入 "#A" → 弹窗
+    fireEvent.change(input, { target: { value: "#A" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+
+    // 点击一级标签 "A"
+    fireEvent.click(screen.getByTestId("tag-suggest-item-tag-A"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
+    });
+    expect(input.value).toBe("#A ");
+
+    fireEvent.change(input, { target: { value: "#A 测试一级" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.title).toBe("测试一级");
+    expect(call.tag_ids).toEqual(["tag-A"]);
+    expect(mockCreateTag).not.toHaveBeenCalled();
+  });
+
+  /**
+   * 用户在弹窗选二级标签后修改了标签段（把 #a 改成 #ab），ref 应失效
+   * - 此时应降级为普通一级标签（"ab" 不存在 → 自动静默创建）
+   */
+  it("弹窗选二级标签后用户修改标签段 → ref 失效，按普通逻辑处理", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+
+    // 弹窗选二级标签 "a"
+    fireEvent.change(input, { target: { value: "#a" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("tag-suggest-item-tag-a"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
+    });
+    expect(input.value).toBe("#a ");
+
+    // 用户手动把 "a" 改成 "ab"（fireEvent.change 整体替换）
+    fireEvent.change(input, { target: { value: "#ab 测试新标签" } });
+    // 此时 selectedTagRef 应在 handleChange 中被清除（"#a " 段消失）
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.title).toBe("测试新标签");
+    // 关键断言：tag_ids 应该是 "new-ab"（新创建的一级标签），不是 "tag-a"
+    // 因为用户改了标签段，ref 已失效，parseHashInput 把 #ab 解析为新的一级标签
+    expect(call.tag_ids).toEqual(["new-ab"]);
+    expect(mockCreateTag).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "ab", parent_id: null }),
+    );
+  });
+
+  /**
+   * 提交后 ref 应被清空（避免影响下一个任务）
+   * - 第一次：弹窗选二级 "a" → 提交 → 用二级 "a"
+   * - 第二次：手动输入 "#a" → 提交 → 应该创建**新的一级** "a"（因为 ref 已清空）
+   */
+  it("提交后清空 ref：第二次手动输入 #a 不会复用上次的 child tag", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+
+    // 第一个任务：弹窗选二级 "a" → 提交
+    fireEvent.change(input, { target: { value: "#a" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("tag-suggest-popover")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("tag-suggest-item-tag-a"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tag-suggest-popover")).not.toBeInTheDocument();
+    });
+    fireEvent.change(input, { target: { value: "#a 任务1" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreate.mock.calls[0][0].title).toBe("任务1");
+    expect(mockCreate.mock.calls[0][0].tag_ids).toEqual(["tag-a"]);
+    expect(mockCreateTag).not.toHaveBeenCalled();
+
+    // 第二个任务：手动输入 "#a 任务2"（没有经过弹窗）
+    // 因为 ref 已被清空，parseHashInput 返回 tag="a", parentTag=null
+    // → 创建新的一级标签 "a"（与 child "a" 同名但不同 parent）
+    fireEvent.change(input, { target: { value: "#a 任务2" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(2);
+    });
+    expect(mockCreate.mock.calls[1][0].title).toBe("任务2");
+    // 关键断言：tag_ids 应该是 "new-a"（新创建的一级标签），不是 "tag-a"
+    expect(mockCreate.mock.calls[1][0].tag_ids).toEqual(["new-a"]);
+    expect(mockCreateTag).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "a", parent_id: null }),
+    );
   });
 });

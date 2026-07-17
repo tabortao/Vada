@@ -54,6 +54,22 @@
     - 多 `#` 时取第一个同时满足前后都有内容的 `#xxx`（例 `a #x b #y` → tag="x", title="a b #y"）
     - 匹配顺序：行首 `#xxx` → `A/a` → 文内 → 末尾 → 普通 title（由严到宽）
 
+- **任务台-弹窗选中二级标签后误创建新一级标签**（v2.6.24 第八次迭代，用户反馈）：
+  - **v2.6.24 现象**：用户有一级"A" + 二级"a"（A 的子），输入 `#a` 弹窗选子标签 "a" → input = `#a 测试二级标签` → Enter 提交 → 任务"测试二级标签" + **新的**一级标签"a"（与已存在的二级"a"重名）
+  - **根因**：[`TaskInputBar.tsx::handleSelectTag`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 调用 `appendHashToTitle(t, tag.name)` 只塞了 `tag.name`，丢了 `parent_id` 信息；`parseHashInput` 看到 `#a` 只能返回 `{tag: "a", parentTag: null}`；`findOrCreateTag("a", null)` 找不到现有 child "a" → 创建新的一级
+  - **v2.6.24 hotfix 解决**：
+    - 新增 `selectedTagRef = useRef<{name, parent_id}>`：选标签时把完整信息（`tag.parent_id`）存到 ref
+    - `handleChange` 中检测 input 中 `#<ref.name>` 段是否还存在，不存在则清空 ref（用户改了/删了标签段）
+    - `submit` 中若 `parseHashInput` 返回的 `tagName` 匹配 `ref.name` 且 `ref.parent_id` 非空 → 用 `parent_id` 反查 `tags.find(t => t.id === parent_id)` 拿到父标签名，补到 `parentTag`，让 `findOrCreateTag` 找到已有的 child tag
+    - 提交后清空 `selectedTagRef`，避免影响下一个任务
+    - 一级标签不受影响：`ref.parent_id` 为 null 时不补 `parentTag`，行为与之前一致
+    - 用户修改标签段（如把 `#a` 改成 `#ab`）：`handleChange` 检测到 `#a ` 段消失 → 清空 ref → 走原逻辑，创建新一级 `ab`
+  - **覆盖测试**（[`TaskInputBar.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx) 新增 4 个用例）：
+    - 弹窗选二级标签 → 复用已有 child tag（tag_ids=tag-a，createTag 未被调用）
+    - 弹窗选一级标签 → 行为不变（ref.parent_id=null 时不补 parentTag）
+    - 弹窗选二级后用户改标签段（#a→#ab） → ref 失效，按普通逻辑创建新一级
+    - 提交后清空 ref：第二次手动输入 `#a` 不会复用上次的 child tag（创建新一级）
+
 - **任务台-选完已有标签后 input 末尾追加重复 `#xxx` 段**（T-1078 hotfix）：
   - **v2.6.24 现象**：用户输入 `#Code` → 弹窗弹出 → 点击 `Code` 标签 → input 变成 `#Code #Code`（重复）
   - **根因**：[`TaskInputBar.tsx::appendHashToTitle`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 正则 `(.*?)(\s#\S*)?$` 要求 `#` 前必须有 `\s`（空格），但用户输入 `#Code` 时无前导空格 → m[2] = undefined → 进入"追加"分支 → 重复
@@ -74,10 +90,10 @@
 
 ### 测试
 
-- 前端：`pnpm test:run` **897/897 通过**（v2.6.24 累计新增 29 个用例 = A/a 4 + 弹窗筛选 3 + 尾随空格 6 + 末尾 #xxx 3 + 文内 #xxx 6 + 1 个原"中间 #xxx → 普通 title"用例改写为"文内 #xxx 形式" + TaskInputBar 重写 13 个；本节为 v2.6.24 第七次重构后最终统计）
+- 前端：`pnpm test:run` **901/901 通过**（v2.6.24 累计新增 33 个用例 = A/a 4 + 弹窗筛选 3 + 尾随空格 6 + 末尾 #xxx 3 + 文内 #xxx 6 + TaskInputBar 重写 13 + 第八次重构弹窗选二级标签 4；本节为 v2.6.24 第八次重构后最终统计）
 - 后端：`cargo check` ✓（无编译错误）
 - 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓ / `cargo check` ✓ / `pnpm build` ✓
-- 集成验证：任务台任务输入框 7 种格式（`#xxx` / `#xxx title` / `A/a title` / `<前文> #xxx` / `<前文> #xxx <后文>` / `普通文本`）需在 `pnpm tauri dev` 中实际点击验证
+- 集成验证：任务台任务输入框 8 种格式（`#xxx` / `#xxx title` / `A/a title` / `<前文> #xxx` / `<前文> #xxx <后文>` / `普通文本` / 弹窗选一级标签 / 弹窗选二级标签复用 child）需在 `pnpm tauri dev` 中实际点击验证
 
 ### 教训（Lessons）
 
@@ -89,6 +105,17 @@
 - **多种格式的解析顺序很关键**：用一连串 `if (match) return ...` 而非合并一个大正则，**由严到宽**排序能让每种格式独立调试；本次新增「文内 #xxx」必须排在「末尾 #xxx」之前——否则会因 `^(.+?)\s+#(\S+)$` 的非贪婪特性吃掉中段标签
 - **正则的非贪婪匹配 + 锚点 `$` 容易误判**：`^(.+?)\s+#(\S+)$` 在「我是来测试标签的 #标签a」上能正确匹配到末尾（因为 `$` 强制锚定到字符串末尾，`\S+` 必须延伸到末尾），但若不锚定 `$` 就会匹配到第一个 `#` 后停下——`#xxx` 形式的位置（开头/中间/末尾）必须靠**结构差异**区分，不能靠 `^` / `$` 单独区分
 - **拼接 title 时用模板字符串比 `+` 更清晰**：`title = \`${text1} ${text2}\`` 一眼看出"中间用空格连"，比 `text1 + " " + text2` 更易读且不易写错边界空格
+- **「视觉简洁」与「行为正确」的权衡**：选二级标签时 input 只显示 `#a`（不带父级前缀）确实比 `A/a` 视觉更简洁，但代价是要在 ref 里额外记录 `parent_id` 才能在 submit 时识别——**任何"为简洁而丢失的信息"都必须有旁路机制补回**（否则就是 bug 温床）
+- **`useRef` 比 `useState` 更适合"瞬时上下文"**：弹窗选标签的瞬间上下文（tag.parent_id）只在 submit 那一帧有意义，**不需要触发重渲染**——用 `useRef` 既能跨 effect 共享，又不污染 React 渲染树
+- **测试中"覆盖 hook 返回值"的三种方案**：
+  1. `vi.mocked(hook).mockReturnValue(...)`（要求 mock factory 返回 `vi.fn()`）
+  2. `vi.spyOn(module, "hookName").mockReturnValue(...)`（要求 hook 是 module export）
+  3. **直接 mutate factory 引用的外部数组**（本次采用：`mockTags.length = 0; mockTags.push(...)`）—— 适用于 factory 用 `() => ({ data: mockTags })` 这种"闭包引用外部变量"的写法，无需重构 mock
+- **"清空 ref"要选择合适的时机**：`selectedTagRef` 在三个时机清空——`handleChange` 检测到 `#xxx` 段消失、提交后清空。少了任何一个都会出现"陈旧 ref 影响下一次操作"的 bug：
+  - 只在 submit 清空 → 用户改了标签段后 ref 还指向旧标签
+  - 只在 handleChange 清空 → 提交后 ref 还指向已用过的标签，影响下一个任务
+  - 两者都清空 → 行为最稳定
+- **正则匹配"整段 #xxx"要用 lookahead `(?=\s|$)` 而不是 `\S*`**：`#a(?=\s|$)` 严格匹配"独立标签段"，避免 `#ab` 误匹配 `#a`；若用 `#\S*` 的非贪婪匹配则会误判为 `#ab` 包含 `#a`
 - **属性删除要全仓库搜索引用**：移除组件 prop 时除了改定义，还要 grep 找出所有调用方同步清理；否则 `tsc -b` 才会暴露问题（如果调用方用了 `as any` 反而不会报）
 - **测试与实现要同步提交**：v2.6.23 写实现 + 写测试时漏改了 `parseHashInput` 签名，导致 5 个单测一直挂着；规范：**改实现 + 改测试必须同一个 commit** —— 任何「实现完了但测试还没改」的状态都是负债
 
