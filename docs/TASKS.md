@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-18（v2.7.8 T-1100 第九次迭代：标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台处理 + 任务创建实时刷新 + AI 描述=结构化+原文 + 时间规则=识别为开始时间/截止+1h）
+> 上次更新：2026-07-18（v2.7.9 T-1100 第十次迭代：自动聚焦输入框 + 优先级图标 Flag 与主窗口一致 + 默认 P2 中 + 输入框无底纹/无范围线/中文字体 15px + 按钮 h-9 放大 + 修复后端 4 个 pre-existing 失败）
 
 ---
 
@@ -2811,8 +2811,39 @@
 
 ### T-1100：快捷任务（Quick Add Task）功能开发（v2.7.0 MINOR 新增子模块）
 
-- **状态**：✅ 已完成（2026-07-17，v2.7.0 MINOR；后续 v2.7.2 / v2.7.3 / v2.7.4 / v2.7.5 / v2.7.6 / v2.7.7 / **v2.7.8** 多次迭代优化）
-- **v2.7.8 第九次迭代（2026-07-18，当前版本，用户反馈"AI 解析优化 + 标签选择简化 + 实时刷新"）**：
+- **状态**：✅ 已完成（2026-07-17，v2.7.0 MINOR；后续 v2.7.2 / v2.7.3 / v2.7.4 / v2.7.5 / v2.7.6 / v2.7.7 / v2.7.8 / **v2.7.9** 多次迭代优化）
+- **v2.7.9 第十次迭代（2026-07-18，当前版本，用户反馈"自动聚焦 + 优先级图标 + 美化"）**：
+  - **修复后端 4 个 pre-existing 失败**（task_statuses 字典化遗留）：
+    - 根因：v2.6.20 任务状态字典化后 `"todo"` 不再是有效状态；但 `task_service` 3 个测试仍断言 `"todo"`，`dashboard_service::build_test_db` 未初始化 task_statuses 表
+    - 修复：
+      1. `task_service::build_test_db` 预填 5 个默认状态（doing / short_term / long_term / done / cancelled）
+      2. `task_service` 3 个测试的 status 断言 `"todo"` → `"short_term"`
+      3. `dashboard_service::build_test_db` 同样预填 5 个默认状态
+      4. `dashboard_service::stats_with_projects_and_tasks` 测试任务状态改 `"short_term"`
+    - 结果：`cargo test --lib` 218/218 通过（之前 214/218）
+  - **自动聚焦输入框**（用户需求"ALT+F 打开快捷录入窗口，系统光标要自动定位到输入框中"）：
+    - 根因：v2.7.0 ~ v2.7.8 仅依赖 `autoFocus` 属性，但 WebView2 在子窗口首次渲染时 `autoFocus` 偶发不生效
+    - 修复：新增 `useEffect` 挂载时强制 `textareaRef.current?.focus()`，双保险（rAF + setTimeout(50ms)）
+  - **优先级图标改 Flag + 顺序与主窗口一致**（用户需求"优先级图标需要替换个好看的，点击优先级图标，优先级需要和项目主窗口任务的设置优先级一致（P0 紧急、P1高、P2中、P3低）"）：
+    - 图标：`AlertTriangle` → `Flag`（lucide-react 小红旗，与 TaskItem.tsx 完全一致）
+    - `fill={priorityIconColor}` 让 Flag 内部填色（更醒目区分 4 档优先级）
+    - Picker 内部 4 项图标从 `AlertTriangle` 改为「彩色圆点」（与 TaskDetailPanel FieldRow 一致）
+    - 顺序保持 [0, 1, 2, 3]（P0 紧急 → P1 高 → P2 中 → P3 低）
+  - **默认优先级 = P2 中**（用户需求"默认为P2中"）：
+    - `useState<number | null>(null)` → `useState<number>(2)`（默认 P2 中，紫色）
+    - 提交时直接用 `priority`（移除 `?? 2` 兜底）
+    - Picker 移除"未指定"按钮（priority 永远有值）
+  - **输入框美化**（用户需求"输入框底纹取消和窗口颜色一致，取消输入框范围线，输入框中文字默认大小在大一点"）：
+    - 取消底纹：`bg-background` → `bg-transparent`
+    - 取消范围线：`border border-input` → `border-0`；`focus:ring-1 focus:ring-ring` → `focus:ring-0 focus:outline-none focus-visible:ring-0`
+    - 中文字体放大：`text-sm` (14px) → `text-[15px]` (15px) + `leading-relaxed`
+    - 内边距 `px-3 py-2` → `px-2 py-2.5`；默认高度 `min-h-[60px]` → `min-h-[72px]`
+  - **底部按钮放大**（用户需求"输入框下方图标、按钮都放大一些"）：
+    - 4 个 icon-only 按钮（项目/标签/优先级/AI）：`h-7 w-7` → `h-9 w-9`（+28% 尺寸）
+    - 图标尺寸：`h-3.5 w-3.5` → `h-5 w-5`（+42% 尺寸）
+    - "添加"主按钮：`h-7 gap-1 px-3 text-xs` → `h-9 gap-1.5 px-4 text-sm`
+    - icon-row 间距：`gap-0.5` → `gap-1`（按钮放大后留出呼吸空间）
+- **v2.7.8 第九次迭代（2026-07-18，用户反馈"AI 解析优化 + 标签选择简化 + 实时刷新"）**：
   - **标签 picker 改树形 + 点击即确定**（用户需求"区分一级二级标签 + 点击即确定 + 无清空/确定"）：
     - 之前（v2.7.7）：多选模式 + 底部"清空/确定"操作栏，需点击 2 次
     - 现在（v2.7.8）：树形展示（一级 + 缩进二级） + 点击任一标签立即选中并关闭下拉
@@ -2995,11 +3026,11 @@
 | T-1074 | 1   | 1    | 100% | （v2.6.22 修复 #problems_and_diagnostics + 任务台-看板全屏看不到"已取消"）
 | T-1078 | 1   | 1    | 100% | （v2.6.23 任务台-左侧导航标签功能：标签 CRUD/二级层级/emoji picker/5 色系/右键菜单/任务打标/# 快速输入/标签过滤 + 修复 3 个 pre-existing 测试失败 + 提速 13%）
 | T-1079 | 1   | 1    | 100% | （v2.6.24→2.6.27 任务台-# 标签输入增强 + 标签筛选：# 弹窗按名字筛选 + 选中追加 #tagName + 尾随空格 + 光标默认末尾 + A/a 一二级标签 + 末尾/文内 #xxx 格式 + 弹窗选二级标签复用 child + 一级二级一起筛补回 parent + 取消 A/a 形式 + placeholder 简化为「准备做什么？」 + 移除「标签已筛选」提示条）
-| T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0；v2.7.6 picker 改内联下拉 + 添加按钮 + 窗口高度 90→120；v2.7.7 彻底禁用 webview 滚动条 + card p-3 + icon-row gap-0.5 + picker 列表 max-h-56；**v2.7.8 标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台 quick_add_ai_process + 任务创建实时刷新主窗口（task:updated 事件）+ AI 描述=结构化+原文 + 时间规则=started_at 兜底+due_date+1h**）| **合计** | 83  | 83   | 100% |
+| T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0；v2.7.6 picker 改内联下拉 + 添加按钮 + 窗口高度 90→120；v2.7.7 彻底禁用 webview 滚动条 + card p-3 + icon-row gap-0.5 + picker 列表 max-h-56；v2.7.8 标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台 quick_add_ai_process + 任务创建实时刷新主窗口（task:updated 事件）+ AI 描述=结构化+原文 + 时间规则=started_at 兜底+due_date+1h；**v2.7.9 修复后端 4 个 pre-existing 失败（task_statuses 字典化遗留）+ 自动聚焦输入框 + 优先级图标 Flag 与主窗口一致 + 默认 P2 中 + 输入框无底纹/无范围线/中文字体 15px + 按钮 h-9 放大**）| **合计** | 83  | 83   | 100% |
 
 **测试统计**：
-- 前端 vitest：71 个测试文件，**960 个测试**（v2.7.8 QuickAddWindow.test.tsx 新增 5 个：标签树形 + 点击即确定 + 搜索匹配 + AI 后台命令 + AI 失败处理；v2.7.7 累计 41 个 v2.7.7+ 测试）
-- 后端 cargo test：v2.7.8 quick_add.rs 新增 7 个测试（add_one_hour 4 + AiProcessInput/Result 3 = 11 → 9 测试，移除 v2.7.6 旧测试后 9/9 通过）；复用 v2.7.4 的 10 个 prompts + v2.7.3 的 10 个 ai_extract + v2.7.0 的 9 个 lib hotkey = 28 个 quick_add 相关；总计 214/218 通过（4 个 pre-existing 失败 = task_statuses 字典化遗留，**与 T-1100 无关**））
+- 前端 vitest：72 个测试文件，**968 个测试**（v2.7.9 QuickAddWindow.test.tsx 新增 8 个：自动 focus / 美化样式（透明底+无边框+15px）/ 默认 P2 中（data-selected=true）/ picker 默认选中 P2 中 / picker 顺序 P0→P3 / 移除「未指定」按钮 / 默认 priority 提交 task_create / 默认 priority 提交 quick_add_ai_process；v2.7.7 累计 41 个 v2.7.7+ 测试，v2.7.8 新增 5 → 49）
+- 后端 cargo test：v2.7.8 quick_add.rs 新增 7 个测试（add_one_hour 4 + AiProcessInput/Result 3 = 11 → 9 测试，移除 v2.7.6 旧测试后 9/9 通过）；复用 v2.7.4 的 10 个 prompts + v2.7.3 的 10 个 ai_extract + v2.7.0 的 9 个 lib hotkey = 28 个 quick_add 相关；v2.7.9 修复 4 个 pre-existing 失败（task_statuses 字典化遗留）→ 总计 **218/218 通过**）
 
 ---
 

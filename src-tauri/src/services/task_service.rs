@@ -405,7 +405,8 @@ mod tests {
         let t = svc.create(sample_input("Hello")).await.unwrap();
         assert_eq!(t.title, "Hello");
         assert_eq!(t.priority, 1);
-        assert_eq!(t.status, "todo");
+        // v2.7.9 修复：v2.6.20 task_statuses 字典化后，新任务默认 status="short_term"
+        assert_eq!(t.status, "short_term");
         assert!(t.inbox);
         // started_at 不传 → 默认为创建时间
         assert!(t.started_at.is_some(), "started_at 默认填充创建时间");
@@ -452,7 +453,8 @@ mod tests {
         assert_eq!(done.status, "done");
         assert!(done.completed_at.is_some());
         let reopened = svc.complete(&t.id, false).await.unwrap();
-        assert_eq!(reopened.status, "todo");
+        // v2.7.9 修复：v2.6.20 字典化后，complete(false) 重开到 "short_term" 而非 "todo"
+        assert_eq!(reopened.status, "short_term");
         assert!(reopened.completed_at.is_none());
     }
 
@@ -581,7 +583,7 @@ mod tests {
         let db = build_test_db().await;
         let svc = TaskService::new(db);
         let t = svc.create(sample_input("状态机测试")).await.unwrap();
-        // todo → doing
+        // short_term → doing（v2.7.9 修复：用 short_term 替代 "todo"，因字典化后 "todo" 不是有效状态）
         let doing = svc.set_status(&t.id, "doing").await.unwrap();
         assert_eq!(doing.status, "doing");
         assert!(doing.completed_at.is_none());
@@ -589,9 +591,9 @@ mod tests {
         let done = svc.set_status(&t.id, "done").await.unwrap();
         assert_eq!(done.status, "done");
         assert!(done.completed_at.is_some(), "完成时写入 completed_at");
-        // done → todo（清空 completed_at）
-        let reopened = svc.set_status(&t.id, "todo").await.unwrap();
-        assert_eq!(reopened.status, "todo");
+        // done → short_term（清空 completed_at；v2.7.9 修复：用 short_term 替代 "todo"）
+        let reopened = svc.set_status(&t.id, "short_term").await.unwrap();
+        assert_eq!(reopened.status, "short_term");
         assert!(reopened.completed_at.is_none(), "从完成重开清空 completed_at");
         // → cancelled
         let cancelled = svc.set_status(&t.id, "cancelled").await.unwrap();

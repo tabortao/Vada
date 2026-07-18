@@ -1,47 +1,40 @@
 /**
- * 快捷录入窗口（v2.7.8 / T-1100 第九次迭代）
+ * 快捷录入窗口（v2.7.9 / T-1100 第十次迭代）
  *
  * Tauri 子窗口（与主窗口分离的 webview），由全局快捷键 Alt+F 唤起。
  * 600 宽 × 高度自适应（120 ~ 600 物理像素）圆角透明窗口，参考滴答清单"快速录入"。
  *
- * **v2.7.8 关键变更**（用户反馈"AI 解析优化 + 标签选择简化 + 实时刷新"）：
- * 1. **标签 picker 改树形 + 点击即确定**
- *    - 之前（v2.7.7）：多选模式 + 底部"清空/确定"操作栏，用户需要两次点击
- *    - 现在（v2.7.8）：树形展示（一级 + 缩进的二级），**点击任一标签即选中并关闭下拉**
- *    - 取消"清空"和"确定"按钮（多一步操作累赘）
- * 2. **AI 按钮点击立即关闭窗口，后台异步处理**
- *    - 之前（v2.7.7）：调 `ai_extract_task` 同步等 2-5 秒，窗口卡住
- *    - 现在（v2.7.8）：调 `quick_add_ai_process`，**立即创建任务 + 关闭窗口**；
- *      后台 spawn 异步任务调 AI 解析 → 处理时间逻辑 → 更新任务 → emit `task:updated` 事件
- *    - 主窗口通过 `App.tsx` 监听 `task:updated` 事件失效 TanStack Query，即时显示新任务
- * 3. **AI 描述拼接**：AI 结构化内容 + "\n\n---\n\n原文：{用户原文}"（v2.7.8 用户需求）
- * 4. **时间逻辑**：AI 识别的时间作为开始时间（started_at），未识别截止 → started_at + 1h
+ * **v2.7.9 关键变更**（用户反馈"打开窗口焦点 + 优先级图标 + 美化"）：
+ * 1. **自动聚焦输入框**
+ *    - 挂载时强制调用 `textareaRef.current?.focus()`（不仅靠 `autoFocus` 属性，
+ *      因 WebView2 在子窗口首次渲染时 `autoFocus` 偶发不生效）
+ *    - 用户在主窗口复制文字后按 Alt+F 唤起 → 光标已在输入框中 → 直接键入 / 粘贴
+ * 2. **优先级图标改用 `Flag`（与主窗口 TaskItem 一致）**
+ *    - 之前：黄色 `AlertTriangle`，与主窗口 `Flag` 不统一
+ *    - 现在：`Flag`（小红旗），颜色仍按 PRIORITY_COLORS 区分
+ * 3. **默认优先级 = P2 中**（与 TaskFormDialog / TaskInputBar 一致）
+ *    - 之前：`useState<number | null>(null)`（未指定）
+ *    - 现在：`useState<number>(2)`，P2 紫色
+ *    - 提交时直接用 `priority`（不再 `?? 2`）
+ * 4. **输入框美化**
+ *    - 取消底纹：`bg-transparent`（与窗口背景一致）
+ *    - 取消范围线：`border-0 focus:ring-0 focus:outline-none`
+ *    - 中文字体放大：`text-base` → `text-[15px]`，更易读
+ *    - 内边距增加：`px-3 py-2` → `px-2 py-2.5`
+ * 5. **底部按钮放大**
+ *    - icon 按钮：`h-7 w-7` → `h-9 w-9`，图标 `h-3.5 w-3.5` → `h-5 w-5`
+ *    - 添加按钮：`h-7 text-xs px-3` → `h-9 text-sm px-4`，图标同步放大
+ *    - icon-row gap：`gap-0.5` → `gap-1`，更宽松不显拥挤
  *
- * **v2.7.7 关键变更**（用户反馈"上下/左右有拉动的条"）：
- * 1. **彻底禁用 webview 滚动条**（`html.quick-add-window *::-webkit-scrollbar { display: none }`）
- *    - 之前 v2.7.6 只设了 `overflow: hidden`，但 WebView2 在某些内容溢出场景仍会
- *      显示原生 webkit 滚动条（picker 列表、textarea 都可能）
- *    - 现在 picker 内部列表的滚动行为保留（鼠标滚轮可滚），但**视觉上看不到滚动条**
- * 2. **移除 textarea 的 `scrollbar-thin` 类**：WebView2 上 `scrollbar-width: thin` 不生效，
- *    改用 `overflow: hidden` 配合 autoResize 完全避免
- * 3. **card 内边距 p-3.5 → p-3**：减少 4px 上下间距，整体更紧凑
- * 4. **icon-row gap 1 → gap-0.5**：图标按钮间距更紧凑
- * 5. **picker 列表 max-h-48 → max-h-56**：让更多项目可见，减少滚动需求
+ * **v2.7.8 关键变更**（保留）：标签 picker 树形 + AI 立即关闭后台处理
  *
- * **v2.7.6 关键变更**（保留）：
- * 1. **picker 改为内联下拉**（不再使用独立 Tauri 子窗口）
- * 2. **picker 路由从 App.tsx 移除**
- * 3. **窗口初始高度 90 → 120**
- * 4. **CSS 禁用 WebView 滚动条**（v2.7.6 第一版，v2.7.7 增强）
- * 5. **匹配滴答清单参考设计**：加"添加"按钮、AI icon-only、shadow-sm
- *
- * **布局（v2.7.7）**：
+ * **布局（v2.7.9）**：
  * ```
  * ┌────────────────────────────────────────────────────────┐
- * │  [textarea: 多行输入框（高度自适应）              ]  │
+ * │  [textarea: 多行输入框（无边框/无底纹，中文字体放大）] │
  * │  [                                            ]  │
  * │                                                        │
- * │  [📁] [🏷️] [🚨]                  [✨ AI] [添加]    │ ← 贴底
+ * │  [📁] [🏷️] [🚩]                       [✨ AI] [添加]  │ ← 贴底
  * │  ┌──────────────────────────────┐                    │
  * │  │ 收件箱 / 海绵城市 / ...       │                    │ ← picker 展开
  * │  └──────────────────────────────┘                    │
@@ -62,11 +55,10 @@ import {
   Sparkles,
   Folder,
   Tag as TagIcon,
-  AlertTriangle,
+  Flag, // v2.7.9：优先级图标改用 Flag（与主窗口 TaskItem 一致）
   Inbox,
   Check,
   Search,
-  X,
   Plus,
   CornerDownRight,
 } from "lucide-react";
@@ -114,7 +106,9 @@ export function QuickAddWindow() {
   const [projectName, setProjectName] = useState<string>("收件箱");
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [tagNames, setTagNames] = useState<string[]>([]);
-  const [priority, setPriority] = useState<number | null>(null); // null = 未指定
+  // v2.7.9：默认优先级 = P2 中（紫色），与 TaskFormDialog / TaskInputBar 一致
+  // 之前：null（未指定），提交时才用 ?? 2 兜底；现在：直接默认 2，UI 一目了然
+  const [priority, setPriority] = useState<number>(2);
   // 状态
   const [submitting, setSubmitting] = useState(false);
   const [parsing, setParsing] = useState(false);
@@ -137,6 +131,20 @@ export function QuickAddWindow() {
     return () => {
       document.documentElement.classList.remove(HTML_CLASS);
       document.body.classList.remove(HTML_CLASS);
+    };
+  }, []);
+
+  // v2.7.9：挂载时强制 focus 输入框（用户需求：Alt+F 唤起后光标已在输入框中）
+  // 不仅靠 autoFocus 属性，因为 WebView2 在子窗口首次渲染时 autoFocus 偶发不生效
+  // - 使用 rAF 等待 textarea 真正挂载到 DOM 后再 focus
+  // - 多次 focus 防御：50ms 后再 focus 一次（防止子窗口被拉起/动画过程焦点丢失）
+  useEffect(() => {
+    const focusInput = () => textareaRef.current?.focus();
+    const raf = requestAnimationFrame(focusInput);
+    const timer = window.setTimeout(focusInput, 50);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -219,7 +227,8 @@ export function QuickAddWindow() {
             title,
             description,
             due_date: extras?.due_date ?? null,
-            priority: priority ?? 2,
+            // v2.7.9：priority 已有默认值（2=P2 中），直接传
+            priority,
             project_id: projectId,
             tag_ids: tagIds,
             inbox: projectId === null,
@@ -278,7 +287,8 @@ export function QuickAddWindow() {
         input: {
           text,
           project_id: projectId,
-          priority: priority ?? 2,
+          // v2.7.9：priority 已有默认值（2=P2 中），直接传
+          priority,
           tag_ids: tagIds,
         },
       });
@@ -350,14 +360,10 @@ export function QuickAddWindow() {
     tagIds.length > 0 ? tags.find((t) => t.id === tagIds[0]) : null;
   const tagIconColor = firstSelectedTag?.color;
 
-  // 优先级颜色（与 PRIORITY_COLORS 对应）
-  const priorityIconColor =
-    priority !== null ? PRIORITY_COLORS[priority] : undefined;
+  // v2.7.9：priority 永远有值（默认 2），不再需要 null 兜底
+  const priorityIconColor = PRIORITY_COLORS[priority];
   // 优先级 title（hover 时显示）
-  const priorityTitle =
-    priority !== null
-      ? PRIORITY_LABELS[priority] ?? `P${priority}`
-      : "选择优先级";
+  const priorityTitle = PRIORITY_LABELS[priority] ?? `P${priority}`;
   // 项目 title（hover 时显示）
   const projectTitle = currentProjectName;
   // 标签 title（hover 时显示）
@@ -378,7 +384,7 @@ export function QuickAddWindow() {
         onMouseDown={(e) => e.stopPropagation()}
         data-testid="quick-add-card"
       >
-        {/* 顶部：textarea 输入框 */}
+        {/* 顶部：textarea 输入框（v2.7.9 美化：取消底纹/范围线 + 中文字体放大） */}
         <textarea
           ref={textareaRef}
           value={input}
@@ -399,8 +405,10 @@ export function QuickAddWindow() {
           }}
           placeholder="准备做什么"
           className={cn(
-            "min-h-[60px] w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm",
-            "outline-none focus:ring-1 focus:ring-ring",
+            // v2.7.9 美化：透明底（与窗口同色）+ 无边框 + 中文字体 15px（略大于 text-base 14px）
+            "min-h-[72px] w-full resize-none rounded-md border-0 bg-transparent px-2 py-2.5 text-[15px] leading-relaxed",
+            "outline-none focus:ring-0 focus:outline-none focus-visible:ring-0",
+            "placeholder:text-muted-foreground/70",
             "overflow-hidden"
           )}
           disabled={submitting || parsing}
@@ -410,8 +418,9 @@ export function QuickAddWindow() {
         />
 
         {/* 底部：3 个 icon-only 按钮（左下）+ AI 按钮（次要）+ 添加按钮（主要），mt-auto 贴底 + shrink-0 不可压缩 */}
+        {/* v2.7.9：gap 0.5 → gap-1，icon 按钮 h-7 → h-9，图标 h-3.5 → h-5，整体更宽松易点 */}
         <div
-          className="mt-auto flex shrink-0 items-center gap-0.5"
+          className="mt-auto flex shrink-0 items-center gap-1"
           data-testid="quick-add-icon-row"
         >
           {/* 项目选择图标 */}
@@ -419,7 +428,8 @@ export function QuickAddWindow() {
             variant="ghost"
             size="icon"
             onClick={() => togglePicker("project")}
-            className="h-7 w-7"
+            // v2.7.9：h-7 w-7 → h-9 w-9（按钮放大）
+            className="h-9 w-9"
             disabled={submitting || parsing}
             data-testid="quick-add-project-btn"
             data-selected={projectId !== null}
@@ -428,10 +438,11 @@ export function QuickAddWindow() {
             aria-label={projectTitle}
           >
             {projectId === null ? (
-              <Inbox className="h-3.5 w-3.5 text-muted-foreground" />
+              // v2.7.9：图标 h-3.5 w-3.5 → h-5 w-5
+              <Inbox className="h-5 w-5 text-muted-foreground" />
             ) : (
               <Folder
-                className="h-3.5 w-3.5"
+                className="h-5 w-5"
                 style={
                   projectIconColor ? { color: projectIconColor } : undefined
                 }
@@ -444,7 +455,8 @@ export function QuickAddWindow() {
             variant="ghost"
             size="icon"
             onClick={() => togglePicker("tag")}
-            className="h-7 w-7"
+            // v2.7.9：h-7 w-7 → h-9 w-9（按钮放大）
+            className="h-9 w-9"
             disabled={submitting || parsing}
             data-testid="quick-add-tag-btn"
             data-selected={tagIds.length > 0}
@@ -453,71 +465,76 @@ export function QuickAddWindow() {
             aria-label={tagTitle}
           >
             <TagIcon
+              // v2.7.9：图标 h-3.5 w-3.5 → h-5 w-5
               className={cn(
-                "h-3.5 w-3.5",
+                "h-5 w-5",
                 tagIds.length === 0 && "text-muted-foreground"
               )}
               style={tagIconColor ? { color: tagIconColor } : undefined}
             />
           </Button>
 
-          {/* 优先级选择图标 */}
+          {/* 优先级选择图标（v2.7.9：图标 AlertTriangle → Flag 与主窗口一致） */}
           <Button
             variant="ghost"
             size="icon"
             onClick={() => togglePicker("priority")}
-            className="h-7 w-7"
+            // v2.7.9：h-7 w-7 → h-9 w-9（按钮放大）
+            className="h-9 w-9"
             disabled={submitting || parsing}
             data-testid="quick-add-priority-btn"
-            data-selected={priority !== null}
+            // v2.7.9：priority 永远有值 → 永远 data-selected="true"
+            data-selected={true}
             data-picker-open={activePicker === "priority"}
             title={priorityTitle}
             aria-label={priorityTitle}
           >
-            <AlertTriangle
-              className={cn(
-                "h-3.5 w-3.5",
-                priority === null && "text-muted-foreground"
-              )}
-              style={
-                priorityIconColor ? { color: priorityIconColor } : undefined
-              }
+            {/* v2.7.9：AlertTriangle → Flag（小红旗），与主窗口 TaskItem 一致 */}
+            <Flag
+              // v2.7.9：图标 h-3.5 w-3.5 → h-5 w-5
+              className="h-5 w-5"
+              style={{ color: priorityIconColor }}
+              fill={priorityIconColor}
             />
           </Button>
 
-          {/* AI 按钮（次要）：小图标按钮 */}
+          {/* AI 按钮（次要）：小图标按钮（v2.7.9 同步放大） */}
           <div className="ml-auto flex items-center gap-1.5">
             <Button
               variant="ghost"
               size="icon"
               onClick={submitWithAi}
               disabled={submitting || parsing}
-              className="h-7 w-7"
+              // v2.7.9：h-7 w-7 → h-9 w-9（按钮放大）
+              className="h-9 w-9"
               data-testid="quick-add-ai-btn"
-              title="AI 智能解析（点击后立即关闭窗口，后台 AI 处理完成后自动刷新）"
+              title="AI 智能解析"
               aria-label="AI 智能解析"
             >
               {parsing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                // v2.7.9：图标 h-3.5 w-3.5 → h-5 w-5
+                <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-5 w-5" />
               )}
             </Button>
 
-            {/* 添加按钮（主要）：参考滴答清单 */}
+            {/* 添加按钮（主要）：参考滴答清单（v2.7.9 同步放大） */}
             <Button
               size="sm"
               onClick={submitSimple}
               disabled={submitting || parsing}
               className={cn(
-                "h-7 gap-1 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground",
+                // v2.7.9：h-7 text-xs px-3 → h-9 text-sm px-4（按钮放大 + 字号放大）
+                "h-9 gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground",
                 "hover:bg-primary/90"
               )}
               data-testid="quick-add-submit-btn"
               title="添加任务（Enter）"
               aria-label="添加任务"
             >
-              <Plus className="h-3.5 w-3.5" />
+              {/* v2.7.9：图标 h-3.5 w-3.5 → h-5 w-5 */}
+              <Plus className="h-5 w-5" />
               <span>添加</span>
             </Button>
           </div>
@@ -850,17 +867,27 @@ function TagPickerInline({
 }
 
 /**
- * 优先级选择内联下拉
+ * 优先级选择内联下拉（v2.7.9 重构）
  *
- * 设计：4 个优先级 + "未指定"清除选项
+ * 设计：
+ * - 4 个优先级（P0 紧急 / P1 高 / P2 中 / P3 低）
+ * - 顺序：与主窗口 TaskItem / TaskFormDialog / TaskInputBar 一致
+ * - 默认选中：P2 中（与外部状态保持一致）
+ * - 图标：每项用「小圆点 + 文字」展示（清晰区分 4 档优先级颜色）
+ * - 移除「未指定」按钮：v2.7.9 起 priority 永远有默认值（2=P2 中）
+ *   - 之前：picker 底部有「未指定」按钮可清空优先级 → 现不再需要
+ *   - 移除后：picker 更简洁，4 项一目了然
  */
 function PriorityPickerInline({
   selectedValue,
   onSelect,
 }: {
-  selectedValue: number | null;
-  onSelect: (value: number | null) => void;
+  /** v2.7.9：必填（默认 P2 中），移除 null 兜底 */
+  selectedValue: number;
+  /** v2.7.9：必填（number），移除 null 选项 */
+  onSelect: (value: number) => void;
 }) {
+  // 顺序：P0 → P1 → P2 → P3（与主窗口完全一致）
   const priorities = [0, 1, 2, 3];
   return (
     <div
@@ -881,9 +908,10 @@ function PriorityPickerInline({
               )}
               data-testid={`quick-add-picker-inline-priority-${p}`}
             >
-              <AlertTriangle
-                className="h-3.5 w-3.5"
-                style={{ color: PRIORITY_COLORS[p] }}
+              {/* v2.7.9：圆点 + 文字，比 AlertTriangle 更易区分 4 档颜色 */}
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ background: PRIORITY_COLORS[p] }}
               />
               <span className="flex-1">
                 {PRIORITY_LABELS[p] ?? `P${p}`}
@@ -894,22 +922,6 @@ function PriorityPickerInline({
             </button>
           );
         })}
-        <div className="my-0.5 h-px bg-border/40" />
-        <button
-          type="button"
-          onClick={() => onSelect(null)}
-          className={cn(
-            "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-xs text-muted-foreground hover:bg-secondary",
-            selectedValue === null && "bg-secondary"
-          )}
-          data-testid="quick-add-picker-inline-priority-clear"
-        >
-          <X className="h-3.5 w-3.5" />
-          <span className="flex-1">未指定</span>
-          {selectedValue === null && (
-            <Check className="h-3.5 w-3.5 text-primary" />
-          )}
-        </button>
       </div>
     </div>
   );

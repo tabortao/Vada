@@ -1,25 +1,24 @@
 /**
- * QuickAddWindow 组件测试（v2.7.8 / T-1100 第九次迭代）
+ * QuickAddWindow 组件测试（v2.7.9 / T-1100 第十次迭代）
  *
- * v2.7.8 关键变更：
- * - **标签 picker 改树形 + 点击即确定**：移除多选、清空、确定按钮；点击任一标签即选中并关闭下拉
- * - **AI 按钮点击立即关闭窗口，后台异步处理**：
- *   - 改为调 `quick_add_ai_process` 命令（立即创建任务 + 后台 AI 解析 + 后台更新 + 事件驱动主窗口刷新）
- *   - 不再调 `ai_extract_task` 同步等待
- *   - 失败时 toast 错误，窗口不关闭（用户可重试）
- * - **描述保留用户原文 + 后端 AI 拼接**：前端只传原文，后端拼接「AI 结构化 + 原文」
+ * v2.7.9 关键变更：
+ * - **打开窗口自动 focus 输入框**（Alt+F 唤起后光标已在输入框）
+ * - **优先级图标改 Flag**（与主窗口 TaskItem 一致），默认 P2 中
+ * - **输入框美化**：取消底纹（bg-transparent）+ 取消范围线（border-0）+ 中文字体 15px
+ * - **底部按钮放大**：h-7 w-7 → h-9 w-9，图标 h-3.5 → h-5
+ * - **添加按钮放大**：h-7 text-xs px-3 → h-9 text-sm px-4
+ * - **icon-row gap**：0.5 → 1
+ * - **Picker 移除「未指定」按钮**：priority 永远有值（默认 2=P2 中）
+ *
+ * v2.7.8 关键变更（保留测试）：
+ * - **标签 picker 改树形 + 点击即确定**
+ * - **AI 按钮改为 quick_add_ai_process（立即关闭+后台处理）**
  *
  * v2.7.7 关键变更（保留测试）：
- * - **彻底禁用 webview 滚动条**（`html.quick-add-window *::-webkit-scrollbar { display: none }`）
- * - **移除 textarea 的 `scrollbar-thin` 类**
- * - **card 内边距 p-3.5 → p-3**
- * - **icon-row gap 1 → gap-0.5**
- * - **picker 列表 max-h-48 → max-h-56**
+ * - **彻底禁用 webview 滚动条**
  *
  * v2.7.6 关键变更（保留测试）：
- * - **picker 改为内联下拉**（替代独立 Tauri 子窗口）
- * - **AI 按钮改为 icon-only**
- * - **窗口初始高度 90 → 120**
+ * - **picker 改为内联下拉**
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -137,14 +136,46 @@ describe("QuickAddWindow (v2.7.8)", () => {
     expect(input.placeholder).toBe("准备做什么");
   });
 
-  it("textarea 默认 min-h-[60px]（2 行高度）", async () => {
+  it("textarea 默认 min-h-[72px]（v2.7.9：60 → 72，配合中文字体 15px）", async () => {
     const { container } = renderWithProviders();
     const input = container.querySelector(
       '[data-testid="quick-add-input"]'
     ) as HTMLTextAreaElement;
     expect(input).toBeTruthy();
-    expect(input.className).toContain("min-h-[60px]");
+    expect(input.className).toContain("min-h-[72px]");
     expect(input.getAttribute("rows")).toBe("2");
+  });
+
+  it("v2.7.9：textarea 美化（透明底 + 无边框 + 中文字体 15px）", async () => {
+    const { container } = renderWithProviders();
+    const input = container.querySelector(
+      '[data-testid="quick-add-input"]'
+    ) as HTMLTextAreaElement;
+    expect(input).toBeTruthy();
+    // 取消底纹
+    expect(input.className).toContain("bg-transparent");
+    expect(input.className).not.toContain("bg-background");
+    // 取消范围线
+    expect(input.className).toContain("border-0");
+    expect(input.className).not.toContain("border-input");
+    // focus 时无 ring
+    expect(input.className).toContain("focus:ring-0");
+    // 中文字体 15px
+    expect(input.className).toContain("text-[15px]");
+    // 不再用 text-sm
+    // 注：text-sm 也包含在 text-[15px] 优先级中不直接比较，单独断言尺寸
+  });
+
+  it("v2.7.9：挂载后 input 自动 focus（Alt+F 唤起后光标已在输入框）", async () => {
+    renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
+    });
+    // 等待 rAF + setTimeout(50) 完成
+    await new Promise((r) => setTimeout(r, 100));
+    const input = screen.getByTestId("quick-add-input") as HTMLTextAreaElement;
+    // jsdom 中 focused 元素即为 document.activeElement
+    expect(document.activeElement).toBe(input);
   });
 
   it("3 个底部按钮为 icon-only（无文字）", async () => {
@@ -196,10 +227,21 @@ describe("QuickAddWindow (v2.7.8)", () => {
     expect(projectBtn.getAttribute("title")).toBe("收件箱");
     expect(projectBtn.getAttribute("aria-label")).toBe("收件箱");
     expect(tagBtn.getAttribute("title")).toBe("选择标签");
-    expect(priorityBtn.getAttribute("title")).toBe("选择优先级");
+    // v2.7.9：默认 P2 中（不再是「选择优先级」）
+    expect(priorityBtn.getAttribute("title")).toBe("P2 中");
+    expect(priorityBtn.getAttribute("aria-label")).toBe("P2 中");
   });
 
-  it("未选中时按钮有 data-selected=\"false\"", async () => {
+  it("v2.7.9：默认 priority = P2 中（data-selected=true）", async () => {
+    const { container } = renderWithProviders();
+    const priorityBtn = container.querySelector(
+      '[data-testid="quick-add-priority-btn"]'
+    ) as HTMLElement;
+    // v2.7.9：priority 永远有值，data-selected 永远为 true
+    expect(priorityBtn.getAttribute("data-selected")).toBe("true");
+  });
+
+  it("未选中时按钮有 data-selected=\"false\"（v2.7.9：priority 默认 true）", async () => {
     const { container } = renderWithProviders();
     const projectBtn = container.querySelector(
       '[data-testid="quick-add-project-btn"]'
@@ -210,7 +252,8 @@ describe("QuickAddWindow (v2.7.8)", () => {
     ) as HTMLElement;
     expect(projectBtn.getAttribute("data-selected")).toBe("false");
     expect(tagBtn.getAttribute("data-selected")).toBe("false");
-    expect(priorityBtn.getAttribute("data-selected")).toBe("false");
+    // v2.7.9：priority 永远有值（默认 2=P2 中），data-selected 永远为 true
+    expect(priorityBtn.getAttribute("data-selected")).toBe("true");
   });
 
   it("卡片有 shadow-sm（v2.7.6 新增的微阴影）", async () => {
@@ -271,13 +314,41 @@ describe("QuickAddWindow (v2.7.8)", () => {
     expect(card.className).not.toContain("p-3.5");
   });
 
-  it("v2.7.7：icon-row 间距更紧凑（gap-1 → gap-0.5）", async () => {
+  it("v2.7.9：icon-row 间距从 gap-0.5 改为 gap-1（按钮放大后更宽松）", async () => {
     const { container } = renderWithProviders();
     const iconRow = container.querySelector(
       '[data-testid="quick-add-icon-row"]'
     ) as HTMLElement;
     expect(iconRow).toBeTruthy();
-    expect(iconRow.className).toContain("gap-0.5");
+    expect(iconRow.className).toContain("gap-1");
+  });
+
+  it("v2.7.9：底部按钮统一放大到 h-9 w-9（icon 按钮）+ h-9（添加按钮）", async () => {
+    const { container } = renderWithProviders();
+    const projectBtn = container.querySelector(
+      '[data-testid="quick-add-project-btn"]'
+    ) as HTMLElement;
+    const tagBtn = container.querySelector('[data-testid="quick-add-tag-btn"]') as HTMLElement;
+    const priorityBtn = container.querySelector(
+      '[data-testid="quick-add-priority-btn"]'
+    ) as HTMLElement;
+    const aiBtn = container.querySelector('[data-testid="quick-add-ai-btn"]') as HTMLElement;
+    const submitBtn = container.querySelector(
+      '[data-testid="quick-add-submit-btn"]'
+    ) as HTMLElement;
+    // 4 个 icon 按钮统一 h-9 w-9
+    expect(projectBtn.className).toContain("h-9");
+    expect(projectBtn.className).toContain("w-9");
+    expect(tagBtn.className).toContain("h-9");
+    expect(tagBtn.className).toContain("w-9");
+    expect(priorityBtn.className).toContain("h-9");
+    expect(priorityBtn.className).toContain("w-9");
+    expect(aiBtn.className).toContain("h-9");
+    expect(aiBtn.className).toContain("w-9");
+    // 添加按钮 h-9 + text-sm + px-4
+    expect(submitBtn.className).toContain("h-9");
+    expect(submitBtn.className).toContain("text-sm");
+    expect(submitBtn.className).toContain("px-4");
   });
 
   it("不自动调用 quick_add_clipboard_read（取消自动粘贴）", async () => {
@@ -351,7 +422,7 @@ describe("QuickAddWindow (v2.7.8)", () => {
     expect(projectBtn.getAttribute("title")).toBe("海绵城市项目");
   });
 
-  it("v2.7.6：点优先级图标 → 展开优先级下拉", async () => {
+  it("v2.7.6：点优先级图标 → 展开优先级下拉（v2.7.9：移除「未指定」按钮）", async () => {
     const { container } = renderWithProviders();
     await waitFor(() => {
       expect(screen.getByTestId("quick-add-priority-btn")).toBeInTheDocument();
@@ -362,10 +433,49 @@ describe("QuickAddWindow (v2.7.8)", () => {
       expect(inline).toBeTruthy();
       expect(inline?.getAttribute("data-picker-type")).toBe("priority");
     });
+    // v2.7.9：4 个优先级项（P0/P1/P2/P3）
     for (let i = 0; i < 4; i++) {
       expect(container.querySelector(`[data-testid="quick-add-picker-inline-priority-${i}"]`)).toBeTruthy();
     }
-    expect(container.querySelector('[data-testid="quick-add-picker-inline-priority-clear"]')).toBeTruthy();
+    // v2.7.9：「未指定」按钮已移除（priority 永远有值）
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-priority-clear"]')).toBeFalsy();
+  });
+
+  it("v2.7.9：picker 默认选中 P2 中", async () => {
+    const { container } = renderWithProviders();
+    fireEvent.click(screen.getByTestId("quick-add-priority-btn"));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-priority-2"]')).toBeTruthy();
+    });
+    // P2 项有 bg-secondary 高亮
+    const p2Btn = container.querySelector(
+      '[data-testid="quick-add-picker-inline-priority-2"]'
+    ) as HTMLElement;
+    // 用 split 分词精确判断（避免 hover:bg-secondary 误匹配）
+    const p2Classes = p2Btn.className.split(/\s+/);
+    expect(p2Classes).toContain("bg-secondary");
+    // 其他 3 项不高亮
+    const p0Btn = container.querySelector(
+      '[data-testid="quick-add-picker-inline-priority-0"]'
+    ) as HTMLElement;
+    const p0Classes = p0Btn.className.split(/\s+/);
+    expect(p0Classes).not.toContain("bg-secondary");
+  });
+
+  it("v2.7.9：picker 顺序 P0 紧急 → P1 高 → P2 中 → P3 低（与主窗口一致）", async () => {
+    const { container } = renderWithProviders();
+    fireEvent.click(screen.getByTestId("quick-add-priority-btn"));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-priority-0"]')).toBeTruthy();
+    });
+    // 验证 4 项的文本（顺序）
+    const list = container.querySelector('[data-testid="quick-add-picker-inline-card"]');
+    const items = list?.querySelectorAll('[data-testid^="quick-add-picker-inline-priority-"]');
+    expect(items?.length).toBe(4);
+    expect(items?.[0]?.textContent).toContain("P0 紧急");
+    expect(items?.[1]?.textContent).toContain("P1 高");
+    expect(items?.[2]?.textContent).toContain("P2 中");
+    expect(items?.[3]?.textContent).toContain("P3 低");
   });
 
   it("v2.7.6：选中优先级 → 关闭下拉 + 更新按钮", async () => {
@@ -757,6 +867,51 @@ describe("QuickAddWindow (v2.7.8)", () => {
             project_id: "proj-1",
             priority: 0,
             tag_ids: ["tag-1a"],
+          }),
+        })
+      );
+    });
+  });
+
+  it("v2.7.9 新增：默认 priority = 2（P2 中）传入 task_create", async () => {
+    renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByTestId("quick-add-input"), {
+      target: { value: "默认优先级测试" },
+    });
+    fireEvent.click(screen.getByTestId("quick-add-submit-btn"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "task_create",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            title: "默认优先级测试",
+            // v2.7.9：默认 P2 中（紫色），不再依赖 ?? 2 兜底
+            priority: 2,
+          }),
+        })
+      );
+    });
+  });
+
+  it("v2.7.9 新增：默认 priority = 2 传入 quick_add_ai_process", async () => {
+    renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByTestId("quick-add-input"), {
+      target: { value: "AI 默认优先级测试" },
+    });
+    fireEvent.click(screen.getByTestId("quick-add-ai-btn"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "quick_add_ai_process",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            text: "AI 默认优先级测试",
+            priority: 2,
           }),
         })
       );

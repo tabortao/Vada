@@ -310,7 +310,7 @@ function DataDirSection({
           </Button>
         </div>
         <p className="text-[11px] text-muted-foreground">
-          点击文件夹图标选择新的数据目录，选择后自动保存。修改路径后建议重启应用以确保所有模块使用新位置，已有项目文件夹不会被自动迁移。
+          点击文件夹图标选择新的数据目录。
         </p>
         <Separator className="my-3" />
         <BackupPanel
@@ -568,9 +568,6 @@ function AISection({
               )}
               测试连接
             </Button>
-            <span className="text-[11px] text-muted-foreground">
-              使用当前激活的供应商发送一次「连接测试」请求
-            </span>
           </div>
           {testResult && (
             <div className="rounded-md border border-border bg-secondary/30 p-2 text-xs">

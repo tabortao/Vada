@@ -74,9 +74,6 @@ export function BackupPanel({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="text-sm font-medium text-foreground">数据备份</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            将数据库与所有项目附件打包为 ZIP，便于迁移或存档。
-          </p>
         </div>
         <Button
           onClick={handleCreate}

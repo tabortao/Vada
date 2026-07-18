@@ -6,6 +6,73 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.7.9] - 2026-07-18
+
+### 新增（Added）
+
+- **快捷录入窗口自动聚焦输入框**（T-1100 第十次迭代，用户反馈"ALT+F 打开快捷录入窗口，系统光标要自动定位到输入框中"）：
+  - **根因**：v2.7.0 ~ v2.7.8 仅依赖 `autoFocus` 属性，但 WebView2 在子窗口首次渲染时 `autoFocus` 偶发不生效（窗口动画/挂载时序问题）
+  - **修复**（[src/routes/QuickAddWindow.tsx:139-151](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L139-L151)）：
+    - 新增 `useEffect` 挂载时强制 `textareaRef.current?.focus()`
+    - 双保险：先用 `requestAnimationFrame` 等待 DOM 挂载，再用 `setTimeout(50ms)` 二次 focus（防止窗口拉起动画过程焦点丢失）
+    - 测试断言 `document.activeElement === input` 验证挂载后 textarea 即获得焦点
+
+### 修复（Fixed）
+
+- **后端 4 个 pre-existing 测试失败修复**（task_statuses 字典化遗留问题）：
+  - **根因**：v2.6.20 任务状态字典化（`task_statuses` 表）后：
+    1. `"todo"` 不再是有效状态值，新任务默认状态变为 `"short_term"`
+    2. `dashboard_service` 的 SQL `JOIN task_statuses ts ON ts.value = t.status` 在缺字典时把所有任务过滤掉，统计归 0
+  - **修复**（[src-tauri/src/services/task_service.rs:345-384](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs#L345-L384) + [src-tauri/src/services/dashboard_service.rs:259-296](file:///d:/Code/Rust/Vada/src-tauri/src/services/dashboard_service.rs#L259-L296)）：
+    1. `task_service::build_test_db` 预填 5 个默认状态（doing / short_term / long_term / done / cancelled）
+    2. `task_service` 3 个测试的状态断言 `"todo"` → `"short_term"`（`create_and_get_round_trip` / `complete_and_reopen` / `set_status_transitions_and_completed_at`）
+    3. `dashboard_service::build_test_db` 同样预填 5 个默认状态（与迁移 0011 一致）
+    4. `dashboard_service::stats_with_projects_and_tasks` 测试任务状态从 `"todo"` 改为有效状态 `"short_term"`
+  - **结果**：`cargo test --lib` 218/218 通过（之前 214/218，4 个 pre-existing 失败已修复）
+- **快捷录入窗口优先级图标与主窗口不一致**（用户反馈"快捷录入窗口优先级图标需要替换个好看的，点击优先级图标，优先级需要和项目主窗口任务的设置优先级一致"）：
+  - **根因**：v2.7.6 实现的优先级按钮图标是 `AlertTriangle`（黄色警示三角），主窗口 `TaskItem` 用的 `Flag`（小红旗），视觉不一致
+  - **修复**（[src/routes/QuickAddWindow.tsx:479-501](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L479-L501)）：
+    - 图标：`AlertTriangle` → `Flag`（lucide-react 小红旗，与 TaskItem.tsx 完全一致）
+    - `fill={priorityIconColor}` 让 Flag 内部填色（更醒目地区分 4 档优先级颜色）
+    - Picker 内部 4 项的图标从 `AlertTriangle` 也改为「小圆点 + 文字」（更清晰）
+    - 顺序保持 [0, 1, 2, 3]（P0 紧急 → P1 高 → P2 中 → P3 低），与 TaskFormDialog / TaskItem 完全一致
+- **快捷录入窗口默认优先级改为 P2 中**（用户反馈"默认为P2中"）：
+  - **根因**：v2.7.0 ~ v2.7.8 默认优先级为 `null`（"未指定"），与主窗口 `TaskFormDialog` / `TaskInputBar` 默认 P2 中不一致；用户每次打开窗口都要手动选优先级
+  - **修复**（[src/routes/QuickAddWindow.tsx:111-113](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L111-L113)）：
+    - `useState<number | null>(null)` → `useState<number>(2)`（默认 P2 中，紫色）
+    - 提交时直接用 `priority`（移除 `?? 2` 兜底）
+    - Picker 移除"未指定"按钮（priority 永远有值，无需清空）
+    - 优先级按钮 `data-selected` 永远为 `true`（永远有选中状态）
+    - 标题/aria-label 默认为 `"P2 中"`（不再是 `"选择优先级"`）
+
+### 变更（Changed）
+
+- **快捷录入窗口 UI 美化**（用户反馈"输入框底纹取消，和窗口颜色一致，取消输入框范围线，输入框中文字默认大小在大一点，输入框下方图标、按钮都放大一些"）：
+  - **输入框美化**（[src/routes/QuickAddWindow.tsx:389-420](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L389-L420)）：
+    - 取消底纹：`bg-background` → `bg-transparent`（与窗口卡片同色，融为一体）
+    - 取消范围线：`border border-input` → `border-0`；`focus:ring-1 focus:ring-ring` → `focus:ring-0 focus:outline-none focus-visible:ring-0`
+    - 中文字体放大：`text-sm` (14px) → `text-[15px]` (15px) + `leading-relaxed`（更舒展）
+    - 内边距增加：`px-3 py-2` → `px-2 py-2.5`
+    - 默认高度：`min-h-[60px]` → `min-h-[72px]`（2 行文字能完整显示）
+  - **底部按钮放大**（[src/routes/QuickAddWindow.tsx:422-542](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L422-L542)）：
+    - 4 个 icon-only 按钮（项目/标签/优先级/AI）：`h-7 w-7` → `h-9 w-9`（+28% 尺寸，更易点击）
+    - 图标尺寸：`h-3.5 w-3.5` → `h-5 w-5`（+42% 尺寸，更醒目）
+    - "添加"主按钮：`h-7 gap-1 px-3 text-xs` → `h-9 gap-1.5 px-4 text-sm`（按钮和文字同步放大）
+    - icon-row 间距：`gap-0.5` → `gap-1`（按钮放大后留出更多呼吸空间）
+- **快捷录入窗口优先级 Picker 内部样式优化**：
+  - 4 项的图标从 `AlertTriangle`（带颜色的三角）改为「彩色圆点」（与主窗口 `TaskDetailPanel` 中的 FieldRow 保持一致）
+  - 移除底部"未指定"按钮 + 分割线（picker 更简洁）
+
+### 验证
+
+- ✅ 前端测试：968/968 通过（QuickAddWindow 测试 41 → 49，新增 8 个 v2.7.9 关键测试：自动 focus / 美化样式 / 默认 P2 中 / 顺序与主窗口一致 / 移除"未指定" / 按钮尺寸放大 / 默认 priority 提交 / 默认 priority AI 提交）
+- ✅ 后端测试：218/218 通过（修复 4 个 pre-existing 失败 = task_statuses 字典化遗留）
+- ✅ `pnpm tsc -b` 通过
+- ✅ `cargo check` 通过
+- ✅ 版本号同步：`tauri.conf.json` 2.7.8 → 2.7.9，`Cargo.toml` 2.7.8 → 2.7.9
+
+---
+
 ## [2.7.8] - 2026-07-18
 
 ### 新增（Added）

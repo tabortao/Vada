@@ -268,6 +268,31 @@ mod tests {
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
+        // v2.7.9 修复：补建 5 个默认状态（v2.6.20 task_statuses 字典化后必须存在）
+        // 之前测试缺这步 → SQL JOIN ts 过滤掉 "todo" / "doing"，断言 today_todo=2 实际得 0
+        use crate::db::entities::task_status::ActiveModel as StatusActive;
+        let now = now_iso();
+        for (id, value, label, color, kind, so) in [
+            ("ts_d1", "doing", "进行中", "#2563EB", "active", 0),
+            ("ts_d2", "short_term", "短期", "#64748B", "active", 1),
+            ("ts_d3", "long_term", "长期", "#7C3AED", "active", 2),
+            ("ts_d4", "done", "已完成", "#059669", "completed", 3),
+            ("ts_d5", "cancelled", "已取消", "#DC2626", "cancelled", 4),
+        ] {
+            let _ = StatusActive {
+                id: Set(id.to_string()),
+                value: Set(value.to_string()),
+                label: Set(label.to_string()),
+                icon: Set(None),
+                color: Set(color.to_string()),
+                kind: Set(kind.to_string()),
+                sort_order: Set(so),
+                is_system: Set(1),
+                created_at: Set(now.clone()),
+            }
+            .insert(&db)
+            .await;
+        }
         Arc::new(db)
     }
 
@@ -342,8 +367,9 @@ mod tests {
         let mut archived = project_active("P-archived");
         archived.status = Set("archived".to_string());
         let _ = archived.insert(db.as_ref()).await.unwrap();
-        // 3 tasks: 2 todo + 1 done
-        let t1 = task_with_status(&p.id, "A", "todo")
+        // 3 tasks: 2 active(short_term) + 1 done
+        // v2.7.9 修复：用 short_term 替代 "todo"（v2.6.20 task_statuses 字典化后 "todo" 不再是有效状态）
+        let t1 = task_with_status(&p.id, "A", "short_term")
             .insert(db.as_ref())
             .await
             .unwrap();
@@ -360,7 +386,7 @@ mod tests {
         let s = svc.stats().await.unwrap();
         // 1 个 active project（archived 不计）
         assert_eq!(s.active_projects, 1);
-        // todo + doing = 2
+        // short_term + doing = 2（kind=active 的任务）
         assert_eq!(s.today_todo, 2);
         // today_todo_list 最多 8 条：应包含 2 条
         assert_eq!(s.today_todo_list.len(), 2);
