@@ -1,4 +1,4 @@
-//! v2.7.6 / T-1100 重构：快捷录入窗口命令
+//! v2.7.8 / T-1100 重构：快捷录入窗口命令
 //!
 //! ## 命令清单
 //!
@@ -7,6 +7,9 @@
 //! - `quick_add_hide` — 关闭父窗口
 //! - `quick_add_save_position` — 拖动时持久化窗口位置
 //! - `quick_add_set_height` — 动态调整父窗口高度（textarea 内容 → 窗口高度）
+//!
+//! ### v2.7.8 新增：AI 后台处理
+//! - `quick_add_ai_process` — 立即创建任务（用原文作 title + description）+ 后台 AI 解析 + 自动更新
 //!
 //! ## v2.7.6 关键变更：picker 改为内联下拉
 //!
@@ -24,6 +27,24 @@
 //! - ❌ `quick_add_picker_select` — 已移除
 //! - ❌ `PickerState` / `SharedPickerState` — 已移除（不再需要全局状态）
 //!
+//! ## v2.7.8 关键变更：AI 后台处理
+//!
+//! **之前（v2.7.0 ~ v2.7.7）**：用户点 AI 按钮 → 同步等 AI 返回 → 创建任务 → 关闭窗口
+//! - **问题**：AI 解析需要 2-5 秒，窗口卡住等响应，用户体验差
+//!
+//! **现在（v2.7.8）**：
+//! 1. 用户点 AI 按钮 → 调用 `quick_add_ai_process`
+//! 2. **立即创建任务**（title=原文, description=原文, started_at=当前时间）
+//! 3. emit `task:updated` 事件 → 主窗口立即显示任务（用户立刻看到反馈）
+//! 4. 返回任务 ID（前端立即关闭窗口）
+//! 5. **后台 spawn 异步任务**：
+//!    - 调 `ai_extract_task` 解析
+//!    - 解析后调 `task_update` 更新：title/description/started_at/due_date
+//!    - 处理时间逻辑：started_at = AI识别 ?? 创建时间；due_date = AI识别 ?? (started_at + 1h)
+//!    - 描述 = AI结构化 + "\n\n---\n\n原文：{原文}"
+//!    - emit `task:updated` 事件 → 主窗口立即看到更新后的任务
+//! 6. 错误时静默（日志记录，不更新任务）
+//!
 //! ## 窗口规格
 //!
 //! ### 父窗口（quick-add）
@@ -40,9 +61,17 @@
 //!
 //! ## 复用 `reminder.rs` 的子窗口创建 / 位置持久化模式。
 
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::AppState;
+use crate::ai::openai_compat::{build_from_settings, ChatMessage};
+use crate::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
+use crate::commands::ai_extract::{parse_extracted_task, ExtractedTask};
+use crate::db::models::task::{TaskInput, TaskUpdate};
+use crate::services::task_service::TaskService;
+use crate::utils::error::{AppError, CmdResult};
+use crate::utils::id::now_iso;
 
 // =====================================================================
 // 常量
@@ -249,16 +278,218 @@ pub async fn quick_add_show_sync(app: &AppHandle) -> Result<(), String> {
 }
 
 // =====================================================================
+// v2.7.8 / T-1100：AI 后台处理命令
+// =====================================================================
+
+/// v2.7.8 AI 解析入参
+///
+/// 与 `ExtractInput` 区别：包含任务创建需要的额外字段（项目/优先级/标签），
+/// 让"立即创建 + 后台更新"完整在前端一次性传过来。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiProcessInput {
+    /// 用户原始输入文本（已 trim）
+    pub text: String,
+    /// 项目 ID（None = 收件箱）
+    pub project_id: Option<String>,
+    /// 优先级
+    pub priority: i32,
+    /// 标签 ID 列表
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
+}
+
+/// v2.7.8 AI 解析返回
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiProcessResult {
+    /// 立即创建的任务 ID（前端可记录到 UI 状态）
+    pub task_id: String,
+    /// 是否已成功提交后台 AI 任务（false 表示同步创建就失败）
+    pub ai_dispatched: bool,
+}
+
+/// v2.7.8 / T-1100 关键变更：AI 解析改为后台处理
+///
+/// **核心目标**：
+/// 1. **立即创建任务**（用原文作 title + description，started_at=now）→ 用户立刻看到反馈
+/// 2. **立即返回任务 ID**（前端立即关闭窗口，无 2-5 秒等待）
+/// 3. **后台异步**调 AI 解析 → 处理时间逻辑 → 调 `task_update` 更新任务
+/// 4. 通过 `task:updated` 事件让主窗口感知更新
+///
+/// **时间逻辑**（v2.7.8 用户需求"识别的时间为该任务的开始时间"）：
+/// - `started_at` = AI 识别的时间 ?? 创建时间
+/// - `due_date`   = AI 识别的截止 ?? (started_at + 1h)（兜底：没有截止时间自动 +1h）
+///
+/// **描述拼接**（v2.7.8 用户需求"任务描述需要为 AI 解析后的结构化内容+原文"）：
+/// - `description` = `${aiDescription}\n\n---\n\n原文：${originalText}`
+/// - 即使用户没传结构化描述，仍保留 "原文：{text}"
+#[tauri::command]
+pub async fn quick_add_ai_process(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: AiProcessInput,
+) -> CmdResult<AiProcessResult> {
+    let text = input.text.trim().to_string();
+    if text.is_empty() {
+        return Err(AppError::Invalid("输入文本不能为空".to_string()));
+    }
+
+    let task_service = TaskService::new(state.sea.clone());
+    let task_input = TaskInput {
+        title: text.clone(),
+        description: Some(text.clone()),
+        project_id: input.project_id.clone(),
+        priority: input.priority,
+        started_at: None, // 后端默认为创建时间
+        due_date: None,   // AI 处理后再补
+        estimated_minutes: None,
+        is_favorite: false,
+        inbox: input.project_id.is_none(),
+        tag_ids: input.tag_ids.clone(),
+    };
+
+    // 1. 立即创建任务
+    let created = task_service.create(task_input).await?;
+    let _ = app.emit("task:updated", &created);
+
+    // 2. 捕获需要给后台任务用的数据（避免持有 State 跨 await）
+    let task_id = created.id.clone();
+    let original_text = text.clone();
+    let app_handle = app.clone();
+
+    // 3. 后台 spawn 异步任务
+    tauri::async_runtime::spawn(async move {
+        // 注意：在 spawn 的异步任务中，不能直接拿 State，因为 State 生命周期有限
+        // 改用 AppHandle.state::<AppState>() 拿 SeaORM 连接
+        let st = app_handle.state::<AppState>();
+        let task_service = TaskService::new(st.sea.clone());
+
+        // 读取 settings → 构造 AI 客户端
+        let client = match st.settings.get().await {
+            Ok(s) => match build_from_settings(&s) {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::error!("quick_add_ai_process: 构造 AI 客户端失败: {e}");
+                    return;
+                }
+            },
+            Err(e) => {
+                tracing::error!("quick_add_ai_process: 读取设置失败: {e}");
+                return;
+            }
+        };
+
+        // 构造 messages
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let user_msg = format!("当前时间：{}\n\n用户输入：\n{}", now, original_text);
+        let messages = vec![
+            ChatMessage {
+                role: "system".to_string(),
+                content: TASK_EXTRACT_SYSTEM_PROMPT.to_string(),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: user_msg,
+            },
+        ];
+
+        // 调 AI
+        let raw = match client.chat(messages).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!("quick_add_ai_process: AI 调用失败: {e}");
+                return;
+            }
+        };
+
+        // 解析
+        let extracted: ExtractedTask = match parse_extracted_task(&raw) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::error!("quick_add_ai_process: AI 返回解析失败: {e}");
+                return;
+            }
+        };
+
+        // 计算时间
+        let now_iso = now_iso();
+        let started_at = extracted.started_at.clone().unwrap_or_else(|| now_iso.clone());
+        let due_date = match extracted.due_date.clone() {
+            Some(d) => Some(d),
+            None => add_one_hour(&started_at),
+        };
+
+        // 拼接描述：AI 结构化 + 原文
+        let description = if extracted.description.trim().is_empty() {
+            format!("原文：{}", original_text)
+        } else {
+            format!("{}\n\n---\n\n原文：{}", extracted.description.trim(), original_text)
+        };
+
+        // 更新任务
+        let update = TaskUpdate {
+            title: Some(extracted.title.clone()),
+            description: Some(description),
+            started_at: Some(started_at),
+            due_date,
+            ..Default::default()
+        };
+        match task_service.update(&task_id, update).await {
+            Ok(updated) => {
+                tracing::info!(
+                    task_id = %task_id,
+                    "quick_add_ai_process: AI 解析完成，已更新任务"
+                );
+                let _ = app_handle.emit("task:updated", &updated);
+            }
+            Err(e) => {
+                tracing::error!(
+                    task_id = %task_id,
+                    "quick_add_ai_process: 更新任务失败: {e}"
+                );
+            }
+        }
+    });
+
+    Ok(AiProcessResult {
+        task_id: created.id,
+        ai_dispatched: true,
+    })
+}
+
+/// 给 ISO-8601 时间加 1 小时（v2.7.8 兜底：due_date 缺失时自动 +1h）
+///
+/// 接受 `2026-07-18T15:00:00` 格式（无时区），
+/// 解析失败时返回 None（避免脏数据）。
+fn add_one_hour(iso: &str) -> Option<String> {
+    use chrono::{Duration, NaiveDateTime};
+    // 先尝试无时区的 ISO-8601（与 TaskInput.started_at / due_date 一致）
+    if let Ok(naive) = NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S") {
+        let dt_plus = naive + Duration::hours(1);
+        return Some(dt_plus.format("%Y-%m-%dT%H:%M:%S").to_string());
+    }
+    // 兜底：尝试 RFC3339（含时区）
+    use chrono::DateTime;
+    if let Ok(dt) = DateTime::parse_from_rfc3339(iso) {
+        let dt_plus = dt + Duration::hours(1);
+        return Some(dt_plus.format("%Y-%m-%dT%H:%M:%S").to_string());
+    }
+    None
+}
+
+// =====================================================================
 // 测试
 // =====================================================================
 
 #[cfg(test)]
 mod tests {
-    //! v2.7.6 / T-1100 重构：单元测试
+    //! v2.7.8 / T-1100 重构：单元测试
     //!
-    //! 主要测常量、label；命令本身的 Tauri AppHandle 集成通过手动 e2e 验证。
+    //! 主要测常量、label、时间逻辑；
+    //! 命令本身的 Tauri AppHandle 集成通过手动 e2e 验证。
     //!
     //! v2.7.6 移除：picker 状态/尺寸相关测试（picker 改为前端内联下拉）
+    //!
+    //! v2.7.8 新增：`add_one_hour` 时间逻辑测试（v2.7.8 关键时间规则）
 
     use super::*;
 
@@ -279,5 +510,83 @@ mod tests {
         assert_eq!(QUICK_ADD_MAX_HEIGHT, 600.0);
         // 高度保护区间必须合理（min < max）
         assert!(QUICK_ADD_MIN_HEIGHT < QUICK_ADD_MAX_HEIGHT);
+    }
+
+    // =====================================================================
+    // v2.7.8 新增：add_one_hour 时间逻辑测试
+    //
+    // 关键规则：AI 识别的时间作为 started_at，due_date 兜底 = started_at + 1h
+    // =====================================================================
+
+    #[test]
+    fn add_one_hour_normal_case() {
+        // v2.7.8：标准 1 小时后
+        let out = add_one_hour("2026-07-18T15:00:00").unwrap();
+        assert_eq!(out, "2026-07-18T16:00:00");
+    }
+
+    #[test]
+    fn add_one_hour_crosses_midnight() {
+        // v2.7.8：23:00 + 1h = 次日 00:00
+        let out = add_one_hour("2026-07-18T23:00:00").unwrap();
+        assert_eq!(out, "2026-07-19T00:00:00");
+    }
+
+    #[test]
+    fn add_one_hour_crosses_year() {
+        // v2.7.8：跨年
+        let out = add_one_hour("2026-12-31T23:30:00").unwrap();
+        assert_eq!(out, "2027-01-01T00:30:00");
+    }
+
+    #[test]
+    fn add_one_hour_invalid_returns_none() {
+        // v2.7.8：解析失败返回 None（避免脏数据）
+        assert!(add_one_hour("not a date").is_none());
+        assert!(add_one_hour("").is_none());
+        assert!(add_one_hour("2026-13-99").is_none());
+    }
+
+    #[test]
+    fn ai_process_input_serde_roundtrip() {
+        // v2.7.8：quick_add_ai_process 入参序列化往返
+        let input = AiProcessInput {
+            text: "明天下午 3 点开项目复盘会".to_string(),
+            project_id: Some("proj-1".to_string()),
+            priority: 0,
+            tag_ids: vec!["tag-1".to_string(), "tag-2".to_string()],
+        };
+        let json = serde_json::to_string(&input).unwrap();
+        let parsed: AiProcessInput = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.text, input.text);
+        assert_eq!(parsed.project_id, input.project_id);
+        assert_eq!(parsed.priority, input.priority);
+        assert_eq!(parsed.tag_ids, input.tag_ids);
+    }
+
+    #[test]
+    fn ai_process_input_inbox_default() {
+        // v2.7.8：project_id 缺省 = 收件箱
+        let input = AiProcessInput {
+            text: "买菜".to_string(),
+            project_id: None,
+            priority: 2,
+            tag_ids: vec![],
+        };
+        let json = serde_json::to_string(&input).unwrap();
+        assert!(json.contains("\"project_id\":null"));
+    }
+
+    #[test]
+    fn ai_process_result_serde_roundtrip() {
+        // v2.7.8：quick_add_ai_process 返回值序列化往返
+        let result = AiProcessResult {
+            task_id: "task-uuid-1234".to_string(),
+            ai_dispatched: true,
+        };
+        let json = serde_json::to_string(&result).unwrap();
+        let parsed: AiProcessResult = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.task_id, "task-uuid-1234");
+        assert!(parsed.ai_dispatched);
     }
 }

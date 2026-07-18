@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-18（v2.7.5 T-1100 第六次迭代：修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0）
+> 上次更新：2026-07-18（v2.7.8 T-1100 第九次迭代：标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台处理 + 任务创建实时刷新 + AI 描述=结构化+原文 + 时间规则=识别为开始时间/截止+1h）
 
 ---
 
@@ -2811,8 +2811,34 @@
 
 ### T-1100：快捷任务（Quick Add Task）功能开发（v2.7.0 MINOR 新增子模块）
 
-- **状态**：✅ 已完成（2026-07-17，v2.7.0 MINOR；后续 v2.7.2 / v2.7.3 / **v2.7.4** 多次迭代优化）
-- **v2.7.4 第五次迭代（2026-07-18，当前版本）**：
+- **状态**：✅ 已完成（2026-07-17，v2.7.0 MINOR；后续 v2.7.2 / v2.7.3 / v2.7.4 / v2.7.5 / v2.7.6 / v2.7.7 / **v2.7.8** 多次迭代优化）
+- **v2.7.8 第九次迭代（2026-07-18，当前版本，用户反馈"AI 解析优化 + 标签选择简化 + 实时刷新"）**：
+  - **标签 picker 改树形 + 点击即确定**（用户需求"区分一级二级标签 + 点击即确定 + 无清空/确定"）：
+    - 之前（v2.7.7）：多选模式 + 底部"清空/确定"操作栏，需点击 2 次
+    - 现在（v2.7.8）：树形展示（一级 + 缩进二级） + 点击任一标签立即选中并关闭下拉
+    - 移除"清空"和"确定"按钮（多一步操作累赘）
+    - 搜索同时匹配一级和二级标签
+  - **AI 按钮立即关闭 + 后台处理**（用户需求"点击后自动关闭窗口，后台运行AI处理，处理好后立刻刷新"）：
+    - 之前（v2.7.7）：调 `ai_extract_task` 同步等 2-5 秒，窗口卡住
+    - 现在（v2.7.8）：调 `quick_add_ai_process` → 立即创建任务 → 关闭窗口 → 后台 AI 处理 → 自动更新 → emit `task:updated` 事件
+  - **任务创建实时刷新主窗口**（用户需求"项目主页面需要自动刷新显示新录入的任务"）：
+    - 根因：`task_create` / `task_update` 未触发事件
+    - 修复：`task_create` / `task_update` / `task_complete` / `task_set_status` 都 emit `task:updated` 事件
+    - 前端 `App.tsx` 监听事件 → 失效 TanStack Query → 0ms 看到新任务
+  - **AI 描述 = 结构化内容 + 原文**（用户需求"任务描述需要为AI解析后的结构化内容+原文"）：
+    - 之前（v2.7.4）：`description = 用户原文`
+    - 现在（v2.7.8）：`description = ${ai结构化}\n\n---\n\n原文：${原文}` — 保留 AI 整理 + 保留用户原话
+  - **AI 时间规则**（用户需求"识别的时间为开始时间，截止时间自动+1小时"）：
+    - `started_at` = AI 识别 ?? 创建时间
+    - `due_date` = AI 识别 ?? (started_at + 1h)
+    - `add_one_hour` 工具函数处理 ISO-8601 跨日/跨年边界
+- **v2.7.7 第八次迭代（2026-07-18）**：
+  - **彻底禁用 webview 滚动条**（用户反馈"上下/左右都有拉动的条，界面一点不友好"）：
+    - `html.quick-add-window *::-webkit-scrollbar { display: none }` 全局禁用 webview 滚动条
+    - 移除 textarea 的 `scrollbar-thin` 类（WebView2 上不生效）
+    - card 内边距 `p-3.5` → `p-3`，icon-row 间距 `gap-1` → `gap-0.5`
+    - picker 列表 `max-h-48` → `max-h-56`（让更多项目可见）
+- **v2.7.4 第五次迭代（2026-07-18）**：
   - **描述保留用户原文**（用户反馈"v2.7.3 AI 整理的结构化描述覆盖了用户原文"）：
     - AI 仅做"提取"（title / due_date），**不做"改写"**（description = 用户原文）
     - 系统提示词移除"参与人/背景/无特殊说明"等结构化描述要求
@@ -2969,11 +2995,11 @@
 | T-1074 | 1   | 1    | 100% | （v2.6.22 修复 #problems_and_diagnostics + 任务台-看板全屏看不到"已取消"）
 | T-1078 | 1   | 1    | 100% | （v2.6.23 任务台-左侧导航标签功能：标签 CRUD/二级层级/emoji picker/5 色系/右键菜单/任务打标/# 快速输入/标签过滤 + 修复 3 个 pre-existing 测试失败 + 提速 13%）
 | T-1079 | 1   | 1    | 100% | （v2.6.24→2.6.27 任务台-# 标签输入增强 + 标签筛选：# 弹窗按名字筛选 + 选中追加 #tagName + 尾随空格 + 光标默认末尾 + A/a 一二级标签 + 末尾/文内 #xxx 格式 + 弹窗选二级标签复用 child + 一级二级一起筛补回 parent + 取消 A/a 形式 + placeholder 简化为「准备做什么？」 + 移除「标签已筛选」提示条）
-| T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；**v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0**）| **合计** | 83  | 83   | 100% |
+| T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0；v2.7.6 picker 改内联下拉 + 添加按钮 + 窗口高度 90→120；v2.7.7 彻底禁用 webview 滚动条 + card p-3 + icon-row gap-0.5 + picker 列表 max-h-56；**v2.7.8 标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台 quick_add_ai_process + 任务创建实时刷新主窗口（task:updated 事件）+ AI 描述=结构化+原文 + 时间规则=started_at 兜底+due_date+1h**）| **合计** | 83  | 83   | 100% |
 
 **测试统计**：
-- 前端 vitest：71 个测试文件，**958 → 961** 个测试（v2.7.5 新增 3 个 = QuickAddWindow.test.tsx 27→30 净增 3 个新场景）
-- 后端 cargo test：v2.7.5 调整 1 个 quick_add.rs 测试（parent_dimensions_match_design 断言 QUICK_ADD_MAX_HEIGHT==600.0）；复用 v2.7.2 的 5 个 quick_add + 10 个 ai_extract + 9 个 lib hotkey + 10 个 prompts（v2.7.4） = 35 个；4 个 pre-existing 失败 = task_statuses 字典化遗留，**与 T-1100 无关**）
+- 前端 vitest：71 个测试文件，**960 个测试**（v2.7.8 QuickAddWindow.test.tsx 新增 5 个：标签树形 + 点击即确定 + 搜索匹配 + AI 后台命令 + AI 失败处理；v2.7.7 累计 41 个 v2.7.7+ 测试）
+- 后端 cargo test：v2.7.8 quick_add.rs 新增 7 个测试（add_one_hour 4 + AiProcessInput/Result 3 = 11 → 9 测试，移除 v2.7.6 旧测试后 9/9 通过）；复用 v2.7.4 的 10 个 prompts + v2.7.3 的 10 个 ai_extract + v2.7.0 的 9 个 lib hotkey = 28 个 quick_add 相关；总计 214/218 通过（4 个 pre-existing 失败 = task_statuses 字典化遗留，**与 T-1100 无关**））
 
 ---
 

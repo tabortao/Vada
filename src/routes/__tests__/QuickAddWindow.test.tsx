@@ -1,20 +1,25 @@
 /**
- * QuickAddWindow 组件测试（v2.7.7 / T-1100 第八次迭代）
+ * QuickAddWindow 组件测试（v2.7.8 / T-1100 第九次迭代）
  *
- * v2.7.7 关键变更：
+ * v2.7.8 关键变更：
+ * - **标签 picker 改树形 + 点击即确定**：移除多选、清空、确定按钮；点击任一标签即选中并关闭下拉
+ * - **AI 按钮点击立即关闭窗口，后台异步处理**：
+ *   - 改为调 `quick_add_ai_process` 命令（立即创建任务 + 后台 AI 解析 + 后台更新 + 事件驱动主窗口刷新）
+ *   - 不再调 `ai_extract_task` 同步等待
+ *   - 失败时 toast 错误，窗口不关闭（用户可重试）
+ * - **描述保留用户原文 + 后端 AI 拼接**：前端只传原文，后端拼接「AI 结构化 + 原文」
+ *
+ * v2.7.7 关键变更（保留测试）：
  * - **彻底禁用 webview 滚动条**（`html.quick-add-window *::-webkit-scrollbar { display: none }`）
- * - **移除 textarea 的 `scrollbar-thin` 类**（WebView2 上 scrollbar-width:thin 不生效）
- * - **card 内边距 p-3.5 → p-3**（更紧凑）
- * - **icon-row gap 1 → gap-0.5**（更紧凑）
- * - **picker 列表 max-h-48 → max-h-56**（让更多项目可见）
+ * - **移除 textarea 的 `scrollbar-thin` 类**
+ * - **card 内边距 p-3.5 → p-3**
+ * - **icon-row gap 1 → gap-0.5**
+ * - **picker 列表 max-h-48 → max-h-56**
  *
- * v2.7.6 关键变更：
- * - **picker 改为内联下拉**（替代独立 Tauri 子窗口）：解决"一闪就消失"问题
- * - **CSS 禁用 WebView 滚动条**（`html.quick-add-window { overflow: hidden }`）
- * - **新增"添加"按钮**（参考滴答清单）：主操作，匹配 `Enter` 行为
- * - **AI 按钮改为 icon-only**（次要操作，放在"添加"左侧）
- * - **窗口初始高度 90 → 120**：避免初始内容溢出
- * - **picker 路由从 App.tsx 移除**：v2.7.5 修复路由缺失，v2.7.6 整体废弃
+ * v2.7.6 关键变更（保留测试）：
+ * - **picker 改为内联下拉**（替代独立 Tauri 子窗口）
+ * - **AI 按钮改为 icon-only**
+ * - **窗口初始高度 90 → 120**
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -42,10 +47,14 @@ vi.mock("@/hooks/useProjects", () => ({
 }));
 
 vi.mock("@/hooks/useTags", () => ({
+  // v2.7.8：标签带 parent_id 字段（用于树形展示）
   useTags: () => ({
     data: [
-      { id: "tag-1", name: "重要", color: "#F87171" },
-      { id: "tag-2", name: "紧急", color: "#F59E0B" },
+      { id: "tag-1", name: "工作", color: "#5B5BD6", parent_id: null, sort_order: 0, pinned: 0, scope: "task" },
+      { id: "tag-1a", name: "会议", color: "#818CF8", parent_id: "tag-1", sort_order: 0, pinned: 0, scope: "task" },
+      { id: "tag-1b", name: "文档", color: "#A78BFA", parent_id: "tag-1", sort_order: 1, pinned: 0, scope: "task" },
+      { id: "tag-2", name: "生活", color: "#F59E0B", parent_id: null, sort_order: 1, pinned: 0, scope: "task" },
+      { id: "tag-2a", name: "购物", color: "#FBBF24", parent_id: "tag-2", sort_order: 0, pinned: 0, scope: "task" },
     ],
   }),
 }));
@@ -61,29 +70,22 @@ function renderWithProviders() {
   );
 }
 
-describe("QuickAddWindow (v2.7.6)", () => {
+describe("QuickAddWindow (v2.7.8)", () => {
   beforeEach(() => {
     mockCall.mockReset();
     mockCall.mockImplementation(async (cmd: string) => {
-      if (cmd === "ai_extract_task") {
-        return {
-          title: "买菜",
-          description: "买菜",
-          due_date: null,
-        };
-      }
       if (cmd === "task_create") {
         return {
           id: "task-1",
           title: "买菜",
           description: null,
           priority: 2,
-          status: "todo",
+          status: "short_term",
           due_date: null,
           started_at: null,
           completed_at: null,
           estimated_minutes: null,
-          actual_minutes: null,
+          actual_minutes: 0,
           is_favorite: false,
           inbox: true,
           project_id: null,
@@ -91,6 +93,10 @@ describe("QuickAddWindow (v2.7.6)", () => {
           updated_at: "2026-07-18T00:00:00.000Z",
           tag_ids: [],
         };
+      }
+      // v2.7.8：quick_add_ai_process 立即返回
+      if (cmd === "quick_add_ai_process") {
+        return { task_id: "task-1", ai_dispatched: true };
       }
       if (cmd === "quick_add_hide") return null;
       if (cmd === "quick_add_set_height") return null;
@@ -105,6 +111,10 @@ describe("QuickAddWindow (v2.7.6)", () => {
     vi.restoreAllMocks();
   });
 
+  // =====================================================================
+  // 基础渲染测试（v2.7.7 保留）
+  // =====================================================================
+
   it("渲染：textarea 输入框 + 3 个 icon-only 按钮 + AI 按钮 + 添加按钮", async () => {
     const { container } = renderWithProviders();
     const input = container.querySelector('[data-testid="quick-add-input"]');
@@ -115,7 +125,6 @@ describe("QuickAddWindow (v2.7.6)", () => {
     expect(container.querySelector('[data-testid="quick-add-tag-btn"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="quick-add-priority-btn"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="quick-add-ai-btn"]')).toBeTruthy();
-    // v2.7.6 新增：添加按钮
     expect(container.querySelector('[data-testid="quick-add-submit-btn"]')).toBeTruthy();
   });
 
@@ -163,7 +172,6 @@ describe("QuickAddWindow (v2.7.6)", () => {
       '[data-testid="quick-add-ai-btn"]'
     ) as HTMLElement;
     expect(aiBtn).toBeTruthy();
-    // v2.7.6：AI 按钮改为 icon-only，不应包含"AI"文字
     expect(aiBtn.textContent?.trim() ?? "").toBe("");
   });
 
@@ -209,9 +217,7 @@ describe("QuickAddWindow (v2.7.6)", () => {
     const { container } = renderWithProviders();
     const card = container.querySelector('[data-testid="quick-add-card"]') as HTMLElement;
     expect(card).toBeTruthy();
-    // v2.7.6：使用 shadow-sm 取代 v2.7.5 之前的 shadow-2xl
     expect(card.className).toContain("shadow-sm");
-    // 仍不应有 shadow-2xl（修复"圆角旁直角阴影"问题）
     expect(card.className).not.toContain("shadow-2xl");
   });
 
@@ -253,9 +259,7 @@ describe("QuickAddWindow (v2.7.6)", () => {
       '[data-testid="quick-add-input"]'
     ) as HTMLTextAreaElement;
     expect(input).toBeTruthy();
-    // v2.7.7：移除 scrollbar-thin，改用 overflow-hidden + autoResize
     expect(input.className).not.toContain("scrollbar-thin");
-    // v2.7.7：textarea 显式设置 overflow-hidden
     expect(input.className).toContain("overflow-hidden");
   });
 
@@ -263,7 +267,6 @@ describe("QuickAddWindow (v2.7.6)", () => {
     const { container } = renderWithProviders();
     const card = container.querySelector('[data-testid="quick-add-card"]') as HTMLElement;
     expect(card).toBeTruthy();
-    // v2.7.7：内边距从 p-3.5 改回 p-3，整体更紧凑
     expect(card.className).toContain("p-3");
     expect(card.className).not.toContain("p-3.5");
   });
@@ -274,7 +277,6 @@ describe("QuickAddWindow (v2.7.6)", () => {
       '[data-testid="quick-add-icon-row"]'
     ) as HTMLElement;
     expect(iconRow).toBeTruthy();
-    // v2.7.7：图标按钮间距从 gap-1 改为 gap-0.5，更紧凑
     expect(iconRow.className).toContain("gap-0.5");
   });
 
@@ -310,10 +312,8 @@ describe("QuickAddWindow (v2.7.6)", () => {
     });
     fireEvent.click(screen.getByTestId("quick-add-project-btn"));
     await waitFor(() => {
-      // 内联下拉出现
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeTruthy();
     });
-    // 关键：v2.7.6 不再调任何 picker_* 命令
     expect(mockCall).not.toHaveBeenCalledWith("quick_add_picker_show", expect.anything());
   });
 
@@ -326,9 +326,7 @@ describe("QuickAddWindow (v2.7.6)", () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeTruthy();
     });
-    // 收件箱
     expect(container.querySelector('[data-testid="quick-add-picker-inline-inbox"]')).toBeTruthy();
-    // 海绵城市项目 + 绿色建筑评估
     expect(container.querySelector('[data-testid="quick-add-picker-inline-project-proj-1"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="quick-add-picker-inline-project-proj-2"]')).toBeTruthy();
   });
@@ -343,29 +341,14 @@ describe("QuickAddWindow (v2.7.6)", () => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline-project-proj-1"]')).toBeTruthy();
     });
     fireEvent.click(container.querySelector('[data-testid="quick-add-picker-inline-project-proj-1"]')!);
-    // 下拉应关闭
     await waitFor(() => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
     });
-    // 按钮状态应更新
     const projectBtn = container.querySelector(
       '[data-testid="quick-add-project-btn"]'
     ) as HTMLElement;
     expect(projectBtn.getAttribute("data-selected")).toBe("true");
     expect(projectBtn.getAttribute("title")).toBe("海绵城市项目");
-  });
-
-  it("v2.7.6：点标签图标 → 展开标签下拉", async () => {
-    const { container } = renderWithProviders();
-    await waitFor(() => {
-      expect(screen.getByTestId("quick-add-tag-btn")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
-    await waitFor(() => {
-      const inline = container.querySelector('[data-testid="quick-add-picker-inline"]');
-      expect(inline).toBeTruthy();
-      expect(inline?.getAttribute("data-picker-type")).toBe("tag");
-    });
   });
 
   it("v2.7.6：点优先级图标 → 展开优先级下拉", async () => {
@@ -379,7 +362,6 @@ describe("QuickAddWindow (v2.7.6)", () => {
       expect(inline).toBeTruthy();
       expect(inline?.getAttribute("data-picker-type")).toBe("priority");
     });
-    // 4 个优先级 + 1 个"未指定"清除项
     for (let i = 0; i < 4; i++) {
       expect(container.querySelector(`[data-testid="quick-add-picker-inline-priority-${i}"]`)).toBeTruthy();
     }
@@ -418,7 +400,6 @@ describe("QuickAddWindow (v2.7.6)", () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
     });
-    // 窗口应未关闭
     expect(mockCall).not.toHaveBeenCalledWith("quick_add_hide", expect.anything());
   });
 
@@ -442,7 +423,6 @@ describe("QuickAddWindow (v2.7.6)", () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeTruthy();
     });
-    // 点 textarea 外部区域（document.body）
     fireEvent.mouseDown(document.body);
     await waitFor(() => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
@@ -455,32 +435,152 @@ describe("QuickAddWindow (v2.7.6)", () => {
       expect(screen.getByTestId("quick-add-project-btn")).toBeInTheDocument();
     });
     const btn = screen.getByTestId("quick-add-project-btn");
-    fireEvent.click(btn); // 打开
+    fireEvent.click(btn);
     await waitFor(() => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeTruthy();
     });
-    fireEvent.click(btn); // 关闭
+    fireEvent.click(btn);
     await waitFor(() => {
       expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
     });
   });
 
-  it("v2.7.6：v2.7.5 的 picker 路由修复已废弃（App.tsx 中不应再有 /quick-add-picker）", async () => {
-    // v2.7.5 修复了路由缺失；v2.7.6 整体废弃 picker 独立子窗口
-    const fs = await import("fs");
-    const path = await import("path");
-    const appSource = fs.readFileSync(
-      path.join(process.cwd(), "src", "App.tsx"),
-      "utf-8"
-    );
-    // App.tsx 中不应再有任何 /quick-add-picker 路由声明
-    expect(appSource).not.toMatch(/<Route\s+path=["']\/quick-add-picker["']/);
-    // 也不应再 import QuickAddPicker
-    expect(appSource).not.toMatch(/import\s+\{\s*QuickAddPicker\s*\}/);
+  // =====================================================================
+  // v2.7.8 关键变更：标签 picker 改树形 + 点击即确定
+  // =====================================================================
+
+  it("v2.7.8 关键变更：标签 picker 改树形（一级 + 缩进二级）", async () => {
+    const { container } = renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-tag-btn")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      const inline = container.querySelector('[data-testid="quick-add-picker-inline"]');
+      expect(inline).toBeTruthy();
+      expect(inline?.getAttribute("data-picker-type")).toBe("tag");
+    });
+    // 一级标签「工作」「生活」可见
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-2"]')).toBeTruthy();
+    // 二级标签「会议」「文档」「购物」也可见（在 picker 内）
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1a"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1b"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-2a"]')).toBeTruthy();
+  });
+
+  it("v2.7.8 关键变更：点击一级标签 → 立即选中并关闭下拉（无确定按钮）", async () => {
+    const { container } = renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-tag-btn")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')).toBeTruthy();
+    });
+    fireEvent.click(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')!);
+    // v2.7.8：点击即关闭（不需要"确定"按钮）
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
+    });
+    // 标签按钮状态更新
+    const tagBtn = container.querySelector(
+      '[data-testid="quick-add-tag-btn"]'
+    ) as HTMLElement;
+    expect(tagBtn.getAttribute("data-selected")).toBe("true");
+    expect(tagBtn.getAttribute("title")).toBe("工作");
+  });
+
+  it("v2.7.8 关键变更：点击二级标签 → 立即选中并关闭下拉", async () => {
+    const { container } = renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-tag-btn")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1a"]')).toBeTruthy();
+    });
+    fireEvent.click(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1a"]')!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
+    });
+    const tagBtn = container.querySelector(
+      '[data-testid="quick-add-tag-btn"]'
+    ) as HTMLElement;
+    expect(tagBtn.getAttribute("title")).toBe("会议");
+  });
+
+  it("v2.7.8 关键变更：标签 picker 移除「清空」「确定」按钮", async () => {
+    const { container } = renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-tag-btn")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeTruthy();
+    });
+    // v2.7.8：清空/确定按钮已移除
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-clear"]')).toBeFalsy();
+    expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-confirm"]')).toBeFalsy();
+  });
+
+  it("v2.7.8 关键变更：再次点击已选标签 → 取消选中（toggle）", async () => {
+    const { container } = renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-tag-btn")).toBeInTheDocument();
+    });
+    // 第一次选中
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')).toBeTruthy();
+    });
+    fireEvent.click(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
+    });
+    // 再次打开
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')).toBeTruthy();
+    });
+    // 再次点击同一项 → 取消
+    fireEvent.click(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
+    });
+    const tagBtn = container.querySelector(
+      '[data-testid="quick-add-tag-btn"]'
+    ) as HTMLElement;
+    expect(tagBtn.getAttribute("data-selected")).toBe("false");
+  });
+
+  it("v2.7.8 关键变更：标签搜索同时匹配一级和二级", async () => {
+    const { container } = renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-tag-btn")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      const search = container.querySelector(
+        '[data-testid="quick-add-picker-inline-search"]'
+      ) as HTMLInputElement;
+      expect(search).toBeTruthy();
+    });
+    // 搜索「会」应只显示一级「工作」+ 二级「会议」（生活被过滤）
+    const search = container.querySelector(
+      '[data-testid="quick-add-picker-inline-search"]'
+    ) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "会" } });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1"]')).toBeTruthy();
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1a"]')).toBeTruthy();
+      // 一级「生活」被过滤（无任何子匹配）
+      expect(container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-2"]')).toBeFalsy();
+    });
   });
 
   // =====================================================================
-  // 任务提交相关测试（v2.7.6 保留）
+  // 任务提交相关测试
   // =====================================================================
 
   it("Enter 提交时 description 用用户原文（input.trim()）", async () => {
@@ -566,7 +666,11 @@ describe("QuickAddWindow (v2.7.6)", () => {
     expect(mockCall).not.toHaveBeenCalledWith("quick_add_hide", expect.anything());
   });
 
-  it("AI 按钮 → 调 ai_extract_task → 自动创建 + 关闭", async () => {
+  // =====================================================================
+  // v2.7.8 关键变更：AI 按钮改为 quick_add_ai_process（立即关闭+后台处理）
+  // =====================================================================
+
+  it("v2.7.8 关键变更：AI 按钮调 quick_add_ai_process（非 ai_extract_task）+ 立即关闭", async () => {
     renderWithProviders();
     await waitFor(() => {
       expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
@@ -575,9 +679,10 @@ describe("QuickAddWindow (v2.7.6)", () => {
       target: { value: "明天下午 3 点开项目复盘会" },
     });
     fireEvent.click(screen.getByTestId("quick-add-ai-btn"));
+    // v2.7.8：调新命令 quick_add_ai_process 而非 ai_extract_task
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith(
-        "ai_extract_task",
+        "quick_add_ai_process",
         expect.objectContaining({
           input: expect.objectContaining({
             text: "明天下午 3 点开项目复盘会",
@@ -585,15 +690,83 @@ describe("QuickAddWindow (v2.7.6)", () => {
         })
       );
     });
+    // v2.7.8：AI 响应立即返回后立即关闭窗口（不等待 AI 解析）
     await waitFor(() => {
       expect(mockCall).toHaveBeenCalledWith("quick_add_hide");
     });
+    // 关键：不再调旧的 ai_extract_task 同步命令
+    expect(mockCall).not.toHaveBeenCalledWith("ai_extract_task", expect.anything());
   });
 
-  it("AI 失败 → toast 错误 + 用原文作标题 + description 也用原文", async () => {
+  it("v2.7.8 关键变更：AI 按钮传入项目/优先级/标签", async () => {
+    const { container } = renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
+    });
+    // 选择项目
+    fireEvent.click(screen.getByTestId("quick-add-project-btn"));
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="quick-add-picker-inline-project-proj-1"]')
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      container.querySelector('[data-testid="quick-add-picker-inline-project-proj-1"]')!
+    );
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
+    });
+    // 选择优先级
+    fireEvent.click(screen.getByTestId("quick-add-priority-btn"));
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="quick-add-picker-inline-priority-0"]')
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      container.querySelector('[data-testid="quick-add-picker-inline-priority-0"]')!
+    );
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
+    });
+    // 选择标签
+    fireEvent.click(screen.getByTestId("quick-add-tag-btn"));
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1a"]')
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      container.querySelector('[data-testid="quick-add-picker-inline-tag-tag-1a"]')!
+    );
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="quick-add-picker-inline"]')).toBeFalsy();
+    });
+    // 输入内容
+    fireEvent.change(screen.getByTestId("quick-add-input"), {
+      target: { value: "AI 处理测试" },
+    });
+    // 点击 AI 按钮
+    fireEvent.click(screen.getByTestId("quick-add-ai-btn"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "quick_add_ai_process",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            text: "AI 处理测试",
+            project_id: "proj-1",
+            priority: 0,
+            tag_ids: ["tag-1a"],
+          }),
+        })
+      );
+    });
+  });
+
+  it("v2.7.8 关键变更：AI 处理失败 → toast 错误 + 窗口不关闭（用户可重试）", async () => {
     const errorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
     mockCall.mockImplementation(async (cmd: string) => {
-      if (cmd === "ai_extract_task") throw new Error("AI 服务不可用");
+      if (cmd === "quick_add_ai_process") throw new Error("后端服务不可用");
       return null;
     });
     renderWithProviders();
@@ -601,23 +774,14 @@ describe("QuickAddWindow (v2.7.6)", () => {
       expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
     });
     fireEvent.change(screen.getByTestId("quick-add-input"), {
-      target: { value: "原文兜底测试" },
+      target: { value: "AI 处理失败测试" },
     });
     fireEvent.click(screen.getByTestId("quick-add-ai-btn"));
     await waitFor(() => {
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("AI 解析失败"));
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("AI 处理失败"));
     });
-    await waitFor(() => {
-      expect(mockCall).toHaveBeenCalledWith(
-        "task_create",
-        expect.objectContaining({
-          input: expect.objectContaining({
-            title: "原文兜底测试",
-            description: "原文兜底测试",
-          }),
-        })
-      );
-    });
+    // 关键：失败时窗口不关闭
+    expect(mockCall).not.toHaveBeenCalledWith("quick_add_hide", expect.anything());
   });
 
   it("AI 按钮 + 输入框为空 → toast 错误，不创建", async () => {
@@ -630,6 +794,7 @@ describe("QuickAddWindow (v2.7.6)", () => {
     await waitFor(() => {
       expect(errorSpy).toHaveBeenCalledWith("请先输入任务内容");
     });
+    expect(mockCall).not.toHaveBeenCalledWith("quick_add_ai_process", expect.anything());
     expect(mockCall).not.toHaveBeenCalledWith("ai_extract_task", expect.anything());
   });
 

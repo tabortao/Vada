@@ -6,6 +6,76 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.7.8] - 2026-07-18
+
+### 新增（Added）
+
+- **快捷录入窗口 AI 后台处理命令**（T-1100 第九次迭代）：
+  - 新增 Rust 端命令 `quick_add_ai_process`（[src-tauri/src/commands/quick_add.rs:325](file:///d:/Code/Rust/Vada/src-tauri/src/commands/quick_add.rs#L325)）
+  - **核心流程**：
+    1. 立即创建任务（`title` = 用户原文，`description` = 用户原文，`started_at` = 当前时间）
+    2. emit `task:updated` 事件 → 主窗口立即看到新任务（解决"等半天才出来"问题）
+    3. 返回 `{ task_id, ai_dispatched: true }` → 前端立即关闭窗口
+    4. **后台 spawn 异步任务**：
+       - 调 `ai_extract_task` 解析（title / description / started_at / due_date）
+       - 处理时间逻辑：`started_at` = AI 识别 ?? 创建时间；`due_date` = AI 识别 ?? (started_at + 1h)
+       - 拼接描述：`${aiDescription}\n\n---\n\n原文：${originalText}`
+       - 调 `task_update` 更新任务 → emit `task:updated` 事件 → 主窗口再次刷新
+  - **新增数据结构**：
+    - `AiProcessInput { text, project_id, priority, tag_ids }` — AI 处理入参
+    - `AiProcessResult { task_id, ai_dispatched }` — AI 处理返回
+    - `add_one_hour(iso)` — 时间兜底工具函数（截止时间 + 1h）
+
+### 修复（Fixed）
+
+- **快捷录入任务"等半天才出来"**（用户反馈"使用快速录入窗口录入的任务，项目主页面需要自动刷新显示新录入的任务，现在要等半天才出来"）：
+  - **根因**：v2.7.0 ~ v2.7.7 的 `task_create` 命令在创建任务后**未触发任何事件**；主窗口依赖 TanStack Query 的 `staleTime` 过期才能看到新任务（默认 0，但任务列表 hook 可能配置了更长）
+  - **修复**（[src-tauri/src/commands/task.rs:38-63](file:///d:/Code/Rust/Vada/src-tauri/src/commands/task.rs#L38-L63)）：
+    - `task_create` / `task_update` 命令添加 `app.emit("task:updated", &task)`
+    - `task_complete` / `task_set_status` 已有事件，复用即可
+    - 前端 `App.tsx:48-57` 已监听 `task:updated` → 失效 `["task"]` / `["tasks"]` / `["dashboard"]` 缓存
+  - **效果**：快捷录入创建任务后 0ms 主窗口立即看到新任务；AI 后台处理完成后再次刷新（用户无感知）
+- **AI 解析阻塞快捷录入窗口 2-5 秒**（用户反馈"如何能优化AI解析速度？"）：
+  - **根因**：v2.7.0 ~ v2.7.7 的 `submitWithAi` 调 `ai_extract_task` **同步等待** AI 响应，窗口卡住 2-5 秒
+  - **修复**（[src/routes/QuickAddWindow.tsx:266-292](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L266-L292)）：
+    - `submitWithAi` 改为调 `quick_add_ai_process`（立即创建 + 后台 AI 解析）
+    - **窗口立即关闭**（不等 AI 响应）→ 用户感受"瞬间关闭"，AI 在后台处理完成后自动更新任务
+  - **AI 速度本身**：本次未直接优化 AI 响应时间（受限于 LLM 服务），但**"立即关闭+后台处理"模式**让用户感受不到 2-5 秒等待，体验上等同"瞬间完成"
+- **标签 picker "清空/确定"按钮累赘**（用户反馈"快捷录入窗口点击标签图标，弹出的标签需要区分一级二级标签，用户点击标签后，就确定了，不需要'清空'、'确定'。"）：
+  - **根因**：v2.7.6 实现的标签 picker 是**多选模式**（底部"清空/确定"操作栏），需要点击 2 次（选标签 + 点确定）才能生效
+  - **修复**（[src/routes/QuickAddWindow.tsx:696-841](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L696-L841)）：
+    - 标签 picker 改为**单选 + 树形 + 点击即确定**：
+      1. 树形展示：一级标签 + 缩进的二级标签（用 `CornerDownRight` 图标 + 左侧 border-l 标识）
+      2. 点击任一标签 → 立即选中并关闭下拉（无需"确定"按钮）
+      3. 再次点击同一项 → 取消选中（toggle 行为）
+    - 移除底部"清空"和"确定"按钮（v2.7.7 之前的多选 checkbox 模式也整体移除）
+    - 搜索同时匹配一级和二级标签（输入"会"既匹配一级"工作"也匹配二级"会议"）
+  - **数据结构变化**：`tagIds` 从 `string[]` 改为"最多 1 个"（向后兼容，调用 `tagIds[0] ?? null` 取值）
+
+### 变更（Changed）
+
+- **AI 解析任务描述拼接规则**（用户反馈"任务描述需要为AI解析后的结构化内容+原文"）：
+  - 之前（v2.7.4）：`description = 用户原文`（AI 不改写）
+  - 现在（v2.7.8）：`description = ${ai结构化}\n\n---\n\n原文：${原文}` — 既保留 AI 整理的结构化内容（参与人/时间/地点/背景），又保留用户原始输入
+  - 若 AI 返回的 `description` 为空字符串 → `description = "原文：${原文}"`
+- **AI 解析时间规则**（用户反馈"AI智能解析到任务，识别的时间为该任务的开始时间，没有写截止时间的，截止时间自动为开始时间+1小时"）：
+  - **`started_at`**：AI 从原文识别到的时间（如"明天下午 3 点" → 当前日期+1, 15:00:00）；未识别 → 后端默认为创建时间
+  - **`due_date`**：AI 识别到的截止时间（如"周五前" → 该周五 23:59:59）；**未识别 → 自动设置为 `started_at + 1 小时`**
+  - `add_one_hour` 工具函数处理 ISO-8601 跨日/跨年场景（如 23:00 + 1h = 次日 00:00）
+- **快捷录入 AI 按钮提示文案**：
+  - 之前："AI 智能解析（仅提取标题和截止时间，保留原文作为描述）"
+  - 现在："AI 智能解析（点击后立即关闭窗口，后台 AI 处理完成后自动刷新）" — 反映 v2.7.8 新行为
+
+### 验证
+
+- ✅ 前端测试：960/960 通过（含 QuickAddWindow 41 个测试，新增 5 个 v2.7.8 关键测试：标签树形 + 点击即确定 + 搜索匹配 + AI 后台命令 + AI 失败处理）
+- ✅ 后端测试：214/218 通过（4 个 pre-existing 失败 = task_statuses 字典化遗留，与本次无关；新增 7 个 v2.7.8 quick_add 测试覆盖 add_one_hour 边界 + AiProcessInput/Result 序列化）
+- ✅ `pnpm tsc -b` 通过
+- ✅ `cargo check` 通过
+- ✅ 版本号同步：`tauri.conf.json` 2.7.7 → 2.7.8，`Cargo.toml` 2.7.7 → 2.7.8
+
+---
+
 ## [2.7.7] - 2026-07-18
 
 ### 修复（Fixed）

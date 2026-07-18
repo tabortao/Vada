@@ -1,7 +1,7 @@
-//! v2.7.3 / T-1100 重构：快捷录入 AI 解析命令
+//! v2.7.8 / T-1100 重构：快捷录入 AI 解析命令
 //!
 //! - `ai_extract_task(text)` — 从用户输入文本中提取结构化任务字段
-//!   （**标题 + 优化描述**），供 `QuickAddWindow` 提交时调用。
+//!   （**标题 + 结构化描述 + 开始时间 + 截止时间**），供 `QuickAddWindow` 提交时调用。
 //!
 //! 与 `ai_chat` 的区别：`ai_chat` 返回原始 LLM 文本；`ai_extract_task` 强制 JSON 输出
 //! 并自带 markdown 围栏容错，适合结构化字段提取场景。
@@ -11,7 +11,13 @@
 //! - **取消 priority**：AI 不再自动识别优先级（用户手动通过 picker 选择）
 //! - **保留 description**：AI 主动结构化补充（参与人 / 时间 / 地点 / 背景）
 //! - **保留 title**：动词开头的简短标题
-//! - **保留 due_date**：相对时间 → ISO-8601
+//!
+//! v2.7.8 进一步扩展（用户反馈"AI 解析时间逻辑优化"）：
+//! - **新增 `started_at`**：从原文识别到的开始时间（"明天下午 3 点" → 当前日期 + 1, 15:00:00）
+//! - **保留 `due_date`**：截止时间（AI 识别不到 → null，由调用方补 started_at + 1h）
+//! - **时间逻辑**（由调用方执行）：
+//!   1. started_at = AI 识别的时间 ?? 创建时间
+//!   2. due_date   = AI 识别的截止 ?? started_at + 1h（兜底）
 //!
 //! 这样设计的好处：
 //! 1. AI prompt 更短 → 响应速度更快（v2.7.2 反馈"AI 解析特别慢"）
@@ -31,22 +37,32 @@ use crate::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
 use crate::utils::error::{AppError, CmdResult};
 use crate::AppState;
 
-/// AI 解析结果（v2.7.3 / T-1100 简化）
+/// AI 解析结果（v2.7.8 / T-1100 扩展）
 ///
-/// 仅返回「AI 擅长的语言理解」类字段：title + description + due_date。
-/// 项目/标签/优先级由用户手动选择（picker 子窗口）。
+/// 仅返回「AI 擅长的语言理解」类字段：title + description + started_at + due_date。
+/// 项目/标签/优先级由用户手动选择（picker）。
+///
+/// **v2.7.8 时间规则**（由调用方 `quick_add_ai_process` 落地）：
+/// - `started_at`：AI 从原文识别到的时间（"明天下午 3 点" → 当前日期 + 1, 15:00:00）
+/// - `due_date`：截止时间。AI 识别不到 → 返回 null（由调用方补 started_at + 1h）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ExtractedTask {
     /// 任务标题（必填，动词开头 ≤ 30 字）
     pub title: String,
-    /// 任务描述（v2.7.3：AI 主动结构化补充的内容，即使原文简单也要返回有意义的描述）
+    /// 任务描述（v2.7.8：AI 主动结构化补充的内容；后端拼接为「结构化内容 + 原文」）
     #[serde(default)]
     pub description: String,
-    /// 截止时间（ISO-8601 格式 YYYY-MM-DDTHH:mm:ss，None 表示未指定）
+    /// 开始时间（v2.7.8 新增，ISO-8601 格式 YYYY-MM-DDTHH:mm:ss）
+    /// AI 从原文识别到的时间词；无法识别则 null
+    #[serde(default)]
+    pub started_at: Option<String>,
+    /// 截止时间（v2.7.8 保留，ISO-8601 格式 YYYY-MM-DDTHH:mm:ss）
+    /// AI 从原文识别到的截止时间；无法识别则 null（由调用方补 started_at + 1h）
+    #[serde(default)]
     pub due_date: Option<String>,
 }
 
-/// AI 解析入参（v2.7.3 简化）
+/// AI 解析入参（v2.7.8：保持与之前兼容，仅含 text）
 #[derive(Debug, Deserialize)]
 pub struct ExtractInput {
     /// 用户原始输入
@@ -78,7 +94,7 @@ pub async fn ai_extract_task(
     let settings = state.settings.get().await?;
     let client = build_from_settings(&settings)?;
 
-    // 3. 拼装 messages（v2.7.3：移除 available_projects，prompt 更短）
+    // 3. 拼装 messages（v2.7.8：移除 available_projects，prompt 更短）
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let user_msg = format!("当前时间：{}\n\n用户输入：\n{}", now, text);
     let messages = vec![
@@ -132,15 +148,15 @@ pub fn strip_markdown_fence(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! v2.7.3 / T-1100 简化：ai_extract_task 解析逻辑测试
+    //! v2.7.8 / T-1100 扩展：ai_extract_task 解析逻辑测试
     //!
-    //! 覆盖：纯 JSON / markdown 围栏 / 字段缺失默认值 / 错误传播 / v2.7.3 简化的字段集
+    //! 覆盖：纯 JSON / markdown 围栏 / 字段缺失默认值 / 错误传播 / v2.7.8 扩展字段
 
     use super::*;
 
     #[test]
     fn strip_fence_handles_pure_json() {
-        let raw = r#"{"title":"买菜","description":"日用品采购","due_date":null}"#;
+        let raw = r#"{"title":"买菜","description":"日用品采购","started_at":null,"due_date":null}"#;
         assert_eq!(strip_markdown_fence(raw), raw);
     }
 
@@ -167,41 +183,56 @@ mod tests {
 
     #[test]
     fn parse_pure_json_succeeds() {
-        let raw = r#"{"title":"开会","description":"项目复盘会","due_date":"2026-07-18T15:00:00"}"#;
+        // v2.7.8：含 started_at + due_date
+        let raw = r#"{"title":"开会","description":"项目复盘会","started_at":"2026-07-18T15:00:00","due_date":"2026-07-18T16:00:00"}"#;
         let parsed = parse_extracted_task(raw).unwrap();
         assert_eq!(parsed.title, "开会");
         assert_eq!(parsed.description, "项目复盘会");
-        assert_eq!(parsed.due_date.as_deref(), Some("2026-07-18T15:00:00"));
+        assert_eq!(parsed.started_at.as_deref(), Some("2026-07-18T15:00:00"));
+        assert_eq!(parsed.due_date.as_deref(), Some("2026-07-18T16:00:00"));
     }
 
     #[test]
     fn parse_with_fence_succeeds() {
-        let raw = "```json\n{\"title\":\"买菜\",\"description\":\"日用品采购\",\"due_date\":null}\n```";
+        let raw = "```json\n{\"title\":\"买菜\",\"description\":\"日用品采购\",\"started_at\":null,\"due_date\":null}\n```";
         let parsed = parse_extracted_task(raw).unwrap();
         assert_eq!(parsed.title, "买菜");
         assert_eq!(parsed.description, "日用品采购");
+        assert_eq!(parsed.started_at, None);
         assert_eq!(parsed.due_date, None);
     }
 
     #[test]
     fn parse_missing_description_defaults_to_empty() {
-        // v2.7.3 兼容旧格式（无 description 字段）
-        let raw = r#"{"title":"买菜","due_date":null}"#;
+        // v2.7.8 兼容旧格式（无 description 字段）
+        let raw = r#"{"title":"买菜","started_at":null,"due_date":null}"#;
         let parsed = parse_extracted_task(raw).unwrap();
         assert_eq!(parsed.title, "买菜");
         assert_eq!(parsed.description, "");
+        assert_eq!(parsed.started_at, None);
+        assert_eq!(parsed.due_date, None);
+    }
+
+    #[test]
+    fn parse_missing_started_at_defaults_to_none() {
+        // v2.7.8 兼容旧格式（无 started_at / due_date 字段）
+        let raw = r#"{"title":"买菜","description":"日用品采购"}"#;
+        let parsed = parse_extracted_task(raw).unwrap();
+        assert_eq!(parsed.started_at, None);
         assert_eq!(parsed.due_date, None);
     }
 
     #[test]
     fn parse_v273_structured_description() {
-        // v2.7.3 期望：description 是结构化内容（不空）
-        let raw = r#"{"title":"联系张总","description":"参与人：张总\n时间：明天下午 3 点\n背景：合同条款确认","due_date":"2026-07-18T15:00:00"}"#;
+        // v2.7.8：description 仍是结构化内容；时间字段独立
+        let raw = r#"{"title":"联系张总","description":"参与人：张总\n时间：明天下午 3 点\n背景：合同条款确认","started_at":"2026-07-18T15:00:00","due_date":null}"#;
         let parsed = parse_extracted_task(raw).unwrap();
         assert_eq!(parsed.title, "联系张总");
         assert!(parsed.description.contains("参与人"));
         assert!(parsed.description.contains("时间"));
-        assert_eq!(parsed.due_date.as_deref(), Some("2026-07-18T15:00:00"));
+        assert_eq!(parsed.started_at.as_deref(), Some("2026-07-18T15:00:00"));
+        // AI 未识别截止时间 → null（由调用方补 +1h）
+        assert_eq!(parsed.due_date, None);
     }
 
     #[test]
@@ -231,12 +262,13 @@ mod tests {
 
     #[test]
     fn extracted_task_serializes_back() {
-        let raw = r#"{"title":"x","description":"y","due_date":"2026-07-18T15:00:00"}"#;
+        let raw = r#"{"title":"x","description":"y","started_at":"2026-07-18T15:00:00","due_date":"2026-07-18T16:00:00"}"#;
         let parsed = parse_extracted_task(raw).unwrap();
         let json = serde_json::to_string(&parsed).unwrap();
         assert!(json.contains("\"title\":\"x\""));
         assert!(json.contains("\"description\":\"y\""));
-        assert!(json.contains("\"due_date\":\"2026-07-18T15:00:00\""));
+        assert!(json.contains("\"started_at\":\"2026-07-18T15:00:00\""));
+        assert!(json.contains("\"due_date\":\"2026-07-18T16:00:00\""));
         // v2.7.3：不应包含 project_name / priority 字段
         assert!(!json.contains("project_name"));
         assert!(!json.contains("priority"));

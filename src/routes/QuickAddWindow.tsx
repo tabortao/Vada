@@ -1,8 +1,21 @@
 /**
- * 快捷录入窗口（v2.7.7 / T-1100 第八次迭代）
+ * 快捷录入窗口（v2.7.8 / T-1100 第九次迭代）
  *
  * Tauri 子窗口（与主窗口分离的 webview），由全局快捷键 Alt+F 唤起。
  * 600 宽 × 高度自适应（120 ~ 600 物理像素）圆角透明窗口，参考滴答清单"快速录入"。
+ *
+ * **v2.7.8 关键变更**（用户反馈"AI 解析优化 + 标签选择简化 + 实时刷新"）：
+ * 1. **标签 picker 改树形 + 点击即确定**
+ *    - 之前（v2.7.7）：多选模式 + 底部"清空/确定"操作栏，用户需要两次点击
+ *    - 现在（v2.7.8）：树形展示（一级 + 缩进的二级），**点击任一标签即选中并关闭下拉**
+ *    - 取消"清空"和"确定"按钮（多一步操作累赘）
+ * 2. **AI 按钮点击立即关闭窗口，后台异步处理**
+ *    - 之前（v2.7.7）：调 `ai_extract_task` 同步等 2-5 秒，窗口卡住
+ *    - 现在（v2.7.8）：调 `quick_add_ai_process`，**立即创建任务 + 关闭窗口**；
+ *      后台 spawn 异步任务调 AI 解析 → 处理时间逻辑 → 更新任务 → emit `task:updated` 事件
+ *    - 主窗口通过 `App.tsx` 监听 `task:updated` 事件失效 TanStack Query，即时显示新任务
+ * 3. **AI 描述拼接**：AI 结构化内容 + "\n\n---\n\n原文：{用户原文}"（v2.7.8 用户需求）
+ * 4. **时间逻辑**：AI 识别的时间作为开始时间（started_at），未识别截止 → started_at + 1h
  *
  * **v2.7.7 关键变更**（用户反馈"上下/左右有拉动的条"）：
  * 1. **彻底禁用 webview 滚动条**（`html.quick-add-window *::-webkit-scrollbar { display: none }`）
@@ -55,6 +68,7 @@ import {
   Search,
   X,
   Plus,
+  CornerDownRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -81,11 +95,15 @@ const WINDOW_MAX_HEIGHT = 600;
 /** Picker 类型（v2.7.6：内联下拉，无独立子窗口） */
 type PickerType = "project" | "tag" | "priority";
 
-/** AI 解析返回结构（与后端 `ExtractedTask` v2.7.4 对应：仅 title + description + due_date） */
-interface ExtractedTask {
-  title: string;
-  description: string;
-  due_date: string | null;
+/**
+ * v2.7.8 quick_add_ai_process 返回结果
+ *
+ * 立即创建任务 → 后台 AI 解析 → 后台更新任务
+ * 前端不再需要解析后的字段（直接关闭窗口，由主窗口的 `task:updated` 事件刷新）
+ */
+interface AiProcessResult {
+  task_id: string;
+  ai_dispatched: boolean;
 }
 
 export function QuickAddWindow() {
@@ -235,7 +253,16 @@ export function QuickAddWindow() {
   }, [input, submitting, parsing, createTask]);
 
   /**
-   * AI 解析按钮：调 AI 提取 title / due_date；description 保留用户原文
+   * v2.7.8 关键变更：AI 按钮点击后立即关闭窗口，后台异步处理
+   *
+   * 之前（v2.7.7）：调 `ai_extract_task` 同步等 2-5 秒，窗口卡住
+   * 现在（v2.7.8）：
+   *   1. 调 `quick_add_ai_process` → 后端立即创建任务（title/description = 原文）
+   *   2. 后端 emit `task:updated` → 主窗口立即看到新任务（"等半天才出来"修复）
+   *   3. 后端返回 task_id → 前端立即关闭窗口（无 2-5s 等待）
+   *   4. 后端后台 spawn 异步任务：调 AI 解析 → 时间逻辑 → 更新任务 → 再次 emit `task:updated`
+   *
+   * 错误处理：若 quick_add_ai_process 失败 → toast 提示，窗口不关闭（用户可重试）
    */
   const submitWithAi = useCallback(async () => {
     const text = input.trim();
@@ -246,35 +273,24 @@ export function QuickAddWindow() {
     if (submitting || parsing) return;
 
     setParsing(true);
-    let parsed: ExtractedTask;
     try {
-      parsed = await call<ExtractedTask>("ai_extract_task", {
-        input: { text },
+      await call<AiProcessResult>("quick_add_ai_process", {
+        input: {
+          text,
+          project_id: projectId,
+          priority: priority ?? 2,
+          tag_ids: tagIds,
+        },
       });
+      // 立即关闭窗口（不等待 AI 响应）
+      await hideWindow();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      toast.error(`AI 解析失败：${msg}，已用原文作为标题和描述`);
-      parsed = {
-        title: text,
-        description: text,
-        due_date: null,
-      };
+      toast.error(`AI 处理失败：${msg}`);
     } finally {
       setParsing(false);
     }
-
-    if (!parsed.title || !parsed.title.trim()) {
-      parsed.title = text;
-    }
-    const description =
-      parsed.description && parsed.description.trim()
-        ? parsed.description.trim()
-        : text;
-
-    await createTask(parsed.title.trim(), description, {
-      due_date: parsed.due_date,
-    });
-  }, [input, submitting, parsing, createTask]);
+  }, [input, submitting, parsing, projectId, priority, tagIds, hideWindow]);
 
   /**
    * v2.7.6 关键变更：picker 改为内联下拉
@@ -478,7 +494,7 @@ export function QuickAddWindow() {
               disabled={submitting || parsing}
               className="h-7 w-7"
               data-testid="quick-add-ai-btn"
-              title="AI 智能解析（仅提取标题和截止时间，保留原文作为描述）"
+              title="AI 智能解析（点击后立即关闭窗口，后台 AI 处理完成后自动刷新）"
               aria-label="AI 智能解析"
             >
               {parsing ? (
@@ -529,11 +545,19 @@ export function QuickAddWindow() {
             )}
             {activePicker === "tag" && (
               <TagPickerInline
-                tags={tags}
-                selectedIds={tagIds}
-                onConfirm={(ids, names) => {
-                  setTagIds(ids);
-                  setTagNames(names);
+                tags={tags as { id: string; name: string; color: string; parent_id?: string | null }[]}
+                selectedId={tagIds[0] ?? null}
+                onSelect={(id) => {
+                  // v2.7.8：单选模式，tagIds 永远只有 0 或 1 个
+                  setTagIds(id ? [id] : []);
+                  setTagNames(
+                    id
+                      ? [
+                          tags.find((t) => t.id === id)?.name ??
+                            "",
+                        ]
+                      : []
+                  );
                   closePicker();
                   textareaRef.current?.focus();
                 }}
@@ -665,48 +689,70 @@ function ProjectPickerInline({
 }
 
 /**
- * 标签选择内联下拉（多选）
+ * 标签选择内联下拉（v2.7.8 / 单选 + 树形 + 点击即确定）
  *
- * 设计：搜索框 + 列表（多选 checkbox），底部"清空/确定"操作栏
+ * 设计：
+ * - 树形展示：一级标签 + 缩进的二级标签
+ * - **点击任一标签即选中并关闭下拉**（v2.7.8 用户需求"用户点击标签后，就确定了"）
+ * - 单选：每次只选一个标签（v2.7.8 简化：多选/清空/确定按钮全部移除）
+ * - 选中态：当前已选标签在树中以 Check 图标 + bg-secondary 高亮
+ *
+ * 数据结构：
+ * - `tags` 是扁平列表（来自 useTags()），含 parent_id 区分一级/二级
+ * - 内部按 `buildTagTree` 构树（一级 → children = 二级）
+ * - 搜索时同时匹配一级和二级
  */
 function TagPickerInline({
   tags,
-  selectedIds,
-  onConfirm,
+  selectedId,
+  onSelect,
 }: {
-  tags: { id: string; name: string; color: string }[];
-  selectedIds: string[];
-  onConfirm: (ids: string[], names: string[]) => void;
+  tags: { id: string; name: string; color: string; parent_id?: string | null }[];
+  /** v2.7.8：单选，仅 1 个 tagId（null = 未选） */
+  selectedId: string | null;
+  /** v2.7.8：点击即调用该回调，参数是新的 selectedId（再次点击同一项 = 取消） */
+  onSelect: (id: string | null) => void;
 }) {
-  const [selected, setSelected] = useState<Set<string>>(new Set(selectedIds));
   const [keyword, setKeyword] = useState("");
 
-  // 同步外部 selectedIds → 内部 selected
-  useEffect(() => {
-    setSelected(new Set(selectedIds));
-  }, [selectedIds]);
+  // 构建树形结构（一级 + children）
+  const tree = useMemo(() => {
+    // 1. 一级标签
+    const roots = tags.filter((t) => !t.parent_id);
+    // 2. 每个 root 的 children
+    return roots
+      .map((root) => ({
+        ...root,
+        children: tags
+          .filter((t) => t.parent_id === root.id)
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [tags]);
 
-  const filtered = useMemo(
-    () =>
-      tags.filter((t) =>
-        t.name.toLowerCase().includes(keyword.toLowerCase())
-      ),
-    [tags, keyword]
-  );
+  // 过滤：一级或任一二级匹配关键词
+  const filtered = useMemo(() => {
+    if (!keyword.trim()) return tree;
+    const k = keyword.toLowerCase();
+    return tree
+      .map((node) => ({
+        ...node,
+        children: node.children.filter((c) =>
+          c.name.toLowerCase().includes(k)
+        ),
+      }))
+      .filter(
+        (node) =>
+          node.name.toLowerCase().includes(k) || node.children.length > 0
+      );
+  }, [tree, keyword]);
 
-  function toggle(id: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  function handleConfirm() {
-    const ids = Array.from(selected);
-    const names = tags.filter((t) => selected.has(t.id)).map((t) => t.name);
-    onConfirm(ids, names);
+  /**
+   * 点击标签：选中并关闭下拉
+   * 再次点击同一项 = 取消选中（v2.7.8 简化）
+   */
+  function handleSelect(id: string) {
+    onSelect(selectedId === id ? null : id);
   }
 
   return (
@@ -720,75 +766,84 @@ function TagPickerInline({
         <Input
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
-          placeholder="搜索标签…（可多选）"
+          placeholder="搜索标签…"
           className="h-6 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
           autoFocus
           data-testid="quick-add-picker-inline-search"
         />
       </div>
 
-      {/* 列表 */}
+      {/* 列表：树形（一级 + 缩进的二级） */}
       <div className="max-h-56 overflow-y-auto py-0.5">
         {tags.length === 0 ? (
           <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
             暂无标签，先在「标签」中创建
           </div>
-        ) : (
-          filtered.map((t) => {
-            const checked = selected.has(t.id);
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => toggle(t.id)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-xs hover:bg-secondary",
-                  checked && "bg-secondary"
-                )}
-                data-testid={`quick-add-picker-inline-tag-${t.id}`}
-              >
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{ background: t.color }}
-                />
-                <span className="flex-1">{t.name}</span>
-                {checked && <Check className="h-3.5 w-3.5 text-primary" />}
-              </button>
-            );
-          })
-        )}
-        {filtered.length === 0 && tags.length > 0 && (
+        ) : filtered.length === 0 ? (
           <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
             未找到匹配的标签
           </div>
-        )}
-      </div>
+        ) : (
+          filtered.map((root) => {
+            const rootSelected = selectedId === root.id;
+            return (
+              <div key={root.id} className="flex flex-col">
+                {/* 一级标签 */}
+                <button
+                  type="button"
+                  onClick={() => handleSelect(root.id)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-xs hover:bg-secondary",
+                    rootSelected && "bg-secondary"
+                  )}
+                  data-testid={`quick-add-picker-inline-tag-${root.id}`}
+                >
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ background: root.color }}
+                  />
+                  <span className="flex-1 font-medium">{root.name}</span>
+                  {rootSelected && (
+                    <Check className="h-3.5 w-3.5 text-primary" />
+                  )}
+                </button>
 
-      {/* 底部操作栏：清空 + 确定 */}
-      <div className="flex items-center justify-between border-t border-border/40 px-1.5 pt-1">
-        <span className="text-[11px] text-muted-foreground">
-          {selected.size > 0 ? `已选 ${selected.size} 个` : "未选"}
-        </span>
-        <div className="flex gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setSelected(new Set())}
-            className="h-6 px-2 text-[11px] text-muted-foreground"
-            data-testid="quick-add-picker-inline-tag-clear"
-          >
-            清空
-          </Button>
-          <Button
-            size="sm"
-            onClick={handleConfirm}
-            className="h-6 gap-1 px-2 text-[11px]"
-            data-testid="quick-add-picker-inline-tag-confirm"
-          >
-            <Check className="h-3 w-3" />
-            确定
-          </Button>
-        </div>
+                {/* 二级标签（缩进 + 浅色前缀） */}
+                {root.children.length > 0 && (
+                  <div className="ml-3 flex flex-col border-l border-border/40 pl-2">
+                    {root.children.map((child) => {
+                      const childSelected = selectedId === child.id;
+                      return (
+                        <button
+                          key={child.id}
+                          type="button"
+                          onClick={() => handleSelect(child.id)}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-xs hover:bg-secondary",
+                            childSelected && "bg-secondary"
+                          )}
+                          data-testid={`quick-add-picker-inline-tag-${child.id}`}
+                        >
+                          <CornerDownRight className="h-3 w-3 text-muted-foreground/60" />
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ background: child.color }}
+                          />
+                          <span className="flex-1 text-muted-foreground">
+                            {child.name}
+                          </span>
+                          {childSelected && (
+                            <Check className="h-3.5 w-3.5 text-primary" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );

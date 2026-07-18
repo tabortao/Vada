@@ -403,6 +403,8 @@ pub fn run() {
             commands::quick_add::quick_add_hide,
             // T-1100 / v2.7.3 重构：父窗口高度自适应（textarea 内容 → 窗口高度）
             commands::quick_add::quick_add_set_height,
+            // T-1100 / v2.7.8：AI 后台处理（立即创建 + 后台 AI 解析 + 事件驱动刷新）
+            commands::quick_add::quick_add_ai_process,
             // v2.7.6 / T-1100 移除：picker 独立子窗口命令（picker 改为前端内联下拉）
         ])
         .run(tauri::generate_context!())
