@@ -1,0 +1,230 @@
+/**
+ * Settings 页「快捷录入」卡片单元测试（v2.7.0 / T-1100）
+ *
+ * 覆盖 [HotkeySection](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 的关键交互：
+ * 1. 渲染：显示当前 hotkey 字符串 + 启用开关默认开
+ * 2. 点击「录制」→ 进入录制模式（显示「取消录制（ESC）」按钮 + 提示文案）
+ * 3. 录制中按 ESC → 退出录制
+ * 4. 录制中按 Alt+F → 关闭录制
+ * 5. 录制中按 Ctrl+Shift+A → 关闭录制
+ * 6. 「恢复默认」按钮存在 + 当前已是 Alt+F 时按钮 disabled
+ * 7. 「恢复默认」按钮在 hotkey 非默认时 enabled
+ * 8. 「启用快捷键」开关组件存在
+ * 9. hotkey=null 时 input 显示空字符串 + placeholder「未设置」
+ *
+ * 设计：HotkeySection 在 Settings 主组件内嵌，**不独立导出**。
+ * 因此整体渲染 `<Settings />` + 完整 Provider 链，用 `data-testid="settings-hotkey-section"`
+ * 锁定卡片作用域，再在其内部查询 testid。
+ *
+ * Mock 策略：
+ * - useSettings / useUpdateSettings：返回受控 data + mock mutateAsync
+ * - useTaskStatuses：返回空数组
+ * - @/lib/tauri：所有 call 桩（特别是 `ai_placeholders_list`）
+ * - useUIStore：返回稳定 theme 状态
+ * - @/lib/system：utilOpen 桩
+ * - @tauri-apps/plugin-dialog：open 桩
+ * - 复杂子组件（BackupPanel / StatusManageDialog / TopBar / ScrollArea）：用 vi.mock 替换为最小占位
+ *
+ * 每个测试独立 renderSettings（setup.ts 的 afterEach(cleanup) 自动 unmount）。
+ */
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Settings } from "../Settings";
+import type { Settings as SettingsType } from "@/types/settings";
+
+// ---- mock 全局 hook / store / lib ----
+
+const mockMutateAsync = vi.fn();
+const mockSettingsRef: { current: SettingsType } = { current: {} as SettingsType };
+
+vi.mock("@/hooks/useSettings", () => ({
+  useSettings: () => ({
+    data: mockSettingsRef.current,
+    isLoading: false,
+  }),
+  useUpdateSettings: () => ({
+    mutateAsync: mockMutateAsync,
+  }),
+}));
+
+vi.mock("@/hooks/useTaskStatuses", () => ({
+  useTaskStatuses: () => ({ data: [] }),
+}));
+
+vi.mock("@/lib/tauri", () => ({
+  call: vi.fn(async (cmd: string) => {
+    if (cmd === "ai_placeholders_list") return [];
+    return null;
+  }),
+}));
+
+vi.mock("@/lib/system", () => ({
+  utilOpen: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: vi.fn(),
+}));
+
+vi.mock("@/components/features/backup/BackupPanel", () => ({
+  BackupPanel: () => <div data-testid="mock-backup-panel" />,
+}));
+
+vi.mock("@/components/features/tasks/StatusManageDialog", () => ({
+  StatusManageDialog: () => <div data-testid="mock-status-dialog" />,
+}));
+
+vi.mock("@/components/layout/TopBar", () => ({
+  TopBar: ({ title }: { title: string }) => <div data-testid="mock-topbar">{title}</div>,
+}));
+
+vi.mock("@/components/ui/scroll-area", () => ({
+  ScrollArea: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="mock-scrollarea">{children}</div>
+  ),
+}));
+
+// ---- helper ----
+
+const DEFAULT_SETTINGS: SettingsType = {
+  data_dir: "D:/VadaData",
+  backup_dir: null,
+  ai_providers: [],
+  active_ai: null,
+  ai_privacy_mode: true,
+  report_schedule: { weekly_cron: "0 8 * * 1", monthly_cron: "0 9 1 * *" },
+  report_templates: { weekly: "", monthly: "", yearly: "" },
+  theme: "dark",
+  accent_color: "#5B5BD6",
+  notification_enabled: true,
+  auto_backup: { enabled: false, cron: "0 2 * * *", keep_count: 7 },
+  pomodoro_default_minutes: 25,
+  quick_add_hotkey: "Alt+F",
+  quick_add_popup_position: null,
+};
+
+function renderSettings(overrides: Partial<SettingsType> = {}) {
+  mockSettingsRef.current = { ...DEFAULT_SETTINGS, ...overrides };
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <Settings />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  mockMutateAsync.mockReset();
+  mockMutateAsync.mockResolvedValue(undefined);
+});
+
+// ---- 测试 ----
+
+describe("Settings - HotkeySection（v2.7.0 / T-1100）", () => {
+  it("1. 渲染：显示当前 hotkey 字符串「Alt+F」+ 启用开关默认开", () => {
+    renderSettings();
+    const card = screen.getByTestId("settings-hotkey-section");
+    // input 显示当前快捷键
+    const input = within(card).getByTestId("hotkey-input") as HTMLInputElement;
+    expect(input.value).toBe("Alt+F");
+    expect(input.readOnly).toBe(true);
+    // 启用开关存在
+    const sw = within(card).getByTestId("hotkey-enabled-switch");
+    expect(sw).toBeInTheDocument();
+  });
+
+  it("2. 点击「录制」→ 进入录制模式（显示「取消录制（ESC）」按钮 + 提示文案）", () => {
+    renderSettings();
+    const card = screen.getByTestId("settings-hotkey-section");
+    const recordBtn = within(card).getByTestId("hotkey-record-btn");
+    fireEvent.click(recordBtn);
+    // 取消录制按钮出现
+    const cancelBtn = within(card).getByTestId("hotkey-cancel-record");
+    expect(cancelBtn).toBeInTheDocument();
+    // 录制提示文案出现
+    const hint = within(card).getByTestId("hotkey-record-hint");
+    expect(hint.textContent).toContain("请按下组合键");
+  });
+
+  it("3. 录制中按 ESC → 退出录制（恢复显示「录制」按钮）", () => {
+    renderSettings();
+    const card = screen.getByTestId("settings-hotkey-section");
+    fireEvent.click(within(card).getByTestId("hotkey-record-btn"));
+    expect(within(card).getByTestId("hotkey-cancel-record")).toBeInTheDocument();
+
+    // 模拟录制中按 ESC
+    fireEvent.keyDown(window, { key: "Escape" });
+    // 录制按钮重新出现
+    expect(within(card).getByTestId("hotkey-record-btn")).toBeInTheDocument();
+    expect(within(card).queryByTestId("hotkey-cancel-record")).not.toBeInTheDocument();
+  });
+
+  it("4. 录制中按 Alt+F → 关闭录制（恢复「录制」按钮）", async () => {
+    renderSettings();
+    const card = screen.getByTestId("settings-hotkey-section");
+    fireEvent.click(within(card).getByTestId("hotkey-record-btn"));
+
+    // 模拟 keydown 事件：altKey=true, key="f"
+    fireEvent.keyDown(window, { key: "f", altKey: true });
+
+    // 录制关闭（恢复「录制」按钮）
+    await waitFor(() => {
+      expect(within(card).getByTestId("hotkey-record-btn")).toBeInTheDocument();
+    });
+  });
+
+  it("5. 录制中按 Ctrl+Shift+A → 关闭录制", async () => {
+    renderSettings();
+    const card = screen.getByTestId("settings-hotkey-section");
+    fireEvent.click(within(card).getByTestId("hotkey-record-btn"));
+
+    // 模拟 Ctrl+Shift+A
+    fireEvent.keyDown(window, {
+      key: "a",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+    await waitFor(() => {
+      expect(within(card).getByTestId("hotkey-record-btn")).toBeInTheDocument();
+    });
+  });
+
+  it("6. 「恢复默认」按钮 + 当前已是 Alt+F 时按钮 disabled", () => {
+    renderSettings({ quick_add_hotkey: "Alt+F" });
+    const card = screen.getByTestId("settings-hotkey-section");
+    const resetBtn = within(card).getByTestId("hotkey-reset-btn") as HTMLButtonElement;
+    expect(resetBtn).toBeInTheDocument();
+    // 当前已为 Alt+F → 按钮 disabled
+    expect(resetBtn.disabled).toBe(true);
+  });
+
+  it("7. 「恢复默认」按钮在 hotkey 非默认时 enabled", () => {
+    renderSettings({ quick_add_hotkey: "Alt+Q" });
+    const card = screen.getByTestId("settings-hotkey-section");
+    const resetBtn = within(card).getByTestId("hotkey-reset-btn") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+  });
+
+  it("8. 「启用快捷键」开关组件存在（hotkey=Alt+F 时）", () => {
+    renderSettings({ quick_add_hotkey: "Alt+F" });
+    const card = screen.getByTestId("settings-hotkey-section");
+    const sw = within(card).getByTestId("hotkey-enabled-switch");
+    expect(sw).toBeInTheDocument();
+    const input = within(card).getByTestId("hotkey-input") as HTMLInputElement;
+    expect(input.value).toBe("Alt+F");
+  });
+
+  it("9. settings.quick_add_hotkey=null 时 Settings 顶层用 ?? 兜底为「Alt+F」", () => {
+    // Settings.tsx:113 —— `hotkey={settings.quick_add_hotkey ?? "Alt+F"}`
+    // 即使用户禁用（settings 层存 null），Settings 卡片 UI 仍显示 Alt+F 占位
+    // （实际"启用/禁用"由下方 Switch 状态决定，Switch checked = hotkey !== null）
+    renderSettings({ quick_add_hotkey: null });
+    const card = screen.getByTestId("settings-hotkey-section");
+    const input = within(card).getByTestId("hotkey-input") as HTMLInputElement;
+    // Settings 层兜底：input 显示 "Alt+F"
+    expect(input.value).toBe("Alt+F");
+  });
+});

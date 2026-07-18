@@ -200,3 +200,196 @@ pub const DEFAULT_AI_PROMPT_ADHOC: &str = r#"请基于以下【真实周期数�
 - 灵活自由：根据用户实际需求调整章节
 - 数据从 JSON 中读取，不要编造
 "#;
+
+// =============================================================================
+// T-1100 / v2.7.0：快捷录入 — 任务字段提取提示词
+// =============================================================================
+
+/// 快捷录入 AI 解析的「系统提示」（v2.7.4 / T-1100 进一步简化）
+///
+/// **v2.7.4 关键变更**（用户反馈"描述内容需保留用户直接输入的内容"）：
+/// - ❌ **不再**让 AI "分析整理"描述（之前的结构化描述会覆盖用户原文）
+/// - ✅ `description` = **用户原始输入文本，完全保留不修改**
+/// - ✅ AI 的"结构化"工作体现在 `title`（动作标题）+ `due_date`（时间）
+/// - 这样用户看到的是自己的原话，而不是 AI 改写后的版本
+///
+/// JSON schema（v2.7.4）：
+/// {
+///   "title": "<动词开头的简短任务标题，≤ 30 字>",
+///   "description": "<用户原始输入文本，**完全保留**>",
+///   "due_date": "<ISO-8601 格式 YYYY-MM-DDTHH:mm:ss，无法识别则 null>"
+/// }
+///
+/// 解析规则（v2.7.4 简化）：
+/// 1. **标题**：从原文抽取核心动作；如「明天下午 3 点开项目复盘会」→ "开项目复盘会"
+/// 2. **描述**：**直接返回用户原始输入文本**（去掉首尾空白）。不修改、不改写、不"分析整理"。
+///    - 用户的原文就是描述，AI 不应改写
+///    - 示例：「明天下午 3 点给张总打电话」→ description = "明天下午 3 点给张总打电话"
+///    - 示例：「买菜」→ description = "买菜"
+/// 3. **截止时间**：
+///    - "明天下午 3 点" → 当前日期 + 1，15:00:00
+///    - "今晚 8 点" → 今天 20:00:00
+///    - "下周三" → 下一个周三（按本地时区），时间默认 09:00:00
+///    - "8 月 10 日前" → 当前年 8 月 10 日，23:59:59
+///    - 无明确时间 → null
+///
+/// 4. **当前时间**会作为 user message 第一行给出（如「当前时间：2026-07-18 14:30:00」），
+///    用于相对时间换算。务必使用 user message 给出的当前时间，不要假设其他时间。
+///
+/// 5. **不要编造**原文中未提及的信息。
+/// 6. **不要返回 JSON 之外的任何字符**（不要 markdown 围栏，不要「以下是提取结果」等前言）。
+///
+/// 示例（v2.7.4 完整输出）：
+/// 输入："明天下午 3 点给张总打电话"
+/// 输出：{"title":"给张总打电话","description":"明天下午 3 点给张总打电话","due_date":"2026-07-18T15:00:00"}
+///
+/// 输入："记得周五前回复张总关于合同条款的邮件"
+/// 输出：{"title":"回复张总关于合同条款的邮件","description":"记得周五前回复张总关于合同条款的邮件","due_date":"2026-07-24T23:59:59"}
+///
+/// 输入："买菜"
+/// 输出：{"title":"买菜","description":"买菜","due_date":null}
+pub const TASK_EXTRACT_SYSTEM_PROMPT: &str = r#"你是 Vada 任务解析助手。
+
+你的职责：从用户的【原始输入】中提取任务标题和截止时间，**保留用户的原文作为描述**。
+
+JSON schema（v2.7.4）：
+{
+  "title": "<动词开头的简短任务标题，≤ 30 字>",
+  "description": "<用户原始输入文本，**完全保留不修改**>",
+  "due_date": "<ISO-8601 格式 YYYY-MM-DDTHH:mm:ss，无法识别则 null>"
+}
+
+解析规则：
+1. 标题：从原文抽取核心动作；如「明天下午 3 点开项目复盘会」→ "开项目复盘会"
+2. 描述：**直接返回用户原始输入文本**（去掉首尾空白）。不修改、不改写、不"分析整理"。
+   - 用户的原文就是描述，AI 不应该改写
+   - 这保证用户看到的是自己的话，而不是 AI 改写后的版本
+   - 示例：输入 "明天下午 3 点给张总打电话" → description = "明天下午 3 点给张总打电话"
+3. 截止时间：
+   - "明天下午 3 点" → 当前日期 + 1，15:00:00
+   - "今晚 8 点" → 今天 20:00:00
+   - "下周三" → 下一个周三（按本地时区），时间默认 09:00:00
+   - "8 月 10 日前" → 当前年 8 月 10 日，23:59:59
+   - 无明确时间 → null
+4. **当前时间**会作为 user message 第一行给出（如「当前时间：2026-07-18 14:30:00」），务必使用该时间做相对时间换算
+5. **不要编造**原文中未提及的信息
+6. **不要返回 JSON 之外的任何字符**（不要 markdown 围栏，不要「以下是提取结果」等前言）
+
+示例：
+输入："明天下午 3 点给张总打电话"
+输出：{"title":"给张总打电话","description":"明天下午 3 点给张总打电话","due_date":"2026-07-18T15:00:00"}
+
+输入："买菜"
+输出：{"title":"买菜","description":"买菜","due_date":null}
+"#;
+
+#[cfg(test)]
+mod tests {
+    //! v2.7.0 / T-1100：TASK_EXTRACT_SYSTEM_PROMPT 提示词完整性测试
+    //!
+    //! 验证常量包含必要 JSON schema 关键字、相对时间规则、容错要求。
+    //! 任何 prompt 调整都应同步更新这些断言。
+
+    use super::*;
+
+    #[test]
+    fn task_extract_prompt_contains_required_keys() {
+        // v2.7.3：3 个 JSON schema 字段（title / description / due_date），不再含 project_name / priority
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("title"));
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("description"));
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("due_date"));
+    }
+
+    #[test]
+    fn task_extract_prompt_v273_excludes_project_and_priority() {
+        // v2.7.3 简化：必须**不**再出现 project_name / priority 字段说明
+        assert!(
+            !TASK_EXTRACT_SYSTEM_PROMPT.contains("project_name"),
+            "v2.7.3 已取消 project_name 字段，prompt 不应再提及"
+        );
+        assert!(
+            !TASK_EXTRACT_SYSTEM_PROMPT.contains("\"priority\""),
+            "v2.7.3 已取消 priority 字段，prompt 不应再提及"
+        );
+    }
+
+    #[test]
+    fn task_extract_prompt_specifies_iso8601() {
+        // 必须显式声明 ISO-8601 格式
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("ISO-8601"));
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("YYYY-MM-DDTHH:mm:ss"));
+    }
+
+    #[test]
+    fn task_extract_prompt_covers_relative_time_rules() {
+        // 相对时间换算规则必须出现
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("明天下午"));
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("今晚"));
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("下周三"));
+    }
+
+    #[test]
+    fn task_extract_prompt_v274_preserves_user_text() {
+        // v2.7.4：取消"结构化描述"要求 → 改为"保留用户原文"
+        // 必须明确要求 description = 用户原始输入，不允许 AI 改写
+        assert!(
+            TASK_EXTRACT_SYSTEM_PROMPT.contains("保留"),
+            "v2.7.4 prompt 必须显式要求保留用户原文"
+        );
+        assert!(
+            TASK_EXTRACT_SYSTEM_PROMPT.contains("原文"),
+            "v2.7.4 prompt 必须提及原文"
+        );
+        // v2.7.4 取消的"结构化描述"关键词必须不再出现
+        assert!(
+            !TASK_EXTRACT_SYSTEM_PROMPT.contains("参与人"),
+            "v2.7.4 已取消结构化描述中的'参与人'字段"
+        );
+        assert!(
+            !TASK_EXTRACT_SYSTEM_PROMPT.contains("背景"),
+            "v2.7.4 已取消结构化描述中的'背景'字段"
+        );
+        assert!(
+            !TASK_EXTRACT_SYSTEM_PROMPT.contains("无特殊说明"),
+            "v2.7.4 已取消'无特殊说明'兜底词（前端用原文兜底）"
+        );
+    }
+
+    #[test]
+    fn task_extract_prompt_requires_no_markdown_fence() {
+        // 必须显式要求"无 markdown 围栏"
+        assert!(
+            TASK_EXTRACT_SYSTEM_PROMPT.contains("不要使用 markdown 代码块围栏")
+                || TASK_EXTRACT_SYSTEM_PROMPT.contains("不要写 markdown 围栏")
+                || TASK_EXTRACT_SYSTEM_PROMPT.contains("不要 markdown 围栏"),
+            "prompt 必须显式禁止 markdown 围栏，否则 LLM 会把 JSON 包在 ```json ... ``` 内"
+        );
+    }
+
+    #[test]
+    fn task_extract_prompt_provides_examples() {
+        // 必须有正例（few-shot）
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.contains("明天下午 3 点开项目复盘会"));
+    }
+
+    #[test]
+    fn task_extract_prompt_is_not_empty() {
+        assert!(TASK_EXTRACT_SYSTEM_PROMPT.len() > 200);
+    }
+
+    #[test]
+    fn system_prompt_still_intact() {
+        // 防止新增 prompt 时把原 SYSTEM_PROMPT 弄坏
+        assert!(SYSTEM_PROMPT.contains("Vada"));
+        assert!(SYSTEM_PROMPT.contains("你是"));
+    }
+
+    #[test]
+    fn report_prompts_all_present() {
+        // 防止删除既有 report prompts
+        assert!(default_ai_prompt("weekly").contains("周报"));
+        assert!(default_ai_prompt("monthly").contains("月报"));
+        assert!(default_ai_prompt("yearly").contains("年报"));
+        assert!(default_ai_prompt("adhoc").contains("临时报告"));
+    }
+}

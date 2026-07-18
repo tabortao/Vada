@@ -182,6 +182,52 @@
     background: transparent !important;
   }
 
+  /* v2.7.0 / T-1100：快捷录入子窗口 — 透明背景
+   * QuickAddWindow.tsx 在挂载时给 <html> 加 `quick-add-window` class
+   * 独立 Tauri 子窗口通过 .decorations(false).transparent(true) + 圆角卡片（rounded-[14px]）实现
+   * 整个窗口呈现为单张圆角卡片
+   *
+   * v2.7.6 / T-1100 修复：禁用 overflow + WebView 滚动条
+   * - 之前 `html, body, #root { @apply h-full }` + card `h-full` 在内容大于窗口时
+   *   会让 WebView 在四周显示原生滚动条（用户反馈"上下、左右都有拉条"）
+   * - 修复：body 强制 overflow:hidden 让 WebView 永远不显示滚动条
+   * - 高度由前端 ResizeObserver + Rust `quick_add_set_height` 控制（不再依赖 WebView 滚动）
+   *
+   * v2.7.7 / T-1100 进一步优化：
+   * - 在 webview 上禁用滚动条（::webkit-scrollbar 全局设为 none），但 picker 内部列表的
+   *   滚动行为依然保留（用鼠标滚轮/触屏可滚，只是看不到滚动条）
+   * - textarea 显式 overflow:hidden（autoResize 也会再设一次，双保险）
+   */
+  html.quick-add-window,
+  html.quick-add-window body,
+  html.quick-add-window body > #root {
+    background: transparent !important;
+    overflow: hidden !important;
+  }
+  /* v2.7.7：彻底禁用 webview 滚动条 — 默认 body/html/div 上出现 overflow 时
+   * webview2 仍可能显示滚动条，加 !important 的 webkit 规则让其彻底不出现
+   * （picker 内部列表单独覆盖，允许显示细滚动条） */
+  html.quick-add-window *::-webkit-scrollbar {
+    width: 0 !important;
+    height: 0 !important;
+    display: none !important;
+  }
+  html.quick-add-window * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  /* v2.7.7 例外：picker 内部列表需要可滚动，但用细滚动条（避免视觉割裂） */
+  html.quick-add-window [data-testid="quick-add-picker-inline"] ::-webkit-scrollbar {
+    width: 4px !important;
+    height: 4px !important;
+    display: block !important;
+  }
+
+  /* v2.7.2 / T-1100 重构：picker 独立子窗口 — 透明背景
+   * v2.7.6 废弃：picker 改为前端内联下拉，独立子窗口方案已删除
+   * （保留注释作为历史参考，新代码不应再使用 quick-add-picker 窗口）
+   */
+
   /* 自定义滚动条 */
   ::-webkit-scrollbar {
     width: 8px;

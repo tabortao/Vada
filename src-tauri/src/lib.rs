@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 mod ai;
 mod backup;
@@ -26,6 +27,133 @@ pub struct AppState {
     pub data_dir: PathBuf,
 }
 
+/// 解析快捷键字符串为 `Shortcut`（v2.7.0 / T-1100）
+///
+/// 支持格式（大小写不敏感）：
+/// - `"Alt+F"`、`"Ctrl+Shift+A"`、`"CommandOrControl+Alt+Q"`
+/// - 修饰键：`Alt` / `Shift` / `Control` / `Super` / `Meta` / `Cmd`（=Super）
+/// - 组合键：`+` 连接；空修饰键表示无修饰键
+/// - 主键：
+///   - `A`-`Z` → `Code::KeyA`..`Code::KeyZ`
+///   - `F1`-`F12` → `Code::F1`..`Code::F12`
+///   - `0`-`9` → `Code::Digit0`..`Code::Digit9`
+///   - `Space` / `Enter` / `Escape` / `Tab` / `Backspace` / `Delete`
+///
+/// 解析失败时返回 `None`（调用方应回退到默认 `Alt+F`）。
+pub fn parse_hotkey_string(s: &str) -> Option<Shortcut> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let mut mods: Modifiers = Modifiers::empty();
+    let mut main_key: Option<&str> = None;
+    for token in s.split('+') {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        match token.to_lowercase().as_str() {
+            "alt" | "option" => mods |= Modifiers::ALT,
+            "shift" => mods |= Modifiers::SHIFT,
+            "ctrl" | "control" => mods |= Modifiers::CONTROL,
+            "super" | "meta" | "cmd" | "command" | "commandorcontrol" => mods |= Modifiers::SUPER,
+            _ => {
+                if main_key.is_some() {
+                    return None; // 多个主键不合法
+                }
+                main_key = Some(token);
+            }
+        }
+    }
+    let code = main_key.and_then(parse_key_code)?;
+    Some(Shortcut::new(Some(mods), code))
+}
+
+/// 解析主键为 `Code`（仅支持 v2.7.0 计划内的子集）
+fn parse_key_code(s: &str) -> Option<Code> {
+    // 字母 A-Z
+    if s.len() == 1 {
+        let c = s.chars().next()?.to_ascii_uppercase();
+        if c.is_ascii_alphabetic() {
+            return match c {
+                'A' => Some(Code::KeyA),
+                'B' => Some(Code::KeyB),
+                'C' => Some(Code::KeyC),
+                'D' => Some(Code::KeyD),
+                'E' => Some(Code::KeyE),
+                'F' => Some(Code::KeyF),
+                'G' => Some(Code::KeyG),
+                'H' => Some(Code::KeyH),
+                'I' => Some(Code::KeyI),
+                'J' => Some(Code::KeyJ),
+                'K' => Some(Code::KeyK),
+                'L' => Some(Code::KeyL),
+                'M' => Some(Code::KeyM),
+                'N' => Some(Code::KeyN),
+                'O' => Some(Code::KeyO),
+                'P' => Some(Code::KeyP),
+                'Q' => Some(Code::KeyQ),
+                'R' => Some(Code::KeyR),
+                'S' => Some(Code::KeyS),
+                'T' => Some(Code::KeyT),
+                'U' => Some(Code::KeyU),
+                'V' => Some(Code::KeyV),
+                'W' => Some(Code::KeyW),
+                'X' => Some(Code::KeyX),
+                'Y' => Some(Code::KeyY),
+                'Z' => Some(Code::KeyZ),
+                _ => None,
+            };
+        }
+        // 数字 0-9
+        if c.is_ascii_digit() {
+            return match c {
+                '0' => Some(Code::Digit0),
+                '1' => Some(Code::Digit1),
+                '2' => Some(Code::Digit2),
+                '3' => Some(Code::Digit3),
+                '4' => Some(Code::Digit4),
+                '5' => Some(Code::Digit5),
+                '6' => Some(Code::Digit6),
+                '7' => Some(Code::Digit7),
+                '8' => Some(Code::Digit8),
+                '9' => Some(Code::Digit9),
+                _ => None,
+            };
+        }
+    }
+    // F1-F12
+    if let Some(num_str) = s.strip_prefix(['F', 'f']) {
+        if let Ok(n) = num_str.parse::<u8>() {
+            return match n {
+                1 => Some(Code::F1),
+                2 => Some(Code::F2),
+                3 => Some(Code::F3),
+                4 => Some(Code::F4),
+                5 => Some(Code::F5),
+                6 => Some(Code::F6),
+                7 => Some(Code::F7),
+                8 => Some(Code::F8),
+                9 => Some(Code::F9),
+                10 => Some(Code::F10),
+                11 => Some(Code::F11),
+                12 => Some(Code::F12),
+                _ => None,
+            };
+        }
+    }
+    // 命名键
+    match s.to_lowercase().as_str() {
+        "space" => Some(Code::Space),
+        "enter" | "return" => Some(Code::Enter),
+        "escape" | "esc" => Some(Code::Escape),
+        "tab" => Some(Code::Tab),
+        "backspace" => Some(Code::Backspace),
+        "delete" | "del" => Some(Code::Delete),
+        _ => None,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 日志初始化
@@ -37,6 +165,38 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_shell::init())
+        // v2.7.0 / T-1100：全局快捷键插件（捕获 Alt+F 等系统级组合键）
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        // 按下快捷键时：调用 quick_add_show 命令
+                        // 直接调 Rust 函数（避免 IPC 往返）
+                        let app_handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            use tauri::Manager;
+                            let state = app_handle.state::<AppState>();
+                            match state.settings.get().await {
+                                Ok(s) => {
+                                    if s.quick_add_hotkey.is_none() {
+                                        return; // 用户禁用
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::error!("global_shortcut: 读取设置失败: {e}");
+                                }
+                            }
+                            // 同步调用 quick_add_show（不需要 state 因为它自己会从 AppHandle 拿）
+                            if let Err(e) = commands::quick_add::quick_add_show_sync(&app_handle).await {
+                                tracing::error!("global_shortcut: quick_add_show 失败: {e}");
+                            }
+                        });
+                    }
+                })
+                .build(),
+        )
+        // v2.7.0 / T-1100：剪切板读取插件（窗口打开时自动读取剪贴板内容）
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             // 解析数据目录
             let data_dir = utils::paths::resolve_data_dir(app.handle())?;
@@ -64,6 +224,7 @@ pub fn run() {
                 sea: Arc::new(sea),
                 settings: settings_service,
                 data_dir: data_dir.clone(),
+                // v2.7.6 / T-1100：picker 改为前端内联下拉，移除 PickerState
             });
 
             tracing::info!("Vada 启动完成 - 数据目录: {}", data_dir.display());
@@ -92,6 +253,35 @@ pub fn run() {
                     }
                 }
             });
+
+            // v2.7.0 / T-1100：注册全局快捷键（从 settings 读取）
+            // - None → 禁用
+            // - 解析失败 → 回退到默认 Alt+F
+            // - 解析成功 → 调用 global_shortcut().on_shortcut() 注册
+            let app_handle_for_shortcut = app.handle().clone();
+            let shortcut_str = {
+                let state = app_handle_for_shortcut.state::<AppState>();
+                let s = tauri::async_runtime::block_on(async { state.settings.get().await });
+                s.ok().and_then(|s| s.quick_add_hotkey)
+            };
+            if let Some(s) = shortcut_str.as_deref() {
+                let parsed = parse_hotkey_string(s).or_else(|| {
+                    tracing::error!("global_shortcut: 解析快捷键失败: {s}，回退到默认 Alt+F");
+                    parse_hotkey_string("Alt+F")
+                });
+                if let Some(shortcut) = parsed {
+                    match app.global_shortcut().on_shortcut(shortcut, |_app, _shortcut, _event| {
+                        // handler 已在 plugin builder 中通过 with_handler 注册
+                        // 这里只做"启用该快捷键的注册"
+                        tracing::debug!("global_shortcut: 已注册");
+                    }) {
+                        Ok(_) => tracing::info!("global_shortcut: 已注册 {s}"),
+                        Err(e) => tracing::error!("global_shortcut: 注册失败: {e}"),
+                    }
+                }
+            } else {
+                tracing::info!("global_shortcut: 用户禁用快捷键");
+            }
 
             Ok(())
         })
@@ -207,7 +397,107 @@ pub fn run() {
             commands::task_status::task_status_update,
             commands::task_status::task_status_delete,
             commands::task_status::task_status_reorder,
+            // T-1100 / v2.7.0：快捷录入 — AI 解析 + 窗口管理
+            commands::ai_extract::ai_extract_task,
+            commands::quick_add::quick_add_show,
+            commands::quick_add::quick_add_hide,
+            // T-1100 / v2.7.3 重构：父窗口高度自适应（textarea 内容 → 窗口高度）
+            commands::quick_add::quick_add_set_height,
+            // v2.7.6 / T-1100 移除：picker 独立子窗口命令（picker 改为前端内联下拉）
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");
+}
+
+#[cfg(test)]
+mod tests {
+    //! v2.7.0 / T-1100：快捷键字符串解析测试
+    //!
+    //! 覆盖常见格式（大小写不敏感、修饰键别名、字母/数字/F1-F12/命名键）。
+
+    use super::*;
+
+    #[test]
+    fn parses_default_alt_f() {
+        let s = parse_hotkey_string("Alt+F").expect("应解析成功");
+        assert_eq!(s.key, Code::KeyF);
+        assert_eq!(s.mods, Modifiers::ALT);
+    }
+
+    #[test]
+    fn parses_case_insensitive() {
+        let s = parse_hotkey_string("alt+f").expect("应解析成功");
+        assert_eq!(s.key, Code::KeyF);
+        assert_eq!(s.mods, Modifiers::ALT);
+
+        let s = parse_hotkey_string("ALT+Q").expect("应解析成功");
+        assert_eq!(s.key, Code::KeyQ);
+    }
+
+    #[test]
+    fn parses_ctrl_shift_combo() {
+        let s = parse_hotkey_string("Ctrl+Shift+A").expect("应解析成功");
+        assert_eq!(s.key, Code::KeyA);
+        assert!(s.mods.contains(Modifiers::CONTROL));
+        assert!(s.mods.contains(Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn parses_super_key_aliases() {
+        let s = parse_hotkey_string("Cmd+Q").expect("应解析成功");
+        assert_eq!(s.key, Code::KeyQ);
+        assert!(s.mods.contains(Modifiers::SUPER));
+
+        let s = parse_hotkey_string("Meta+Q").expect("应解析成功");
+        assert!(s.mods.contains(Modifiers::SUPER));
+    }
+
+    #[test]
+    fn parses_function_keys() {
+        let s = parse_hotkey_string("F1").expect("应解析成功");
+        assert_eq!(s.key, Code::F1);
+        let s = parse_hotkey_string("Alt+F12").expect("应解析成功");
+        assert_eq!(s.key, Code::F12);
+    }
+
+    #[test]
+    fn parses_digit_keys() {
+        let s = parse_hotkey_string("Alt+1").expect("应解析成功");
+        assert_eq!(s.key, Code::Digit1);
+    }
+
+    #[test]
+    fn parses_named_keys() {
+        let s = parse_hotkey_string("Space").expect("应解析成功");
+        assert_eq!(s.key, Code::Space);
+        let s = parse_hotkey_string("Esc").expect("应解析成功");
+        assert_eq!(s.key, Code::Escape);
+    }
+
+    #[test]
+    fn rejects_empty_string() {
+        assert!(parse_hotkey_string("").is_none());
+        assert!(parse_hotkey_string("   ").is_none());
+    }
+
+    #[test]
+    fn rejects_unknown_key() {
+        // 中文主键无法映射
+        assert!(parse_hotkey_string("Alt+你").is_none());
+        // 不存在的 F 编号
+        assert!(parse_hotkey_string("F99").is_none());
+    }
+
+    #[test]
+    fn rejects_multiple_main_keys() {
+        // 两个主键不合法
+        assert!(parse_hotkey_string("Alt+A+B").is_none());
+    }
+
+    #[test]
+    fn pure_modifier_only_returns_none() {
+        // 没有主键
+        assert!(parse_hotkey_string("Alt").is_none());
+        assert!(parse_hotkey_string("Ctrl+Shift").is_none());
+    }
 }

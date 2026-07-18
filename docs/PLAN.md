@@ -371,6 +371,31 @@ src-tauri/src/
 - **理由**：项目内任务的传统"全部已完成折叠为一个区"不便于复盘。月份分组让用户看到"什么时候集中完成了任务"
 - **影响**：ProjectDetail 任务 Tab 新增 ProjectTaskList / DoneMonthGroup 子组件
 
+### D-119：引入 tauri-plugin-global-shortcut + tauri-plugin-clipboard-manager（v2.7.0 / T-1100）
+- **日期**：2026-07-17
+- **理由**：快捷录入功能需系统级快捷键 + 读取剪贴板；Tauri 官方 plugin 是最直接方案，无需自实现 Win32 API
+- **影响**：
+  - 新增 2 个 Rust 依赖（`tauri-plugin-global-shortcut = "2"` + `tauri-plugin-clipboard-manager = "2"`）
+  - 新增 2 个 JS 依赖（`@tauri-apps/plugin-global-shortcut` + `@tauri-apps/plugin-clipboard-manager`）
+  - `lib.rs` 注册 plugin + 启动时根据 `settings.quick_add_hotkey` 调 `on_shortcut`
+  - 与现有 Tauri 2 插件风格一致（dialog / fs / notification / store / shell）
+
+### D-120：Settings.quick_add_hotkey 字段为 Option<String>，None = 禁用（v2.7.0 / T-1100）
+- **日期**：2026-07-17
+- **理由**：用 `None` 显式表示「用户主动禁用」，与「未配置」区分开；serde 默认值 `"Alt+F"` 保证老用户升级无破坏
+- **影响**：
+  - `db/models/settings.rs` 新增 `quick_add_hotkey: Option<String>` + `quick_add_popup_position: Option<(f64, f64)>`
+  - `Settings` UI 提供「启用开关」（null ↔ "Alt+F"）+ 「录制」按钮（任意 keydown → 字符串）
+  - 后端启动时检查 `is_none()` → 不注册快捷键
+
+### D-121：AI 解析失败回退到「原文作为标题」（v2.7.0 / T-1100）
+- **日期**：2026-07-17
+- **理由**：快捷录入的核心场景是「快速记录」，AI 不可用（provider 未配置 / 网络问题 / JSON 解析失败）不应阻塞主流程
+- **影响**：
+  - `QuickAddWindow.tsx::parseWithAi` 异常分支 → `setTitle(text)` + toast 提示
+  - `commands/ai_extract.rs` 失败时 `AppError::Ai` 携带原文，前端可决定降级
+  - 用户体验：「快捷录入永远不会失败」—— 哪怕 AI 完全不可用，也能成功创建任务
+
 ---
 
 ## 八、风险与缓解

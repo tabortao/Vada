@@ -16,6 +16,11 @@ import { Settings } from "@/routes/Settings";
 import { FloatingBall } from "@/routes/FloatingBall";
 import { ReminderPopup } from "@/routes/ReminderPopup";
 import { SnoozePopup } from "@/routes/SnoozePopup";
+// v2.7.0 / T-1100：快捷录入子窗口（Tauri WebviewUrl::App("quick-add") 加载该路由）
+import { QuickAddWindow } from "@/routes/QuickAddWindow";
+// v2.7.6 / T-1100 重构：picker 改为内联下拉（v2.7.2 ~ v2.7.5 的独立子窗口已废弃）
+// 之前 picker 用 Tauri 独立子窗口实现，Tauri 2.x 上 Focused(false) 监听器会立即触发，
+// 导致 picker "一闪就消失"。现在 picker 是 QuickAddWindow 内部的内联下拉。
 import { AIAssistantPanelContent } from "@/components/features/ai/AIAssistantPanelContent";
 import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryPanel";
 import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsSecondaryPanel";
@@ -165,6 +170,13 @@ function App() {
       <Route path="/reminder-popup" element={<ReminderPopup />} />
       {/* v2.6.8 / 任务 41-22：稍后提醒独立子窗口（Tauri WebviewUrl::App("snooze-popup")） */}
       <Route path="/snooze-popup" element={<SnoozePopup />} />
+      {/* v2.7.0 / T-1100：快捷录入子窗口（Tauri WebviewUrl::App("quick-add")）
+       * 极简布局：无 AppShell / 无侧栏，仅圆角卡片 + 透明背景
+       *
+       * v2.7.6 / T-1100 移除：picker 独立子窗口路由（v2.7.2 引入，v2.7.5 修复路由缺失，
+       * v2.7.6 整体移除 — picker 改为内联下拉，不再需要独立子窗口）
+       */}
+      <Route path="/quick-add" element={<QuickAddWindow />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     {/* v2.3.0：全局确认对话框 Host（任意 useConfirm() 触发时统一弹出） */}

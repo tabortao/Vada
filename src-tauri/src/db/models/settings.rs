@@ -19,6 +19,21 @@ fn default_pomodoro_min() -> i32 {
     25
 }
 
+/// v2.7.0 / T-1100：快捷录入全局快捷键
+///
+/// 字符串格式如 "Alt+F" / "CommandOrControl+Shift+A"。
+/// `None` = 禁用快捷键（用户可在设置中关闭）。
+/// 旧 settings JSON 缺该字段时由 `#[serde(default = "default_quick_add_hotkey")]` 兜底。
+fn default_quick_add_hotkey() -> Option<String> {
+    Some("Alt+F".to_string())
+}
+
+/// 快捷录入窗口位置（v2.7.0 / T-1100）
+///
+/// Some((x, y)) 表示用户拖动后的位置；None 表示使用默认居中位置。
+/// 单位：物理像素（与 main.outer_position() 返回值一致）。
+pub type QuickAddPopupPosition = (f64, f64);
+
 /// 报告调度配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportSchedule {
@@ -81,6 +96,15 @@ pub struct Settings {
     /// None = 使用默认右下角位置；Some((x, y)) = 使用用户上次拖动的位置
     #[serde(default)]
     pub reminder_popup_position: Option<ReminderPopupPosition>,
+    /// v2.7.0 / T-1100：快捷录入全局快捷键
+    /// 字符串格式如 "Alt+F" / "CommandOrControl+Shift+A"
+    /// None = 禁用快捷键（用户主动关闭）
+    #[serde(default = "default_quick_add_hotkey")]
+    pub quick_add_hotkey: Option<String>,
+    /// v2.7.0 / T-1100：快捷录入窗口用户拖动后的位置
+    /// None = 使用默认居中位置；Some((x, y)) = 使用用户上次拖动的位置
+    #[serde(default)]
+    pub quick_add_popup_position: Option<QuickAddPopupPosition>,
 }
 
 impl Default for Settings {
@@ -110,6 +134,8 @@ impl Default for Settings {
             },
             pomodoro_default_minutes: 25,
             reminder_popup_position: None,
+            quick_add_hotkey: Some("Alt+F".to_string()),
+            quick_add_popup_position: None,
         }
     }
 }

@@ -38,4 +38,8 @@ export interface Settings {
   auto_backup: AutoBackup;
   /** 番茄钟默认时长（分钟） */
   pomodoro_default_minutes: number;
+  /** v2.7.0 / T-1100：快捷录入全局快捷键（如 "Alt+F"），null = 禁用 */
+  quick_add_hotkey: string | null;
+  /** v2.7.0 / T-1100：快捷录入窗口位置（拖动后保存），null = 默认居中 */
+  quick_add_popup_position: [number, number] | null;
 }

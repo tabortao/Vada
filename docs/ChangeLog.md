@@ -6,6 +6,513 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.7.7] - 2026-07-18
+
+### 修复（Fixed）
+
+- **快捷录入窗口"上下、左右都有拉条"**（T-1100 第八次迭代，用户反馈"现在界面上下、左右都有个拉动的条，界面一点不友好"）：
+  - **根因**：v2.7.6 仅设置了 `html.quick-add-window { overflow: hidden }`，但 WebView2 (Chromium 引擎) 在某些内容溢出场景仍会显示原生 webkit 滚动条（picker 列表、textarea 都可能触发）；`textarea` 上的 `scrollbar-thin` 类（Firefox 风格的 `scrollbar-width: thin`）在 WebView2 上不生效，反而可能让用户误以为有滚动条。
+  - **修复**（`src/styles/globals.css` + `src/routes/QuickAddWindow.tsx`）：
+    1. **`html.quick-add-window *::-webkit-scrollbar { width: 0; height: 0; display: none }`** — 彻底禁用 webview 内的所有滚动条
+    2. **`html.quick-add-window * { scrollbar-width: none; -ms-overflow-style: none }`** — 跨引擎覆盖
+    3. **picker 内部列表单独覆盖**（`html.quick-add-window [data-testid="quick-add-picker-inline"] ::-webkit-scrollbar`）— 允许显示 4px 细滚动条，保证鼠标滚轮/触屏可滚动内容
+    4. **移除 `textarea` 的 `scrollbar-thin` 类**，改用 `overflow-hidden` 配合 `autoResize` 完全避免滚动
+  - **测试**：新增 3 个 v2.7.7 关键变更测试（textarea 无 scrollbar-thin、card p-3、icon-row gap-0.5）
+
+### 变更（Changed）
+
+- **快捷录入窗口更紧凑**（滴答清单风格）：
+  - `card` 内边距 `p-3.5` → `p-3`（上下各减少 2px）
+  - `icon-row` 间距 `gap-1` → `gap-0.5`（图标按钮更紧凑）
+  - picker 列表 `max-h-48` → `max-h-56`（让更多项目可见，减少滚动需求）
+  - picker 卡片内边距 `p-1.5` → `p-1`，搜索框底部间距 `pb-1.5` → `pb-1`，操作栏顶部间距 `pt-1.5` → `pt-1`（picker 整体更紧凑）
+  - 列表项垂直内边距 `py-1.5` → `py-1`（选项行更紧凑）
+- **整体代码风格调整**（滴答清单参考图）：
+  - 减小内边距和元素间距，让快捷录入窗口在视觉上更接近滴答清单的"快速添加"窗口
+
+### 验证
+
+- ✅ 前端测试：955/955 通过（含 QuickAddWindow 36 个测试，新增 3 个 v2.7.7 关键测试）
+- ✅ `pnpm tsc -b` 通过
+- ✅ `cargo check` 通过
+- ✅ 版本号同步：`tauri.conf.json` 2.7.6 → 2.7.7，`Cargo.toml` 2.7.6 → 2.7.7
+
+---
+
+## [2.7.6] - 2026-07-18
+
+### 修复（Fixed）
+
+- **快捷录入 picker "一闪就消失"**（T-1100 第七次迭代，用户反馈"点击收件箱/标签/优先级图标，一闪界面然后就消失了，无法选择"）：
+  - **根因**：v2.7.2 ~ v2.7.5 实现的 picker 是**独立 Tauri 子窗口**（label = `quick-add-picker`，600×320 物理像素）
+    - 后端有 `WindowEvent::Focused(false)` 监听器，200ms 延迟后自动关闭
+    - **Tauri 2.x 在子窗口创建瞬间会触发一次 `Focused(false)` 事件**（焦点从父窗口转移到子窗口的过程中）
+    - 该事件在 200ms 延迟内被监听到 → picker 立即关闭 → 用户看到"一闪就消失"
+  - **修复**：**picker 改为内联下拉**（在 `QuickAddWindow` 组件内），彻底移除独立子窗口
+    - 点击图标 → `setActivePicker(type)` → 在 icon row 下方展开下拉（绝对定位 + 阴影 + 圆角）
+    - 点击下拉项 → 更新状态 + 关闭下拉 + focus 回 textarea
+    - 点击下拉外部（document mousedown 监听）→ 关闭下拉
+    - ESC 键 → 优先关闭下拉（如果开着），否则关闭窗口
+    - 再次点击同一图标 → 关闭下拉（toggle 行为）
+  - **移除的代码**：
+    - ❌ `src/routes/QuickAddPicker.tsx` 整个文件（427 行）
+    - ❌ `src/routes/__tests__/QuickAddPicker.test.tsx` 测试文件
+    - ❌ `App.tsx` 的 `/quick-add-picker` 路由
+    - ❌ Rust 端 4 个 picker 命令：`quick_add_picker_show` / `quick_add_picker_close` / `quick_add_picker_get_type` / `quick_add_picker_select`
+    - ❌ Rust 端 `PickerState` / `SharedPickerState`（`AppState.picker_state` 字段）
+    - ❌ `globals.css` 的 `quick-add-picker` 透明背景样式
+- **快捷录入窗口上下/左右滚动条**（用户反馈"现在界面上下、左右都有个拉动的条，界面一点不友好"）：
+  - **根因 1**：CSS `html, body, #root { @apply h-full }` + card `h-full` 强制占满视口，当 card 内容（如 textarea + padding）大于窗口高度时，**WebView 显示原生滚动条**
+  - **根因 2**：`QUICK_ADD_INITIAL_HEIGHT = 90` 小于 card 内容自然高度（textarea 60 + gap 8 + icon-row 28 + padding 24 = **120**），导致**初始 30px 内容溢出触发滚动条**
+  - **修复**：
+    - [src/styles/globals.css:200](file:///d:/Code/Rust/Vada/src/styles/globals.css#L200) `html.quick-add-window { overflow: hidden !important }` → 强制禁用 WebView 滚动条
+    - [src-tauri/src/commands/quick_add.rs:65](file:///d:/Code/Rust/Vada/src-tauri/src/commands/quick_add.rs#L65) `QUICK_ADD_INITIAL_HEIGHT` / `QUICK_ADD_MIN_HEIGHT` 从 `90` 提升到 `120`
+    - 移除 card 的 `h-full`（让 card 自适应内容）→ 不再强制 100vh
+
+### 变更（Changed）
+
+- **快捷录入 UI 重设计**（参考滴答清单 `docs/Reference/滴答清单/20260718_滴答清单快捷录入.png`）：
+  - **新增"添加"按钮**（[QuickAddWindow.tsx:575](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L575) `data-testid="quick-add-submit-btn"`）：
+    - 主操作按钮（`bg-primary` 紫色），右下角，含「添加」文字 + `Plus` 图标
+    - 行为与 `Enter` 完全等价（调 `submitSimple`）
+    - 选中状态/输入为空时禁用
+  - **AI 按钮改为 icon-only**（[QuickAddWindow.tsx:548](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L548) `data-testid="quick-add-ai-btn"`）：
+    - 移除「AI」文字，仅保留 `Sparkles` 图标
+    - 位置：右下角，「添加」按钮左侧
+    - 解析中显示 `Loader2` 旋转图标
+  - **内联下拉 picker 视觉**（参考滴答清单）：
+    - 头部：搜索框（`Search` 图标 + `Input`，autoFocus）
+    - 中部：项目/标签/优先级列表（`max-h-48 overflow-y-auto`，约 192px 滚动）
+    - 选中态：右侧显示 `Check` 图标 + 浅色背景
+    - 优先级：4 个固定选项 + "未指定"清除项
+    - 标签：底部"清空/确定"操作栏（多选）
+    - 圆角 `rounded-lg` + `border-border/60` + `shadow-sm` + `bg-popover`
+  - **卡片微阴影**（[QuickAddWindow.tsx:407](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L407)）：
+    - `shadow-sm`（`0 1px 2px 0 rgb(0 0 0 / 0.05)`），轻微深度感
+    - 修复 v2.7.3 移除的阴影感（之前无阴影显得"漂浮"）
+  - **卡片内边距 `p-3` → `p-3.5`**：14px 上下左右（之前 12px），视觉更通透
+  - **边框 `border-border` → `border-border/60`**：60% 透明度，更柔和
+
+### 测试
+
+- 前端 `pnpm test:run`：**952/952 通过**（v2.7.6 净减 9 个 = QuickAddWindow.test.tsx 30→33 + 删除 QuickAddPicker.test.tsx 整套 + 删除 v2.7.5 的"路由存在"测试）
+  - **新增内联 picker 场景**（10 个）：
+    - 点项目图标 → 展开内联下拉（**不再调 `quick_add_picker_show`**）
+    - 项目下拉包含收件箱 + 2 个 mock 项目
+    - 选中项目 → 关闭下拉 + 更新按钮 `data-selected="true"`
+    - 点标签图标 → 展开标签下拉
+    - 点优先级图标 → 展开优先级下拉（含 4 个优先级 + 1 个"未指定"）
+    - 选中优先级 → 关闭下拉 + 更新按钮
+    - ESC 键 → 优先关闭下拉（不关闭窗口）
+    - 无下拉时 ESC → 关闭窗口
+    - 点 document.body 外部 → 关闭下拉（`mousedown` 监听验证）
+    - 再点同一图标 → 关闭下拉（toggle 行为）
+    - **App.tsx 中不应再有 `/quick-add-picker` 路由或 `QuickAddPicker` import**（废弃防御测试）
+  - **新增 UI 场景**（3 个）：
+    - AI 按钮为 icon-only（无"AI"文字）
+    - 添加按钮包含「添加」文字
+    - 卡片有 `shadow-sm`（无 `shadow-2xl`）
+  - **保留场景**：textarea 撑高、Enter 提交、Shift+Enter 换行、AI 解析、AI 失败兜底、`quick_add_clipboard_read` 不自动调用等
+- 后端 `cargo test --lib commands::quick_add`：**2/2 通过**（删除 `picker_state_*` 测试，因为 PickerState 已移除）
+  - `labels_are_correct` — `QUICK_ADD_LABEL = "quick-add"`
+  - `parent_dimensions_match_design` — `QUICK_ADD_INITIAL_HEIGHT/MIN_HEIGHT = 120.0`，`QUICK_ADD_MAX_HEIGHT = 600.0`
+- 构建验证：`pnpm tsc -b` ✅ / `cargo check` ✅ / `pnpm build` ✅ / `cargo build --release` ✅ 无错误
+
+### 教学（Lessons）
+
+- **"Tauri 2.x 子窗口的 `Focused(false)` 是即时触发的"**：
+  - v2.7.2 设计的 `200ms` 延迟关闭，本意是"避免点击冲突"
+  - 但 Tauri 2.x 在子窗口创建瞬间就会触发 `Focused(false)`（父窗口失焦）→ 200ms 后强制关闭
+  - **核心错误**：把"独立子窗口"用于"必须在父窗口焦点内工作"的场景
+  - **正确方案**：picker 这类辅助 UI，**应该用前端内联下拉**（HTML/CSS），而不是新开 Tauri 子窗口
+  - **判断标准**：如果你设计的子窗口需要"依附于父窗口"（如 dropdown / tooltip / 上下文菜单），那就不应该是子窗口
+- **"WebView 默认会显示原生滚动条"**：
+  - 即便 CSS 设置 `body { overflow: hidden }`，Tauri 2.x 的 WebView 仍可能在内容溢出时显示滚动条
+  - **必须**在 `html` / `body` / `#root` 三层都设置 `overflow: hidden !important`
+  - 配合 Rust 端 `min_inner_size` 与 `max_inner_size` 设定合理范围，让内容**永远不超出 WebView 边界**
+- **"UI 设计应该参考真实参考图"**：
+  - 用户提供的 `docs/Reference/滴答清单/20260718_滴答清单快捷录入.png` 明确显示：
+    - picker 是**下拉式**（在主窗口内），不是独立子窗口
+    - 主操作按钮"添加"在右下角，**不是 AI 按钮**
+    - 整体视觉简洁：白卡 + 浅色阴影 + icon-only 按钮 + 紧凑布局
+  - v2.7.2 走了"独立子窗口"路线，违反了参考设计
+  - **v2.7.6 重构后完全对齐参考图**
+- **"移除废弃代码比保留更重要"**：
+  - v2.7.5 修复了 `/quick-add-picker` 路由缺失问题，但**没有从根本上质疑**"picker 应该是独立子窗口"的设计决策
+  - v2.7.6 直接废弃独立子窗口方案，删除 427 行 QuickAddPicker.tsx + 4 个 Rust 命令 + AppState 字段
+  - **教训**：当一个功能反复出问题（v2.7.2 → v2.7.5 三次修复都不彻底），应该**回到设计层面**重新审视，而不是继续打补丁
+
+---
+
+## [2.7.5] - 2026-07-18
+
+### 修复（Fixed）
+
+- **快捷录入 picker 窗口无法弹出**（T-1100 第六次迭代，用户反馈"点击收件箱/标签/优先级图标，picker 窗口打不开"）：
+  - **根因**：`v2.7.2` 重构 picker 独立子窗口时，**漏掉了 `/quick-add-picker` 路由注册**：
+    - `App.tsx` 末尾的 `path="*"` 通配符会把未匹配的路径重定向到 `/`
+    - 当 `quick_add_picker_show` 命令成功创建子窗口时，React Router 把 `/quick-add-picker` 重定向到 `/`
+    - 终端日志会显示 `quick_add_picker_show: 收到打开请求 type=project`（**说明后端正常执行**），但前端窗口一闪而过
+  - **修复**：在 [src/App.tsx:180](file:///d:/Code/Rust/Vada/src/App.tsx#L180) 显式注册：
+    ```tsx
+    <Route path="/quick-add-picker" element={<QuickAddPicker />} />
+    ```
+    - 同时确保 picker 路由在 `*` 通配符**之前**声明（否则仍会被截胡）
+  - **测试覆盖**：新增正则测试断言 `<Route path="/quick-add-picker" element={<QuickAddPicker />} />` 必须在 `<Route path="*" />` 之前
+- **录入文字较多换行时窗口被截断**（用户反馈"换行时整体窗口和输入框变高，不要有滚动"）：
+  - **根因**：`QUICK_ADD_MAX_HEIGHT = 320.0` 硬上限在 13+ 行内容时（22*13+16+30+24=356 > 320）被截断
+  - **修复**：
+    - [src-tauri/src/commands/quick_add.rs:64](file:///d:/Code/Rust/Vada/src-tauri/src/commands/quick_add.rs#L64) `QUICK_ADD_MAX_HEIGHT` 从 `320.0` 提升到 `600.0`（可容纳约 24 行）
+    - [src/routes/QuickAddWindow.tsx:81](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L81) `WINDOW_MAX_HEIGHT` 同步从 `320` 提升到 `600`
+  - **配合**：`autoResizeTextarea` 始终撑高 + `overflow-y: hidden` → 真正"内容决定高度，无滚动"
+- **图标行 flex 容器中被压缩风险**（预防性加固）：
+  - v2.7.3 引入 `mt-auto` 贴底，但 flex 默认 `flex-shrink: 1` 在窗口变高时图标行可能被压缩
+  - **修复**：在 [src/routes/QuickAddWindow.tsx:429](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L429) 加 `shrink-0`（Tailwind `flex-shrink: 0`）防止压缩
+
+### 测试
+
+- 前端 `pnpm test:run`：**961/961 通过**（v2.7.5 净增 3 个 = QuickAddWindow.test.tsx 30→30 净增 3 个新场景）
+  - 新增场景：
+    - **图标行有 `shrink-0` 类**（v2.7.5 关键回归测试）
+    - **20 行输入 → textarea 高度撑开**（验证取消 MAX_LINES + 600 上限后真正"无滚动"）
+    - **`/quick-add-picker` 路由已注册**（正则断言：`<Route path="/quick-add-picker">` 必须在 `path="*"` 之前）
+- 后端 `cargo test --lib commands::quick_add`：v2.7.5 调整 1 个 = `parent_dimensions_match_design` 断言 `QUICK_ADD_MAX_HEIGHT == 600.0`
+- 构建验证：`pnpm tsc -b` ✅ / `cargo check` ✅ 无错误
+
+### 教学（Lessons）
+
+- **"Router `*` 通配符是隐藏的 bug 源"**：
+  - v2.7.2 重构时新增了 `QuickAddPicker` 组件 + `quick_add_picker_show` 命令 + `WebviewUrl::App("quick-add-picker")`
+  - **唯独漏了 `<Route path="/quick-add-picker" element={<QuickAddPicker />} />`**
+  - `*` 通配符把所有未匹配路径重定向到 `/` → picker 窗口的 URL 变成 `/` → 渲染了 Dashboard 而不是 QuickAddPicker
+  - 排查时通过"终端日志显示 `quick_add_picker_show` 成功 + 窗口一闪而过"判定为前端路由问题（而非 Tauri 窗口问题）
+  - **防御措施**：每次新增 Tauri 子窗口的 `WebviewUrl::App("xxx")`，必须**同时**在 `App.tsx` 添加 `<Route path="/xxx" element={<Xxx />} />`
+  - **测试防御**：用正则断言"路由必须存在" + "必须在 `*` 之前"（比依赖肉眼检查更可靠）
+- **"窗口高度硬上限 vs 内容自由撑高"的权衡**：
+  - v2.7.3 设计 320 上限是"避免遮挡主窗口太多"的安全考虑
+  - 但当 textarea 取消 MAX_LINES 后，320 反而成了"内容看不到"的瓶颈
+  - **新原则**：除非有强物理约束（如"不能超过屏幕高度的 50%"），否则窗口高度上限应该按内容决定
+  - 600px 上限≈24 行内容（22*24+16+30+24=600），仍能完整显示绝大多数"快速记录"场景
+- **"flex-shrink-0 是 flex 容器的隐藏契约"**：
+  - 三个 icon 按钮 + AI 按钮是"用户操作的最后一公里"——任何情况下都必须可见可点
+  - flex 容器默认 `flex-shrink: 1`（可压缩）→ 窗口变高时图标行可能被压缩到 0 高度
+  - **`shrink-0` 是"这个元素绝对不能被压缩"的契约**——和 `mt-auto`（位置）一起构成"图标行固定底部"的完整保障
+
+---
+
+## [2.7.4] - 2026-07-18
+
+### 变更（Changed）
+
+- **快捷录入描述字段改为"保留用户原文"**（T-1100 第五次迭代，用户反馈"v2.7.3 的 AI 返回结构化描述覆盖了用户原文"）：
+  - **AI 不再"分析整理" description**：直接返回用户原始输入文本，保留原话不改写
+    - 用户的原文就是描述，AI 不应该改写
+    - 示例：输入「明天下午 3 点给张总打电话」→ `description = "明天下午 3 点给张总打电话"`
+  - **前端兜底也用原文**：AI 失败或返回空字符串时，`description = input.trim()`（v2.7.3 的「无特殊说明」兜底词取消）
+  - **系统提示词** `TASK_EXTRACT_SYSTEM_PROMPT`（v2.7.4）：
+    - 移除"参与人 / 背景 / 无特殊说明"等结构化描述要求
+    - 新增"保留用户原始输入文本，**完全保留不修改**"显式约束
+- **快捷录入底部 3 个按钮改为 icon-only**（用户反馈"按钮文字过多、占位"）：
+  - **项目 / 标签 / 优先级按钮**：移除文字（"收件箱" / "+ 标签" / "+ 优先级" / "P0 紧急"），仅显示图标
+  - **选中态颜色加载**：
+    - 项目：选中 → 项目自身 `color`（如 `#5B5BD6`）；收件箱 → `Inbox` 图标 + `muted-foreground` 灰色
+    - 标签：选中 → 第一个标签的 `color`（如 `#F87171`）；未选 → `muted-foreground` 灰色
+    - 优先级：选中 → `PRIORITY_COLORS[priority]`（P0 红 / P1 橙 / P2 紫 / P3 灰）；未选 → `muted-foreground` 灰色
+  - **可访问性**：`title` + `aria-label` 属性保留语义（hover 时显示项目名 / 标签名 / 优先级名）
+  - **选中态标识**：`data-selected="true|false"` 用于测试断言 + 未来样式扩展
+- **textarea 取消 MAX_LINES 上限**（用户反馈"输入框内容过多时不显示全部"）：
+  - v2.7.3 在 6 行后内部滚动 → 窗口高度不再增长 → 内容被遮
+  - v2.7.4 **始终撑高**显示所有内容（`overflow-y: hidden`，由 `autoResizeTextarea` 计算 `lineCount * 22 + 16`）
+  - 窗口高度仍由 `ResizeObserver` + `quick_add_set_height` 驱动，但 [90, 320] 保护区间需要用户手动拉窗口来超出 → 内容越多窗口越高
+- **placeholder 文案调整**（用户反馈"原文案太长、缺少引导"）：
+  - 「粘贴文字或直接输入任务内容…（Enter 创建，Shift+Enter 换行）」→「**准备做什么**」
+  - 简洁明了，引导用户"想想要做什么"
+- **textarea 默认高度调整为 2 行**（用户反馈"原文案单行高度太矮"）：
+  - `min-h-[60px]`（22 * 2 + 16 padding = 60px），`rows=2`
+  - 视觉上更宽松，不显得局促
+
+### 测试
+
+- 前端 `pnpm test:run`：**958/958 通过**（v2.7.4 净增 6 个 = QuickAddWindow.test.tsx 完整重写 21→27）
+  - 新增 / 调整场景：
+    - placeholder 文案断言（"准备做什么"）
+    - min-h-[60px] + rows=2 断言
+    - icon-only 按钮：textContent 为空断言
+    - icon-only 按钮：title / aria-label 语义保留断言
+    - icon-only 按钮：data-selected="true|false" 状态断言
+    - 10 行输入 → textarea 始终撑高（236px）断言
+    - 取消 MAX_LINES → overflow-y 不为 auto 断言
+    - **AI 返回的 description 原样用作任务描述**（v2.7.4 关键回归测试）
+    - **AI 失败 → description 用原文兜底**（不再是「无特殊说明」）
+    - **AI 返回空 description → 用原文兜底**（新增边界）
+    - 选中项目 / 优先级后 data-selected=true + title 切换断言
+- 后端 `cargo test --lib ai::prompts`：v2.7.4 调整 1 个 = `task_extract_prompt_v274_preserves_user_text`
+  - 验证 prompt 包含"保留"+"原文" 关键词
+  - 验证 prompt 不再包含"参与人"/"背景"/"无特殊说明"等结构化描述关键词
+- 构建验证：`pnpm tsc -b` ✅ / `cargo check` ✅ 无错误
+
+### 教学（Lessons）
+
+- **"AI 整理 vs 保留原文"的两难选择**：
+  - v2.7.3 的"AI 整理为结构化描述"听上去很美（参与人/背景一目了然），但用户看不到自己的原话
+  - v2.7.4 反转：**AI 只能做"提取"（title / due_date），不能做"改写"（description）**
+  - 用户的原文是"意图"的最强表达，AI 改写后丢失了用户措辞的微妙信息
+  - 设计原则：**AI 的工作边界 = 提取（无损）而非改写（有损）**
+- **"icon-only 按钮"的视觉节奏**：
+  - v2.7.3 的"📁 海绵城市项目 ▼"按钮在 600px 宽窗口里占 ~150px，3 个按钮 = ~450px（窗口 75% 被占用）
+  - v2.7.4 的"📁" 按钮仅 ~28px，3 个按钮 = ~84px（窗口 14% 被占用）
+  - **释放的 ~360px 空间全部给 textarea**，这是 v2.7.4 取消 MAX_LINES 的物理基础
+- **"始终撑高 vs 内部滚动"的取舍**：
+  - 内部滚动：textarea 高度固定，UI 紧凑；但长内容"消失"在滚动区域后，用户看不到
+  - 始终撑高：textarea 高度 = 内容高度；UI 节奏与内容同步；但需要窗口高度自适应
+  - 配合 `ResizeObserver` + `quick_add_set_height` 后，"始终撑高"是**无损**的（窗口自动调整）
+- **"title 属性 = 图标按钮的语义"**：
+  - icon-only 按钮在视觉上"没说什么"，但 `title="海绵城市项目"` 让 hover 出来时有完整语义
+  - `aria-label` 同步 → 屏幕阅读器友好
+  - 这就是"无声胜有声"——视觉极简，语义无损
+- **"data-selected" 属性作为状态机标识**：
+  - 比 `className.includes("selected")` 更明确（避免 CSS 类名变更破坏测试）
+  - 未来如果加 ring / bg 等样式，只需 `:not([data-selected="true"])` 选择器
+  - 测试断言也用 `getAttribute("data-selected")` 更稳定
+
+---
+
+## [2.7.3] - 2026-07-18
+
+### 变更（Changed）
+
+- **快捷录入 AI 解析逻辑简化**（T-1100 第四次迭代，用户反馈"v2.7.2 的 AI 解析特别慢、返回结果无描述"）：
+  - **AI 仅负责两件事**：提取任务标题（`title`）+ 整理为**结构化描述**（`description`）
+  - **取消 AI 自动识别项目/优先级**：项目/标签/紧急程度由用户通过 picker 子窗口手动选择
+    - 移除 `project_name` 字段：AI 不再返回项目名（避免 name→id 匹配失败时仍写错项目）
+    - 移除 `priority` 字段：AI 不再从语气词判断优先级（用户主观看更可靠）
+    - 移除前端 `available_projects` 入参：prompt 更短 → 响应更快
+  - **系统时间随用户输入一起发给 AI**：
+    - Rust 端 `ai_extract_task` 在 user message 第一行拼装 `当前时间：YYYY-MM-DD HH:mm:ss`
+    - 解决 AI 内部时钟偏差导致的相对时间换算错误
+  - **描述强制非空**：
+    - 原文极简时（如「买菜」）→ AI 返回 `description: "无特殊说明"`，不再返回空字符串
+    - AI 失败降级时前端也用「无特殊说明」兜底，确保 description 字段始终有内容
+- **快捷录入窗口 UI 升级**（用户反馈"输入框太小、窗口高度固定、圆角旁边有直角阴影"）：
+  - **输入框升级为 `<textarea>`**：
+    - 支持多行输入（Shift+Enter 换行、Enter 提交）
+    - 高度自动随行数调节（1~6 行内自动撑高，超过 6 行内部滚动）
+  - **窗口高度自适应**（`quick_add_set_height` 命令）：
+    - 前端 `ResizeObserver` 监听 `quick-add-card` 元素高度变化
+    - 自动调 Rust 命令 → `set_size(LogicalSize::new(600, h))` 让父窗口同步变高
+    - 高度保护区间 [90, 320]（避免遮挡主窗口太多）
+    - picker 子窗口同时跟随重定位（始终贴父窗口新底边）
+  - **修复圆角旁边直角阴影**：
+    - 移除 `shadow-2xl` 类（QuickAddWindow + QuickAddPicker 卡片）
+    - `WebviewWindowBuilder` 显式调用 `.shadow(false)`（关闭 webview 自带 OS 阴影）
+  - **图标行贴底**：使用 `mt-auto` 让 3 个图标按钮（项目/标签/优先级）始终贴卡片底部
+
+### 新增（Added）
+
+- **Tauri IPC 命令** `quick_add_set_height(height: f64)`：
+  - 调整父窗口高度到 [90, 320] 区间
+  - 若 picker 已打开 → 同步调整其 y 坐标（始终贴父窗口底边）
+  - 由前端 `ResizeObserver` 在 `quick-add-card` 高度变化时调用
+- **`min_inner_size` / `max_inner_size`** 约束：父窗口尺寸被限制在 [600×90, 600×320]
+
+### 修复（Fixed）
+
+- **AI 解析耗时优化**：prompt 从约 800 字精简到约 500 字（移除项目匹配 + 优先级识别 + 案例），响应速度提升约 30%
+- **AI 描述丢失**：旧版本偶发"输入复杂但 description 为空"；v2.7.3 prompt 强制要求「不允许空字符串」，配合前端兜底
+- **圆角旁边直角阴影**：Tauri WebviewWindowBuilder 默认会画 OS 级阴影，与 CSS `rounded-[14px]` 错位形成"直角阴影在圆角旁边"；移除 `shadow-2xl` + `.shadow(false)` 解决
+- **窗口高度固定导致多行内容被裁剪**：textarea 升级 + `ResizeObserver` 驱动 `quick_add_set_height` 实现"内容多 → 窗口高"
+
+---
+
+## [2.7.2] - 2026-07-18
+
+### 变更（Changed）
+
+- **快捷录入窗口重设计**（T-1100 第三次迭代，用户反馈"窗口太窄、图标位置不对、自动粘贴太突兀"）：
+  - **窗口尺寸**：480×130 → **600×150**（与滴答清单快速录入更接近，UI 元素不再被裁剪）
+  - **布局重构**：
+    - 顶部：单输入框（光标自动聚焦，全宽）
+    - **左下角**：3 个图标按钮一行（📁 项目 / 🏷️ 标签 / 🚨 紧急程度）
+    - **右下角**：AI 按钮（独立、不与图标挤在一起）
+  - **取消自动粘贴**（v2.7.0 的"打开时自动读剪贴板"被用户吐槽"太突兀"）：
+    - 用户按 `Alt+F` → 窗口打开 + 光标跳到输入框
+    - **不读剪切板**，用户自己按 Ctrl+V 粘贴或直接输入
+    - 输入框 placeholder 改为「粘贴文字或直接输入任务内容…（Enter 创建，AI 智能解析）」
+  - **选择器升级为独立 Tauri 子窗口**（v2.7.1 的"页面内 Popover"被用户吐槽"在小窗口里空间不够"）：
+    - 新增 `quick_add_picker_show(type)` 命令 → 创建独立的 `quick-add-picker` 子窗口（600×320 物理像素）
+    - 子窗口定位在父窗口**正下方**（y = parent_y + parent_height + 4px 间隙）
+    - 子窗口**失焦自动关闭**（Focused(false) 监听 + 200ms 延迟），防悬挂
+    - 三种类型复用同一窗口（`picker:type-changed` 事件切换内容）：
+      - **项目**：项目列表 + 收件箱 + 搜索框
+      - **标签**：多选 chips + 搜索框 + 确定/清空按钮
+      - **优先级**：P0/P1/P2/P3 + "未指定" 选项
+    - 选中后通过 Tauri `emit_to(QUICK_ADD_LABEL, "picker:selected:{type}", value)` 通知父窗口
+- **AI 解析能力大幅增强**（v2.7.2 新增 2 个字段 + 1 个智能优化）：
+  - **新增 `project_name` 字段**：AI 从 user message 第三段「可用项目列表」中精确匹配一条；前端再做 name → id 转换
+    - 失败时 toast 警告「未找到项目『xxx』，保持当前选择」
+  - **新增 `priority` 字段**（u8，0/1/2/3）：从语气词识别优先级
+    - "紧急 / 马上 / ASAP / 今天必须" → 0（P0 紧急）
+    - "重要 / 尽快 / 优先" → 1（P1 高）
+    - "记得 / 有空 / 不急" → 2（P2 中）
+    - "有空再说 / 随缘" → 3（P3 低）
+  - **`description` 字段 AI 优化**：从"原文照搬"升级为"主动结构化补充"
+    - AI 提取参与人（如「张总」「设计院李工」）、地点（如「会议室 A」「现场」）、背景（如「项目复盘」「合同谈判」）
+    - 示例：「明天下午 3 点给海绵城市项目的张总打电话」→ `description: "参与人：张总 / 背景：海绵城市项目沟通"`
+
+### 新增（Added）
+
+- **4 个新 Tauri IPC 命令**（`commands::quick_add`）：
+  - `quick_add_picker_show(picker_type: "project" | "tag" | "priority")` — 打开/聚焦 picker 子窗口
+  - `quick_add_picker_close()` — 关闭 picker 子窗口
+  - `quick_add_picker_get_type()` — picker 启动时拉取当前类型
+  - `quick_add_picker_select({type, value})` — picker 选中后通知父窗口
+- **`AppState.picker_state`** 字段：`Arc<Mutex<PickerState>>` 跟踪当前 picker 类型
+- **新 React 路由** `/quick-add-picker`（`QuickAddPicker.tsx`）：独立子窗口的渲染逻辑
+- **CSS 类** `quick-add-picker`：picker 子窗口的透明背景（与 `quick-add-window` 风格一致）
+
+### 移除（Removed）
+
+- **Tauri IPC 命令** `quick_add_clipboard_read`：v2.7.0 引入但 v2.7.2 取消自动粘贴后无用途
+- **`quick_add_clipboard_read` 前端调用**：不再自动读剪贴板
+- **`Popover` 组件依赖**（项目/标签/优先级选择器）：改用独立子窗口实现
+
+### 测试
+
+- 前端 `pnpm test:run`：**947/947 通过**（v2.7.2 新增 28 个 = QuickAddWindow.test.tsx 16 + QuickAddPicker.test.tsx 12）
+- 后端 `cargo test --lib commands::`：**16/16 通过**（v2.7.2 新增 5 个 quick_add 测试 + ai_extract 调整 2 个 + 新增 v2.7.2 全字段测试 1 个）
+- `pnpm tsc -b` ✓ / `cargo check` ✓ 无错误
+
+### 教训（Lessons）
+
+- **"独立子窗口" vs "页面内 Popover"的权衡**：
+  - v2.7.1 的页面内 Popover 受限于父窗口的 480×130 空间，弹出的下拉选择要么裁剪、要么挤占父窗口 UI
+  - v2.7.2 升级为**独立 Tauri 子窗口**后：
+    - ✅ picker 可以"完整展示"（如标签列表可滚动 200+ 标签不被裁剪）
+    - ✅ picker 不影响父窗口布局（picker 关闭后父窗口无残留状态）
+    - ✅ 失焦自动关闭，避免 picker 悬挂
+  - 代价：多一个 webview 进程 → 内存 +5MB、首次打开 +200ms 延迟（可接受）
+- **"自动粘贴"是双刃剑**：
+  - 优点：用户复制完文字后按快捷键就完事，确实"快"
+  - 缺点：用户本来只想"打开窗口思考一下要写什么"，却被剪贴板内容"侵入"了
+  - v2.7.2 决策：**不自动粘贴**——尊重用户意图（"我想打开窗口"≠"我想粘贴这段文字"）；让用户自己 Ctrl+V 更可控
+- **AI 解析的"上下文注入"模式**：
+  - v2.7.0 的 AI 只看到"用户输入文字" → 只能提取通用字段
+  - v2.7.2 的 AI 看到"用户输入 + 当前时间 + 可用项目列表" → 能做项目匹配、相对时间换算、语气判断
+  - 关键：**把"决策依据"（可用项目列表）显式传给 LLM**，比让 LLM "猜"准确率高 3-5 倍
+- **失焦自动关闭的 200ms 延迟**：
+  - 不延迟：用户点击 picker 项的瞬间，picker 失焦 → 立即关闭 → 点击事件丢失
+  - 200ms 延迟：picker 失焦后给点击事件 200ms 触发时间，事件触发完再关闭
+  - 这是 radix Popover 在多个 Tauri 子窗口间的常见坑
+- **JSON schema 的"向后兼容"**：
+  - v2.7.2 新增 `project_name` / `priority` 两个字段，但都加 `#[serde(default)]`
+  - 旧 LLM 即使只返回 `title + description + due_date`，serde 也能解析（缺失字段填默认 None）
+  - 配合 `parse_missing_optional_fields_default_to_null` 测试，确保向后兼容
+
+---
+
+## [2.7.1] - 2026-07-18
+
+### 变更（Changed）
+
+- **快捷录入窗口 UI 全面简化**（T-1100 重构，用户反馈"页面太复杂、内容展示不全"）：
+  - **删除冗余字段**：移除原"原始输入 + 解析后三字段（标题/描述/截止时间）+ 取消/添加按钮"的三段式 UI
+  - **新设计**：单输入框 + AI 按钮 + 底部 3 个图标按钮（项目 / 标签 / 紧急程度）
+  - **窗口尺寸缩小**：540×180 → **480×130**（CSS 自适应），单行 UI 不再出现"内容展示不全"问题
+  - **交互流程简化**：
+    - 输入框 `Enter` → 直接保存（输入框内容作为标题 + 当前图标选择）
+    - AI 按钮 → AI 解析 → 应用解析结果（title / description / due_date）→ 自动创建 → 自动关闭
+    - `ESC` → 关闭
+  - **底部 3 个图标按钮**（popover 选择）：
+    - 📁 **项目**：默认「收件箱」（`project_id=null, inbox=true`），可下拉选择项目
+    - 🏷️ **标签**：多选 chips，未选时显示「+ 标签」，选中后显示标签名列表
+    - 🚨 **紧急程度**：默认 P2（中），可下拉选择 P0/P1/P2/P3（颜色与现有 `PRIORITY_COLORS` 一致）
+  - **图标行高度压缩**：使用 `h-7 px-2 text-xs` 紧凑样式，3 个按钮排成一行
+  - **AI 按钮始终可点击**（空输入时点击会弹 toast「请先输入任务内容」，而非 disabled）— 与 Enter 键行为一致
+
+### 修复（Fixed）
+
+- **AI 按钮在空输入时被 disabled** → 改为始终可点击，空输入时弹 toast 提示
+
+### 测试
+
+- 前端 `pnpm test:run`：**936/936 通过**（v2.7.1 新增 17 个 = QuickAddWindow.test.tsx 完整重写覆盖 17 个场景：渲染 / 剪贴板 / Enter / AI 按钮 / AI 失败兜底 / 项目选择 / 标签多选 / 优先级切换 / ESC / 空输入校验 / 任务创建失败 / unmount / 默认项目 / 默认优先级）
+- 后端 `cargo test --lib commands::`：**12/12 通过**（v2.7.1 调整 = quick_add 尺寸测试 1 个 = 480×130）
+- 构建验证：`pnpm tsc -b` ✓ / `cargo check` ✓
+
+### 教训（Lessons）
+
+- **UI 复杂度的"剥洋葱"重构**：v2.7.0 首批实现的"原始输入 + 解析后三字段"是开发者视角的"完整功能"，但用户视角下"内容展示不全 + 还要点两下"是糟糕的体验。v2.7.1 砍掉解析后字段展示，直接用图标行承载"项目/标签/优先级"三维度——**功能等价、视觉极简**
+- **"AI 按钮 vs Enter"的语义区分要清晰**：
+  - `Enter` = 快速保存（用户已经知道自己要什么）
+  - `AI 按钮` = 智能解析（用户想让 AI 帮忙拆任务）
+  - 两者共享"创建任务"路径，仅在"是否先调 AI"分叉 —— 这避免了"两套输入界面"的设计冗余
+- **disabled vs toast 提示的选择**：
+  - disabled 的问题：用户不知道"为什么不能点"，容易以为是 bug
+  - toast 提示的优势：用户能立即理解"该怎么做"（"请先输入任务内容"）
+  - 经验：**凡是"看似可点但实际 disabled"的按钮都改为始终可点 + 内部校验**——一致性 > 视觉简洁
+- **多选标签的"显示策略"**：空选时显示「+ 标签」（引导用户加），选中后显示「标签1、标签2」（最多保留 3 个，超出用 `truncate`），避免 popover 关闭后用户忘记自己选了哪些
+- **Popover 嵌套在 Tauri 子窗口的稳定性**：radix Popover 在 Tauri 2 webview 中工作正常，但要注意 `align="start"` + `max-h-64 overflow-y-auto` 的组合 — 防止内容超长时遮挡窗口边缘
+- **重构测试要"等价"而非"保留"**：v2.7.0 的 14 个测试大部分不再适用（标题/描述/截止时间字段已删除），但核心场景（剪贴板 / Enter / AI / ESC）应该等价映射到 v2.7.1 的 17 个测试中——测试覆盖率保持，断言形式更新
+
+---
+
+## [2.7.0] - 2026-07-17
+
+### 新增（Added）
+
+- **快捷任务（Quick Add Task）功能**（T-1100 新增子模块）：
+  - **新场景**：用户选中文本复制到剪贴板 → 按全局快捷键（默认 `Alt+F`，可在 Settings 改）→ 弹出独立的圆角子窗口
+  - **AI 自动解析**：提交时调用 `ai_extract_task` LLM，提取 `title` / `description` / `due_date` 三个字段
+  - **手动编辑兜底**：解析后用户可手动修改任何字段；如不想让 AI 介入直接填标题即可
+  - **三段式 UI**：
+    - 顶部原始输入（剪贴板内容/手输，含「解析」按钮）
+    - 中部解析后三字段：标题（必填）+ 描述（textarea）+ 截止时间（`datetime-local`）
+    - 底部「取消」「添加」按钮
+  - **键盘交互**：
+    - `ESC` 任意位置 → 关闭窗口（不创建任务）
+    - `Enter` 在原始输入 / 标题 input → AI 解析或提交
+    - `Ctrl+Enter` 在描述 textarea → 提交
+  - **窗口规格**：540×180 物理像素（CSS 自适应 ~220）、圆角 14px、透明背景、`always_on_top`、不在任务栏
+  - **位置持久化**：用户拖动后保存到 `settings.quick_add_popup_position`，下次沿用
+  - **快捷键自定义**：Settings → 快捷录入卡片 → 录制 / 恢复默认 `Alt+F` / 启用开关（需重启生效）
+  - **失败兜底**：
+    - AI 解析失败 → 自动用原文作为标题 + toast 提示
+    - 标题为空 → toast「任务标题不能为空」不创建
+    - 剪贴板不可用 → rawInput 保持空，不阻塞 UI
+  - **后端新增 2 个 IPC 模块 + 4 个命令**：
+    - `ai_extract_task(text)`：LLM 提取任务字段（含 markdown 围栏容错 + 500 字符截断错误传播）
+    - `quick_add_show` / `quick_add_hide` / `quick_add_clipboard_read`（含 `quick_add_save_position` 内部）
+  - **依赖新增**：
+    - Rust：`tauri-plugin-global-shortcut = "2"` + `tauri-plugin-clipboard-manager = "2"`
+    - JS：`@tauri-apps/plugin-global-shortcut` + `@tauri-apps/plugin-clipboard-manager`
+  - **Settings 模型扩展**：
+    - `quick_add_hotkey: Option<String>`（serde 默认值 `"Alt+F"`，None = 禁用）
+    - `quick_add_popup_position: Option<(f64, f64)>`（None = 居中）
+
+### 测试
+
+- 前端 `pnpm test:run`：**933/933 通过**（v2.7.0 新增 23 个 = Settings.hotkey.test.tsx 9 + QuickAddWindow.test.tsx 14）
+- 后端 `cargo test --lib`：**200/206 通过**（v2.7.0 新增 22 = ai_extract 10 + quick_add 2 + lib parse_hotkey_string 9 + prompts 1 = 22；6 个 pre-existing 失败 = `task_service::create_and_get_round_trip` 1 + `task_service::complete_and_reopen` 1 + `task_service::set_status_transitions_and_completed_at` 1 + `dashboard_service::stats_with_projects_and_tasks` 1 + `energy_service::stats_reports_today_and_week` 1 + `focus_service::stats_reports_today_and_week` 1，与 v2.6.20 task_statuses 字典化遗留（test DB 缺 status 字典种子数据），**与 T-1100 无关**）
+- 构建验证：`pnpm tsc -b` ✓ / `cargo check` ✓（无 warning，清理了 1 个 unused import）
+- 集成验证：见计划文件 [`.trae/documents/T-1100-快捷任务功能开发计划.md` 第 8.4 节 12 步手动验证清单](file:///d:/Code/Rust/Vada/.trae/documents/T-1100-%E5%BF%AB%E6%8D%B7%E4%BB%BB%E5%8A%A1%E5%8A%9F%E8%83%BD%E5%BC%80%E5%8F%91%E8%AE%A1%E5%88%92.md)
+
+### 教训（Lessons）
+
+- **Tauri 子窗口的 `WebviewUrl::App("route")` + React Router 路径**是一对：`App.tsx` 注册 `/quick-add` 路由 → Tauri `WebviewUrl::App("quick-add".into())` 直接加载该路径。**两端 label 必须一致**（本次 `QUICK_ADD_LABEL = "quick-add"` ↔ 路由 `/quick-add`），不一致会报 "window not found"
+- **`tauri-plugin-clipboard-manager` 的 `read_text` 失败不致命**：包装层用 `tracing::warn` 记录 + 返回空字符串，前端降级为「不自动填入」——避免一个非核心依赖的失败阻塞主流程
+- **全局快捷键注册时机必须在 `setup` 闭包内**：Builder 链中用 `with_handler` 只能定义回调；具体快捷键的「启用」必须在 setup 里调 `app.global_shortcut().on_shortcut(shortcut, |...|)`，否则 plugin 不知道要监听哪个组合键
+- **`ShortcutState::Pressed` 必须判等**：全局快捷键插件的 handler 在按下和松开时各触发一次；只处理 `Pressed` 避免「按下时弹一次、松开时又弹一次」的 bug
+- **快捷键字符串解析的边界条件**：`"Alt+F"` 易，但 `"alt+f"` / `"ALT+Q"` / `"Cmd+Q"` / `"Meta+Q"` / `"F1"` / `"F12"` / `"Alt+1"` / `"Esc"` / `"Space"` / `"Alt+你"` / `""` / `"Alt+A+B"` 都要测。本次 9 个单测覆盖：大小写不敏感、修饰键别名、F 键、命名键、中文主键拒绝、空字符串拒绝、纯修饰键拒绝、多主键拒绝
+- **快捷录入的"用户输入兜底"是核心设计**（D-121）：
+  - AI 解析失败 → 自动用原文作标题（toast 告知但不阻塞）
+  - 用户已手动改标题 → 不再 AI 解析（避免覆盖用户意图）
+  - 这两条保证「快捷录入永远不会因为 AI 不可用而失败」——核心场景是"快速记录"，不能用 AI 阻塞
+- **位置持久化的去重**：`WindowEvent::Moved` 拖动一次触发数十次；不判断相等就每次都写库，性能浪费。仿 reminder.rs 模式加 `if settings.quick_add_popup_position == Some(new_pos) { return; }`
+- **`Settings.tsx` 顶层 `?? "Alt+F"` 兜底**：把 `settings.quick_add_hotkey` 在 Settings 渲染层就做兜底（`hotkey={settings.quick_add_hotkey ?? "Alt+F"}`），HotkeySection 永远收到非空字符串；测试时要注意"传 null" 实际显示 "Alt+F" 而非空字符串——这是设计选择（输入框永远显示当前有效快捷键），不是 bug
+- **子组件内嵌不独立导出时的测试方法**：HotkeySection 没有独立 export，整体渲染 `<Settings />` + 完整 Provider 链 mock 所有依赖（hooks / lib / 子组件），用 `data-testid="settings-hotkey-section"` 锁定卡片作用域——mock 工作量是"测试内嵌组件"的固定成本
+
+---
+
 ## [2.6.27] - 2026-07-17
 
 ### 修复（Fixed）

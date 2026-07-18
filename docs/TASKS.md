@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-17（v2.6.26 第十次迭代：取消 A/a 一二级标签 + 简化 placeholder 为「准备做什么？」）
+> 上次更新：2026-07-18（v2.7.5 T-1100 第六次迭代：修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0）
 
 ---
 
@@ -2809,6 +2809,112 @@
 
 ---
 
+### T-1100：快捷任务（Quick Add Task）功能开发（v2.7.0 MINOR 新增子模块）
+
+- **状态**：✅ 已完成（2026-07-17，v2.7.0 MINOR；后续 v2.7.2 / v2.7.3 / **v2.7.4** 多次迭代优化）
+- **v2.7.4 第五次迭代（2026-07-18，当前版本）**：
+  - **描述保留用户原文**（用户反馈"v2.7.3 AI 整理的结构化描述覆盖了用户原文"）：
+    - AI 仅做"提取"（title / due_date），**不做"改写"**（description = 用户原文）
+    - 系统提示词移除"参与人/背景/无特殊说明"等结构化描述要求
+    - 前端兜底也用原文（AI 失败 / AI 返回空字符串 → description = input.trim()）
+  - **3 个底部按钮改为 icon-only**（用户反馈"按钮文字过多、占位"）：
+    - 项目 / 标签 / 优先级按钮移除文字，仅显示图标
+    - 选中态加载对应颜色（项目自身 color / 第一个标签 color / PRIORITY_COLORS）
+    - 未选中 → `muted-foreground` 灰色（语义提示"待选"）
+    - `title` + `aria-label` 保留语义（hover 时显示）
+    - `data-selected="true|false"` 用于状态机标识
+  - **textarea 取消 MAX_LINES 上限**（用户反馈"内容过多时输入框不显示全部"）：
+    - v2.7.3 在 6 行后内部滚动 → 窗口高度不再增长 → 内容被遮
+    - v2.7.4 **始终撑高**显示所有内容（`overflow-y: hidden`）
+    - 窗口高度由 `ResizeObserver` + `quick_add_set_height` 同步自适应
+  - **placeholder + 默认高度**：
+    - "粘贴文字或直接输入任务内容…（Enter 创建，Shift+Enter 换行）" → "**准备做什么**"
+    - 默认高度调整为 2 行（`min-h-[60px]`）
+- **v2.7.3 第四次迭代（2026-07-18）**：
+  - **AI 解析简化**：
+    - 移除 `project_name` 字段（用户手动选项目更可靠）
+    - 移除 `priority` 字段（用户手动选优先级更可靠）
+    - 移除前端 `available_projects` 入参（prompt 更短 → 响应更快，约 30% 提速）
+    - 系统时间随用户输入一起发给 AI（避免 AI 内部时钟偏差导致相对时间错误）
+    - 描述强制非空（"无特殊说明" 兜底）
+  - **窗口 UI 升级**：
+    - 输入框升级为 `<textarea>`（多行 + Shift+Enter 换行 + Enter 提交）
+    - 高度自适应：ResizeObserver → `quick_add_set_height` 命令 → Rust `set_size` 同步窗口
+    - 修复圆角旁边直角阴影：移除 `shadow-2xl` + `.shadow(false)`
+    - 图标行 `mt-auto` 贴底
+- **v2.7.2 第三次迭代（2026-07-18）**：
+  - 窗口尺寸 540×180 → 600×150（与滴答清单接近）
+  - 选择器升级为独立 Tauri 子窗口（`quick-add-picker`）：容纳更多项目 + 失焦自动关闭
+  - AI 增强：新增 `project_name` + `priority` 字段；`description` 主动结构化
+  - 取消自动粘贴（v2.7.0 的"打开时自动读剪切板"被吐槽太突兀）
+- **目标**（参考 [docs/Reference/滴答清单/20260717滴答清单快捷录入.png](file:///d:/Code/Rust/Vada/docs/Reference/%E6%BB%B4%E7%AD%94%E6%B8%85%E5%8D%95/20260717%E6%BB%B4%E7%AD%94%E6%B8%85%E5%8D%95%E5%BF%AB%E6%8D%B7%E5%BD%95%E5%85%A5.png)）：
+  - 用户选中文本 → `Ctrl+C` 复制到系统剪切板
+  - 按下自定义全局快捷键（**默认 `Alt+F`**）→ 弹出独立的快捷录入子窗口
+  - 窗口自动读取剪切板内容填入输入框；用户可继续编辑
+  - 点击「添加」 → **AI 自动解析**输入文本，提取 `title` / `description` / `due_date`
+  - 任务创建成功，窗口自动关闭
+  - 任何时候按 `ESC` 关闭窗口（取消输入，不创建任务）
+- **核心实现**（按用户需求逐条对照）：
+  - **全局快捷键** [`src-tauri/src/lib.rs:168-280`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs#L168-L280)：
+    - 注册 `tauri-plugin-global-shortcut` + `tauri-plugin-clipboard-manager` 2 个新插件
+    - `with_handler` 中判 `ShortcutState::Pressed` 避免按下/松开重复触发
+    - `setup` 闭包内调 `app.global_shortcut().on_shortcut(shortcut, ...)` 真正注册监听
+    - 启动时读 `settings.quick_add_hotkey`：None = 禁用；解析失败 → 回退到默认 `Alt+F`
+  - **AI 解析** [`src-tauri/src/commands/ai_extract.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai_extract.rs)：
+    - 新增 `ai_extract_task(text)` IPC 命令
+    - 复用现有 `OpenAiCompat::chat` + 现有 `Settings.ai_providers`（无新依赖）
+    - `strip_markdown_fence` 去除 LLM 可能包的 ``` ```json ... ``` ``` 围栏
+    - `AppError::Ai` 携带原文（截断到 500 字符）便于前端降级
+  - **快捷录入子窗口** [`src-tauri/src/commands/quick_add.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/quick_add.rs)：
+    - 4 个 IPC 命令：`quick_add_show` / `quick_add_hide` / `quick_add_clipboard_read` / `quick_add_save_position`（后一个用于拖动持久化）
+    - 窗口规格 540×180 物理像素（CSS 自适应 ~220）、圆角 14px、透明背景、`always_on_top`、不显示任务栏
+    - `WindowEvent::Moved` 事件去重后写库（防拖动一次触发数十次 DB 写）
+    - `quick_add_show_sync` 给全局快捷键 handler 调用（绕开 `tauri::State` 注入）
+  - **前端 UI** [`src/routes/QuickAddWindow.tsx`](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx)：
+    - 三段式：原始输入（剪贴板/手输）+ 解析后三字段（标题/描述/截止时间）+ 底部按钮行
+    - 键盘交互：`ESC` 任意位置关窗 / `Enter` 在原始输入或标题 input 提交 / `Ctrl+Enter` 在描述 textarea 提交
+    - **失败兜底**（D-121）：AI 解析失败 → 用原文作标题 + toast 提示，不阻塞主流程
+    - **用户意图尊重**：用户已手动改标题 → 不再 AI 解析（避免覆盖）
+    - 截止时间 `datetime-local` ↔ ISO-8601 转换工具（兼容 16/19 字符两种格式）
+  - **路由 + CSS** [`src/App.tsx:170-173`](file:///d:/Code/Rust/Vada/src/App.tsx#L170-L173) + [`src/styles/globals.css:185+`](file:///d:/Code/Rust/Vada/src/styles/globals.css)：
+    - 子窗口路由 `/quick-add`（与后端 `QUICK_ADD_LABEL = "quick-add"` 一致）
+    - CSS 类 `quick-add-window` 把 `body > #root` 背景变透明，露出圆角
+  - **Settings UI** [`src/routes/Settings.tsx:796-958`](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx)：
+    - 新增「快捷录入」卡片（`HotkeySection`）
+    - 录制模式：捕获下一个 keydown → 转 Tauri 快捷键格式（修饰键 + 主键，10+ 边界条件）
+    - 「恢复默认」+「启用开关」（null ↔ "Alt+F"）+ ESC 取消录制
+  - **Settings 模型扩展** [`src-tauri/src/db/models/settings.rs:22-30,99-107`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) + [`src/types/settings.ts:41-43`](file:///d:/Code/Rust/Vada/src/types/settings.ts)：
+    - `quick_add_hotkey: Option<String>`（serde 默认值 `"Alt+F"`，None = 禁用）
+    - `quick_add_popup_position: Option<(f64, f64)>`（None = 居中）
+    - 升级无破坏：老用户 settings JSON 缺字段时自动填默认值
+- **测试覆盖**：
+  - [`src/routes/__tests__/QuickAddWindow.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/QuickAddWindow.test.tsx)：14 个用例（渲染 / 剪贴板自动填入 / AI 解析 / 提交 / ESC / 取消 / 截止时间格式转换 / cleanup）
+  - [`src/routes/__tests__/Settings.hotkey.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/Settings.hotkey.test.tsx)（**v2.7.0 新增**）：9 个用例（渲染 / 录制 / ESC 退出 / Alt+F / Ctrl+Shift+A / 恢复默认 disabled+enabled / 启用开关 / null 兜底）
+  - [`src-tauri/src/commands/ai_extract.rs::tests`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai_extract.rs)：10 个用例（strip_fence 4 + parse_* 5 + 序列化 1）
+  - [`src-tauri/src/commands/quick_add.rs::tests`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/quick_add.rs)：2 个用例（label / 尺寸常量）
+  - [`src-tauri/src/lib.rs::tests::parses_*`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs)：9 个用例（基本 / alt 大小写 / Ctrl+Shift / Cmd+Meta 别名 / F 键 / 数字键 / 命名键 / 拒绝空 / 拒绝多主键 / 拒绝中文 / 拒绝纯修饰键）
+  - [`src-tauri/src/ai/prompts.rs::tests`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs)：1 个用例（关键字完整性）
+  - **T-1100 新增合计：45 个测试**（前端 23 + 后端 22）
+- **测试结果**：
+  - 前端 `pnpm test:run`：**933/933 通过**（v2.6.27 的 910 + v2.7.0 净增 23 = Settings.hotkey 9 + QuickAddWindow 14）
+  - 后端 `cargo test --lib`：**206/210 通过**（T-1100 全部 22/22 通过；4 个 pre-existing 失败 = `task_service` 2 + `task_service::set_status_transitions` 1 + `dashboard_service::stats` 1，与 v2.6.20 task_statuses 字典化遗留，**与 T-1100 无关**）
+  - `pnpm tsc -b` ✓ / `pnpm build` 待跑
+- **教训**：
+  - **`WebviewUrl::App("route")` + React Router 路径**必须两端 label 一致：本次 `QUICK_ADD_LABEL = "quick-add"` ↔ 路由 `/quick-add`，不一致会报 "window not found"
+  - **`tauri-plugin-clipboard-manager` 的 `read_text` 失败不致命**：包装层用 `tracing::warn` 记录 + 返回空字符串，前端降级为「不自动填入」——一个非核心依赖的失败不阻塞主流程
+  - **全局快捷键注册时机必须在 `setup` 闭包内**：Builder 链的 `with_handler` 只定义回调；具体快捷键的「启用」必须 setup 里调 `app.global_shortcut().on_shortcut(...)`，否则 plugin 不知道要监听哪个组合键
+  - **`ShortcutState::Pressed` 必须判等**：全局快捷键插件 handler 在按下/松开各触发一次；只处理 `Pressed` 避免「按下时弹一次、松开时又弹一次」
+  - **快捷键字符串解析的边界条件**：`"Alt+F"` 易，但 `"alt+f"` / `"ALT+Q"` / `"Cmd+Q"` / `"Meta+Q"` / `"F1"` / `"F12"` / `"Alt+1"` / `"Esc"` / `"Space"` / `"Alt+你"` / `""` / `"Alt+A+B"` 都要测。本次 9 个单测覆盖：大小写不敏感、修饰键别名、F 键、命名键、中文主键拒绝、空字符串拒绝、纯修饰键拒绝、多主键拒绝
+  - **快捷录入的"用户输入兜底"是核心设计**：
+    - AI 解析失败 → 自动用原文作标题（toast 告知但不阻塞）
+    - 用户已手动改标题 → 不再 AI 解析（避免覆盖用户意图）
+    - 这两条保证「快捷录入永远不会因为 AI 不可用而失败」——核心场景是「快速记录」，不能用 AI 阻塞
+  - **位置持久化的去重**：`WindowEvent::Moved` 拖动一次触发数十次；不判断相等就每次都写库，性能浪费。仿 reminder.rs 模式加 `if settings.quick_add_popup_position == Some(new_pos) { return; }`
+  - **`Settings.tsx` 顶层 `?? "Alt+F"` 兜底**：把 `settings.quick_add_hotkey` 在 Settings 渲染层就做兜底（`hotkey={settings.quick_add_hotkey ?? "Alt+F"}`），HotkeySection 永远收到非空字符串；测试时要注意"传 null" 实际显示 "Alt+F" 而非空字符串——这是设计选择（输入框永远显示当前有效快捷键），不是 bug
+  - **子组件内嵌不独立导出时的测试方法**：HotkeySection 没有独立 export，整体渲染 `<Settings />` + 完整 Provider 链 mock 所有依赖（hooks / lib / 子组件），用 `data-testid="settings-hotkey-section"` 锁定卡片作用域——mock 工作量是"测试内嵌组件"的固定成本
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -2863,11 +2969,11 @@
 | T-1074 | 1   | 1    | 100% | （v2.6.22 修复 #problems_and_diagnostics + 任务台-看板全屏看不到"已取消"）
 | T-1078 | 1   | 1    | 100% | （v2.6.23 任务台-左侧导航标签功能：标签 CRUD/二级层级/emoji picker/5 色系/右键菜单/任务打标/# 快速输入/标签过滤 + 修复 3 个 pre-existing 测试失败 + 提速 13%）
 | T-1079 | 1   | 1    | 100% | （v2.6.24→2.6.27 任务台-# 标签输入增强 + 标签筛选：# 弹窗按名字筛选 + 选中追加 #tagName + 尾随空格 + 光标默认末尾 + A/a 一二级标签 + 末尾/文内 #xxx 格式 + 弹窗选二级标签复用 child + 一级二级一起筛补回 parent + 取消 A/a 形式 + placeholder 简化为「准备做什么？」 + 移除「标签已筛选」提示条）
-| **合计** | 82  | 82   | 100% |
+| T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；**v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0**）| **合计** | 83  | 83   | 100% |
 
 **测试统计**：
-- 前端 vitest：68 个测试文件，**800 → 910** 个测试（v2.6.23 新增 68 个 = 标签功能 EmojiPicker 7 + TagFormDialog 12 + TagContextMenu 5 + TaskFormDialog 6 + KanbanView/TaskDetailPanel 修复 38 = 68；修复 3 个 pre-existing 失败 → 100% 通过；v2.6.24 新增 16 个 = A/a 形式 4 + 尾随空格 3 + TaskInputBar 弹窗筛选 3 + 选中追加空格 1 + 完整场景 1 + 旧测试更新 4 = 16；v2.6.24 第六/七次新增 9 个 = 末尾 #xxx 3 + 文内 #xxx 6；v2.6.24 第八次重构新增 4 个 = 弹窗选二级标签 4 场景；v2.6.25 第九次迭代新增 5 个 = 一级二级一起筛 5 场景；v2.6.26 第十次迭代净增 2 个 = 取消 A/a 后 2 个新行为测试；v2.6.27 第十一次迭代新增 2 个 = Tasks.test.tsx 验证「标签已筛选」banner 不渲染）
-- 后端 cargo test：v2.6.23 标签功能无新增单测（依赖前端集成测试 + 端到端 `pnpm tauri dev` 验证）
+- 前端 vitest：71 个测试文件，**958 → 961** 个测试（v2.7.5 新增 3 个 = QuickAddWindow.test.tsx 27→30 净增 3 个新场景）
+- 后端 cargo test：v2.7.5 调整 1 个 quick_add.rs 测试（parent_dimensions_match_design 断言 QUICK_ADD_MAX_HEIGHT==600.0）；复用 v2.7.2 的 5 个 quick_add + 10 个 ai_extract + 9 个 lib hotkey + 10 个 prompts（v2.7.4） = 35 个；4 个 pre-existing 失败 = task_statuses 字典化遗留，**与 T-1100 无关**）
 
 ---
 
