@@ -513,9 +513,11 @@ export function QuickAddWindow() {
             >
               {parsing ? (
                 // v2.7.9：图标 h-3.5 w-3.5 → h-5 w-5
-                <Loader2 className="h-5 w-5 animate-spin" />
+                // v2.7.10：AI 操作中加 text-yellow-500（视觉醒目）
+                <Loader2 className="h-5 w-5 animate-spin text-yellow-500" />
               ) : (
-                <Sparkles className="h-5 w-5" />
+                // v2.7.10：AI 智能解析图标改黄色（text-yellow-500）
+                <Sparkles className="h-5 w-5 text-yellow-500" />
               )}
             </Button>
 

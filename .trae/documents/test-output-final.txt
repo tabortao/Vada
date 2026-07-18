@@ -1,0 +1,322 @@
+﻿Already up to date
+Done in 52ms using pnpm v11.5.1
+pnpm.exe : $ vitest run
+At C:\Users\yaole\AppData\Local\pnpm\bin\pnpm.ps1:14 char:3
++   & "$basedir/../global/v11/5cfc-19e8d5eaf08/node_modules/@pnpm/exe/p ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ($ vitest run:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+[7m[1m[36m RUN [39m[22m[27m [36mv2.1.0[39m [90mD:/Code/Rust/Vada[39m
+
+ [32m✓[39m src/lib/__tests__/calendarGrid.test.ts [2m ([22m[2m68 tests[22m[2m)[22m[90m 44[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/tags.test.ts [2m ([22m[2m50 tests[22m[2m)[22m[90m 26[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/report.test.ts [2m ([22m[2m74 tests[22m[2m)[22m[90m 40[2mms[22m[39m
+[90mstderr[2m | src/routes/__tests__/Dashboard.test.tsx[2m > [22m[2mDashboard route - v2.6.19 单屏布局 + 区域点击跳转 + 周报对接
+[2m > [22m[2m默认渲染 TopBar + 4 个 StatCard + 中部两栏 + 紧凑 EnergyPanel[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/routes/__tests__/Dashboard.test.tsx [2m ([22m[2m15 tests[22m[2m)[22m[33m 762[2mms[22m[39m
+ [32m✓[39m src/routes/__tests__/Settings.hotkey.test.tsx [2m ([22m[2m13 tests[22m[2m)[22m[33m 699[2mms[22m[39m
+[90mstderr[2m | src/components/features/tasks/__tests__/CompletedTaskSection.test.tsx[2m > [22m[2mCompletedTaskSec
+tion[2m > [22m[2m默认展开：渲染标题 + 计数 + 任务列表[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+[90mstderr[2m | src/components/features/tasks/__tests__/KanbanView.test.tsx[2m > [22m[2mKanbanView[2m > [22m[2m
+渲染 5 个列标题（v2.6.22：默认窗口下隐藏已取消，自定义 todo 列追加）[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/components/features/calendar/__tests__/CalendarWeekView.test.tsx [2m ([22m[2m52 tests[22m[2m)[22m[33m 2966[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/CompletedTaskSection.test.tsx [2m ([22m[2m12 tests[22m[2m)[22m[33m 1719[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/TaskInputBar.test.tsx [2m ([22m[2m28 tests[22m[2m)[22m[33m 2468[2mms[22m[39m
+ [32m✓[39m src/routes/__tests__/QuickAddWindow.test.tsx [2m ([22m[2m50 tests[22m[2m)[22m[33m 3095[2mms[22m[39m
+[90mstderr[2m | src/routes/__tests__/ProjectDetail.test.tsx[2m > [22m[2mProjectDetail - 项目-任务 Tab 5 状态分组（v2.6.22 T
+-1073）[2m > [22m[2m渲染 5 个标准状态列 + 自定义状态列（6 个列）[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/routes/__tests__/ProjectDetail.test.tsx [2m ([22m[2m9 tests[22m[2m)[22m[33m 3031[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/KanbanView.test.tsx [2m ([22m[2m18 tests[22m[2m)[22m[33m 3694[2mms[22m[39m
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mrend
+ers task info with 中文逗号时间格式[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mrend
+ers reminder time with deep blue color (text-blue-800)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mrend
+ers Bell SVG icon with h-5 w-5 in deep blue color (v2.6.7 SVG 图标)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mrend
+ers icon inside the header next to time text (v2.6.7 图标在时间左侧)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mrend
+ers tomorrow with 中文逗号 for next-day reminder[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mcomp
+letes the task and dismisses popup when clicking 完成[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mtogg
+les sub_task when sub_task_id is present[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2m'完成'
+ button has no Check icon (v2.6.8 取消 ✓ 图标)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2m'稍后提
+醒' button calls reminder_show_snooze (v2.6.8 独立弹窗)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2m'稍后提
+醒' passes sub_task_id to reminder_show_snooze (v2.6.8)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2m'稍后提
+醒' button does not show in-popup floating menu (v2.6.8 浮动菜单转移到独立窗口)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mdism
+isses popup when clicking self-drawn close button[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2mtask
+ title is rendered in middle area (v2.6.8 中间区域显示任务名)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+[90mstderr[2m | src/routes/__tests__/ReminderPopup.test.tsx[2m > [22m[2mReminderPopup (v2.6.8)[2m > [22m[2m'完成'
+ and '稍后提醒' buttons are NOT in header (v2.6.8 按钮在底部)[22m[39m
+Not implemented: HTMLMediaElement's play() method
+
+ [32m✓[39m src/routes/__tests__/ReminderPopup.test.tsx [2m ([22m[2m16 tests[22m[2m)[22m[33m 670[2mms[22m[39m
+ [32m✓[39m src/components/features/calendar/__tests__/CalendarMonthView.test.tsx [2m ([22m[2m18 tests[22m[2m)[22m[33m 2258[2mms[22m[39m
+[90mstderr[2m | src/components/features/tasks/__tests__/TaskDetailPanel.test.tsx[2m > [22m[2mTaskDetailPanel[2m >
+ [22m[2mtask 为 null 时不渲染[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/routes/__tests__/SnoozePopup.test.tsx [2m ([22m[2m14 tests[22m[2m)[22m[33m 532[2mms[22m[39m
+ [32m✓[39m src/components/features/calendar/__tests__/CalendarYearView.test.tsx [2m ([22m[2m19 tests[22m[2m)[22m[33m 2865[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/TaskDetailPanel.test.tsx [2m ([22m[2m12 tests[22m[2m)[22m[33m 2445[2mms[22m[39m
+ [32m✓[39m src/hooks/__tests__/useReports.test.tsx [2m ([22m[2m5 tests[22m[2m)[22m[90m 147[2mms[22m[39m
+ [32m✓[39m src/routes/__tests__/Tasks.test.tsx [2m ([22m[2m7 tests[22m[2m)[22m[33m 2000[2mms[22m[39m
+[90mstderr[2m | src/routes/__tests__/Tasks.test.tsx[2m > [22m[2mTasks route - 任务详情面板集成[2m > [22m[2m默认渲染 TopBar 
++ 输入栏 + 任务列表（按项目分组）[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/components/features/calendar/__tests__/CalendarAgendaView.test.tsx [2m ([22m[2m15 tests[22m[2m)[22m[33m 1444[2mms[22m[39m
+ [32m✓[39m src/components/features/projects/__tests__/ProjectNotesPanel.test.tsx [2m ([22m[2m9 tests[22m[2m)[22m[33m 966[2mms[22m[39m
+ [32m✓[39m src/components/features/attachments/__tests__/AttachmentPanel.test.tsx [2m ([22m[2m11 tests[22m[2m)[22m[33m 1779[2mms[22m[39m
+ [32m✓[39m src/routes/__tests__/FloatingBall.test.tsx [2m ([22m[2m10 tests[22m[2m)[22m[33m 1598[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/filter.test.ts [2m ([22m[2m26 tests[22m[2m)[22m[90m 33[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/search.test.ts [2m ([22m[2m11 tests[22m[2m)[22m[90m 14[2mms[22m[39m
+[90mstderr[2m | src/components/features/tasks/__tests__/TaskFormDialog.test.tsx[2m > [22m[2mTaskFormDialog（v2.6.23
+ T-1078.3 标签编辑）[2m > [22m[2m编辑模式：渲染标签行 + 初始化 tag_ids[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/components/ui/__tests__/ConfirmDialog.test.tsx [2m ([22m[2m11 tests[22m[2m)[22m[33m 1524[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/groupByWeekProject.test.ts [2m ([22m[2m12 tests[22m[2m)[22m[90m 29[2mms[22m[39m
+ [32m✓[39m src/components/features/backup/__tests__/BackupPanel.test.tsx [2m ([22m[2m15 tests[22m[2m)[22m[33m 418[2mms[22m[39m
+[90mstderr[2m | src/components/layout/__tests__/PrimaryNav.test.tsx[2m > [22m[2mPrimaryNav[2m > [22m[2m渲染窄导航容器 
++ Logo[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/components/features/tasks/__tests__/TaskFormDialog.test.tsx [2m ([22m[2m6 tests[22m[2m)[22m[33m 2776[2mms[22m[39m
+[90mstderr[2m | src/routes/__tests__/Reports.test.tsx[2m > [22m[2mReports page (v2.5.0 dual-panel)[2m > [22m[2m
+renders TopBar + 4 report tabs + templates tab[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+[90mstderr[2m | src/routes/__tests__/Calendar.test.tsx[2m > [22m[2mCalendar route - 4 视图切换 (v2.6.12)[2m > [22m[
+2m默认渲染月视图（CalendarViewSwitcher 高亮月视图）[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/components/features/reports/__tests__/TemplateManagerTab.test.tsx [2m ([22m[2m11 tests[22m[2m)[22m[33m 4883[2mms[22m[39m
+ [32m✓[39m src/components/layout/__tests__/PrimaryNav.test.tsx [2m ([22m[2m12 tests[22m[2m)[22m[33m 854[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/AutoGenerateButton.test.tsx [2m ([22m[2m9 tests[22m[2m)[22m[33m 1056[2mms[22m[39m
+ [32m✓[39m src/routes/__tests__/Calendar.test.tsx [2m ([22m[2m9 tests[22m[2m)[22m[33m 2393[2mms[22m[39m
+[90mstderr[2m | src/components/features/search/__tests__/GlobalSearch.test.tsx[2m > [22m[2mGlobalSearch[2m > [22
+m[2mopen=false 不渲染[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/routes/__tests__/Reports.test.tsx [2m ([22m[2m10 tests[22m[2m)[22m[33m 3624[2mms[22m[39m
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/ 渲染工作台（Dashboard）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstderr[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/ 渲染工作台（Dashboard）[22m[3
+9m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/tasks 渲染任务台（Tasks）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/projects 渲染项目（Projects）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/projects/:id 渲染项目详情（ProjectDetail）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/calendar 渲染日历（Calendar）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2mv2.6.17：/library 不再渲染（被通配符重定向到工作台）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/review 渲染复盘（Review）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/reports 渲染报告（Reports）—— 不重定向到工作台[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/settings 渲染个人设置（Settings）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/ai 重定向到 / （Navigate to Dashboard）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m/floating-ball 渲染悬浮球（FloatingBall，不走 AppShell）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+[90mstdout[2m | src/__tests__/App.routes.test.tsx[2m > [22m[2mApp routes[2m > [22m[2m未知路径 /nonexistent 重定向到 / （通配兜底）[22m[39m
+[reminder] 开始监听 reminder:due 事件
+
+ [32m✓[39m src/__tests__/App.routes.test.tsx [2m ([22m[2m12 tests[22m[2m)[22m[33m 486[2mms[22m[39m
+ [32m✓[39m src/components/features/search/__tests__/GlobalSearch.test.tsx [2m ([22m[2m10 tests[22m[2m)[22m[33m 1629[2mms[22m[39m
+ [32m✓[39m src/components/features/focus/__tests__/FreeTimer.test.tsx [2m ([22m[2m9 tests[22m[2m)[22m[33m 334[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/format.test.ts [2m ([22m[2m24 tests[22m[2m)[22m[90m 43[2mms[22m[39m
+[90mstderr[2m | src/components/features/projects/__tests__/TaxonomyManageDialog.test.tsx[2m > [22m[2mTaxonomyManag
+eDialog[2m > [22m[2m恢复默认需要确认[22m[39m
+Warning: An update to TaxonomyManageDialog inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link
+/wrap-tests-with-act
+    at TaxonomyManageDialog (D:\Code\Rust\Vada\src\components\features\projects\TaxonomyManageDialog.tsx:17:33)
+    at Demo (D:\Code\Rust\Vada\src\components\features\projects\__tests__\TaxonomyManageDialog.test.tsx:27:17)
+
+ [32m✓[39m src/components/features/reports/__tests__/ReportViewer.test.tsx [2m ([22m[2m8 tests[22m[2m)[22m[33m 628[2mms[22m[39m
+ [32m✓[39m src/components/features/projects/__tests__/TaxonomyManageDialog.test.tsx [2m ([22m[2m10 tests[22m[2m)[22m[33m 1346[2mms[22m[39m
+ [32m✓[39m src/components/features/focus/__tests__/PomodoroTimer.test.tsx [2m ([22m[2m9 tests[22m[2m)[22m[90m 245[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/ai_context.test.ts [2m ([22m[2m8 tests[22m[2m)[22m[90m 18[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/ReportEditor.test.tsx [2m ([22m[2m7 tests[22m[2m)[22m[33m 1277[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/FilterSelector.test.tsx [2m ([22m[2m10 tests[22m[2m)[22m[33m 2922[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/ReportList.test.tsx [2m ([22m[2m8 tests[22m[2m)[22m[33m 405[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/projectColors.test.ts [2m ([22m[2m24 tests[22m[2m)[22m[90m 15[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/ReportHistoryPanel.test.tsx [2m ([22m[2m5 tests[22m[2m)[22m[33m 803[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/sort.test.ts [2m ([22m[2m13 tests[22m[2m)[22m[90m 11[2mms[22m[39m
+ [32m✓[39m src/stores/__tests__/taxonomy.test.ts [2m ([22m[2m13 tests[22m[2m)[22m[90m 16[2mms[22m[39m
+ [32m✓[39m src/components/features/payments/__tests__/PaymentSection.test.tsx [2m ([22m[2m5 tests[22m[2m)[22m[33m 461[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/markdown.test.ts [2m ([22m[2m13 tests[22m[2m)[22m[90m 227[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/ReportPreview.test.tsx [2m ([22m[2m11 tests[22m[2m)[22m[33m 561[2mms[22m[39m
+ [32m✓[39m src/components/features/review/__tests__/DailyReviewSection.test.tsx [2m ([22m[2m7 tests[22m[2m)[22m[33m 339[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/review.test.ts [2m ([22m[2m14 tests[22m[2m)[22m[90m 13[2mms[22m[39m
+ [32m✓[39m src/components/features/energy/__tests__/EnergyPanel.test.tsx [2m ([22m[2m8 tests[22m[2m)[22m[33m 717[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/noteContent.test.ts [2m ([22m[2m11 tests[22m[2m)[22m[90m 13[2mms[22m[39m
+ [32m✓[39m src/components/features/focus/__tests__/FocusStatsCard.test.tsx [2m ([22m[2m6 tests[22m[2m)[22m[90m 285[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/PeriodRangePicker.test.tsx [2m ([22m[2m8 tests[22m[2m)[22m[90m 170[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/TagBadgeList.test.tsx [2m ([22m[2m6 tests[22m[2m)[22m[90m 183[2mms[22m[39m
+[90mstderr[2m | src/routes/__tests__/Review.test.tsx[2m > [22m[2mReview page[2m > [22m[2mrenders title and all 
+4 review-type tabs[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/routes/__tests__/Review.test.tsx [2m ([22m[2m5 tests[22m[2m)[22m[33m 957[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/PlaceholderPicker.test.tsx [2m ([22m[2m6 tests[22m[2m)[22m[33m 319[2mms[22m[39m
+ [32m✓[39m src/components/features/calendar/__tests__/CalendarViewSwitcher.test.tsx [2m ([22m[2m7 tests[22m[2m)[22m[33m 730[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/SortSelector.test.tsx [2m ([22m[2m6 tests[22m[2m)[22m[33m 1285[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/ViewSwitcher.test.tsx [2m ([22m[2m6 tests[22m[2m)[22m[33m 863[2mms[22m[39m
+ [32m✓[39m src/lib/__tests__/floatingBall.test.ts [2m ([22m[2m4 tests[22m[2m)[22m[90m 12[2mms[22m[39m
+ [32m✓[39m src/components/features/payments/__tests__/OverduePaymentsCard.test.tsx [2m ([22m[2m4 tests[22m[2m)[22m[90m 120[2mms[22m[39m
+[90mstderr[2m | src/components/features/payments/__tests__/OverduePaymentsCard.test.tsx[2m > [22m[2mOverduePayment
+sCard[2m > [22m[2mrenders empty state when no overdue[22m[39m
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. Y
+ou can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/u
+pgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+ [32m✓[39m src/components/features/energy/__tests__/EnergyChart.test.tsx [2m ([22m[2m3 tests[22m[2m)[22m[90m 123[2mms[22m[39m
+ [32m✓[39m src/components/features/tasks/__tests__/TagBadge.test.tsx [2m ([22m[2m5 tests[22m[2m)[22m[90m 235[2mms[22m[39m
+ [32m✓[39m src/components/features/energy/__tests__/EnergySlider.test.tsx [2m ([22m[2m6 tests[22m[2m)[22m[90m 170[2mms[22m[39m
+ [32m✓[39m src/test/smoke.test.ts [2m ([22m[2m2 tests[22m[2m)[22m[90m 9[2mms[22m[39m
+ [32m✓[39m src/components/features/reports/__tests__/ProjectScopePicker.test.tsx [2m ([22m[2m3 tests[22m[2m)[22m[33m 506[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m70 passed[39m[22m[90m (70)[39m
+[2m      Tests [22m [1m[32m973 passed[39m[22m[90m (973)[39m
+[2m   Start at [22m 22:54:07
+[2m   Duration [22m 40.35s[2m (transform 8.64s, setup 53.43s, collect 47.73s, tests 71.33s, environment 206.69s, prepare 19.97s)[22m
+

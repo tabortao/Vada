@@ -6,6 +6,65 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.7.10] - 2026-07-18
+
+### 修复（Fixed）
+
+- **项目管理页「新建项目」按钮尺寸对齐日历页「新建任务」**（用户反馈"项目管理页面'新建项目'按钮大小需要和日历页面'新建任务'按钮大小保存一致"）：
+  - **根因**：[src/routes/Projects.tsx](file:///d:/Code/Rust/Vada/src/routes/Projects.tsx) 两处「新建项目」按钮（`L130-138` 顶部 TopBar 右侧 + `L152-161` Empty CTA）无 `size="sm"`，Plus 图标 `h-4 w-4 mr-1`，与 [src/routes/Calendar.tsx:199-202](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx#L199-L202) 的 `size="sm"` + `h-3.5 w-3.5` 视觉不一致
+  - **修复**（[src/routes/Projects.tsx:130-140](file:///d:/Code/Rust/Vada/src/routes/Projects.tsx#L130-L140) + `L153-164`）：
+    - 两处 `<Button>` 统一加 `size="sm"`
+    - Plus 图标：`h-4 w-4 mr-1` → `h-3.5 w-3.5`（与 Calendar 完全一致）
+    - 顶部按钮新增 `data-testid="projects-new-btn"`；Empty CTA 新增 `data-testid="projects-empty-new-btn"`（便于后续测试）
+
+### 变更（Changed）
+
+- **快捷录入窗口 AI 智能解析图标改用黄色**（用户反馈"快捷录入页面，AI智能解析图标需要为黄色"）：
+  - **改动**（[src/routes/QuickAddWindow.tsx:514-521](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L514-L521)）：
+    - `Sparkles`：`h-5 w-5` → `h-5 w-5 text-yellow-500`
+    - `Loader2`（解析中状态）：`h-5 w-5 animate-spin` → `h-5 w-5 animate-spin text-yellow-500`
+    - 两者保持颜色一致，明确"AI 操作中"语义
+
+- **设置页重构为侧边栏布局**（用户反馈"设置页面设置侧边栏，点击标题进入各个页面的设置，这样更清楚明了些"）：
+  - **根因**：[src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 974 行单列 Card 列表，用户需长滚动才能切换设置项，找不到入口
+  - **重构**（[src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx)）：
+    - **拆分**：974 行 → 主组件 124 行（侧边栏 + 路由）；7 个分类卡片 + SettingsSidebar 抽到 [src/components/features/settings/](file:///d:/Code/Rust/Vada/src/components/features/settings/) 独立文件
+    - **布局**：`flex` 容器 → 左侧 200px 固定侧边栏（图标 + 文字 + active 高亮） + 右侧 ScrollArea 主内容区
+    - **状态**：选中分类用 `useState<SettingsCategory>("data-backup")`，无路由变化（最简）
+  - **7 个分类**：数据与备份 / AI 配置 / 任务状态 / 专注计时 / 快捷录入 / 通知 / 外观
+  - **新文件**（9 个）：
+    - [src/components/features/settings/index.ts](file:///d:/Code/Rust/Vada/src/components/features/settings/index.ts)（30 行）：统一导出
+    - [src/components/features/settings/SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx)（80 行）：7 分类侧边栏导航
+    - [src/components/features/settings/DataBackupSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/DataBackupSection.tsx)（100 行）：数据目录 + 备份与恢复占位
+    - [src/components/features/settings/AISection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/AISection.tsx)（270 行）：AI 供应商管理（内部拆 3 个子组件）
+    - [src/components/features/settings/TaskStatusSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/TaskStatusSection.tsx)（80 行）：任务状态字典
+    - [src/components/features/settings/FocusSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/FocusSection.tsx)（100 行）：番茄钟时长
+    - [src/components/features/settings/HotkeySection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/HotkeySection.tsx)（160 行）：全局快捷键（保留所有 data-testid）
+    - [src/components/features/settings/NotificationSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/NotificationSection.tsx)（50 行）：桌面通知开关
+    - [src/components/features/settings/AppearanceSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/AppearanceSection.tsx)（110 行）：主题与主色
+  - **保留行为**（向后兼容）：
+    - `data-testid` 全部保留（特别是 `settings-hotkey-section` / `hotkey-input` / `hotkey-record-btn` / `hotkey-cancel-record` / `hotkey-record-hint` / `hotkey-reset-btn` / `hotkey-enabled-switch`）
+    - "备份与恢复"占位 Card 保留（并入"数据与备份"分类）
+    - 测试 helper 新增 `renderSettingsAndOpenHotkey()`（先点击"快捷录入"分类再断言）→ 9 个 hotkey 测试零修改通过
+
+- **设置页取消「报告占位符说明」卡片**（用户明确要求）：
+  - **删除**：[src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 旧 L957-1019 的 `PlaceholderSection` 子组件 + `Placeholder` 接口 + Card 调用
+  - **影响**：M4 阶段报告模块的 `{{placeholder}}` 用法不变（占位符 API 在后端 `ai_placeholders_list` 命令仍可用），仅 UI 不再展示说明
+
+- **设置页取消「AI 隐私模式」开关**（用户明确要求）：
+  - **删除**：[src/components/features/settings/AISection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/AISection.tsx) 旧 L581-593 整段 JSX
+  - **保留**：[src/types/settings.ts](file:///d:/Code/Rust/Vada/src/types/settings.ts) `ai_privacy_mode` 字段保留（数据库 schema 不变，老用户数据兼容）
+  - **影响**：UI 不再展示该开关；用户无法改写此值；`AISection.onChange` 签名简化为 `(providers, activeAi) => void`（去掉第 3 个 privacyMode 参数）
+
+### 验证
+
+- ✅ 前端测试：`Settings.hotkey.test.tsx` **13/13 通过**（9 hotkey 零修改 + 4 新增侧边栏测试），`QuickAddWindow.test.tsx` **50/50 通过**（49 现有 + 1 新增 v2.7.10 yellow 测试）
+- ✅ `pnpm tsc -b` 通过
+- ✅ `cargo check` 通过
+- ✅ 版本号同步：`tauri.conf.json` 2.7.9 → 2.7.10，[Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 2.7.9 → 2.7.10
+
+---
+
 ## [2.7.9] - 2026-07-18
 
 ### 新增（Added）

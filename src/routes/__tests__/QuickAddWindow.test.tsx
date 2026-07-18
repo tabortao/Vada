@@ -982,4 +982,24 @@ describe("QuickAddWindow (v2.7.8)", () => {
     expect(document.documentElement.classList.contains("quick-add-window")).toBe(false);
     expect(document.body.classList.contains("quick-add-window")).toBe(false);
   });
+
+  /**
+   * v2.7.10 / T-B：AI 智能解析图标为黄色
+   *
+   * 根因：v2.7.0 ~ v2.7.9 AI 按钮的 Sparkles/Loader2 图标无颜色样式（默认灰），
+   *       与"AI 操作"语义不醒目。
+   * 修复：Sparkles 与 Loader2 都加 `text-yellow-500`（保持一致）。
+   * 验证：AI 按钮内的 svg 元素包含 `text-yellow-500` class。
+   */
+  it("v2.7.10：AI 智能解析按钮图标为黄色（text-yellow-500）", async () => {
+    renderWithProviders();
+    await waitFor(() => {
+      expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
+    });
+    const aiBtn = screen.getByTestId("quick-add-ai-btn");
+    // 静态状态：Sparkles svg 包含 text-yellow-500
+    const svg = aiBtn.querySelector("svg");
+    expect(svg).toBeInTheDocument();
+    expect(svg).toHaveClass("text-yellow-500");
+  });
 });

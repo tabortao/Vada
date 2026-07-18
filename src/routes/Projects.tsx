@@ -128,12 +128,14 @@ export function Projects() {
         subtitle={`进行中 ${projects.length} · 已归档 ${archivedCount}`}
         right={
           <Button
+            size="sm"
             onClick={() => {
               setEditing(null);
               setFormOpen(true);
             }}
+            data-testid="projects-new-btn"
           >
-            <Plus className="mr-1 h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" />
             新建项目
           </Button>
         }
@@ -150,12 +152,14 @@ export function Projects() {
               icon={<Folder className="h-12 w-12" />}
               cta={
                 <Button
+                  size="sm"
                   onClick={() => {
                     setEditing(null);
                     setFormOpen(true);
                   }}
+                  data-testid="projects-empty-new-btn"
                 >
-                  <Plus className="mr-1 h-4 w-4" />
+                  <Plus className="h-3.5 w-3.5" />
                   新建项目
                 </Button>
               }
