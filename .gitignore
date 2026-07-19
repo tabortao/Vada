@@ -45,5 +45,4 @@ Thumbs.db
 /docs/Reference/*
 test-output.txt
 temp_kanban_orig.txt
-.trae/documents/test-output-tail.txt
-.trae/documents/test-summary.txt
+.trae/documents/*.txt

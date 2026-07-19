@@ -6,6 +6,120 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.7.13] - 2026-07-19
+
+### 修复（Fixed）
+
+- **快捷录入 # 标签弹窗还是会被遮挡（v2.7.12 修复不彻底）**（T-1100 第十二次迭代，用户反馈"弹出的标签选择页面还是会被遮挡"）：
+  - **v2.7.12 现象**：[src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 用 `<div className="relative">` 包裹 textarea + [TagSuggestPopover](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx)（弹窗 `absolute top-full`）。**问题**：弹窗 absolute 定位**不参与父容器布局**，卡片高度只由 textarea + icon-row 决定
+    - 卡片高度实测 = padding(24) + textarea(72) + gap(8) + icon-row(36) = **140px**
+    - 弹窗高度 = 240px (`max-h-60`)
+    - 弹窗溢出卡片下方 **~187px**
+    - Tauri 窗口由 `quick_add_set_height` 按卡片高度设定（140px）→ 弹窗的 ~187px 全部在窗口外
+    - **结果**：用户看到弹窗只有最上面一小条可见，下面被窗口底边裁剪
+  - **v2.7.12 为什么没发现**：单测用 jsdom 没有真实的窗口边界，断言 `popover` 在 DOM 中存在 = 通过，**但实际渲染时弹窗溢出窗口外是不可见的**
+  - **v2.7.13 根因分析**：`absolute` 定位让弹窗脱离文档流，**无法通过"父容器自动撑高"触发窗口自适应**。必须让弹窗参与布局
+  - **v2.7.13 解决**：[TagSuggestPopover](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx) 新增 `placement?: "absolute" | "static"` prop：
+    - **`"absolute"`**（默认）：`absolute left-0 right-0 top-full z-50 mt-1` —— 主窗口 [TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 继续用，**主窗口空间充足弹窗不溢出**
+    - **`"static"`**：`relative w-full mt-1` —— 作为 flex 子项**参与布局**，卡片自动撑高
+  - **QuickAddWindow 切换到 static**（[src/routes/QuickAddWindow.tsx:520-588](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L520-L588)）：
+    - 移除 v2.7.12 的 `<div className="relative">` wrapper（不再需要）
+    - `<textarea>` 与 `<TagSuggestPopover>` **同作为 card 的 flex 子项**
+    - card 布局：`textarea + popover(可选) + spacer(mt-auto) + icon-row`
+    - 弹窗打开时 → 卡片高度 = 24 + 72 + 8 + 240 + 0 + 36 + 24 = **404px**
+    - ResizeObserver 监听到 `card.offsetHeight` 变化 → 调 `quick_add_set_height(404)`
+    - Tauri 窗口**自动撑高到 404px** → 弹窗完整可见
+  - **主窗口完全不受影响**：[TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 不传 `placement` → 用默认 `absolute` → 行为与之前完全一致
+
+### 变更（Changed）
+
+- [src/components/features/tasks/TagSuggestPopover.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx) 新增 `placement?: "absolute" | "static"` prop（默认 `"absolute"`），同时增加 `data-placement` 调试属性
+- [src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 移除 `<div className="relative">` wrapper，弹窗改用 `placement="static"` 直接作为 card 的 flex 子项
+- [src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 文件头注释更新到 v2.7.13
+
+### 测试
+
+- [src/routes/__tests__/QuickAddWindow.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/QuickAddWindow.test.tsx) 新增 `describe("QuickAddWindow v2.7.13：# 弹窗 placement='static'（防遮挡）")` 块，**4 个新用例**：
+  - T-1：弹窗 `data-placement="static"`（v2.7.13 关键）
+  - T-2：弹窗 className 不含 `absolute` / `top-full`，含 `relative` / `w-full`
+  - T-3：弹窗与 textarea 同为 card 的 flex 子项（**兄弟节点**，v2.7.12 是嵌套在 relative wrapper 内）
+  - T-4：弹窗关闭后重新打开 → placement 保持 static
+- 前端：`pnpm test:run` 累计 **982 用例**（含 v2.7.13 新增 4 个），全部通过
+- 后端：本次无 Rust 改动
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓ / `cargo check` ✓
+- 集成验证：需在 `pnpm tauri dev` 中输入 `#` 验证弹窗完整可见（v2.7.12 只看到一小条 → v2.7.13 完整 240px 可见）
+
+### 教训（Lessons）
+
+- **jsdom 单测通过 ≠ 真实 UI 正确**：v2.7.12 的测试断言弹窗 `data-testid` 在 DOM 中就通过，但**真实 Tauri 窗口有边界**。jsdom 没有窗口概念，无法检测"DOM 元素被窗口裁剪"这种问题。**单测要加几何/边界断言**（如"弹窗必须完全在父容器可见范围内"），不能只断言"DOM 存在"
+- **`absolute` 定位的隐形陷阱**：`absolute` 让元素脱离文档流，**父容器无法通过子元素大小调整自身高度**。在小尺寸 / 固定高度容器（Tauri 子窗口 / Dialog / Popover）中，`absolute` 弹窗会被容器边界裁剪。**任何在固定高度容器内使用的弹窗都应考虑 inline 布局**
+- **修复"布局遮挡"问题的两种思路**：
+  1. **定位技巧**（v2.7.11）：`fixed` + `anchorRect` + `ResizeObserver` 计算动态位置（复杂，~100 行代码）
+  2. **改变文档流**（v2.7.13）：`static` 让弹窗参与布局（简单，~10 行代码）
+  - **优先选思路 2**——「自然的 CSS 定位」比「JS 动态计算」简单且更可靠（v2.7.11 的 fixed 方案 + ResizeObserver 本质上是"用 JS 模拟 CSS 应该做的"）
+- **`data-placement` 等调试属性的价值**：在共享组件上加 `data-*` 属性既能用于单测断言（v2.7.13 T-1），又方便开发者在 DevTools 中快速确认组件状态。**所有共享组件都应该有 `data-*` 调试属性**
+- **"显示层丢信息" + "为简洁而丢的布局控制"是同类问题**：
+  - v2.6.24：`selectedTagRef` 解决"弹窗选二级标签时丢 parent_id"
+  - v2.7.13：v2.7.12 用 absolute 弹窗导致"在小窗口里看不到弹窗"
+  - 两个问题本质都是"为了某个简洁目标（视觉简洁 / 代码简洁）丢失了关键信息/控制"——**任何"为简洁而丢失的 X"都必须有旁路机制补回**
+- **Tauri 窗口高度自适应是 ResizeObserver 驱动的**：v2.7.12 的 `quick_add_set_height` 是 `useLayoutEffect` 里用 ResizeObserver 监听到 `cardRef.offsetHeight` 变化时调用的。**任何让 card 高度变化的修改都会自动触发窗口自适应**——所以 v2.7.13 弹窗改 inline 布局后无需任何额外的"通知窗口"代码
+- **代码 reuse vs 强制约束的取舍**：v2.7.12 想"完全复用主窗口 TagSuggestPopover（不改组件）"，但忽略了"主窗口空间大、快捷录入空间小"的环境差异。**复用一个组件时要确认"使用环境是否一致"**——环境不一致时，加一个 prop（如 `placement`）比硬塞 fit 更合理
+
+---
+
+## [2.7.12] - 2026-07-18
+
+### 修复（Fixed）
+
+- **快捷录入窗口输入 `#` 选择标签与主窗口任务台完全一致 + 弹窗不再被遮挡**（T-1100 第十一次迭代，用户反馈"快捷录入页面，输入 # 选择标签的功能需要和项目任务台页面新建任务框中输入 # 效果一致，弹出的标签选择页面，不能被遮挡"）：
+  - **v2.7.11 现象**：v2.7.11 在 [src/components/features/tasks/TagSuggestPopover.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx) 中临时引入 `variant: "inline"` 模式（`fixed` 定位 + `anchorRect` + `ResizeObserver`）解决遮挡，但该模式与主窗口 `TaskInputBar` 行为不一致：
+    - 主窗口 `TaskInputBar` 直接复用 `TagSuggestPopover`（默认变体，紧贴 textarea 下方）
+    - 快捷录入却走了"inline 变体"（脱离父容器用 fixed 定位）
+    - 用户反馈两者"实现效果不一致"，希望"学习任务台 # 的实现来完善快捷录入"
+  - **v2.7.12 解决**：彻底移除 inline 变体分支，**快捷录入复用主窗口的 [TagSuggestPopover](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx)**（与 [TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 完全一致）：
+    - 改回 [TagSuggestPopover.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TagSuggestPopover.tsx) 默认实现（不保留 inline 变体代码，避免遗留死分支）
+    - [src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 直接 import `TagSuggestPopover` + `detectTagTrigger` + `parseHashInput` + `isValidTagName`（与 [TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 同源）
+    - `<div className="relative">` 包裹 textarea + `TagSuggestPopover`：`absolute top-full` 紧贴 textarea 下方（**不再被卡片底边或窗口边界遮挡**——相对定位的父容器在 textarea 之内，弹窗始终在父容器内可见）
+  - **与 TaskInputBar 完全对齐的 5 项行为**（[src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx)）：
+    1. **`detectTagTrigger` 检测**（`onChange` 中）：行尾 `(?:\s|^)#\S*` 模式 → 自动打开/关闭弹窗（[src/lib/tags.ts](file:///d:/Code/Rust/Vada/src/lib/tags.ts)）
+    2. **`appendHashToTitle` 拼接**（[src/routes/QuickAddWindow.tsx:186-195](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L186-L195)）：选中标签后 input 末尾追加 `#标签名 `（含尾随空格，光标停在空格后）
+    3. **`parseHashInput` 解析**（[src/lib/tags.ts](file:///d:/Code/Rust/Vada/src/lib/tags.ts)）：submit 时解析 `#标签A 任务名` 格式 → `tagName` / `parentTag` / `title`
+    4. **`selectedTagRef` 复用 child tag**（[src/routes/QuickAddWindow.tsx:120-126](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L120-L126)）：弹窗选二级标签"会议" → `ref.current = {name: "会议", parent_id: "tag-1"}` → submit 时若 `parseHashInput` 返回的 `tagName` 匹配 `ref.name` 且 `ref.parent_id` 非空 → 用 `parent_id` 反查父标签"工作"作为 `parentTag`，让 `findOrCreateTag` 找到已有的 child tag
+    5. **ESC 键优先关闭 # 标签弹窗**（[src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) `onKeyDown`）：先关闭 tag 弹窗 → 再关闭 activePicker → 最后关闭窗口
+  - **`submitSimple` 提交流程**（[src/routes/QuickAddWindow.tsx:344-382](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L344-L382)）：
+    1. `parseHashInput(text)` → `{tag, parentTag, title}`
+    2. `selectedTagRef` 命中 → 反查 `parentTag`
+    3. `findOrCreateTag(tagName, parentTag)` → 已有则复用，没有则 createTag
+    4. 标签创建失败 → 不提交，toast 错误
+    5. `createTask(title, text, { tagIds: [tag.id] })`（覆盖图标选择的 tagIds）
+  - **`submitWithAi` 提交流程**（[src/routes/QuickAddWindow.tsx:398-436](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L398-L436)）：也解析 `#xxx` 段（仅取 tag），AI 仍按原文处理 description / time；`tag_ids` 使用 `#` 解析后的 finalTagIds
+  - **`findOrCreateTag` 复用**（[src/routes/QuickAddWindow.tsx:200-223](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L200-L223)）：用 `useCreateTag` 复用 [src/hooks/useTags.ts](file:///d:/Code/Rust/Vada/src/hooks/useTags.ts)，与 [TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 一致
+  - **`justSelectedTagRef` 光标钉到末尾**（[src/routes/QuickAddWindow.tsx:122](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L122) + [src/routes/QuickAddWindow.tsx:250-258](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L250-L258)）：选中后 useEffect 触发 → `setSelectionRange(end, end)` 把光标显式设到末尾（与 TaskInputBar 一致，防止粘贴等场景下光标错位）
+
+### 测试
+
+- 前端：[src/routes/__tests__/QuickAddWindow.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/QuickAddWindow.test.tsx) **新增 5 个 v2.7.12 用例**（`QuickAddWindow v2.7.12：# 标签弹窗（与主窗口 TaskInputBar 一致）` describe 块）：
+  - T-1：输入 `#` 触发 TagSuggestPopover 弹窗
+  - T-2：输入 `#会议` → 弹窗筛选出二级"会议" + 自动补回父级"工作"（v2.6.24 第八次重构行为）
+  - T-3：点击弹窗内二级标签"会议" → input 末尾追加 `#会议 `（含尾随空格）
+  - T-4：提交 `#工作 写周报` → `task_create` 带 `tag_ids=["tag-1"]`，`title="写周报"`
+  - T-5：弹窗打开时按 ESC → 弹窗关闭，textarea 内容保留
+- mock 修复：[src/routes/__tests__/QuickAddWindow.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/QuickAddWindow.test.tsx) 新增 `useCreateTag` mock（`#xxx` 提交时 `findOrCreateTag` 调用）+ `tag_create` IPC mock（实际后端命令）
+- 前端：`pnpm test:run` 累计 **978 用例**（含 v2.7.12 新增 5 个）
+- 后端：本次无 Rust 改动（`#` 解析纯前端逻辑，submit 时用 `task_create` 已有的 `tag_ids` 字段）
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓ / `cargo check` ✓
+- 集成验证：需在 `pnpm tauri dev` 中输入 `#` 验证弹窗位置 + 选中 + 提交 整链路
+
+### 教训（Lessons）
+
+- **复用现有组件优于自创新变体**：v2.7.11 引入 `variant: "inline"` 模式解决"弹窗被遮挡"问题，但用户实际期望是"与任务台完全一致"——**任何与主流程不一致的"特殊变体"都应先考虑复用而非新增分支**。这次通过移除 inline 变体 + 改回默认实现 + 用 `<div className="relative">` 包裹定位就解决了同样问题（绝对定位的弹窗 + 相对定位的父容器 = 弹窗始终紧贴 textarea 下方，**物理上不可能被父级窗口边界遮挡**）
+- **`relative` + `absolute top-full` 是「紧贴父元素下方」的最简方案**：v2.7.11 用 `fixed` 定位 + 动态 `anchorRect` + `ResizeObserver` 解决遮挡，**复杂且容易出错**；v2.7.12 改用 `position: relative` 父容器 + `position: absolute; top: 100%` 弹窗，**只 2 行 CSS 就解决了同样的问题**。教训：**复杂的浮动 UI 优先考虑「自然的 CSS 定位」而非 JS 动态计算**
+- **`ref` + `parseHashInput` 配合解决"显示层丢信息"问题**：弹窗选中二级标签"会议"后 input 只显示 `#会议`（不显示父级"工作"）——**简洁但信息丢失**。通过 `selectedTagRef = {name, parent_id}` 在弹窗选中瞬间把 parent_id 缓存到 ref，submit 时用 `parseHashInput` 解析不出 parent，再用 ref 反查——**任何"为简洁而丢失的信息"都必须有旁路机制补回**（v2.6.24 第八次重构已建立这个模式，v2.7.12 直接复用）
+- **测试 mock 要跟随实际代码变化**：v2.7.12 引入 `useCreateTag` + `tag_create` 后，旧 mock 没有这两个 export，导致 5 个新测试一上来全部报错——**改实现必须同步改 mock**，否则测试一上来就 N 连失败
+- **`useRef` 的清空时机要明确**：`selectedTagRef` 在 3 个时机清空（`handleChange` 检测 `#xxx` 段消失、submit 后清空、`submitWithAi` 后清空）——少了任何一个都会出现"陈旧 ref 影响下一次操作"的 bug。这次新增 AI 流程也清空 ref，确保下次手动输入 `#xxx` 时不会复用上次的 parent_id
+
+---
+
 ## [2.7.10] - 2026-07-18
 
 ### 修复（Fixed）

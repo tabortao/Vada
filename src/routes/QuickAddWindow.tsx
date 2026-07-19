@@ -1,43 +1,29 @@
 /**
- * 快捷录入窗口（v2.7.9 / T-1100 第十次迭代）
+ * 快捷录入窗口（v2.7.13 / T-1100 第十二次迭代）
  *
  * Tauri 子窗口（与主窗口分离的 webview），由全局快捷键 Alt+F 唤起。
  * 600 宽 × 高度自适应（120 ~ 600 物理像素）圆角透明窗口，参考滴答清单"快速录入"。
  *
- * **v2.7.9 关键变更**（用户反馈"打开窗口焦点 + 优先级图标 + 美化"）：
- * 1. **自动聚焦输入框**
- *    - 挂载时强制调用 `textareaRef.current?.focus()`（不仅靠 `autoFocus` 属性，
- *      因 WebView2 在子窗口首次渲染时 `autoFocus` 偶发不生效）
- *    - 用户在主窗口复制文字后按 Alt+F 唤起 → 光标已在输入框中 → 直接键入 / 粘贴
- * 2. **优先级图标改用 `Flag`（与主窗口 TaskItem 一致）**
- *    - 之前：黄色 `AlertTriangle`，与主窗口 `Flag` 不统一
- *    - 现在：`Flag`（小红旗），颜色仍按 PRIORITY_COLORS 区分
- * 3. **默认优先级 = P2 中**（与 TaskFormDialog / TaskInputBar 一致）
- *    - 之前：`useState<number | null>(null)`（未指定）
- *    - 现在：`useState<number>(2)`，P2 紫色
- *    - 提交时直接用 `priority`（不再 `?? 2`）
- * 4. **输入框美化**
- *    - 取消底纹：`bg-transparent`（与窗口背景一致）
- *    - 取消范围线：`border-0 focus:ring-0 focus:outline-none`
- *    - 中文字体放大：`text-base` → `text-[15px]`，更易读
- *    - 内边距增加：`px-3 py-2` → `px-2 py-2.5`
- * 5. **底部按钮放大**
- *    - icon 按钮：`h-7 w-7` → `h-9 w-9`，图标 `h-3.5 w-3.5` → `h-5 w-5`
- *    - 添加按钮：`h-7 text-xs px-3` → `h-9 text-sm px-4`，图标同步放大
- *    - icon-row gap：`gap-0.5` → `gap-1`，更宽松不显拥挤
+ * **v2.7.13 关键变更**（用户反馈"快捷录入 # 选择标签与任务台一致 + 弹窗还是被遮挡"）：
+ * 1. 移除 v2.7.12 的 `<div className="relative">` wrapper
+ * 2. `TagSuggestPopover` 新增 `placement="static"`：弹窗作为卡片的 flex 子项（不再 absolute 定位）
+ * 3. 弹窗参与卡片布局 → 卡片自动撑高 → ResizeObserver → `quick_add_set_height` → 窗口自适应
+ * 4. 弹窗完整可见，**不再被 Tauri 窗口底边裁剪**
+ * 5. 主窗口 `TaskInputBar` 不受影响（继续用默认 `placement="absolute"`）
  *
+ * **v2.7.12 关键变更**（保留）：复用主窗口 `TagSuggestPopover` + 5 项行为对齐（detectTagTrigger/appendHashToTitle/parseHashInput/selectedTagRef/ESC 优先关闭）
+ * **v2.7.9 关键变更**（保留）：自动聚焦 + Flag 图标 + 默认 P2 + 输入框美化
  * **v2.7.8 关键变更**（保留）：标签 picker 树形 + AI 立即关闭后台处理
  *
- * **布局（v2.7.9）**：
+ * **布局（v2.7.13）**：
  * ```
  * ┌────────────────────────────────────────────────────────┐
- * │  [textarea: 多行输入框（无边框/无底纹，中文字体放大）] │
- * │  [                                            ]  │
- * │                                                        │
- * │  [📁] [🏷️] [🚩]                       [✨ AI] [添加]  │ ← 贴底
+ * │  [textarea: 多行输入框]                                  │
  * │  ┌──────────────────────────────┐                    │
- * │  │ 收件箱 / 海绵城市 / ...       │                    │ ← picker 展开
- * │  └──────────────────────────────┘                    │
+ * │  │ 树形标签列表（按 #xxx 筛选）  │                    │ ← TagSuggestPopover
+ * │  └──────────────────────────────┘                    │   placement="static"
+ * │                                                      │   作为 flex 子项
+ * │  [📁] [🏷️] [🚩]                       [✨ AI] [添加]  │ ← mt-auto 贴底
  * └────────────────────────────────────────────────────────┘
  * ```
  */
@@ -68,9 +54,13 @@ import { cn } from "@/lib/cn";
 import { call } from "@/lib/tauri";
 import { toast } from "sonner";
 import { useProjects } from "@/hooks/useProjects";
-import { useTags } from "@/hooks/useTags";
+import { useTags, useCreateTag } from "@/hooks/useTags";
 import { PRIORITY_LABELS, PRIORITY_COLORS } from "@/lib/format";
+// v2.7.12：复用主窗口 TagSuggestPopover（与 TaskInputBar 一致）+ 标签工具函数
+import { TagSuggestPopover } from "@/components/features/tasks/TagSuggestPopover";
+import { detectTagTrigger, parseHashInput, isValidTagName } from "@/lib/tags";
 import type { Task } from "@/types/task";
+import type { Tag } from "@/types/tag";
 
 /** html 根元素 class（与 globals.css 中的 `quick-add-window` 对应） */
 const HTML_CLASS = "quick-add-window";
@@ -118,6 +108,18 @@ export function QuickAddWindow() {
   // 加载项目 + 标签
   const { data: projects = [] } = useProjects(false);
   const { data: tags = [] } = useTags();
+  // v2.7.12：创建标签 mutation（用于 `#新标签` 提交时自动创建）
+  const createTag = useCreateTag();
+
+  // v2.7.12：# 标签弹窗状态（与 TaskInputBar 一致）
+  const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
+  const [tagQuery, setTagQuery] = useState("");
+  // 标记"刚刚由弹窗选中了标签"——useEffect 触发后强制把光标设到末尾
+  const justSelectedTagRef = useRef(false);
+  // 记住"刚刚由弹窗选中的标签"的完整信息（name + parent_id）
+  // submit 时若 parseHashInput 返回的 tagName 匹配 ref.name 且 ref.parent_id 非空
+  // → 用 parent_id 反查父标签名并补到 parentTag，让 findOrCreateTag 能复用 child tag
+  const selectedTagRef = useRef<{ name: string; parent_id: string | null } | null>(null);
 
   // ref：textarea / 卡片容器 / picker 容器（用于自动调整高度 + 点击外部关闭）
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -172,6 +174,86 @@ export function QuickAddWindow() {
   }, []);
 
   /**
+   * v2.7.12：选中标签后把 `#标签名 `（带一个空格）拼接到 input 末尾
+   * - 与 [TaskInputBar.appendHashToTitle](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 完全一致
+   * - 检查末尾是否已有 `#xxx` 段 → 替换；否则追加
+   * - 末尾固定追加一个空格（光标停在空格后）
+   */
+  const appendHashToTitle = useCallback(
+    (currentTitle: string, tagName: string): string => {
+      const m = currentTitle.match(/(.*?)(\s#\S*|#\S*)?$/);
+      const base = m && m[2]
+        ? (m[1] + ` #${tagName}`).trim()
+        : (currentTitle + ` #${tagName}`).trimEnd();
+      return base + " ";
+    },
+    [],
+  );
+
+  /**
+   * v2.7.12：根据 parentId 找/创建标签（与 TaskInputBar 一致）
+   */
+  const findOrCreateTag = useCallback(
+    async (name: string, parentId: string | null = null): Promise<Tag | null> => {
+      if (!isValidTagName(name)) {
+        toast.error(`标签名包含禁用字符: ${name}`);
+        return null;
+      }
+      const existing = tags.find(
+        (t) => t.name === name && (t.parent_id ?? null) === parentId,
+      );
+      if (existing) return existing;
+      try {
+        return await createTag.mutateAsync({
+          name,
+          color: "#A7D8F0", // macaron 首位
+          scope: "task",
+          parent_id: parentId,
+        });
+      } catch (e) {
+        toast.error(`标签创建失败：${e}`);
+        return null;
+      }
+    },
+    [tags, createTag],
+  );
+
+  /**
+   * v2.7.12：选中标签后的回调（与 TaskInputBar.handleSelectTag 一致）
+   * - 拼接 `#标签名 ` 到 input 末尾
+   * - 关闭弹窗 + 清空 query
+   * - selectedTagRef 记住 parent_id（submit 时复用 child tag）
+   * - justSelectedTagRef 标记 → useEffect 触发后光标钉到末尾
+   */
+  const handleSelectTag = useCallback(
+    (tag: Tag) => {
+      setInput((t) => appendHashToTitle(t, tag.name));
+      setTagPopoverOpen(false);
+      setTagQuery("");
+      selectedTagRef.current = {
+        name: tag.name,
+        parent_id: tag.parent_id ?? null,
+      };
+      justSelectedTagRef.current = true;
+    },
+    [appendHashToTitle],
+  );
+
+  /**
+   * v2.7.12：useEffect 监听 input 变化 — 当 justSelectedTagRef 标记时
+   * 显式把 textarea 光标设到 value 末尾（与 TaskInputBar 一致）
+   */
+  useEffect(() => {
+    if (!justSelectedTagRef.current) return;
+    justSelectedTagRef.current = false;
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.focus();
+    const end = ta.value.length;
+    ta.setSelectionRange(end, end);
+  }, [input]);
+
+  /**
    * ResizeObserver：监听 `quick-add-card` 元素高度变化
    * → 调 `quick_add_set_height` 让父窗口自适应
    */
@@ -210,7 +292,7 @@ export function QuickAddWindow() {
    * 创建任务（共用提交逻辑）
    * @param title 任务标题（已确定）
    * @param description 任务描述（保留用户原文）
-   * @param extras 额外可选字段（来自 AI 解析）
+   * @param extras 额外可选字段（来自 AI 解析 / `#xxx` 解析）
    */
   const createTask = useCallback(
     async (
@@ -218,6 +300,8 @@ export function QuickAddWindow() {
       description: string | null,
       extras?: {
         due_date?: string | null;
+        // v2.7.12：# 解析出的 tag_ids 优先于图标选择的 tagIds
+        tagIds?: string[];
       }
     ): Promise<boolean> => {
       setSubmitting(true);
@@ -230,7 +314,8 @@ export function QuickAddWindow() {
             // v2.7.9：priority 已有默认值（2=P2 中），直接传
             priority,
             project_id: projectId,
-            tag_ids: tagIds,
+            // v2.7.12：extras.tagIds 优先（submit 解析后覆盖图标选择的 tag）
+            tag_ids: extras?.tagIds ?? tagIds,
             inbox: projectId === null,
           },
         });
@@ -248,8 +333,9 @@ export function QuickAddWindow() {
   );
 
   /**
-   * Enter / "添加" 提交：直接把输入框内容作为标题
-   * description 始终用 input.trim()（保留用户原文）
+   * Enter / "添加" 提交：
+   * - v2.7.12：用 `parseHashInput` 解析 `#标签A 任务名` 格式（与 TaskInputBar 一致）
+   * - description 始终用 input.trim()（保留用户原文）
    */
   const submitSimple = useCallback(async () => {
     const text = input.trim();
@@ -258,8 +344,38 @@ export function QuickAddWindow() {
       return;
     }
     if (submitting || parsing) return;
-    await createTask(text, text);
-  }, [input, submitting, parsing, createTask]);
+
+    // v2.7.12：解析 #xxx 格式（与 TaskInputBar 完全一致）
+    const parsed = parseHashInput(text);
+    let { tag: tagName, parentTag, title: titleFromHash } = parsed;
+
+    // child tag 复用：selectedTagRef 里的 parent_id 反查父标签名
+    // 场景：用户选二级标签"会议" → input = "#会议 ..." → parseHashInput 看不到父级
+    // → 用 ref.parent_id 反查"工作"作为 parentTag
+    if (tagName && selectedTagRef.current) {
+      const remembered = selectedTagRef.current;
+      if (remembered.name === tagName && remembered.parent_id) {
+        const parent = tags.find((t) => t.id === remembered.parent_id);
+        if (parent) parentTag = parent.name;
+      }
+    }
+    selectedTagRef.current = null;
+
+    if (tagName && !titleFromHash) {
+      toast.error("标签后需要任务标题（例：#标签A 任务名）");
+      return;
+    }
+
+    // v2.7.12：找/创建标签
+    let finalTagIds: string[] = tagIds;
+    if (tagName) {
+      const tag = await findOrCreateTag(tagName, parentTag);
+      if (!tag) return; // 标签创建失败 → 不提交
+      finalTagIds = [tag.id];
+    }
+
+    await createTask(titleFromHash ?? text, text, { tagIds: finalTagIds });
+  }, [input, submitting, parsing, createTask, tagIds, tags, findOrCreateTag]);
 
   /**
    * v2.7.8 关键变更：AI 按钮点击后立即关闭窗口，后台异步处理
@@ -272,6 +388,8 @@ export function QuickAddWindow() {
    *   4. 后端后台 spawn 异步任务：调 AI 解析 → 时间逻辑 → 更新任务 → 再次 emit `task:updated`
    *
    * 错误处理：若 quick_add_ai_process 失败 → toast 提示，窗口不关闭（用户可重试）
+   *
+   * v2.7.12：AI 提交流程也解析 `#xxx` 段（仅取 tag，AI 仍按原文处理 description/time）
    */
   const submitWithAi = useCallback(async () => {
     const text = input.trim();
@@ -281,15 +399,26 @@ export function QuickAddWindow() {
     }
     if (submitting || parsing) return;
 
+    // v2.7.12：解析 # 段 → 找出 tag，AI 仍按原文处理 description / time
+    const parsed = parseHashInput(text);
+    const { tag: tagName, parentTag, title: _titleFromHash } = parsed;
+    let finalTagIds: string[] = tagIds;
+    if (tagName) {
+      const tag = await findOrCreateTag(tagName, parentTag);
+      if (tag) finalTagIds = [tag.id];
+    }
+    selectedTagRef.current = null;
+
     setParsing(true);
     try {
       await call<AiProcessResult>("quick_add_ai_process", {
         input: {
-          text,
+          text, // AI 仍按用户原文处理 description/time（与 v2.7.8 一致）
           project_id: projectId,
           // v2.7.9：priority 已有默认值（2=P2 中），直接传
           priority,
-          tag_ids: tagIds,
+          // v2.7.12：使用 # 解析后的 tag_ids（若有 # 段），否则用图标选择的 tagIds
+          tag_ids: finalTagIds,
         },
       });
       // 立即关闭窗口（不等待 AI 响应）
@@ -300,7 +429,7 @@ export function QuickAddWindow() {
     } finally {
       setParsing(false);
     }
-  }, [input, submitting, parsing, projectId, priority, tagIds, hideWindow]);
+  }, [input, submitting, parsing, projectId, priority, tagIds, hideWindow, findOrCreateTag, tags]);
 
   /**
    * v2.7.6 关键变更：picker 改为内联下拉
@@ -385,12 +514,36 @@ export function QuickAddWindow() {
         data-testid="quick-add-card"
       >
         {/* 顶部：textarea 输入框（v2.7.9 美化：取消底纹/范围线 + 中文字体放大） */}
+        {/* v2.7.13：textarea 与 TagSuggestPopover 同为 card 的 flex 子项
+              原因：v2.7.12 的 absolute 定位让弹窗溢出窗口底边被 Tauri 窗口裁剪（用户反馈"还是会被遮挡"）
+              修复：弹窗作为 flex 子项 → 卡片自动撑高 → ResizeObserver → quick_add_set_height → 窗口自适应 */}
         <textarea
           ref={textareaRef}
           value={input}
           onChange={(e) => {
-            setInput(e.target.value);
+            const value = e.target.value;
+            setInput(value);
             autoResizeTextarea();
+
+            // v2.7.12：# 触发检测（与 TaskInputBar 完全一致）
+            // - 检测行尾 `(?:\s|^)#\S*` 模式
+            // - 若 selectedTagRef 仍有值但 input 中已无对应 #xxx 段 → 清除 ref
+            if (selectedTagRef.current) {
+              const remembered = selectedTagRef.current;
+              const escaped = remembered.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const hasMatchingHash = new RegExp(`(^|\\s)#${escaped}(?=\\s|$)`).test(value);
+              if (!hasMatchingHash) {
+                selectedTagRef.current = null;
+              }
+            }
+            const m = detectTagTrigger(value);
+            if (m !== null) {
+              setTagQuery(m);
+              setTagPopoverOpen(true);
+            } else if (tagPopoverOpen) {
+              setTagPopoverOpen(false);
+              setTagQuery("");
+            }
           }}
           onKeyDown={(e) => {
             // Enter（不按 Shift）→ 提交；Shift+Enter → 换行
@@ -401,6 +554,11 @@ export function QuickAddWindow() {
             ) {
               e.preventDefault();
               void submitSimple();
+            } else if (e.key === "Escape" && tagPopoverOpen) {
+              // v2.7.12：ESC 优先关闭 # 标签弹窗
+              e.preventDefault();
+              setTagPopoverOpen(false);
+              setTagQuery("");
             }
           }}
           placeholder="准备做什么"
@@ -415,6 +573,18 @@ export function QuickAddWindow() {
           autoFocus
           rows={2}
           data-testid="quick-add-input"
+        />
+        {/* v2.7.13：# 标签弹窗 placement="static"（作为 flex 子项参与布局，卡片自动撑高不被窗口底边遮挡） */}
+        <TagSuggestPopover
+          open={tagPopoverOpen}
+          query={tagQuery}
+          tags={tags}
+          onSelect={handleSelectTag}
+          onClose={() => {
+            setTagPopoverOpen(false);
+            setTagQuery("");
+          }}
+          placement="static"
         />
 
         {/* 底部：3 个 icon-only 按钮（左下）+ AI 按钮（次要）+ 添加按钮（主要），mt-auto 贴底 + shrink-0 不可压缩 */}

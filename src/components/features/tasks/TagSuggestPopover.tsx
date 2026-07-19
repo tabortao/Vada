@@ -34,9 +34,24 @@ interface Props {
   tags: Tag[];
   onSelect: (tag: Tag) => void;
   onClose: () => void;
+  /**
+   * v2.7.13：定位模式
+   * - `"absolute"`（默认）：`absolute left-0 right-0 top-full z-50 mt-1` —— 主窗口 TaskInputBar 用
+   *   弹窗浮在 textarea 下方，参与任务列表区域（主窗口空间充足）
+   * - `"static"`：作为父容器的 flex 子项（`w-full`），**参与布局** → 父容器自动撑高
+   *   快捷录入 QuickAddWindow 用，弹窗不会溢出窗口底边被裁剪
+   */
+  placement?: "absolute" | "static";
 }
 
-export function TagSuggestPopover({ open, query = "", tags, onSelect, onClose }: Props) {
+export function TagSuggestPopover({
+  open,
+  query = "",
+  tags,
+  onSelect,
+  onClose,
+  placement = "absolute",
+}: Props) {
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -126,10 +141,21 @@ export function TagSuggestPopover({ open, query = "", tags, onSelect, onClose }:
 
   if (!open) return null;
 
+  // v2.7.13：placement 控制弹窗定位方式
+  // - absolute（默认）：浮在 textarea 下方，主窗口足够大，不会被裁剪
+  // - static：作为 flex 子项参与布局（快捷录入 QuickAddWindow 防止弹窗被窗口底边遮挡）
+  const popoverClassName = cn(
+    placement === "absolute"
+      ? "absolute left-0 right-0 top-full z-50 mt-1"
+      : "relative w-full mt-1",
+    "max-h-60 overflow-auto rounded-md border border-border bg-popover shadow-md"
+  );
+
   return (
     <div
-      className="absolute left-0 right-0 top-full z-50 mt-1 max-h-60 overflow-auto rounded-md border border-border bg-popover shadow-md"
+      className={popoverClassName}
       data-testid="tag-suggest-popover"
+      data-placement={placement}
     >
       {/* 顶部提示 */}
       <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">

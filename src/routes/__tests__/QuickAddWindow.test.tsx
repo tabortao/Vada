@@ -1,5 +1,12 @@
 /**
- * QuickAddWindow 组件测试（v2.7.9 / T-1100 第十次迭代）
+ * QuickAddWindow 组件测试（v2.7.13 / T-1100 第十二次迭代）
+ *
+ * v2.7.13 关键变更：
+ * - **# 标签弹窗 placement="static"**：弹窗作为 flex 子项参与布局，**不再 absolute 定位**
+ * - 弹窗完整可见，不被 Tauri 窗口底边裁剪
+ *
+ * v2.7.12 关键变更（保留测试）：
+ * - **# 标签弹窗与主窗口 TaskInputBar 一致**（5 项行为对齐）
  *
  * v2.7.9 关键变更：
  * - **打开窗口自动 focus 输入框**（Alt+F 唤起后光标已在输入框）
@@ -22,7 +29,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { QuickAddWindow } from "../QuickAddWindow";
@@ -56,6 +63,25 @@ vi.mock("@/hooks/useTags", () => ({
       { id: "tag-2a", name: "购物", color: "#FBBF24", parent_id: "tag-2", sort_order: 0, pinned: 0, scope: "task" },
     ],
   }),
+  // v2.7.12：新增 useCreateTag mock（# 解析时自动创建标签用）
+  useCreateTag: () => ({
+    mutateAsync: vi.fn(async (input: any) => ({
+      id: `tag-new-${Date.now()}`,
+      name: input?.name ?? "新标签",
+      color: input?.color ?? "#A7D8F0",
+      parent_id: input?.parent_id ?? null,
+      sort_order: 0,
+      pinned: 0,
+      scope: input?.scope ?? "task",
+    })),
+  }),
+  // v2.7.12：保留 useTagTree 兼容（QuickAddWindow 未使用）
+  useTagTree: () => ({ data: [] }),
+  // v2.7.12：保留其他 mutation 桩（避免 React 报错）
+  useUpdateTag: () => ({ mutateAsync: vi.fn() }),
+  useDeleteTag: () => ({ mutateAsync: vi.fn() }),
+  useReorderTags: () => ({ mutateAsync: vi.fn() }),
+  useSetTagPinned: () => ({ mutateAsync: vi.fn() }),
 }));
 
 const mockCall = vi.mocked(call);
@@ -1001,5 +1027,292 @@ describe("QuickAddWindow (v2.7.8)", () => {
     const svg = aiBtn.querySelector("svg");
     expect(svg).toBeInTheDocument();
     expect(svg).toHaveClass("text-yellow-500");
+  });
+});
+
+// =====================================================================
+// v2.7.12 关键变更：# 选择标签与主窗口 TaskInputBar 完全一致
+// =====================================================================
+
+/**
+ * v2.7.12：复用主窗口 TagSuggestPopover（与 TaskInputBar 一致）
+ *
+ * 用户反馈："快捷录入页面输入 # 选择标签的功能需要和项目任务台页面新建任务框中输入 # 效果一致，
+ *          弹出的标签选择页面，不能被遮挡。"
+ *
+ * 覆盖场景：
+ * 1. 输入 `#` → 弹窗出现（`data-testid="tag-suggest-popover"`）
+ * 2. 输入 `#工作` → 弹窗筛选出"工作"及其子标签
+ * 3. 点击弹窗内二级标签"会议" → input 末尾追加 `#会议 `（含尾随空格）
+ * 4. 提交 `#工作 写周报` → 调 task_create，title="写周报"，tag_ids=["tag-1"]
+ * 5. 弹窗打开时按 ESC → 弹窗关闭，textarea 内容保留
+ */
+describe("QuickAddWindow v2.7.12：# 标签弹窗（与主窗口 TaskInputBar 一致）", () => {
+  beforeEach(() => {
+    mockCall.mockReset();
+    mockCall.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "task_create") {
+        return {
+          id: "task-1",
+          title: args?.input?.title ?? "test",
+          description: args?.input?.description ?? null,
+          priority: 2,
+          status: "short_term",
+          due_date: args?.input?.due_date ?? null,
+          started_at: null,
+          completed_at: null,
+          estimated_minutes: null,
+          actual_minutes: 0,
+          is_favorite: false,
+          inbox: args?.input?.project_id == null,
+          project_id: args?.input?.project_id ?? null,
+          created_at: "2026-07-18T00:00:00.000Z",
+          updated_at: "2026-07-18T00:00:00.000Z",
+          tag_ids: args?.input?.tag_ids ?? [],
+        };
+      }
+      if (cmd === "tag_create") {
+        // v2.7.12：模拟创建一级标签（"#新标签" 提交时调用）
+        return {
+          id: "tag-new",
+          name: args?.input?.name ?? "新标签",
+          color: args?.input?.color ?? "#A7D8F0",
+          parent_id: args?.input?.parent_id ?? null,
+          sort_order: 0,
+          pinned: 0,
+          scope: args?.input?.scope ?? "task",
+        };
+      }
+      if (cmd === "quick_add_ai_process") return { task_id: "task-1", ai_dispatched: true };
+      if (cmd === "quick_add_hide") return null;
+      if (cmd === "quick_add_set_height") return null;
+      return null;
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    expect(document.documentElement.classList.contains("quick-add-window")).toBe(false);
+    expect(document.body.classList.contains("quick-add-window")).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it("v2.7.12 T-1：输入 # 触发 TagSuggestPopover 弹窗", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 初始：无弹窗
+    expect(document.querySelector('[data-testid="tag-suggest-popover"]')).toBeNull();
+    // 输入 #
+    fireEvent.change(input, { target: { value: "#" } });
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="tag-suggest-popover"]')).toBeInTheDocument();
+    });
+  });
+
+  it("v2.7.12 T-2：输入 #会议 → 弹窗筛选显示「会议」二级 + 补回父级「工作」", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // v2.7.12 关键：搜索二级标签名"会议"时 → 自动补回父级"工作"（v2.6.24 第八次重构行为）
+    fireEvent.change(input, { target: { value: "#会议" } });
+    // 弹窗出现
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    expect(popover).toBeInTheDocument();
+    // 二级「会议」可见（直接匹配 name 含"会议"）
+    expect(within(popover as HTMLElement).getByTestId("tag-suggest-item-tag-1a")).toBeInTheDocument();
+    // 父级「工作」被补回（虽然 name 不含"会议"，但 child 匹配其 parent_id）
+    expect(within(popover as HTMLElement).getByTestId("tag-suggest-item-tag-1")).toBeInTheDocument();
+    // 不匹配的"生活"不应出现
+    expect(within(popover as HTMLElement).queryByTestId("tag-suggest-item-tag-2")).toBeNull();
+  });
+
+  it("v2.7.12 T-3：点击弹窗内「会议」二级标签 → input 末尾追加 #会议 （含空格）", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 先输入「写周报 」（含末尾空格），再输入 # → 触发弹窗
+    fireEvent.change(input, { target: { value: "写周报 #" } });
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    // 点击「会议」二级标签
+    const meetingItem = within(popover as HTMLElement).getByTestId("tag-suggest-item-tag-1a");
+    fireEvent.click(meetingItem);
+    // 弹窗关闭
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="tag-suggest-popover"]')).toBeNull();
+    });
+    // input 末尾追加 #会议 （含尾随空格）
+    expect(input.value).toBe("写周报 #会议 ");
+  });
+
+  it("v2.7.12 T-4：提交 #工作 写周报 → task_create 带 tag_ids=[工作.id]，title=写周报", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 先输入 # → 弹窗
+    fireEvent.change(input, { target: { value: "#工作" } });
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="tag-suggest-popover"]')).toBeInTheDocument();
+    });
+    // 点击「工作」一级标签 → input = "#工作 "
+    fireEvent.click(document.querySelector('[data-testid="tag-suggest-item-tag-1"]')!);
+    // 继续输入" 写周报"
+    fireEvent.change(input, { target: { value: "#工作 写周报" } });
+    // Enter 提交
+    fireEvent.keyDown(input, { key: "Enter" });
+    // 验证 task_create 被调用
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "task_create",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            title: "写周报",
+            // description 保留用户原文
+            description: "#工作 写周报",
+            // tag_ids 为已存在的"工作"标签 id
+            tag_ids: ["tag-1"],
+          }),
+        }),
+      );
+    });
+  });
+
+  it("v2.7.12 T-5：弹窗打开时按 ESC → 弹窗关闭，textarea 内容保留", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "hello #" } });
+    // 弹窗出现
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="tag-suggest-popover"]')).toBeInTheDocument();
+    });
+    // 按 ESC
+    fireEvent.keyDown(input, { key: "Escape" });
+    // 弹窗关闭
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="tag-suggest-popover"]')).toBeNull();
+    });
+    // textarea 内容保留
+    expect(input.value).toBe("hello #");
+  });
+});
+
+// =====================================================================
+// v2.7.13 关键变更：# 弹窗 placement="static" 防止被窗口底边遮挡
+// =====================================================================
+
+/**
+ * v2.7.13：弹窗 placement="static"（作为 flex 子项参与布局）
+ *
+ * 用户反馈："弹出的标签选择页面还是会被遮挡"
+ * v2.7.12 现象：弹窗 absolute top-full → 溢出卡片下方 ~187px → 被 Tauri 窗口底边裁剪
+ * v2.7.13 解决：弹窗 placement="static" → 作为 flex 子项 → 卡片自动撑高 → 窗口自适应
+ *
+ * 覆盖场景：
+ * 1. 弹窗 data-placement="static"
+ * 2. 弹窗没有 absolute 类（不是 absolute 定位）
+ * 3. 弹窗有 w-full 类（占满父容器宽度）
+ * 4. 弹窗作为 card 的直接子项（与 textarea 同级）
+ */
+describe("QuickAddWindow v2.7.13：# 弹窗 placement='static'（防遮挡）", () => {
+  beforeEach(() => {
+    mockCall.mockReset();
+    mockCall.mockImplementation(async (cmd: string) => {
+      if (cmd === "task_create") {
+        return {
+          id: "task-1",
+          title: "test",
+          description: null,
+          priority: 2,
+          status: "short_term",
+          due_date: null,
+          started_at: null,
+          completed_at: null,
+          estimated_minutes: null,
+          actual_minutes: 0,
+          is_favorite: false,
+          inbox: true,
+          project_id: null,
+          created_at: "2026-07-18T00:00:00.000Z",
+          updated_at: "2026-07-18T00:00:00.000Z",
+          tag_ids: [],
+        };
+      }
+      if (cmd === "quick_add_ai_process") return { task_id: "task-1", ai_dispatched: true };
+      if (cmd === "quick_add_hide") return null;
+      if (cmd === "quick_add_set_height") return null;
+      return null;
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    expect(document.documentElement.classList.contains("quick-add-window")).toBe(false);
+    expect(document.body.classList.contains("quick-add-window")).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it("v2.7.13 T-1：弹窗 data-placement='static'（不再 absolute 定位）", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "#" } });
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    // 关键断言：placement 属性为 "static"（v2.7.13 关键）
+    expect(popover?.getAttribute("data-placement")).toBe("static");
+  });
+
+  it("v2.7.13 T-2：弹窗 className 不含 absolute（不脱离文档流）", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "#" } });
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    ) as HTMLElement;
+    const cls = popover.className.split(/\s+/);
+    // 不含 absolute（v2.7.12 残留）
+    expect(cls).not.toContain("absolute");
+    expect(cls).not.toContain("top-full");
+    // 含 w-full + relative（v2.7.13 新增）
+    expect(cls).toContain("relative");
+    expect(cls).toContain("w-full");
+  });
+
+  it("v2.7.13 T-3：弹窗与 textarea 同为 card 的 flex 子项（兄弟节点，v2.7.12 是嵌套在 relative wrapper 内）", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "#" } });
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    ) as HTMLElement;
+    const card = document.querySelector('[data-testid="quick-add-card"]') as HTMLElement;
+    const textarea = screen.getByTestId("quick-add-input");
+    // 弹窗与 textarea 都是 card 的直接子项（兄弟节点）
+    expect(popover.parentElement).toBe(card);
+    expect(textarea.parentElement).toBe(card);
+    // 弹窗与 textarea 是兄弟（parent 相同）
+    expect(popover.parentElement).toBe(textarea.parentElement);
+  });
+
+  it("v2.7.13 T-4：弹窗关闭后重新打开 → placement 保持 static", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 第一次打开
+    fireEvent.change(input, { target: { value: "#" } });
+    let popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    expect(popover?.getAttribute("data-placement")).toBe("static");
+    // ESC 关闭
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="tag-suggest-popover"]')).toBeNull();
+    });
+    // 再次打开
+    fireEvent.change(input, { target: { value: "hello #" } });
+    popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    expect(popover?.getAttribute("data-placement")).toBe("static");
   });
 });
