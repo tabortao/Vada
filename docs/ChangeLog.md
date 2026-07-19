@@ -6,6 +6,84 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.7.14] - 2026-07-19
+
+### 修复（Fixed）
+
+- **快捷录入选中二级标签创建任务后，二级标签被错误创建为一级标签**（T-1100 第十三次迭代，用户反馈"选择二级标签创建任务后，会把二级标签创建为一个一级标签"）：
+  - **v2.7.12 bug 链路**（[src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 修复前）：
+    1. 用户在弹窗选中二级"会议"（`parent_id = "tag-1"`）
+    2. `handleSelectTag` 设置 `selectedTagRef.current = {name: "会议", parent_id: "tag-1"}`
+    3. input 变为 `"#会议 任务名"`
+    4. submit 时 `parseHashInput` → `tagName="会议"`, `parentTag=null`（v2.6.26 取消了 A/a 形式，parseHashInput 不识别父子关系）
+    5. 命中 ref → `parentTag = parent.name = "工作"`（**name 而非 ID**）
+    6. 调用 `findOrCreateTag("会议", "工作")` —— **把 name 当 ID 传入**（typo bug）
+    7. 函数内 `tags.find(t => t.parent_id === "工作")` 找不到（真实 parent_id 是 `"tag-1"`）
+    8. **创建一个新的孤立"会议"标签**，`parent_id: "工作"`（name 也不是有效 UUID）
+    9. 数据库里同时存在两个"会议"：原有的二级（`parent_id="tag-1"`）+ 新建的孤立一级（`parent_id="工作"` 字符串）
+  - **为什么 v2.7.12 单测没发现**：
+    - v2.7.12 T-4 测试的是 `#工作 写周报`（一级标签），不涉及二级标签
+    - 没有覆盖"选中二级标签 → 提交"的场景
+    - **测试盲点导致 bug 流入生产**
+  - **v2.7.14 修复**（[src/routes/QuickAddWindow.tsx:221-257](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L221-L257)）：
+    1. 提取 `resolveParentId(tagName, parentTagName)` 辅助函数
+    2. **优先级 1**：`selectedTagRef.current.parent_id`（弹窗选中二级标签时**已经是 ID**，直接用）
+    3. **优先级 2**：`parseHashInput` 返回的 `parentTag`（name）→ 在 tags 数组按 name 查 ID（兜底，兼容未来可能恢复的 A/a 形式）
+    4. **兜底**：`null`（视为一级标签）
+    5. `submitSimple` 和 `submitWithAi` 都改用 `resolveParentId` 拿 ID，不再误传 name
+  - **删除 v2.7.12 的"name 反查 + 写回 name"逻辑**（[src/routes/QuickAddWindow.tsx:355-361](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx#L355-L361) 旧代码）：
+    ```ts
+    // 旧（v2.7.12）：把 ID 反查成 name 又写回 parentTag（错误）
+    if (parent) parentTag = parent.name;  // ← 这步把 ID 变成了 name
+    ```
+    这步是 bug 的核心：name → ID → name 来回转换，丢失了 ID 信息
+
+### 变更（Changed）
+
+- [src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 新增 `resolveParentId(tagName, parentTagName): string | null` 辅助函数
+- [src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) `submitSimple` 用 `resolveParentId` 替代 v2.7.12 的"name 反查"逻辑
+- [src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) `submitWithAi` 也用 `resolveParentId`（之前直接传 `parentTag` 同样有 bug）
+- [src/routes/QuickAddWindow.tsx](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) `useCallback` 依赖更新：`tags` 移出 `submitSimple` 依赖（封装到 `resolveParentId` 内部）
+
+### 测试
+
+- [src/routes/__tests__/QuickAddWindow.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/QuickAddWindow.test.tsx) 新增 `describe("QuickAddWindow v2.7.14：修复二级标签被误创建为一级标签")` 块，**4 个新用例**：
+  - T-1：选中二级"会议"提交 → `task_create` 带 `tag_ids=["tag-1a"]`（现有二级标签 ID）
+    - 关键断言：v2.7.12 bug 情况下 `tag_ids` 会是新建标签的 ID（`tag-new-...`），修复后必须是 `["tag-1a"]`
+  - T-2：选中一级"工作"提交 → `tag_ids=["tag-1"]`（现有一级标签 ID）
+  - T-3：直接输入 `#会议 写周报`（不通过弹窗）→ 创建新一级"会议"标签（`tag_ids` 包含 `tag-new-` 前缀）
+  - T-4：AI 流程选中二级"会议"提交 → `quick_add_ai_process` 带 `tag_ids=["tag-1a"]`（现有二级标签 ID）
+- 前端：`pnpm test:run` 累计 **986 用例**（含 v2.7.14 新增 4 个），全部通过
+- 后端：本次无 Rust 改动（纯前端逻辑 bug）
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓ / `cargo check` ✓
+- 集成验证：需在 `pnpm tauri dev` 中选中一个二级标签 → 输入任务名 → 提交 → **检查任务详情页标签应该仍属于原父标签**（v2.7.12 bug 情况下会出现两个同名"孤立"标签）
+
+### 教训（Lessons）
+
+- **测试覆盖是 bug 防御的唯一可靠手段**：v2.7.12 单测 982/982 全部通过，但生产中仍然出现了"二级标签被创建为一级"的严重 bug。**测试通过 ≠ 正确**，关键是**测试场景是否覆盖了所有用户路径**。这次的盲点是：只测了一级标签（`#工作 写周报`），没测二级标签（弹窗选中 child → 提交）。**任何涉及"父子结构"的功能都必须有 child 测试用例**
+- **"name → ID → name 来回转换"是高风险操作**：
+  ```ts
+  // v2.7.12 bug 模式
+  const id = parent.id;        // 拿到 ID
+  const name = parent.name;    // 转回 name
+  func(tagName, name);         // 传 name（应为 ID）
+  ```
+  这种"拿了正确数据后又丢"的模式是常见 bug 源。**修复时删除"无意义的来回转换"比"加 if 防御"更彻底**
+- **类型名与实际值不匹配是 silent bug 的温床**：
+  ```ts
+  const findOrCreateTag = (name, parentId: string | null) => {...};
+  // 调用方：findOrCreateTag(tagName, parentTag /* name */) ← parentId 实际是 name
+  ```
+  TypeScript 类型签名是 `string | null`，但 `parentTag` 是 name（也是 string）。**TypeScript 无法区分"name 字符串"和"ID 字符串"**。修复时应该用更精确的类型（`TagId` vs `TagName` 两种 opaque type），或在调用方做显式断言/转换
+- **辅助函数抽取的本质是"集中处理易错转换"**：
+  - v2.7.12：name → ID → name 转换分散在 `submitSimple` 和 `submitWithAi` 两个地方
+  - v2.7.14：抽取 `resolveParentId` 统一处理 → 任何"输入 name 输出 ID"的逻辑都在一个地方
+  - **Bug 修复的"代码收紧"价值：让未来加新提交流程时不会再踩同样的坑**
+- **"测试 mock 屏蔽 bug"问题**：`useCreateTag` mock 直接返回新 tag 对象（不经过 `mockCall("tag_create", ...)`），所以 v2.7.12 的 `expect(mockCall).not.toHaveBeenCalledWith("tag_create", ...)` 断言**永远通过**（因为 mock 从来不调 IPC）。**单测要小心 mock 屏蔽了 bug 路径**——本次的 `task_create` `tag_ids` 断言（业务可观测的结果）才是真正能抓住 bug 的断言
+- **"用户在弹窗选 child"是主流路径，不要假设"用户手输"**：v2.6.26 取消 A/a 形式后，**唯一创建 child 标签的路径就是弹窗选中**。所以快捷录入的 child 复用逻辑就是 v2.7.12 的核心场景。**当业务上"某条路径是唯一入口"时，必须有 100% 的测试覆盖**——这次失败就是因为只测了"普通一级标签"路径
+
+---
+
 ## [2.7.13] - 2026-07-19
 
 ### 修复（Fixed）

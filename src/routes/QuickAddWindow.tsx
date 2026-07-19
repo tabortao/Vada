@@ -1,21 +1,24 @@
 /**
- * 快捷录入窗口（v2.7.13 / T-1100 第十二次迭代）
+ * 快捷录入窗口（v2.7.14 / T-1100 第十三次迭代）
  *
  * Tauri 子窗口（与主窗口分离的 webview），由全局快捷键 Alt+F 唤起。
  * 600 宽 × 高度自适应（120 ~ 600 物理像素）圆角透明窗口，参考滴答清单"快速录入"。
  *
- * **v2.7.13 关键变更**（用户反馈"快捷录入 # 选择标签与任务台一致 + 弹窗还是被遮挡"）：
- * 1. 移除 v2.7.12 的 `<div className="relative">` wrapper
- * 2. `TagSuggestPopover` 新增 `placement="static"`：弹窗作为卡片的 flex 子项（不再 absolute 定位）
- * 3. 弹窗参与卡片布局 → 卡片自动撑高 → ResizeObserver → `quick_add_set_height` → 窗口自适应
- * 4. 弹窗完整可见，**不再被 Tauri 窗口底边裁剪**
- * 5. 主窗口 `TaskInputBar` 不受影响（继续用默认 `placement="absolute"`）
+ * **v2.7.14 关键变更**（用户反馈"二级标签会被错误创建为一级标签"）：
+ * 1. 修 v2.7.12 的 bug：把 `parentTag`（name）误当作 `parentId`（ID）传给 `findOrCreateTag`
+ *    → 二级标签找不到现有记录 → 被创建为新的孤立一级标签
+ * 2. 提取 `resolveParentId(tagName, parentTagName)` 辅助函数：
+ *    - 优先级 1：`selectedTagRef.current.parent_id`（弹窗选二级标签时已经是 ID）
+ *    - 优先级 2：`parseHashInput` 给出的 parentTag（name）→ 在 tags 数组查 ID
+ *    - 兜底：null（视为一级标签）
+ * 3. `submitSimple` 和 `submitWithAi` 都使用 `resolveParentId` 拿 ID
  *
- * **v2.7.12 关键变更**（保留）：复用主窗口 `TagSuggestPopover` + 5 项行为对齐（detectTagTrigger/appendHashToTitle/parseHashInput/selectedTagRef/ESC 优先关闭）
+ * **v2.7.13 关键变更**（保留）：# 弹窗 placement="static" 防止被窗口底边遮挡
+ * **v2.7.12 关键变更**（保留）：复用主窗口 `TagSuggestPopover` + 5 项行为对齐
  * **v2.7.9 关键变更**（保留）：自动聚焦 + Flag 图标 + 默认 P2 + 输入框美化
  * **v2.7.8 关键变更**（保留）：标签 picker 树形 + AI 立即关闭后台处理
  *
- * **布局（v2.7.13）**：
+ * **布局（v2.7.14）**：
  * ```
  * ┌────────────────────────────────────────────────────────┐
  * │  [textarea: 多行输入框]                                  │
@@ -219,6 +222,44 @@ export function QuickAddWindow() {
   );
 
   /**
+   * v2.7.14：解析父标签 ID
+   *
+   * 解决 v2.7.12 的 bug：把 `parentTag`（name）误当作 `parentId`（ID）传入 `findOrCreateTag`，
+   * 导致二级标签找不到现有记录，被错误地创建为新的孤立一级标签。
+   *
+   * 解析优先级：
+   * 1. **selectedTagRef 命中**：直接用 `remembered.parent_id`（已经是 ID，最准确）
+   *    场景：用户在弹窗选中二级标签"会议" → ref = `{name: "会议", parent_id: "tag-1"}`
+   *    → 返回 `"tag-1"`
+   * 2. **parseHashInput 给出 parentTag（name）**：在 tags 数组中按 name 查 ID
+   *    场景：未来 v2.6.26+ 恢复 A/a 形式 `#工作/会议 任务名` → parentTag="工作"（name）
+   *    → tags.find(t => t.name === "工作")?.id
+   * 3. **都拿不到**：返回 null（视为一级标签）
+   *
+   * @param tagName 当前选中的 tag 名（用于匹配 selectedTagRef）
+   * @param parentTagName `parseHashInput` 返回的 parentTag（name，可能为 null）
+   * @returns 父标签 ID（string | null）
+   */
+  const resolveParentId = useCallback(
+    (tagName: string | null, parentTagName: string | null): string | null => {
+      // 优先级 1：selectedTagRef（用户从弹窗选中的二级标签）
+      if (tagName && selectedTagRef.current) {
+        const remembered = selectedTagRef.current;
+        if (remembered.name === tagName && remembered.parent_id) {
+          return remembered.parent_id;
+        }
+      }
+      // 优先级 2：parseHashInput 给出的 parentTag（name）→ 查 ID
+      if (parentTagName) {
+        const parent = tags.find((t) => t.name === parentTagName);
+        if (parent) return parent.id;
+      }
+      return null;
+    },
+    [tags],
+  );
+
+  /**
    * v2.7.12：选中标签后的回调（与 TaskInputBar.handleSelectTag 一致）
    * - 拼接 `#标签名 ` 到 input 末尾
    * - 关闭弹窗 + 清空 query
@@ -347,18 +388,12 @@ export function QuickAddWindow() {
 
     // v2.7.12：解析 #xxx 格式（与 TaskInputBar 完全一致）
     const parsed = parseHashInput(text);
-    let { tag: tagName, parentTag, title: titleFromHash } = parsed;
+    const { tag: tagName, parentTag, title: titleFromHash } = parsed;
 
-    // child tag 复用：selectedTagRef 里的 parent_id 反查父标签名
-    // 场景：用户选二级标签"会议" → input = "#会议 ..." → parseHashInput 看不到父级
-    // → 用 ref.parent_id 反查"工作"作为 parentTag
-    if (tagName && selectedTagRef.current) {
-      const remembered = selectedTagRef.current;
-      if (remembered.name === tagName && remembered.parent_id) {
-        const parent = tags.find((t) => t.id === remembered.parent_id);
-        if (parent) parentTag = parent.name;
-      }
-    }
+    // v2.7.14：解析父标签 ID（修 v2.7.12 把 name 误当 ID 的 bug）
+    // - 优先用 selectedTagRef.current.parent_id（弹窗选二级标签时已经是 ID）
+    // - 兜底用 parentTag（parseHashInput 未来可能恢复 A/a 形式，name → 查 ID）
+    const parentId = resolveParentId(tagName, parentTag);
     selectedTagRef.current = null;
 
     if (tagName && !titleFromHash) {
@@ -366,16 +401,16 @@ export function QuickAddWindow() {
       return;
     }
 
-    // v2.7.12：找/创建标签
+    // v2.7.14：找/创建标签（传 ID 而非 name，修复二级标签被误创建为一级标签）
     let finalTagIds: string[] = tagIds;
     if (tagName) {
-      const tag = await findOrCreateTag(tagName, parentTag);
+      const tag = await findOrCreateTag(tagName, parentId);
       if (!tag) return; // 标签创建失败 → 不提交
       finalTagIds = [tag.id];
     }
 
     await createTask(titleFromHash ?? text, text, { tagIds: finalTagIds });
-  }, [input, submitting, parsing, createTask, tagIds, tags, findOrCreateTag]);
+  }, [input, submitting, parsing, createTask, tagIds, resolveParentId, findOrCreateTag]);
 
   /**
    * v2.7.8 关键变更：AI 按钮点击后立即关闭窗口，后台异步处理
@@ -402,9 +437,12 @@ export function QuickAddWindow() {
     // v2.7.12：解析 # 段 → 找出 tag，AI 仍按原文处理 description / time
     const parsed = parseHashInput(text);
     const { tag: tagName, parentTag, title: _titleFromHash } = parsed;
+
+    // v2.7.14：解析父标签 ID（修 v2.7.12 把 name 误当 ID 的 bug，同 submitSimple）
+    const parentId = resolveParentId(tagName, parentTag);
     let finalTagIds: string[] = tagIds;
     if (tagName) {
-      const tag = await findOrCreateTag(tagName, parentTag);
+      const tag = await findOrCreateTag(tagName, parentId);
       if (tag) finalTagIds = [tag.id];
     }
     selectedTagRef.current = null;
@@ -429,7 +467,7 @@ export function QuickAddWindow() {
     } finally {
       setParsing(false);
     }
-  }, [input, submitting, parsing, projectId, priority, tagIds, hideWindow, findOrCreateTag, tags]);
+  }, [input, submitting, parsing, projectId, priority, tagIds, hideWindow, resolveParentId, findOrCreateTag]);
 
   /**
    * v2.7.6 关键变更：picker 改为内联下拉

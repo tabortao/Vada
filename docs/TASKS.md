@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-19（v2.7.13 快捷录入 # 标签弹窗还是会被遮挡（v2.7.12 修复不彻底）：TagSuggestPopover 新增 placement="static" 变体让弹窗作为 flex 子项参与布局，卡片自动撑高，ResizeObserver 触发窗口自适应；4 个新测试覆盖）
+> 上次更新：2026-07-19（v2.7.14 修复快捷录入选中二级标签创建任务后被错误创建为一级标签的 bug：提取 resolveParentId 辅助函数（selectedTagRef.parent_id 直接用 + parentTag name 查 ID 兑底）；4 个新测试覆盖；986/986 通过）
 
 ---
 

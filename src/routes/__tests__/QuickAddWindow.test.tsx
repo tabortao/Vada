@@ -1,5 +1,13 @@
 /**
- * QuickAddWindow 组件测试（v2.7.13 / T-1100 第十二次迭代）
+ * QuickAddWindow 组件测试（v2.7.14 / T-1100 第十三次迭代）
+ *
+ * v2.7.14 关键变更：
+ * - **修复二级标签被错误创建为一级标签的 bug**（v2.7.12 残留）
+ * - v2.7.12 把 `parentTag`（name）误当作 `parentId`（ID）传给 `findOrCreateTag`
+ *   → 二级标签找不到现有记录 → 被创建为新的孤立一级标签
+ * - v2.7.14 修复：提取 `resolveParentId(tagName, parentTagName)` 辅助函数
+ *   - 优先用 `selectedTagRef.current.parent_id`（弹窗选二级标签时已经是 ID）
+ *   - 兜底用 `parseHashInput` 返回的 parentTag（name）→ 在 tags 数组查 ID
  *
  * v2.7.13 关键变更：
  * - **# 标签弹窗 placement="static"**：弹窗作为 flex 子项参与布局，**不再 absolute 定位**
@@ -1314,5 +1322,219 @@ describe("QuickAddWindow v2.7.13：# 弹窗 placement='static'（防遮挡）", 
       document.querySelector('[data-testid="tag-suggest-popover"]'),
     );
     expect(popover?.getAttribute("data-placement")).toBe("static");
+  });
+});
+
+// =====================================================================
+// v2.7.14 关键变更：修复二级标签被错误创建为一级标签的 bug
+// =====================================================================
+
+/**
+ * v2.7.14：resolveParentId 正确解析父标签 ID（不再用 name 当 ID）
+ *
+ * 用户反馈："选择二级标签创建任务后，会把二级标签创建为一个一级标签"
+ *
+ * v2.7.12 bug 链路：
+ * 1. 用户在弹窗选中二级"会议"（parent_id = "tag-1"）
+ * 2. `handleSelectTag` → `selectedTagRef.current = {name: "会议", parent_id: "tag-1"}`
+ * 3. input = "#会议 任务名"
+ * 4. submit 时 `parseHashInput` → `parentTag=null`（v2.6.26 取消 A/a 形式）
+ * 5. 命中 ref → `parentTag = parent.name = "工作"`（name 而非 ID）
+ * 6. `findOrCreateTag("会议", "工作")` —— 把 name 当 ID 传入
+ * 7. 函数内 `tags.find(t => t.parent_id === "工作")` 找不到（真实 parent_id 是 "tag-1"）
+ * 8. 创建新的孤立"会议"标签，parent_id="工作"（name 也不是有效 ID）
+ *
+ * v2.7.14 修复：resolveParentId 直接用 `selectedTagRef.current.parent_id`（已经是 ID）
+ *
+ * 覆盖场景：
+ * 1. 选中二级"会议"提交 → task_create 带 tag_ids=["tag-1a"]（现有 child tag），不创建新标签
+ * 2. 直接输入 "#工作 写周报" 提交（一级标签）→ tag_ids=["tag-1"]，parentId=null
+ * 3. AI 提交流程也正确处理二级标签
+ */
+describe("QuickAddWindow v2.7.14：修复二级标签被误创建为一级标签", () => {
+  beforeEach(() => {
+    mockCall.mockReset();
+    mockCall.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "task_create") {
+        return {
+          id: "task-1",
+          title: args?.input?.title ?? "test",
+          description: args?.input?.description ?? null,
+          priority: args?.input?.priority ?? 2,
+          status: "short_term",
+          due_date: args?.input?.due_date ?? null,
+          started_at: null,
+          completed_at: null,
+          estimated_minutes: null,
+          actual_minutes: 0,
+          is_favorite: false,
+          inbox: args?.input?.project_id == null,
+          project_id: args?.input?.project_id ?? null,
+          created_at: "2026-07-19T00:00:00.000Z",
+          updated_at: "2026-07-19T00:00:00.000Z",
+          tag_ids: args?.input?.tag_ids ?? [],
+        };
+      }
+      if (cmd === "tag_create") {
+        // 记录创建调用：测试中可验证是否被错误地创建了新标签
+        return {
+          id: `tag-created-${Date.now()}`,
+          name: args?.input?.name ?? "新标签",
+          color: args?.input?.color ?? "#A7D8F0",
+          parent_id: args?.input?.parent_id ?? null,
+          sort_order: 0,
+          pinned: 0,
+          scope: args?.input?.scope ?? "task",
+        };
+      }
+      if (cmd === "quick_add_ai_process") {
+        return { task_id: "task-1", ai_dispatched: true };
+      }
+      if (cmd === "quick_add_hide") return null;
+      if (cmd === "quick_add_set_height") return null;
+      return null;
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    expect(document.documentElement.classList.contains("quick-add-window")).toBe(false);
+    expect(document.body.classList.contains("quick-add-window")).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it("v2.7.14 T-1：选中二级「会议」提交 → 复用现有「会议」标签（tag-1a），不创建新标签", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 1. 打开弹窗
+    fireEvent.change(input, { target: { value: "#" } });
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    // 2. 点击二级"会议"标签
+    const meetingItem = within(popover as HTMLElement).getByTestId("tag-suggest-item-tag-1a");
+    fireEvent.click(meetingItem);
+    // 3. input 末尾追加 "#会议 "
+    await waitFor(() => {
+      expect(input.value).toBe("#会议 ");
+    });
+    // 4. 输入任务标题
+    fireEvent.change(input, { target: { value: "#会议 写周报" } });
+    // 5. Enter 提交
+    fireEvent.keyDown(input, { key: "Enter" });
+    // 6. 关键断言：task_create 被调用，tag_ids = ["tag-1a"]（现有二级"会议"的 ID）
+    // - 如果 v2.7.12 bug 存在，tag_ids 会是新建标签的 ID（mock 返回 "tag-new-..."）
+    // - 修复后，tag_ids = ["tag-1a"] 证明复用了现有的二级标签
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "task_create",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            title: "写周报",
+            description: "#会议 写周报",
+            tag_ids: ["tag-1a"], // 关键：用的是二级"会议"已有的 ID
+          }),
+        }),
+      );
+    });
+  });
+
+  it("v2.7.14 T-2：选中一级「工作」提交 → tag_ids=[tag-1]，parentId=null", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 1. 打开弹窗
+    fireEvent.change(input, { target: { value: "#" } });
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    // 2. 点击一级"工作"标签
+    fireEvent.click(within(popover as HTMLElement).getByTestId("tag-suggest-item-tag-1"));
+    // 3. input 末尾追加 "#工作 "
+    await waitFor(() => {
+      expect(input.value).toBe("#工作 ");
+    });
+    // 4. 输入任务标题
+    fireEvent.change(input, { target: { value: "#工作 写周报" } });
+    // 5. 提交
+    fireEvent.keyDown(input, { key: "Enter" });
+    // 6. task_create tag_ids = ["tag-1"]（一级"工作"）
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "task_create",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            title: "写周报",
+            tag_ids: ["tag-1"],
+          }),
+        }),
+      );
+    });
+  });
+
+  it("v2.7.14 T-3：直接输入「#会议 写周报」提交（不通过弹窗）→ 创建新一级「会议」标签", async () => {
+    // 用户场景：不通过弹窗，直接键入 #会议 写周报
+    // - 这种情况 parseHashInput 给出 tagName="会议" parentTag=null
+    // - selectedTagRef 为空（用户没通过弹窗选）
+    // - resolveParentId 返回 null（视作一级标签）
+    // - findOrCreateTag("会议", null) → 找不到现有"会议"（parent_id 是 "tag-1"）→ 创建新一级"会议"
+    // - task_create 接收到的 tag_ids 是新创建的"会议"标签 ID（不是 tag-1a）
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 1. 直接输入（不通过弹窗）
+    fireEvent.change(input, { target: { value: "#会议 写周报" } });
+    // 2. 提交
+    fireEvent.keyDown(input, { key: "Enter" });
+    // 3. task_create 被调用，tag_ids 是新创建的"会议"标签（不是现有的 tag-1a）
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "task_create",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            title: "写周报",
+            // 关键：tag_ids 是新创建的标签 ID（useCreateTag mock 返回 id="tag-new-..."）
+            // 不是现有的 "tag-1a"（v2.7.12 bug 情况下会变成新 ID 但 parent_id 错乱）
+            tag_ids: expect.arrayContaining([
+              expect.not.stringMatching(/^tag-1a$/),
+            ]),
+            // 且只有一个 tag
+          }),
+        }),
+      );
+    });
+    // 4. 验证 tag_ids 长度是 1（不是 0，也不是 2）
+    const taskCreateCall = mockCall.mock.calls.find(
+      (call) => call[0] === "task_create",
+    );
+    const tagIds = (taskCreateCall?.[1] as any)?.input?.tag_ids as string[];
+    expect(tagIds).toHaveLength(1);
+    // 关键：tag ID 包含 "tag-new-" 前缀（mock 的 useCreateTag 返回的）
+    expect(tagIds[0]).toMatch(/^tag-new-/);
+  });
+
+  it("v2.7.14 T-4：AI 流程选中二级「会议」提交 → 复用现有「会议」标签", async () => {
+    renderWithProviders();
+    const input = (await waitFor(() => screen.getByTestId("quick-add-input"))) as HTMLTextAreaElement;
+    // 1. 打开弹窗，选二级"会议"
+    fireEvent.change(input, { target: { value: "#" } });
+    const popover = await waitFor(() =>
+      document.querySelector('[data-testid="tag-suggest-popover"]'),
+    );
+    fireEvent.click(within(popover as HTMLElement).getByTestId("tag-suggest-item-tag-1a"));
+    // 2. 输入任务标题
+    fireEvent.change(input, { target: { value: "#会议 准备周会" } });
+    // 3. 点击 AI 按钮（不通过 Enter 提交）
+    fireEvent.click(screen.getByTestId("quick-add-ai-btn"));
+    // 4. AI 流程调用 quick_add_ai_process，tag_ids 应为 ["tag-1a"]（现有二级标签的 ID）
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "quick_add_ai_process",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            text: "#会议 准备周会",
+            tag_ids: ["tag-1a"], // 关键：二级"会议"已有的 ID
+          }),
+        }),
+      );
+    });
   });
 });
