@@ -45,7 +45,14 @@ impl TaskService {
             q = q.filter(Column::Inbox.eq(if b { 1 } else { 0 }));
         }
         if let Some(t) = &filter.search {
-            q = q.filter(Column::Title.like(format!("%{t}%")));
+            // v2.8.0：搜索同时匹配 title 和 description（v2.7.14 之前只匹配 title）
+            // 转义单引号避免 SQL 注入（把 ' 替换为 ''）
+            let safe = t.replace('\'', "''");
+            let pattern = format!("%{safe}%");
+            q = q.filter(Expr::cust(format!(
+                "(title LIKE '{pat}' OR IFNULL(description, '') LIKE '{pat}')",
+                pat = pattern
+            )));
         }
         if let Some(d) = &filter.due_before {
             q = q.filter(Column::DueDate.is_not_null());
@@ -502,6 +509,50 @@ mod tests {
             .unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "设计海绵城市");
+    }
+
+    /// v2.8.0：任务搜索同时匹配 title 和 description
+    #[tokio::test]
+    async fn list_search_matches_description() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        // 任务1：标题不包含关键词，描述包含
+        let mut input1 = sample_input("出差");
+        input1.description = Some("去北京拜访海绵城市甲方".to_string());
+        svc.create(input1).await.unwrap();
+        // 任务2：标题不包含，描述也不包含
+        svc.create(sample_input("其他任务")).await.unwrap();
+        // 任务3：标题包含
+        svc.create(sample_input("海绵城市报告")).await.unwrap();
+
+        // 搜"海绵" → 应命中 任务1（描述）和 任务3（标题）
+        let found = svc
+            .list(TaskFilter {
+                search: Some("海绵".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2, "应同时匹配 title 和 description");
+        let titles: Vec<String> = found.iter().map(|t| t.title.clone()).collect();
+        assert!(titles.contains(&"出差".to_string()));
+        assert!(titles.contains(&"海绵城市报告".to_string()));
+    }
+
+    /// v2.8.0：搜索字符串中的单引号被正确转义（SQL 注入防护）
+    #[tokio::test]
+    async fn list_search_escapes_single_quote() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        svc.create(sample_input("normal task")).await.unwrap();
+        // 含单引号的搜索词不应导致 SQL 错误
+        let r = svc
+            .list(TaskFilter {
+                search: Some("O'Brien".to_string()),
+                ..Default::default()
+            })
+            .await;
+        assert!(r.is_ok());
     }
 
     #[tokio::test]

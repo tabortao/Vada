@@ -10,8 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, ModelTrait,
-    QueryFilter, QueryOrder, Set,
+    sea_query::Expr, ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait,
+    IntoActiveModel, ModelTrait, QueryFilter, QueryOrder, Set,
 };
 
 use crate::db::entities::project::{ActiveModel, Column, Entity, Model};
@@ -33,12 +33,27 @@ impl ProjectService {
 
     /// 列出项目
     ///
-    /// `include_archived = false` 时仅返回 `status = 'active'` 的项目；
-    /// 否则同时返回已归档项目，按 `status asc, updated_at desc` 排序。
-    pub async fn list(&self, include_archived: bool) -> CmdResult<Vec<Project>> {
+    /// - `include_archived = false` 时仅返回 `status = 'active'` 的项目；
+    /// - `search` 若提供，则按 name / code / notes / client / project_type 模糊匹配（v2.8.0）
+    pub async fn list(
+        &self,
+        include_archived: bool,
+        search: Option<&str>,
+    ) -> CmdResult<Vec<Project>> {
         let mut q = Entity::find();
         if !include_archived {
             q = q.filter(Column::Status.eq("active"));
+        }
+        if let Some(s) = search {
+            // v2.8.0：搜索同时匹配 name / code / notes / client / project_type
+            // 之前只匹配 name，无法命中项目备注/复盘内容
+            // 转义单引号（SQL 注入防护）
+            let safe = s.replace('\'', "''");
+            let pattern = format!("%{safe}%");
+            q = q.filter(Expr::cust(format!(
+                "(name LIKE '{pat}' OR IFNULL(code, '') LIKE '{pat}' OR IFNULL(notes, '') LIKE '{pat}' OR IFNULL(client, '') LIKE '{pat}' OR IFNULL(type, '') LIKE '{pat}')",
+                pat = pattern
+            )));
         }
         let rows: Vec<Model> = q
             .order_by_asc(Column::Status)
@@ -340,20 +355,62 @@ mod tests {
         let p1 = svc.create(sample_input("A"), dir.path()).await.unwrap();
         let p2 = svc.create(sample_input("B"), dir.path()).await.unwrap();
         // 仅 active
-        let active = svc.list(false).await.unwrap();
+        let active = svc.list(false, None).await.unwrap();
         assert_eq!(active.len(), 2);
         // 归档 p1
         svc.archive(&p1.id, true).await.unwrap();
-        let active = svc.list(false).await.unwrap();
+        let active = svc.list(false, None).await.unwrap();
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].id, p2.id);
         // 包含归档
-        let all = svc.list(true).await.unwrap();
+        let all = svc.list(true, None).await.unwrap();
         assert_eq!(all.len(), 2);
         // 取消归档
         svc.archive(&p1.id, false).await.unwrap();
-        let active = svc.list(false).await.unwrap();
+        let active = svc.list(false, None).await.unwrap();
         assert_eq!(active.len(), 2);
+    }
+
+    /// v2.8.0：项目搜索同时匹配 name / code / notes / client / project_type
+    #[tokio::test]
+    async fn list_search_matches_notes() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+
+        // 项目1：name 不含"海绵"，notes 含
+        let mut input1 = sample_input("A 项目");
+        input1.notes = Some("这是一个海绵城市相关的咨询项目".to_string());
+        svc.create(input1, dir.path()).await.unwrap();
+        // 项目2：name 含"海绵"
+        let mut input2 = sample_input("B 海绵城市");
+        input2.notes = Some("无关".to_string());
+        svc.create(input2, dir.path()).await.unwrap();
+        // 项目3：都不含
+        svc.create(sample_input("C 无关"), dir.path()).await.unwrap();
+
+        // 搜"海绵" → 应命中 项目1（notes）和 项目2（name）
+        let found = svc.list(false, Some("海绵")).await.unwrap();
+        assert_eq!(found.len(), 2);
+        let names: Vec<String> = found.iter().map(|p| p.name.clone()).collect();
+        assert!(names.contains(&"A 项目".to_string()));
+        assert!(names.contains(&"B 海绵城市".to_string()));
+    }
+
+    /// v2.8.0：项目搜索匹配 client
+    #[tokio::test]
+    async fn list_search_matches_client() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+        let mut input1 = sample_input("X 咨询");
+        input1.client = Some("某知名建设集团".to_string());
+        svc.create(input1, dir.path()).await.unwrap();
+        svc.create(sample_input("Y 其他"), dir.path()).await.unwrap();
+
+        let found = svc.list(false, Some("建设集团")).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "X 咨询");
     }
 
     #[tokio::test]

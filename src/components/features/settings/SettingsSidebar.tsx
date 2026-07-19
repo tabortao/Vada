@@ -1,23 +1,34 @@
 /**
- * 设置侧边栏导航（v2.7.10）
+ * 设置侧边栏导航（v2.8.0：新增「个人资料」分类）
  *
- * 7 个分类：图标 + 文字 + active 高亮
+ * 8 个分类：图标 + 文字 + active 高亮
  * 状态由父组件 useState 管理，无路由变化。
  *
  * 分类列表与图标：
- * 1. 数据与备份（Database）
- * 2. AI 配置（Sparkles）
- * 3. 任务状态（ListChecks）
- * 4. 专注计时（Timer）
- * 5. 快捷录入（Keyboard）
- * 6. 通知（Bell）
- * 7. 外观（Palette）
+ * 1. 个人资料（UserCircle）       v2.8.0 新增
+ * 2. 数据与备份（Database）
+ * 3. AI 配置（Sparkles）
+ * 4. 任务状态（ListChecks）
+ * 5. 专注计时（Timer）
+ * 6. 快捷录入（Keyboard）
+ * 7. 通知（Bell）
+ * 8. 外观（Palette）
  */
-import { Database, Sparkles, ListChecks, Timer, Keyboard, Bell, Palette } from "lucide-react";
+import {
+  UserCircle,
+  Database,
+  Sparkles,
+  ListChecks,
+  Timer,
+  Keyboard,
+  Bell,
+  Palette,
+} from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/cn";
 
 export type SettingsCategory =
+  | "personal"
   | "data-backup"
   | "ai"
   | "task-status"
@@ -31,6 +42,7 @@ const CATEGORIES: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
+  { value: "personal", label: "个人资料", icon: UserCircle },
   { value: "data-backup", label: "数据与备份", icon: Database },
   { value: "ai", label: "AI 配置", icon: Sparkles },
   { value: "task-status", label: "任务状态", icon: ListChecks },

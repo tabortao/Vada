@@ -47,6 +47,15 @@ vi.mock("@/hooks/useSettings", () => ({
   useUpdateSettings: () => ({
     mutateAsync: mockMutateAsync,
   }),
+  // v2.8.0：PersonalProfileSection 引入的 hook（hotkey 测试不验证头像，但必须存在以避免 mock 报错）
+  useUploadAvatar: () => ({
+    mutateAsync: vi.fn().mockResolvedValue("D:/VadaData/avatars/avatar.png"),
+    isPending: false,
+  }),
+  useClearAvatar: () => ({
+    mutateAsync: vi.fn().mockResolvedValue(undefined),
+    isPending: false,
+  }),
 }));
 
 vi.mock("@/hooks/useTaskStatuses", () => ({
@@ -103,6 +112,8 @@ const DEFAULT_SETTINGS: SettingsType = {
   pomodoro_default_minutes: 25,
   quick_add_hotkey: "Alt+F",
   quick_add_popup_position: null,
+  // v2.8.0：用户头像路径（测试中不验证头像，仅补字段以通过类型检查）
+  avatar_path: null,
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {
@@ -244,24 +255,27 @@ describe("Settings - HotkeySection（v2.7.0 / T-1100 + v2.7.10 侧边栏适配�
 /**
  * v2.7.10 / T-C2：设置页侧边栏行为
  *
- * 1. 默认选中「数据与备份」
+ * 1. 默认选中「个人资料」（v2.8.0：从「数据与备份」改为「个人资料」）
  * 2. 点击「快捷录入」→ 切换到 HotkeySection
  * 3. AISection 不再渲染「AI 隐私模式」开关（用户要求取消）
  * 4. 「报告占位符说明」卡片已删除（侧边栏无对应入口）
  */
-describe("Settings - 侧边栏（v2.7.10 / T-C2）", () => {
-  it("1. 默认选中「数据与备份」分类", () => {
+describe("Settings - 侧边栏（v2.7.10 / T-C2 + v2.8.0 默认页调整）", () => {
+  it("1. v2.8.0：默认选中「个人资料」分类（v2.8.0 从数据与备份改为个人资料）", () => {
     renderSettings();
     // 侧边栏存在
     expect(screen.getByTestId("settings-sidebar")).toBeInTheDocument();
-    // 默认 data-backup 包含 bg-primary/10 高亮
-    const active = screen.getByTestId("settings-nav-data-backup");
+    // 默认 personal 包含 bg-primary/10 高亮
+    const active = screen.getByTestId("settings-nav-personal");
     expect(active.className).toContain("bg-primary/10");
+    // data-backup 不再是默认激活
+    const dataBackup = screen.getByTestId("settings-nav-data-backup");
+    expect(dataBackup.className).not.toContain("bg-primary/10");
   });
 
   it("2. 点击「快捷录入」→ 切换到 HotkeySection", () => {
     renderSettings();
-    // 初始无 hotkey section
+    // 初始无 hotkey section（默认是个人资料）
     expect(screen.queryByTestId("settings-hotkey-section")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("settings-nav-hotkey"));
     // 切换后 hotkey section 出现

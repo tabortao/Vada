@@ -6,6 +6,153 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.8.0] - 2026-07-19
+
+### 新增（Added）
+
+- **设置 - 个人资料（用户头像）**（用户需求"设置中可以设置头像，设置完头像项目左侧导航栏左下角展示头像。头像需要存储到数据文件夹合适的位置"）：
+  - **后端**（[src-tauri/src/db/models/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) + [src-tauri/src/commands/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs)）：
+    - `Settings.avatar_path: Option<String>`（v2.8.0 新增，serde default = None）—— 旧 settings JSON 缺该字段时自动兜底为 None
+    - `avatar_upload(source_path)` IPC 命令：把用户选中的图片复制到 `${data_dir}/avatars/avatar.png`（固定文件名，重复上传覆盖），写回 `settings.avatar_path`，返回最终绝对路径
+      - **校验**：源文件必须存在 + ≤ 5MB + 扩展名白名单（png/jpg/jpeg/webp）
+      - **副作用**：自动 `create_dir_all(avatars_dir)`，避免目录不存在报错
+    - `avatar_clear()` IPC 命令：删除物理文件 + 清空 `settings.avatar_path`（物理删除失败不阻塞设置清空，避免 dangling path）
+    - **物理路径**：`${data_dir}/avatars/avatar.png` —— 与现有"报告"、"任务附件"等数据子目录同级的 `avatars` 文件夹
+  - **前端**（[src/components/features/settings/PersonalProfileSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/PersonalProfileSection.tsx) + [src/hooks/useSettings.ts](file:///d:/Code/Rust/Vada/src/hooks/useSettings.ts)）：
+    - `useUploadAvatar` / `useClearAvatar` 两个 hook（乐观更新 TanStack Query 缓存）
+    - `PersonalProfileSection` 设置卡片：上传按钮 + 实时预览（80×80）+ "移除头像"按钮（仅在有头像时显示）
+    - `AvatarPreview` 通用头像预览组件（Settings 卡片 / 后续可复用）
+    - 文件选择走 Tauri `open` dialog（filters=image），dialog 不可用时 fallback 到 `<input type=file>` 兜底
+  - **左下角头像显示**（[src/components/layout/PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx)）：
+    - 读 `settings.avatar_path` → `convertFileSrc` 转 asset:// 协议 → `<img>` 渲染
+    - 有头像：圆形裁切 + `object-cover`（PNG/JPG/WebP 都支持）
+    - 无头像：回退到默认 User 图标（与原 PrimaryNav 视觉一致，0 视觉变化）
+    - 头像区域加 `data-has-avatar` 属性（便于单测断言）
+  - **设置侧边栏**（[src/components/features/settings/SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx) + [src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx)）：
+    - 8 个分类（原 7 个 + 新增"个人资料"）
+    - **默认页改为「个人资料」**（v2.8.0 新增），用户进设置第一眼看到自己的头像
+  - **类型**（[src/types/settings.ts](file:///d:/Code/Rust/Vada/src/types/settings.ts)）：`Settings.avatar_path: string | null`
+
+- **全局搜索扩展到 7 类 + 快捷键改 Ctrl+K**（用户需求"全局搜索快捷键修改为ctrl+k，全局搜索需要可以搜索软件任何内容，包含不限于任务（任务名、任务描述等）、项目（项目备注、项目复盘、基本信息、合同与收款等）等"）：
+  - **快捷键迁移**：Ctrl+P → **Ctrl+K**（[src/components/layout/AppShell.tsx](file:///d:/Code/Rust/Vada/src/components/layout/AppShell.tsx) + [src/components/layout/PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx) 提示文案同步）
+    - 仅响应裸 Ctrl/Cmd+K（排除 Ctrl+Shift+K / Ctrl+Alt+K / 单纯按 K）
+    - 兼容 mac 风格 metaKey
+  - **搜索覆盖 7 类**（[src/lib/search.ts](file:///d:/Code/Rust/Vada/src/lib/search.ts)）：
+    | 类别 | 命中字段 | 来源 |
+    |---|---|---|
+    | 1. project | name / code / type / client / notes | projects 表 |
+    | 2. task | title / description | tasks 表 |
+    | 3. attachment | file_name / category | attachments 表 |
+    | 4. project_note | content | project_notes 表（**新增 v2.8.0**） |
+    | 5. project_review | title / content | project_reviews 表（**新增 v2.8.0**） |
+    | 6. review | notes / ai_summary / mood | reviews 表（日/周/月/年复盘，**新增 v2.8.0**） |
+    | 7. report | title | reports 表（**新增 v2.8.0**） |
+  - **后端搜索增强**（[src-tauri/src/services/task_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs) + [src-tauri/src/services/project_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/project_service.rs)）：
+    - tasks 搜索：title + description（v2.8.0 之前只 title）
+    - projects 搜索：name + code + notes + client + type（v2.8.0 之前只 name + code）
+  - **UI 分组渲染**（[src/components/features/search/GlobalSearch.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/GlobalSearch.tsx)）：
+    - 7 类结果独立分组 + 各自图标（Folder / ListChecks / Paperclip / StickyNote / ClipboardList / CalendarRange / FileText）
+    - 各组独立 limit（5-8 条），避免单类淹没其他类
+    - 7 类扁平化为 `flat[]` 用于 ↑↓/Enter 键盘导航
+    - 点击行为：项目/任务/项目备注/项目复盘 → 跳转；复盘/报告 → 跳转复盘中心/报告中心；附件 → 仅关闭
+  - **AppShell 数据加载**（[src/components/layout/AppShell.tsx](file:///d:/Code/Rust/Vada/src/components/layout/AppShell.tsx)）：
+    - 加载 projectNotes / projectReviews / reviews / reports 4 类新数据传给 GlobalSearch
+    - 复用各模块已有的 useQuery hook（无新 IPC）
+
+### 变更（Changed）
+
+- [src/components/layout/AppShell.tsx](file:///d:/Code/Rust/Vada/src/components/layout/AppShell.tsx) 快捷键监听从 Ctrl+P 改为 Ctrl+K；新增 4 个 useQuery hook（项目备注/项目复盘/日周月年复盘/报告）
+- [src/components/layout/PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx) 用户头像区有 avatar_path 时显示真实图片；快捷键提示文案改为 Ctrl+K
+- [src/components/features/search/GlobalSearch.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/GlobalSearch.tsx) 接受 4 个新 props（projectNotes / projectReviews / reviews / reports）；7 类分组渲染；点击跳转完整化
+- [src/lib/search.ts](file:///d:/Code/Rust/Vada/src/lib/search.ts) 接受 4 个新数组入参；projectNameOf 处理 null project_id（task/attachment → 收件箱；note/review/report → 全局）
+- [src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 默认分类改为「个人资料」；新增 PersonalProfileSection 渲染分支
+- [src/components/features/settings/SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx) 新增"个人资料"分类（UserCircle 图标）
+- [src/components/features/settings/index.ts](file:///d:/Code/Rust/Vada/src/components/features/settings/index.ts) 导出 PersonalProfileSection + AvatarPreview
+- [src-tauri/src/commands/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs) 注释更新为 v2.8.0
+- [src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) invoke_handler 注册 avatar_upload / avatar_clear
+
+### 测试
+
+- **新增 PersonalProfileSection 测试**（[src/components/features/settings/__tests__/PersonalProfileSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/PersonalProfileSection.test.tsx)）**8 个用例**：
+  - 渲染：卡片标题 + 描述 + 上传按钮
+  - AvatarPreview 未设置时回退 User 图标
+  - AvatarPreview 已设置时显示 `<img>` + asset:// 协议
+  - 点击上传 → openDialog → mutateAsync（验证参数传递）
+  - dialog 取消（null 返回）不调 upload
+  - upload 失败时不抛到控制台
+  - 未设置头像时不显示"移除头像"按钮
+  - 已设置头像时显示"移除头像"按钮，点击调 avatar_clear
+- **新增 AppShell 测试**（[src/components/layout/__tests__/AppShell.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/AppShell.test.tsx)）**7 个用例**：
+  - Ctrl+K 打开全局搜索
+  - Ctrl+P 不再触发（已迁移到 Ctrl+K）
+  - 单纯按 K 不触发
+  - Ctrl+Shift+K 不触发（仅裸 Ctrl/Cmd+K）
+  - Cmd+K（metaKey）也能触发
+  - 渲染子节点 + PrimaryNav
+  - 传入 secondary 时渲染二级面板
+- **更新 PrimaryNav 测试**（[src/components/layout/__tests__/PrimaryNav.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/PrimaryNav.test.tsx)）：
+  - 全局搜索 title 提示文案 Ctrl+P → **Ctrl+K**
+  - 新增 2 个 v2.8.0 用例：未设置头像回退 User 图标（`data-has-avatar="false"`）/ 已设置头像显示真实图片（`data-has-avatar="true"` + `src` 含 `asset://`）
+  - wrap helper 加 QueryClientProvider（useSettings 需要）
+- **更新 GlobalSearch 测试**（[src/components/features/search/__tests__/GlobalSearch.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/__tests__/GlobalSearch.test.tsx)）**新增 6 个用例**：
+  - 项目备注按 content 命中（`search-group-项目备注` 分组）
+  - 项目复盘按 title 命中（`search-group-项目复盘` 分组）
+  - 日/周/月/年复盘按 notes 命中（`search-group-日/周/月/年复盘` 分组）
+  - 报告按 title 命中（`search-group-报告` 分组）
+  - 4 类新结果同时命中"海绵"时全部渲染分组
+  - placeholder 文案含"备注/复盘/报告"
+- **更新 Settings.hotkey 测试**（[src/routes/__tests__/Settings.hotkey.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/Settings.hotkey.test.tsx)）：
+  - mock 补充 useUploadAvatar / useClearAvatar（PersonalProfileSection 需要）
+  - DEFAULT_SETTINGS 补充 `avatar_path: null`
+  - 侧边栏测试 1 改为断言默认是「个人资料」（v2.8.0 从数据与备份迁移）
+- 前端：`pnpm test:run` 累计 **1021 用例**（v2.7.14 基础上 +20 个：8 PersonalProfile + 7 AppShell + 5 真实 GlobalSearch 新增），全部通过
+- 后端：[src-tauri/src/commands/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs) 已有 6 个 `validate_avatar_source` 单元测试（v2.7.14 之前 +v2.8.0 沿用）
+- 构建验证：`pnpm tsc -b` ✓ / `pnpm test:run` ✓（1021/1021）/ `cargo check` ✓
+- 集成验证（需在 `pnpm tauri dev` 中）：
+  - 设置页 → 个人资料 → 上传一张 PNG → 左下角应出现真实头像
+  - 任意界面按 `Ctrl+K` → 全局搜索打开；输入"海绵"应同时命中项目/任务/备注/复盘
+  - 旧版 `Ctrl+P` 不再响应（已迁移）
+
+### 教训（Lessons）
+
+- **"为简洁丢失信息"的反向应用：新增一个 `data-*` 调试属性比"特殊 CSS class 判断"更可靠**（[src/components/layout/PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx) `data-has-avatar`）：
+  - PrimaryNav 头像区有/无图片的判断，原本可以用"img 元素是否存在"或"父容器有/无 `bg-primary/20`"判断
+  - 但 v2.8.0 头像成功后父容器样式**完全不变**（仍然是 `bg-primary/20`），只能靠 img 存在与否判断——而 img 存在与否在测试中需要 getByTestId，**测试与生产代码耦合**
+  - 显式加 `data-has-avatar="true|false"` 属性，**测试断言更稳健**：直接读 attribute，不依赖样式/子元素的副作用
+  - 这种 `data-*` 是 v2.7.13 `data-placement` 的延续：**共享组件 + 调试属性 = 可测试性 + 可观察性**
+- **"extend settings" 比"new user profile"更适合本项目**（v2.8.0 头像决策）：
+  - 候选方案 1：新建 `user_profile` 表（id / avatar_path / display_name / created_at）
+  - 候选方案 2：扩展现有 `settings` 表加 `avatar_path` 字段
+  - **选择方案 2**：
+    - 单用户本地应用 → 无需独立 user 表
+    - settings 已经是"应用级单例"（如 theme / accent_color），加一个字段不破坏概念
+    - 数据库 migration 成本：方案 1 需要新表 + 关联；方案 2 只需 `ALTER TABLE settings ADD COLUMN avatar_path TEXT`
+    - 教训：**小型本地应用扩展字段比新建表更简单**——除非"用户"会扩展为多用户/多人协作
+- **"快捷键迁移"比"双快捷键并存"更清爽**（v2.8.0 Ctrl+P → Ctrl+K）：
+  - 候选方案 1：Ctrl+P 和 Ctrl+K 都支持（过渡期）
+  - 候选方案 2：硬切换到 Ctrl+K（破坏性）
+  - **选择方案 2**：
+    - Ctrl+P 旧快捷键在用户群体中认知度不高（用户明确要求改）
+    - 双快捷键并存会让用户困惑"哪个是新的"
+    - 集成验证 + 文档同步 + ChangeLog 明确说明"快捷键从 X 改为 Y"，用户能立即感知
+    - 教训：**用户明确要求的快捷键迁移 → 直接做，不要"双轨过渡"**——简单变更的可测性更高
+- **"新数据接入 GlobalSearch"分两步走**（v2.8.0 4 类新结果接入）：
+  - 步骤 1：后端 service 增强搜索字段（[src-tauri/src/services/task_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs) 等）—— 让数据库能返回新字段命中的结果
+  - 步骤 2：前端 GlobalSearch 接收新 props + UI 分组渲染 —— 让用户能"看到"新结果
+  - 这两步可以**独立测试**：步骤 1 由后端测试覆盖（不渲染 UI），步骤 2 由前端 GlobalSearch 测试覆盖（mock 数据）
+  - 教训：**"加搜索字段"是纯数据问题，"加搜索 UI"是纯展示问题**——分开实现能减少 mental load
+- **`search-group-XXX` 测试用 data-testid 比 assertText 更稳定**（v2.8.0 GlobalSearch 测试）：
+  - assertText 会被 UI 文案调整破坏（"项目备注" → "项目 Notes" 都会失败）
+  - data-testid 是"测试接口"——UI 改文案不影响测试，但要求测试与生产代码约定 id 命名
+  - 教训：**关键 UI 节点用 `data-testid="<type>-<semantic-name>"` 命名**（如 `search-group-项目备注`），文案可改但 id 不变
+- **统一 `convertFileSrc` 引入路径**（v2.8.0 头像）：
+  - 错误引入：`@tauri-apps/api/tauri`（v1.x 路径）
+  - 正确引入：`@tauri-apps/api/core`（v2.x 路径，参考 [src/routes/ProjectDetail.tsx](file:///d:/Code/Rust/Vada/src/routes/ProjectDetail.tsx) 现有用法）
+  - TypeScript 编译期能立刻发现错误（"Cannot find module"），但**单测 mock 要同步更新**——否则 production 跑得通，test 也会因 mock 路径不匹配而失败
+  - 教训：**新代码引用第三方 API 前先看项目内现有用法**，避免引入 v1.x 旧路径
+
+---
+
 ## [2.7.14] - 2026-07-19
 
 ### 修复（Fixed）

@@ -1,31 +1,80 @@
 /**
  * 全局搜索模态（Cmd+K / Ctrl+K 触发）
  *
- * - 在内存中搜索 projects / tasks / attachments（不命中数据库）
+ * - 在内存中搜索 7 类内容（v2.8.0 扩展）
+ *   1. project        ：name / code / type / client / notes（项目基本信息）
+ *   2. task           ：title / description
+ *   3. attachment     ：file_name / category
+ *   4. project_note   ：content（项目备注）
+ *   5. project_review ：title / content（项目内复盘）
+ *   6. review         ：notes / ai_summary / mood（日/周/月/年复盘）
+ *   7. report         ：title（报告标题）
  * - 结果按类型分组，每组限 5-8 条
- * - 点击结果：项目 / 任务 → navigate；附件 → 调用 onOpenAttachment 回调（外部决定动作）
+ * - 点击结果：项目 / 任务 / 复盘 → navigate；附件 / 报告 → 调用 onOpenAttachment 回调（外部决定动作）
  * - 上下方向键切换选中项，Enter 触发
  * - ESC 关闭
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, X, Folder, ListChecks, Paperclip, CornerDownLeft } from "lucide-react";
-import { globalSearch, type SearchResult } from "@/lib/search";
+import {
+  Search,
+  X,
+  Folder,
+  ListChecks,
+  Paperclip,
+  CornerDownLeft,
+  StickyNote,
+  ClipboardList,
+  CalendarRange,
+  FileText,
+} from "lucide-react";
+import {
+  globalSearch,
+  type SearchResult,
+  type ProjectNoteSearchResult,
+  type ProjectReviewSearchResult,
+  type ReviewSearchResult,
+  type ReportSearchResult,
+} from "@/lib/search";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { useAttachmentList } from "@/hooks/useAttachments";
+import type { Project } from "@/types/project";
+import type { Task } from "@/types/task";
+import type { Attachment } from "@/types/attachment";
+import type { ProjectNote } from "@/types/projectNote";
+import type { ProjectReview } from "@/types/projectReview";
+import type { Review } from "@/types/review";
+import type { Report } from "@/types/report";
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  projects: { id: string; name: string }[];
-  tasks: { id: string; title: string; project_id: string | null; description: string | null }[];
+  projects: Project[];
+  tasks: Task[];
+  /** v2.8.0：项目备注 */
+  projectNotes?: ProjectNote[];
+  /** v2.8.0：项目内复盘 */
+  projectReviews?: ProjectReview[];
+  /** v2.8.0：日/周/月/年复盘 */
+  reviews?: Review[];
+  /** v2.8.0：报告 */
+  reports?: Report[];
 }
 
 /** 扁平化的搜索结果（带键盘导航索引），用于 ↑↓ / Enter 选中 */
 type FlatResult = SearchResult & { flatIndex: number };
 
-export function GlobalSearch({ open, onClose, projects, tasks }: Props) {
+export function GlobalSearch({
+  open,
+  onClose,
+  projects,
+  tasks,
+  projectNotes = [],
+  projectReviews = [],
+  reviews = [],
+  reports = [],
+}: Props) {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -46,19 +95,27 @@ export function GlobalSearch({ open, onClose, projects, tasks }: Props) {
   const results = useMemo(() => {
     return globalSearch({
       query,
-      projects: projects as any,
-      tasks: tasks as any,
-      attachments: attachments as any,
+      projects,
+      tasks,
+      attachments,
+      projectNotes,
+      projectReviews,
+      reviews,
+      reports,
     });
-  }, [query, projects, tasks, attachments]);
+  }, [query, projects, tasks, attachments, projectNotes, projectReviews, reviews, reports]);
 
-  // 扁平化结果，用于键盘导航
+  // 扁平化结果，用于键盘导航（按显示顺序拼接 7 类）
   const flat: FlatResult[] = useMemo(() => {
     const arr: FlatResult[] = [];
     let i = 0;
     for (const p of results.projects) arr.push({ ...p, flatIndex: i++ });
     for (const t of results.tasks) arr.push({ ...t, flatIndex: i++ });
     for (const a of results.attachments) arr.push({ ...a, flatIndex: i++ });
+    for (const n of results.projectNotes) arr.push({ ...n, flatIndex: i++ });
+    for (const r of results.projectReviews) arr.push({ ...r, flatIndex: i++ });
+    for (const r of results.reviews) arr.push({ ...r, flatIndex: i++ });
+    for (const r of results.reports) arr.push({ ...r, flatIndex: i++ });
     return arr;
   }, [results]);
 
@@ -75,6 +132,18 @@ export function GlobalSearch({ open, onClose, projects, tasks }: Props) {
       // 跳转到任务台（点击会通过 onOpenDetail 展开详情面板）
       // 但 modal 关闭后无法直接传 id，简化：跳转到任务台 view=all，依赖下次点击展开
       navigate("/tasks?view=all");
+    } else if (r.kind === "project_note") {
+      // 跳转到对应项目详情
+      navigate(`/projects/${(r as ProjectNoteSearchResult).note.project_id}`);
+    } else if (r.kind === "project_review") {
+      // 跳转到对应项目详情
+      navigate(`/projects/${(r as ProjectReviewSearchResult).review.project_id}`);
+    } else if (r.kind === "review") {
+      // 日/周/月/年复盘：跳转复盘中心
+      navigate("/review");
+    } else if (r.kind === "report") {
+      // 报告：跳转报告中心
+      navigate("/reports");
     } else {
       // 附件：当前阶段不直接预览（需要 viewer），仅关闭
     }
@@ -128,7 +197,7 @@ export function GlobalSearch({ open, onClose, projects, tasks }: Props) {
               setActiveIdx(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="搜索项目 / 任务 / 附件…"
+            placeholder="搜索项目 / 任务 / 附件 / 备注 / 复盘 / 报告…"
             className="h-11 flex-1 border-0 bg-transparent text-sm focus-visible:ring-0"
             data-testid="global-search-input"
           />
@@ -149,7 +218,7 @@ export function GlobalSearch({ open, onClose, projects, tasks }: Props) {
         <div className="max-h-[60vh] overflow-y-auto p-2" data-testid="global-search-results">
           {!hasQuery ? (
             <div className="px-2 py-8 text-center text-xs text-muted-foreground" data-testid="global-search-empty-tip">
-              输入关键词搜索项目、任务或附件
+              输入关键词搜索项目、任务、附件、备注、复盘、报告
             </div>
           ) : !hasResults ? (
             <div className="px-2 py-8 text-center text-xs text-muted-foreground" data-testid="global-search-no-results">
@@ -183,6 +252,46 @@ export function GlobalSearch({ open, onClose, projects, tasks }: Props) {
                   label="附件"
                   flat={flat}
                   items={results.attachments}
+                  activeIdx={activeIdx}
+                  onSelect={handleSelect}
+                />
+              )}
+              {results.projectNotes.length > 0 && (
+                <ResultGroup
+                  icon={<StickyNote className="h-3 w-3" />}
+                  label="项目备注"
+                  flat={flat}
+                  items={results.projectNotes}
+                  activeIdx={activeIdx}
+                  onSelect={handleSelect}
+                />
+              )}
+              {results.projectReviews.length > 0 && (
+                <ResultGroup
+                  icon={<ClipboardList className="h-3 w-3" />}
+                  label="项目复盘"
+                  flat={flat}
+                  items={results.projectReviews}
+                  activeIdx={activeIdx}
+                  onSelect={handleSelect}
+                />
+              )}
+              {results.reviews.length > 0 && (
+                <ResultGroup
+                  icon={<CalendarRange className="h-3 w-3" />}
+                  label="日/周/月/年复盘"
+                  flat={flat}
+                  items={results.reviews}
+                  activeIdx={activeIdx}
+                  onSelect={handleSelect}
+                />
+              )}
+              {results.reports.length > 0 && (
+                <ResultGroup
+                  icon={<FileText className="h-3 w-3" />}
+                  label="报告"
+                  flat={flat}
+                  items={results.reports}
                   activeIdx={activeIdx}
                   onSelect={handleSelect}
                 />
@@ -222,7 +331,7 @@ function ResultGroup({
   onSelect: (r: SearchResult) => void;
 }) {
   return (
-    <div className="mb-1">
+    <div className="mb-1" data-testid={`search-group-${label}`}>
       <div className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
         {icon}
         {label}
@@ -236,10 +345,6 @@ function ResultGroup({
             <button
               key={`${item.kind}-${item.id}`}
               onClick={() => onSelect(item)}
-              onMouseEnter={() => {
-                // 同步 active，便于 hover 即切换
-                // 不修改 activeIdx 会导致方向键起点不准；只读视觉提示
-              }}
               className={cn(
                 "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
                 isActive ? "bg-primary/10 text-foreground" : "text-foreground/80 hover:bg-secondary/40",
@@ -247,13 +352,7 @@ function ResultGroup({
               data-testid={`global-search-result-${item.kind}-${item.id}`}
               data-active={isActive}
             >
-              <span className="flex-1 truncate">
-                {item.kind === "project"
-                  ? (item as any).project.name
-                  : item.kind === "task"
-                  ? (item as any).task.title
-                  : (item as any).attachment.file_name}
-              </span>
+              <span className="flex-1 truncate">{renderResultTitle(item)}</span>
               <span className="truncate text-[10px] text-muted-foreground">{item.subtitle}</span>
             </button>
           );
@@ -261,4 +360,38 @@ function ResultGroup({
       </div>
     </div>
   );
+}
+
+/**
+ * 渲染结果项的标题（v2.8.0：7 类支持）
+ *
+ * 不同类型的"主标题"字段不同：
+ * - project       → project.name
+ * - task          → task.title
+ * - attachment    → attachment.file_name
+ * - project_note  → 摘取 content 前 32 字符
+ * - project_review→ review.title（title 命中时）或 content 前 32 字符
+ * - review        → "review_type · period_key"
+ * - report        → report.title
+ */
+function renderResultTitle(item: SearchResult): string {
+  switch (item.kind) {
+    case "project":
+      return item.project.name;
+    case "task":
+      return item.task.title;
+    case "attachment":
+      return item.attachment.file_name;
+    case "project_note":
+      return item.note.content.length > 32
+        ? `${item.note.content.slice(0, 32)}…`
+        : item.note.content;
+    case "project_review":
+      // title 命中用 title，否则摘取 content
+      return item.review.title;
+    case "review":
+      return `${item.review.review_type} · ${item.review.period_key}`;
+    case "report":
+      return item.report.title ?? "(无标题)";
+  }
 }

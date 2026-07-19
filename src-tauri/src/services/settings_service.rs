@@ -156,4 +156,32 @@ mod tests {
         let s6 = svc.get().await.unwrap();
         assert!(s6.reminder_popup_position.is_none());
     }
+
+    /// v2.8.0：用户头像路径持久化
+    /// 设置头像 → 路径写入 settings.avatar_path；
+    /// 清除头像 → 路径设为 None（前端调 `avatar_clear` 物理删除文件）。
+    #[tokio::test]
+    async fn avatar_path_round_trip() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+        // 初始：None
+        let s0 = svc.get().await.unwrap();
+        assert!(s0.avatar_path.is_none());
+        // 模拟上传头像成功：写入路径
+        let mut s1 = svc.get().await.unwrap();
+        s1.avatar_path = Some("D:/VadaData/avatars/avatar.png".to_string());
+        svc.update(s1).await.unwrap();
+        let s2 = svc.get().await.unwrap();
+        assert_eq!(
+            s2.avatar_path.as_deref(),
+            Some("D:/VadaData/avatars/avatar.png")
+        );
+        // 模拟清除头像：路径设为 None（物理删除由 avatar_clear 命令负责）
+        let mut s3 = svc.get().await.unwrap();
+        s3.avatar_path = None;
+        svc.update(s3).await.unwrap();
+        let s4 = svc.get().await.unwrap();
+        assert!(s4.avatar_path.is_none());
+    }
 }

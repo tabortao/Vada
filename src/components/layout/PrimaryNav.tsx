@@ -1,3 +1,15 @@
+/**
+ * 窄导航栏（v1.5.0）
+ *
+ * - 60px 宽，垂直居中
+ * - 颜色完全由 `sidebar` / `sidebar-foreground` / `sidebar-accent` / `sidebar-border` CSS 变量驱动
+ *   亮 / 暗主题自动切换：亮主题 → 白底深字；暗主题 → 深底浅字
+ * - 激活项使用 `bg-primary/15 text-primary`，两个主题下都保持蓝紫色高亮
+ * - 底部布局（v1.5.0）：AI 助理图标 → 搜索图标（Ctrl+K）→ 用户头像（点击进入设置页）
+ * - v1.5.0 调整：移除「设置」导航项；点击用户头像进入设置页；AI 助理按钮上移
+ * - v2.8.0：用户头像改为读 `settings.avatar_path`，有则用 `convertFileSrc` 渲染真实图片，
+ *   无则回退默认 User 图标（保持原 PrimaryNav 视觉一致）
+ */
 import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -10,8 +22,10 @@ import {
   User,
   Search,
 } from "lucide-react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
 import { useUIStore } from "@/stores/ui";
+import { useSettings } from "@/hooks/useSettings";
 
 const items = [
   { to: "/", icon: LayoutDashboard, label: "工作台" },
@@ -23,18 +37,13 @@ const items = [
   { to: "/reports", icon: FileText, label: "报告" },
 ];
 
-/**
- * 窄导航栏（v1.5.0）
- *
- * - 60px 宽，垂直居中
- * - 颜色完全由 `sidebar` / `sidebar-foreground` / `sidebar-accent` / `sidebar-border` CSS 变量驱动
- *   亮 / 暗主题自动切换：亮主题 → 白底深字；暗主题 → 深底浅字
- * - 激活项使用 `bg-primary/15 text-primary`，两个主题下都保持蓝紫色高亮
- * - 底部布局（v1.5.0）：AI 助理图标 → 搜索图标（Ctrl+P）→ 用户头像（点击进入设置页）
- * - v1.5.0 调整：移除「设置」导航项；点击用户头像进入设置页；AI 助理按钮上移
- */
 export function PrimaryNav() {
   const { aiPanelOpen, toggleAiPanel, openGlobalSearch } = useUIStore();
+  // v2.8.0：读取用户头像路径（用于左下角真实头像展示）
+  const { data: settings } = useSettings();
+  const avatarSrc = settings?.avatar_path
+    ? convertFileSrc(settings.avatar_path)
+    : null;
 
   return (
     <aside
@@ -93,10 +102,10 @@ export function PrimaryNav() {
           <Bot className="h-4 w-4" />
         </button>
 
-        {/* 全局搜索（Ctrl+P） */}
+        {/* 全局搜索（Ctrl+K）—— v2.8.0：快捷键提示改为 Ctrl+K */}
         <button
           onClick={openGlobalSearch}
-          title="搜索 (Ctrl+P)"
+          title="搜索 (Ctrl+K)"
           aria-label="全局搜索"
           data-testid="nav-search"
           className={cn(
@@ -108,20 +117,31 @@ export function PrimaryNav() {
         </button>
 
         {/* 用户头像：点击进入设置页（v1.5.0 替代「设置」导航项） */}
+        {/* v2.8.0：有 avatar_path 时用 <img> 显示真实头像，否则回退 User 图标 */}
         <NavLink
           to="/settings"
           title="个人设置"
           aria-label="个人设置"
           data-testid="nav-settings"
+          data-has-avatar={avatarSrc ? "true" : "false"}
           className={({ isActive }) =>
             cn(
-              "flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary transition-colors",
+              "flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-primary/20 text-primary transition-colors",
               "hover:bg-primary/30",
               isActive && "bg-primary/30 ring-2 ring-primary/40"
             )
           }
         >
-          <User className="h-4 w-4" />
+          {avatarSrc ? (
+            <img
+              src={avatarSrc}
+              alt="用户头像"
+              className="h-full w-full object-cover"
+              data-testid="nav-avatar-img"
+            />
+          ) : (
+            <User className="h-4 w-4" data-testid="nav-avatar-default" />
+          )}
         </NavLink>
       </div>
     </aside>

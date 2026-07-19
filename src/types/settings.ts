@@ -42,4 +42,6 @@ export interface Settings {
   quick_add_hotkey: string | null;
   /** v2.7.0 / T-1100：快捷录入窗口位置（拖动后保存），null = 默认居中 */
   quick_add_popup_position: [number, number] | null;
+  /** v2.8.0：用户头像文件绝对路径（设置页上传后写入） */
+  avatar_path: string | null;
 }

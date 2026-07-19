@@ -1,10 +1,13 @@
 /**
  * GlobalSearch 组件测试
  *
- * 覆盖：渲染 / 关闭 / 输入触发搜索 / 三类结果分组 / 键盘导航 / 点击选择 / 点击遮罩关闭
+ * 覆盖：渲染 / 关闭 / 输入触发搜索 / 7 类结果分组 / 键盘导航 / 点击选择 / 点击遮罩关闭
  *
  * v2.2.9：GlobalSearch 内部 useAttachmentList 拉取附件数据用于搜索；
  * 测试需要 mock 该 hook（无需拉起 QueryClient）。
+ *
+ * v2.8.0：扩展到 7 类（项目 / 任务 / 附件 / 项目备注 / 项目复盘 / 日周月年复盘 / 报告），
+ * 新增对应 props（projectNotes / projectReviews / reviews / reports）。
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -25,11 +28,60 @@ vi.mock("@/hooks/useAttachments", () => ({
 const sampleProjects = [
   { id: "p1", name: "Vada 主项目" },
   { id: "p2", name: "海绵城市" },
-];
+] as any;
 const sampleTasks = [
   { id: "t1", title: "完成周报", project_id: "p1", description: "本周要点" },
   { id: "t2", title: "明日评审", project_id: "p2", description: null },
+] as any;
+// v2.8.0：项目备注 / 项目复盘 / 日周月年复盘 / 报告
+const sampleProjectNotes = [
+  {
+    id: "n1",
+    project_id: "p1",
+    content: "本周海绵城市投标",
+    created_at: "2026-07-01T00:00:00.000Z",
+    updated_at: "2026-07-01T00:00:00.000Z",
+  },
 ];
+const sampleProjectReviews = [
+  {
+    id: "pr1",
+    project_id: "p1",
+    title: "7月第一周复盘",
+    content: "海绵城市进展",
+    mood: "good",
+    created_at: "2026-07-08T00:00:00.000Z",
+    updated_at: "2026-07-08T00:00:00.000Z",
+  },
+];
+const sampleReviews = [
+  {
+    id: "r1",
+    review_type: "weekly",
+    period_key: "2026-W28",
+    period_start: "2026-07-06",
+    period_end: "2026-07-12",
+    notes: "本周完成 3 个项目，重点是海绵城市",
+    ai_summary: "客户满意度提升",
+    mood: "great",
+    created_at: "2026-07-13T00:00:00.000Z",
+  },
+];
+const sampleReports = [
+  {
+    id: "rep1",
+    project_id: "p1",
+    report_type: "weekly",
+    period_start: "2026-07-06",
+    period_end: "2026-07-12",
+    file_path: "D:/VadaData/Vada/报告/周报/2026-W28.md",
+    title: "2026 第 28 周周报",
+    ai_polished: 1,
+    generated_at: "2026-07-13T00:00:00.000Z",
+    status: "final",
+  },
+];
+
 function renderWithRouter(ui: React.ReactNode) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);
 }
@@ -61,7 +113,7 @@ describe("GlobalSearch", () => {
     expect(screen.getByTestId("global-search-empty-tip")).toBeInTheDocument();
   });
 
-  it("输入关键词触发搜索并显示分组", async () => {
+  it("输入关键词触发搜索并显示任务分组", async () => {
     const user = userEvent.setup();
     renderWithRouter(
       <GlobalSearch
@@ -207,5 +259,114 @@ describe("GlobalSearch", () => {
     );
     const input = screen.getByTestId("global-search-input") as HTMLInputElement;
     expect(input.value).toBe("");
+  });
+
+  // =================================================================
+  // v2.8.0：7 类结果分组（新 props + UI 分组渲染）
+  // =================================================================
+
+  it("v2.8.0：项目备注按 content 命中并渲染「项目备注」分组", async () => {
+    const user = userEvent.setup();
+    renderWithRouter(
+      <GlobalSearch
+        open={true}
+        onClose={vi.fn()}
+        projects={sampleProjects}
+        tasks={sampleTasks}
+        projectNotes={sampleProjectNotes}
+      />,
+    );
+    await user.type(screen.getByTestId("global-search-input"), "海绵");
+    // 分组标题渲染（带 data-testid="search-group-项目备注"）
+    expect(screen.getByTestId("search-group-项目备注")).toBeInTheDocument();
+    // 结果项渲染
+    expect(screen.getByTestId("global-search-result-project_note-n1")).toBeInTheDocument();
+  });
+
+  it("v2.8.0：项目复盘按 title 命中并渲染「项目复盘」分组", async () => {
+    const user = userEvent.setup();
+    renderWithRouter(
+      <GlobalSearch
+        open={true}
+        onClose={vi.fn()}
+        projects={sampleProjects}
+        tasks={sampleTasks}
+        projectReviews={sampleProjectReviews}
+      />,
+    );
+    await user.type(screen.getByTestId("global-search-input"), "7月");
+    expect(screen.getByTestId("search-group-项目复盘")).toBeInTheDocument();
+    expect(screen.getByTestId("global-search-result-project_review-pr1")).toBeInTheDocument();
+  });
+
+  it("v2.8.0：日/周/月/年复盘按 notes 命中并渲染「日/周/月/年复盘」分组", async () => {
+    const user = userEvent.setup();
+    renderWithRouter(
+      <GlobalSearch
+        open={true}
+        onClose={vi.fn()}
+        projects={sampleProjects}
+        tasks={sampleTasks}
+        reviews={sampleReviews}
+      />,
+    );
+    await user.type(screen.getByTestId("global-search-input"), "海绵");
+    expect(screen.getByTestId("search-group-日/周/月/年复盘")).toBeInTheDocument();
+    expect(screen.getByTestId("global-search-result-review-r1")).toBeInTheDocument();
+  });
+
+  it("v2.8.0：报告按 title 命中并渲染「报告」分组", async () => {
+    const user = userEvent.setup();
+    renderWithRouter(
+      <GlobalSearch
+        open={true}
+        onClose={vi.fn()}
+        projects={sampleProjects}
+        tasks={sampleTasks}
+        reports={sampleReports}
+      />,
+    );
+    await user.type(screen.getByTestId("global-search-input"), "周报");
+    expect(screen.getByTestId("search-group-报告")).toBeInTheDocument();
+    expect(screen.getByTestId("global-search-result-report-rep1")).toBeInTheDocument();
+  });
+
+  it("v2.8.0：4 类新结果同时命中「海绵」时全部渲染分组", async () => {
+    const user = userEvent.setup();
+    renderWithRouter(
+      <GlobalSearch
+        open={true}
+        onClose={vi.fn()}
+        projects={sampleProjects}
+        tasks={sampleTasks}
+        projectNotes={sampleProjectNotes}
+        projectReviews={sampleProjectReviews}
+        reviews={sampleReviews}
+        reports={sampleReports}
+      />,
+    );
+    await user.type(screen.getByTestId("global-search-input"), "海绵");
+    // 4 个新分组都存在
+    expect(screen.getByTestId("search-group-项目")).toBeInTheDocument();
+    expect(screen.getByTestId("search-group-项目备注")).toBeInTheDocument();
+    expect(screen.getByTestId("search-group-项目复盘")).toBeInTheDocument();
+    expect(screen.getByTestId("search-group-日/周/月/年复盘")).toBeInTheDocument();
+    // 报告标题不含「海绵」，所以不出现
+    expect(screen.queryByTestId("search-group-报告")).not.toBeInTheDocument();
+  });
+
+  it("v2.8.0：placeholder 文案说明 7 类（含备注/复盘/报告）", () => {
+    renderWithRouter(
+      <GlobalSearch
+        open={true}
+        onClose={vi.fn()}
+        projects={sampleProjects}
+        tasks={sampleTasks}
+      />,
+    );
+    const input = screen.getByTestId("global-search-input") as HTMLInputElement;
+    expect(input.placeholder).toContain("备注");
+    expect(input.placeholder).toContain("复盘");
+    expect(input.placeholder).toContain("报告");
   });
 });

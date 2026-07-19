@@ -3,23 +3,28 @@
  *
  * 覆盖：
  * - 渲染 Logo + 6 个主导航项（v2.6.17 取消"资料库"，剩：工作台 / 任务台 / 项目 / 日历 / 复盘 / 报告）
- * - 底部 3 个按钮：AI 助理 / 全局搜索（Ctrl+P） / 用户头像（点击进入设置）
+ * - 底部 3 个按钮：AI 助理 / 全局搜索（Ctrl+K，v2.8.0） / 用户头像（点击进入设置）
  * - AI 助理是 button，点击 toggleAiPanel
  * - 主题适配：使用 sidebar / sidebar-foreground / sidebar-accent / sidebar-border CSS 变量
  *   （亮 / 暗主题通过 .dark 类切换 CSS 变量值；组件本身只读变量，无需切换逻辑）
  * - 当前激活路由高亮（NavLink isActive）
  * - v1.5.0 调整：移除「设置」导航项；点击用户头像进入设置页
  * - v2.6.17 调整：移除"资料库"导航项（功能合并到项目文件夹 + 全局搜索）
+ * - v2.8.0 调整：
+ *   - 全局搜索快捷键 Ctrl+P → Ctrl+K
+ *   - 用户头像：settings.avatar_path 存在时显示 <img>，否则回退 User 图标
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PrimaryNav } from "../PrimaryNav";
 
 const mockToggleAiPanel = vi.fn();
 const mockOpenGlobalSearch = vi.fn();
 let mockAiPanelOpen = false;
+let mockSettings: { avatar_path: string | null } = { avatar_path: null };
 vi.mock("@/stores/ui", () => ({
   useUIStore: () => ({
     aiPanelOpen: mockAiPanelOpen,
@@ -28,8 +33,23 @@ vi.mock("@/stores/ui", () => ({
   }),
 }));
 
+// v2.8.0：mock useSettings 模拟头像路径注入
+vi.mock("@/hooks/useSettings", () => ({
+  useSettings: () => ({ data: mockSettings }),
+}));
+
+// v2.8.0：mock convertFileSrc（不真访问 Tauri API）
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
+}));
+
 function wrap(ui: React.ReactNode, initialPath = "/") {
-  return <MemoryRouter initialEntries={[initialPath]}>{ui}</MemoryRouter>;
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return (
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[initialPath]}>{ui}</MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 
 describe("PrimaryNav", () => {
@@ -37,6 +57,7 @@ describe("PrimaryNav", () => {
     mockToggleAiPanel.mockClear();
     mockOpenGlobalSearch.mockClear();
     mockAiPanelOpen = false;
+    mockSettings = { avatar_path: null };
   });
 
   it("渲染窄导航容器 + Logo", () => {
@@ -112,21 +133,48 @@ describe("PrimaryNav", () => {
     expect(aiBtn).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("全局搜索按钮点击触发 openGlobalSearch（v1.5.0 快捷键 Ctrl+P）", async () => {
+  it("v2.8.0：全局搜索按钮点击触发 openGlobalSearch（快捷键改为 Ctrl+K）", async () => {
     const user = userEvent.setup();
     render(wrap(<PrimaryNav />));
     const searchBtn = screen.getByTestId("nav-search");
     expect(searchBtn.tagName).toBe("BUTTON");
-    expect(searchBtn.getAttribute("title")).toContain("Ctrl+P");
+    // v2.8.0：title 提示文案改为 Ctrl+K
+    expect(searchBtn.getAttribute("title")).toContain("Ctrl+K");
+    expect(searchBtn.getAttribute("title")).not.toContain("Ctrl+P");
     await user.click(searchBtn);
     expect(mockOpenGlobalSearch).toHaveBeenCalledTimes(1);
   });
 
-  it("用户头像是 NavLink 指向 /settings，点击后激活态带 ring", () => {
+  it("用户头像是 NavLink 指向 /settings", () => {
     render(wrap(<PrimaryNav />));
     const avatarLink = screen.getByTestId("nav-settings");
     expect(avatarLink.tagName).toBe("A");
     expect(avatarLink.getAttribute("href")).toBe("/settings");
+  });
+
+  it("v2.8.0：未设置头像时回退到默认 User 图标（data-has-avatar=false）", () => {
+    mockSettings = { avatar_path: null };
+    render(wrap(<PrimaryNav />));
+    const avatarLink = screen.getByTestId("nav-settings");
+    expect(avatarLink).toHaveAttribute("data-has-avatar", "false");
+    // 默认图标存在
+    expect(screen.getByTestId("nav-avatar-default")).toBeInTheDocument();
+    // 真实图片不应存在
+    expect(screen.queryByTestId("nav-avatar-img")).not.toBeInTheDocument();
+  });
+
+  it("v2.8.0：设置头像后显示真实图片（data-has-avatar=true + <img>）", () => {
+    mockSettings = { avatar_path: "D:/VadaData/avatars/avatar.png" };
+    render(wrap(<PrimaryNav />));
+    const avatarLink = screen.getByTestId("nav-settings");
+    expect(avatarLink).toHaveAttribute("data-has-avatar", "true");
+    // 真实图片存在
+    const img = screen.getByTestId("nav-avatar-img");
+    expect(img).toBeInTheDocument();
+    // 默认图标不再渲染
+    expect(screen.queryByTestId("nav-avatar-default")).not.toBeInTheDocument();
+    // convertFileSrc 被调用（src 是 asset:// 形式）
+    expect(img.getAttribute("src")).toMatch(/^asset:\/\//);
   });
 
   it("当前路由对应 NavLink 高亮（isActive）", () => {

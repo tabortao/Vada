@@ -105,6 +105,11 @@ pub struct Settings {
     /// None = 使用默认居中位置；Some((x, y)) = 使用用户上次拖动的位置
     #[serde(default)]
     pub quick_add_popup_position: Option<QuickAddPopupPosition>,
+    /// v2.8.0 / 用户头像：用户在设置页上传的头像文件绝对路径
+    /// None = 未设置头像，左下角显示默认 User 图标
+    /// 物理文件存放在 `${data_dir}/avatars/avatar.png`（PNG 格式，最大 5MB）
+    #[serde(default)]
+    pub avatar_path: Option<String>,
 }
 
 impl Default for Settings {
@@ -136,6 +141,7 @@ impl Default for Settings {
             reminder_popup_position: None,
             quick_add_hotkey: Some("Alt+F".to_string()),
             quick_add_popup_position: None,
+            avatar_path: None,
         }
     }
 }

@@ -368,6 +368,9 @@ pub fn run() {
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::settings::settings_open_data_dir,
+            // v2.8.0：用户头像管理
+            commands::settings::avatar_upload,
+            commands::settings::avatar_clear,
             commands::backup::backup_create,
             commands::backup::backup_list,
             commands::dashboard::dashboard_stats,

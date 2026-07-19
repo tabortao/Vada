@@ -1,23 +1,28 @@
 /**
- * 设置页面（v2.7.10 侧边栏化重构）
+ * 设置页面（v2.7.10 侧边栏化重构 + v2.8.0 默认页改为「个人资料」）
  *
  * **布局**：flex 容器 → 左侧 200px 侧边栏（图标 + 文字 + active 高亮） + 右侧 ScrollArea 主内容区
  *
- * **状态**：useState<SettingsCategory>("data-backup")，无路由变化
+ * **状态**：useState<SettingsCategory>("personal")，无路由变化
  *
- * **7 个分类**（侧边栏导航）：
- * 1. 数据与备份（DataBackupSection）— 默认
- * 2. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
- * 3. 任务状态（TaskStatusSection）
- * 4. 专注计时（FocusSection）
- * 5. 快捷录入（HotkeySection）— 含 hotkey 测试关注的所有 data-testid
- * 6. 通知（NotificationSection）
- * 7. 外观（AppearanceSection）
+ * **8 个分类**（侧边栏导航）：
+ * 1. 个人资料（PersonalProfileSection）— v2.8.0 新增，默认
+ * 2. 数据与备份（DataBackupSection）
+ * 3. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
+ * 4. 任务状态（TaskStatusSection）
+ * 5. 专注计时（FocusSection）
+ * 6. 快捷录入（HotkeySection）— 含 hotkey 测试关注的所有 data-testid
+ * 7. 通知（NotificationSection）
+ * 8. 外观（AppearanceSection）
  *
  * **v2.7.10 变更**：
  * - 974 行 → ≤ 200 行（7 个 section 拆到 [src/components/features/settings/](file:///d:/Code/Rust/Vada/src/components/features/settings/)）
  * - 取消「报告占位符说明」卡片（PlaceholderSection 整个删除）
  * - 取消「AI 隐私模式」开关（AISection.onChange 简化为 2 参数；DB 字段保留）
+ *
+ * **v2.8.0 变更**：
+ * - 新增 PersonalProfileSection 分类（用户头像管理）
+ * - 默认页从「数据与备份」改为「个人资料」（用户进设置第一眼看到自己的头像）
  */
 import { useState } from "react";
 import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
@@ -27,6 +32,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   SettingsSidebar,
   type SettingsCategory,
+  PersonalProfileSection,
   DataBackupSection,
   AISection,
   TaskStatusSection,
@@ -40,7 +46,8 @@ export function Settings() {
   const { data: settings, isLoading } = useSettings();
   const update = useUpdateSettings();
   const { theme, setTheme } = useUIStore();
-  const [category, setCategory] = useState<SettingsCategory>("data-backup");
+  // v2.8.0：默认进入「个人资料」（用户最常用的"改头像"）
+  const [category, setCategory] = useState<SettingsCategory>("personal");
 
   if (isLoading || !settings) {
     return (
@@ -68,6 +75,7 @@ export function Settings() {
             className="mx-auto max-w-3xl space-y-4 p-6"
             data-testid="settings-content"
           >
+            {category === "personal" && <PersonalProfileSection />}
             {category === "data-backup" && (
               <DataBackupSection
                 dataDir={settings.data_dir ?? ""}

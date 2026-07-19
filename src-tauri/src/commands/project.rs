@@ -15,8 +15,11 @@ fn service(state: &State<'_, AppState>) -> ProjectService {
 pub async fn project_list(
     state: State<'_, AppState>,
     include_archived: Option<bool>,
+    search: Option<String>,
 ) -> CmdResult<Vec<Project>> {
-    service(&state).list(include_archived.unwrap_or(false)).await
+    service(&state)
+        .list(include_archived.unwrap_or(false), search.as_deref())
+        .await
 }
 
 #[tauri::command]
