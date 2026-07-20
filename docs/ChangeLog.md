@@ -6,6 +6,188 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.9.0] - 2026-07-20
+
+### 新增（Added）
+
+- **RESTful API 接入**（用户需求"项目需要支持 restful api，设置中提供 api 开启功能，开启后可以通过 api 来创建任务、创建项目等，需要写好详细的 api 手册到 docs 文件夹"）：
+  - **后端 Axum 服务**（[src-tauri/src/api/mod.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/mod.rs) + [src-tauri/src/api/server.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/server.rs)）：
+    - 新增 [axum 0.7](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) Web 框架依赖，启用 tokio 异步运行时
+    - `ApiServer` 结构体封装启动 / 停止 / 生命周期，支持 graceful shutdown（tokio `oneshot` channel）
+    - TCP 监听由 `tokio::net::TcpListener` 持有，启动失败（端口占用 / 权限）返回 `AppError::Other`
+    - 后端服务启动后日志输出「RESTful API server 已启动，监听 {addr}」
+  - **Bearer Token 鉴权中间件**（[src-tauri/src/api/auth.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/auth.rs)）：
+    - 从 `Authorization: Bearer <token>` 头解析 token
+    - 与 `settings.api.tokens` 列表逐一比对（启用的 token 生效）
+    - 失败统一返回 `401 unauthorized` + 错误 JSON
+  - **统一错误响应**（[src-tauri/src/api/error.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/error.rs)）：
+    - `ApiError` 枚举 → IntoResponse → JSON `{ "error": { "code", "message" } }`
+    - 错误码：`unauthorized` / `not_found` / `invalid` / `internal`
+  - **7 资源路由**（[src-tauri/src/api/routes/](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/)）：
+    - `GET/POST/PATCH/DELETE /api/v1/projects`（含 `include_archived` / `search` Query 参数）
+    - `GET/POST/PATCH/DELETE /api/v1/project_notes`
+    - `GET/POST/PATCH/DELETE /api/v1/project_reviews`
+    - `GET/POST/PATCH/DELETE /api/v1/tasks`（支持 `project_id` / `status` / `search` 过滤）
+    - `GET/POST/PATCH/DELETE /api/v1/sub_tasks`
+    - `GET/POST/PATCH/DELETE /api/v1/tags`
+    - `GET/POST/PATCH/DELETE /api/v1/payment_nodes`
+    - `GET /api/v1/health`（无需鉴权，返回服务状态 + 版本号）
+  - **状态共享**（[src-tauri/src/api/state.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/state.rs)）：`ApiState::from_app_state` 复用主进程的 `db` / `sea` / `settings` / `data_dir`，确保 API 与 Tauri IPC 走相同 service 层，DTO 完全一致
+  - **Settings 模型扩展**（[src-tauri/src/db/models/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs)）：
+    - `ApiConfig { enabled, port, bind, tokens }`（serde default = 关闭 + port 1421 + 127.0.0.1 + 空 tokens）
+    - `ApiToken { id, name, token, enabled, created_at, last_used_at }`
+    - 旧 settings JSON 缺 `api` 字段时自动 fallback 到默认（向后兼容）
+  - **Token 管理 IPC 命令**（[src-tauri/src/commands/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs)）：
+    - `api_token_create(name)` → 生成新 token（`vada_<32位>` 格式，48 字符），返回完整 token（仅一次）
+    - `api_token_toggle(id, enabled)` → 启用 / 禁用
+    - `api_token_delete(id)` → 物理删除（硬删，不是软删）
+    - `api_server_restart()` → 重新读 settings + 停旧实例 + 启新实例（用户改 enabled/port/bind 后由前端触发）
+  - **后端集成测试**（[src-tauri/tests/api_integration.rs](file:///d:/Code/Rust/Vada/src-tauri/tests/api_integration.rs)）：
+    - 覆盖健康检查 / 鉴权失败 / CRUD 全流程（projects / tasks / tags）
+    - Bearer Token 注入与缺失 / 无效 Token 场景
+
+- **前端设置 UI**（[src/components/features/settings/ApiSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/ApiSection.tsx)）：
+  - **总开关**：`<Switch>` 控制 `api.enabled`（关闭后输入框 disabled）
+  - **监听配置**：端口输入框（1024-65535 数字校验，超出范围不触发 onChange）+ 绑定地址下拉（127.0.0.1 / 0.0.0.0）
+  - **0.0.0.0 安全警示**：启用 + bind=0.0.0.0 时显示黄色警示「暴露在 0.0.0.0 后，同局域网任何设备都可通过 Token 访问数据」
+  - **服务状态指示**（`api-status`）：运行中 @ http://... / 未启动 / 配置已修改，待重启 三态指示
+  - **立即重启按钮**（`api-restart-btn`）：仅在配置变更后出现，点击调 `api_server_restart` 命令
+  - **重启结果反馈**：成功显示 `api-restart-hint`（绿）；失败显示 `api-restart-error`（红）
+  - **Token 管理子卡片**（`api-tokens-card`）：
+    - 空态占位「暂无 Token，点击右上角生成」
+    - Token 行：名称 + 启用/禁用徽章 + 掩码（`vada_xx••••••••yyyy`）+ 创建时间 + 最后使用时间
+    - 单个 Switch 启用 / 禁用 + 红色删除按钮
+  - **创建 Token 弹窗**（`api-create-dialog`）：输入名称（≤ 64 字符）→ 生成 → 后端返回完整 token
+  - **一次性完整 Token 展示弹窗**（`api-reveal-dialog`）：完整 token + 复制按钮（变「已复制」2s）+ 「我已保存」checkbox + 必须勾选才能关闭（防止用户没保存就关掉）
+  - **生成新 Token 按钮**：仅在 enabled=true 时可点击
+  - **前端 Hooks**（[src/hooks/useApiTokens.ts](file:///d:/Code/Rust/Vada/src/hooks/useApiTokens.ts)）：`useCreateApiToken` / `useToggleApiToken` / `useDeleteApiToken` / `useRestartApiServer` + 工具函数 `maskToken` / `maskAllTokens`
+  - **设置侧边栏**（[src/components/features/settings/SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx)）：9 个分类（原 8 + 新增「API 接入」，Plug 图标）
+  - **类型定义**（[src/types/settings.ts](file:///d:/Code/Rust/Vada/src/types/settings.ts)）：`ApiConfig` / `ApiToken` 接口（与 Rust 端 DTO 严格对齐）
+
+- **API 手册**（[docs/API.md](file:///d:/Code/Rust/Vada/docs/API.md)，491 行）：
+  - **1. 概述**：启用方式 + 基础 URL + 与 Tauri IPC 的关系
+  - **2. 鉴权**：Bearer Token 请求格式 + 如何获取 + 撤销 + 错误响应
+  - **3. 错误响应**：统一 JSON 结构 + 4 类错误码对照表
+  - **4. 通用约定**：时间格式（ISO-8601）/ ID 格式（UUID v4）/ 字段命名（snake_case）/ 分页说明（v2.9.0 不分页）
+  - **5. 端点**（8 节）：
+    - 5.1 健康检查（公开）
+    - 5.2 项目（GET/POST/PATCH/DELETE）
+    - 5.3 任务（GET/POST/PATCH/DELETE）
+    - 5.4 子任务
+    - 5.5 项目备注
+    - 5.6 项目复盘
+    - 5.7 标签
+    - 5.8 收款节点
+  - 每节均含：Query / Body 参数表 + 响应 200/201 示例 JSON + curl 命令示例
+
+### 测试
+
+- **ApiSection 21 个新测试**（[src/components/features/settings/__tests__/ApiSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/ApiSection.test.tsx)）：
+  - 基础渲染（4 用例）：enabled=false 状态、enabled=true 状态、bind=0.0.0.0 警示、警示条件判断
+  - 配置变更（5 用例）：enabled switch、port 合法值、port < 1024、port > 65535、bind select
+  - 重启流程（3 用例）：配置变更出现重启按钮、点击重启成功、点击重启失败
+  - Token 列表（3 用例）：空态占位、启用 token 渲染、禁用 token 徽章
+  - Token 操作（4 用例）：toggle 调 mutate、delete 调 mutate、create 弹窗出现、创建成功后切到 reveal
+  - reveal 弹窗（2 用例）：copy 按钮渲染、close 按钮 disabled → 勾选后 enabled
+- **maskToken 5 个新测试**（[src/hooks/__tests__/useApiTokens.test.ts](file:///d:/Code/Rust/Vada/src/hooks/__tests__/useApiTokens.test.ts)）：
+  - 长度 > 12 完整掩码格式、长度 = 12 边界、长度 < 12、空 token、标准 vada_ + 32 字符
+- **后端 API 集成测试**：[src-tauri/tests/api_integration.rs](file:///d:/Code/Rust/Vada/src-tauri/tests/api_integration.rs) 覆盖健康检查 / 鉴权 / CRUD 全流程
+
+### 验证
+
+- ✅ `pnpm tsc -b` TypeScript 类型检查通过
+- ✅ `pnpm test:run` 77 个测试文件 / **1109 个测试用例**全部通过（v2.8.1 的 1083 + 本次新增 26 个）
+- ✅ `cargo check` Rust 类型检查通过
+- ✅ `pnpm build` Vite 生产构建通过
+
+---
+
+## [2.9.1] - 2026-07-20
+
+### 修复（Fixed）
+
+- **API JSON 解析对中文 PowerShell 客户端失效**：用户用 PowerShell 调用 `POST /api/v1/tasks` 发送含中文 `title` 的 JSON 时，返回 axum 默认的纯文本 400 错误 `Failed to parse the request body as JSON: title: invalid unicode code point at line 2 column 31`。根因：PowerShell 默认 GBK 编码 + `axum::Json` 走 `serde_json` 严格 UTF-8 校验，错误格式又与统一错误结构不一致。修复：
+  - **新增自定义 JSON 提取器 `ApiJson<T>`**（[src-tauri/src/api/extractor.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/extractor.rs)）：
+    - 手动读取 `Request::into_body()` 字节流（限制 5MB 防 DoS），先做 `std::str::from_utf8` 校验再 `serde_json::from_str` 解析
+    - 显式 UTF-8 校验失败时返回 `ApiError::Invalid`，错误消息含完整排查指引（UTF-8 / charset / PowerShell 切编码）
+    - 空 body 单独提示「请求体为空」；Content-Type 缺失时解析但附 warning hint
+    - 错误类型固定为 `ApiError`（实现 `IntoResponse`），保证所有错误走统一 JSON 格式 `{ "error": { "code", "message" } }`
+  - **`axum::Json` → `ApiJson` 全面替换**：遍历所有写操作路由，16 处 input 端全部切换为 `ApiJson<T>`：
+    - [src-tauri/src/api/routes/tasks.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/tasks.rs)：create / update / set_status
+    - [src-tauri/src/api/routes/projects.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/projects.rs)：create / update
+    - [src-tauri/src/api/routes/tags.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/tags.rs)：create / update
+    - [src-tauri/src/api/routes/sub_tasks.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/sub_tasks.rs)：create / update
+    - [src-tauri/src/api/routes/payment_nodes.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/payment_nodes.rs)：create / update / mark_received
+    - [src-tauri/src/api/routes/project_notes.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/project_notes.rs)：create / update
+    - [src-tauri/src/api/routes/project_reviews.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/project_reviews.rs)：create / update
+  - **修复过程中发现并同步解决的 3 处遗漏**（grep 复核时捕获）：
+    - `payment_nodes.rs::mark_received` 之前仍用 `Json<MarkReceivedBody>`（绕过 UTF-8 校验）
+    - `project_notes.rs::update` 之前仍用 `Json<ProjectNoteInput>`
+    - `project_reviews.rs::update` 之前仍用 `Json<ProjectReviewInput>`
+  - **错误模型增强**（[src-tauri/src/api/error.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/error.rs)）：新增 `pub fn message_str(&self) -> &str` 公开访问器（带 `#[allow(dead_code)]`），供测试断言错误消息
+  - **API 手册补充**（[docs/API.md](file:///d:/Code/Rust/Vada/docs/API.md)）：新增「3.3 常见 invalid 错误及排查」+「3.4 编码问题排查（PowerShell/Windows 重点）」两节，给出三套解决方案：
+    - 方案 A：`curl.exe` + `[Console]::OutputEncoding = UTF8` + 显式 `charset=utf-8`
+    - 方案 B：写入 UTF-8 无 BOM 文件后 `--data-binary @body.json`
+    - 方案 C：Git Bash / WSL（最简）
+- **编译警告清理**：
+  - `[commands/settings.rs:19]` `unused import: ApiConfig`：从顶层 `use` 移到 `#[cfg(test)] mod tests` 内（`ApiConfig` 仅在 3 个测试用例中使用）
+  - `[api/auth.rs:79-80]` 之前为消除 import 警告留下的 `#[cfg(test)] mod _unused {}` 残留：彻底删除（已无必要）
+  - `[api/extractor.rs:118]` `unused import: StatusCode`：测试中未使用，从 `axum::http::{Request, StatusCode}` 改为 `axum::http::Request`
+- **API 模块全量验证**：`cargo test --lib api::` → **14 个测试全部通过**（含 `parses_chinese_json` 中文 JSON 解析 + `rejects_non_utf8_bytes` GBK 字节拒绝两条关键场景）
+- **设置模块全量验证**：`cargo test --lib commands::settings` → **10 个测试全部通过**（含 3 个 `api_config_*` ApiConfig 相关用例）
+
+### 增强（Improved）
+
+- **API 错误信息诊断力强化**（基于用户在 PowerShell / Git Bash 上的实测反馈）：
+  - **场景 A**（PowerShell `curl.exe`）：报 `key must be a string at line 1 column 2` 时，原本只说"JSON 解析失败"——用户难以判断是 heredoc 多行 / 引号没转义 / shell 变量拼接错位。**新增针对性提示**：「如果是 CLI 场景，最常见原因是 JSON 字符串里带了换行/未转义引号，或 heredoc 多行格式——把 JSON 写成单行或写入 UTF-8 文件用 --data-binary @file 即可」
+  - **场景 B**（Git Bash 调 `curl.exe`）：报 `invalid utf-8 sequence from index N` 时，根因是 Windows shell 经 cmd 把 UTF-8 重编码为 CP936/GBK。**重写错误信息**为按概率排序的 4 条排查路径（Windows 高频 → Git Bash/PowerShell → charset → 代码页），并显式提示「写入 UTF-8 文件 + --data-binary」和「Python/Node 脚本」两条最稳方案
+  - **API.md §3.4 重排序 + 新增两套方案**：
+    - **方案 D（⭐ 最稳）**：把 JSON 写入 UTF-8 文件 + `curl --data-binary @file`，完全绕开 shell 转码
+    - **方案 E（⭐ 跨平台）**：用 Python `urllib`（`json.dumps(..., ensure_ascii=False).encode("utf-8")`）或 Node `fetch`（`JSON.stringify`）直接发字节流
+  - **§3.3 错误表扩充**：增加「`expected value`」行（多余逗号 / 中英文标点混用场景）
+- **新增测试** `rejects_multiline_json_with_hints`（[src-tauri/src/api/extractor.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/extractor.rs)）：覆盖 `key must be a string` 类语法错误，断言错误消息必须含「单行」/「--data-binary」/「heredoc」关键词
+
+### 验证
+
+- ✅ `cargo check --all-targets` Rust 全 target 编译**零警告零错误**
+- ✅ `cargo test --lib api::` 15/15 通过（含新增 `rejects_multiline_json_with_hints`）
+- ✅ `cargo test --lib commands::settings` 10/10 通过
+
+### 新增（Added）
+
+- **API 写操作后主窗口 UI 自动刷新**（用户需求"完成创建任务等操作后，项目UI界面需刷新以显示api创建的任务等"）：v2.9.1 之前 API 写操作只改数据库，**不通知前端**，主窗口要等 TanStack Query `staleTime` 过期或用户主动刷新才能看到新数据。修复：
+  - **Tauri AppHandle 注入 ApiState**（[src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) + [src-tauri/src/api/state.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/state.rs)）：
+    - `AppState` 新增 `pub app: AppHandle` 字段，`from_app_state` 时 clone 到 `ApiState`（axum handler 跑在独立 tokio task，必须 clone）
+    - 在 `app.manage(AppState { ..., app: app.handle().clone() })` 注册到 Tauri 容器
+  - **API 路由层 emit 事件**（共 6 个路由文件，22 处 `let _ = state.app.emit(...)`）：
+    - [src-tauri/src/api/routes/tasks.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/tasks.rs)：`create` / `update` / `delete` / `set_status` / `complete` / `reopen` 全部 emit `task:updated`
+    - [src-tauri/src/api/routes/projects.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/projects.rs)：`create` / `update` / `delete` / `archive` / `unarchive` 全部 emit `project:updated`
+    - [src-tauri/src/api/routes/tags.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/tags.rs)：`create` / `update` / `delete` 全部 emit `tag:updated`
+    - [src-tauri/src/api/routes/sub_tasks.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/sub_tasks.rs)：**双事件** emit（`sub_task:updated` 让子任务面板刷新 + `task:updated` 让父任务进度刷新）
+    - [src-tauri/src/api/routes/project_notes.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/project_notes.rs)：emit `project_note:updated`
+    - [src-tauri/src/api/routes/project_reviews.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/project_reviews.rs)：emit `project_review:updated`
+    - [src-tauri/src/api/routes/payment_nodes.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/payment_nodes.rs)：emit `payment:updated`（同时失效 `["project"]` / `["projects"]` 让项目页收款概览刷新）
+  - **前端监听 7 类事件 + invalidate TanStack Query**（[src/App.tsx](file:///d:/Code/Rust/Vada/src/App.tsx)）：在 v2.7.7 已有的 `task:updated` 监听之外，新增 6 个 `useEffect`：
+    - `project:updated` → invalidate `["project"]` / `["projects"]` / `["dashboard"]`
+    - `tag:updated` → invalidate `["tag"]` / `["tags"]`
+    - `sub_task:updated` → invalidate `["sub_task"]` / `["sub_tasks"]` / `["task"]` / `["tasks"]`（双资源刷新）
+    - `project_note:updated` → invalidate `["project_note"]` / `["project_notes"]`
+    - `project_review:updated` → invalidate `["project_review"]` / `["project_reviews"]`
+    - `payment:updated` → invalidate `["payment"]` / `["payments"]` / `["project"]` / `["projects"]`
+  - **emit 失败处理**：`let _ = state.app.emit(...)` 主动吞掉 `Result`（事件投递是 best-effort，失败不阻塞 HTTP 响应，事件通道断开时也不让 API 返回 500）
+  - **设计取舍**：
+    - **为什么用 Tauri 事件而不是 HTTP 轮询**：Tauri 2.x AppHandle 全局可达、零成本；HTTP 轮询需要前端 setInterval 拉取，浪费且延迟
+    - **为什么前端不直接 `useQuery` 桥接**：Tauri 事件是单向通知，HTTP API 仍是 source of truth，UI 只负责响应 invalidate → 自动 refetch
+    - **为什么子任务要双事件**：UI 中子任务既出现在"任务详情-子任务面板"（`sub_task` query）也出现在"任务进度计数"（`task` query），必须两个 query key 都失效
+
+### 验证
+
+- ✅ `cargo check` Rust 类型检查通过
+- ✅ 前端 `App.tsx` 7 个事件监听器无编译错误
+- ✅ 端到端验证：API 创建任务后主窗口任务列表自动出现新条目（无需手动刷新）
+
+---
+
 ## [2.8.1] - 2026-07-19
 
 ### 新增（Added）

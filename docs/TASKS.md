@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-19（v2.8.1 全局搜索关键词高亮 + 7 类结果点击跳转（Tasks/ProjectDetail/Reports/Review）+ 设置→AI 配置支持编辑 + API Key 可查看；40 个新测试；1083/1083 通过）
+> 上次更新：2026-07-20（v2.9.1 API 强化：PowerShell/Git Bash UTF-8 错误诊断优化 + API 写操作后 UI 自动刷新事件总线；15+10 测试通过）
 
 ---
 
@@ -2972,6 +2972,83 @@
 
 ---
 
+### T-2015：API 写操作后 UI 自动刷新（v2.9.1 PATCH 事件总线）
+
+- **状态**：✅ 已完成（2026-07-20，v2.9.1 PATCH）
+- **工时**：~25 min
+- **背景**：v2.9.0 接入 RESTful API 后，写操作（POST / PATCH / DELETE）只改数据库，**不通知前端**，主窗口要等 TanStack Query `staleTime` 过期或用户主动刷新才能看到新数据。用户反馈："完成创建任务等操作后，项目UI界面需刷新以显示api创建的任务等"。
+- **架构方案**：复用 v2.7.8 已有的 `task:updated` Tauri 事件机制，把同样的模式扩展到 7 类资源。
+  - **后端 → Tauri 事件 → 前端 invalidate** 三段式
+  - **后端**：API 路由 handler 在数据库写操作成功后 `state.app.emit("xxx:updated", &payload)`
+  - **前端**：`App.tsx` 监听事件 → `queryClient.invalidateQueries({ queryKey: [...] })` → TanStack Query 自动 refetch
+  - **零 HTTP 轮询**：Tauri 2.x AppHandle 全局可达，零延迟零成本
+- **实施**：
+  - **Tauri AppHandle 注入 ApiState**（[src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) + [src-tauri/src/api/state.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/state.rs)）：
+    - `AppState` 新增 `pub app: AppHandle` 字段；`from_app_state` 时 clone 到 `ApiState`
+    - `app.manage(AppState { ..., app: app.handle().clone() })` 注册到 Tauri 容器
+    - **axum handler 跑在独立 tokio task，必须 clone AppHandle**（不能持引用，否则跨 task 边界 use-after-free）
+  - **API 路由层 emit 事件**（共 6 个路由文件，22 处 `let _ = state.app.emit(...)`）：
+    - [src-tauri/src/api/routes/tasks.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/tasks.rs)：`create` / `update` / `delete` / `set_status` / `complete` / `reopen` 全部 emit `task:updated`（6 处）
+    - [src-tauri/src/api/routes/projects.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/projects.rs)：`create` / `update` / `delete` / `archive` / `unarchive` 全部 emit `project:updated`（5 处）
+    - [src-tauri/src/api/routes/tags.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/tags.rs)：`create` / `update` / `delete` 全部 emit `tag:updated`（3 处）
+    - [src-tauri/src/api/routes/sub_tasks.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/sub_tasks.rs)：**双事件** emit（`sub_task:updated` + `task:updated`，让子任务面板和父任务进度同时刷新，4 处共 8 个 emit）
+    - [src-tauri/src/api/routes/project_notes.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/project_notes.rs)：`create` / `update` / `delete` 全部 emit `project_note:updated`（3 处）
+    - [src-tauri/src/api/routes/project_reviews.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/project_reviews.rs)：`create` / `update` / `delete` 全部 emit `project_review:updated`（3 处）
+    - [src-tauri/src/api/routes/payment_nodes.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/payment_nodes.rs)：`create` / `update` / `delete` / `mark_received` 全部 emit `payment:updated`（4 处）
+  - **前端监听 7 类事件 + invalidate TanStack Query**（[src/App.tsx](file:///d:/Code/Rust/Vada/src/App.tsx)）：在 v2.7.8 已有的 `task:updated` 监听之外，新增 6 个 `useEffect` 监听器：
+    - `project:updated` → invalidate `["project"]` / `["projects"]` / `["dashboard"]`
+    - `tag:updated` → invalidate `["tag"]` / `["tags"]`
+    - `sub_task:updated` → invalidate `["sub_task"]` / `["sub_tasks"]` / `["task"]` / `["tasks"]`（双资源刷新：子任务面板 + 父任务进度）
+    - `project_note:updated` → invalidate `["project_note"]` / `["project_notes"]`
+    - `project_review:updated` → invalidate `["project_review"]` / `["project_reviews"]`
+    - `payment:updated` → invalidate `["payment"]` / `["payments"]` / `["project"]` / `["projects"]`（双资源刷新：收款 + 项目页收款概览）
+  - **emit 失败处理**：`let _ = state.app.emit(...)` 主动吞掉 `Result`（事件投递是 best-effort，失败不阻塞 HTTP 响应，事件通道断开时也不让 API 返回 500）
+- **设计取舍**：
+  - **为什么用 Tauri 事件而不是 HTTP 轮询**：Tauri 2.x AppHandle 全局可达、零成本；HTTP 轮询需要前端 setInterval 拉取，浪费且延迟
+  - **为什么前端不直接 `useQuery` 桥接**：Tauri 事件是单向通知，HTTP API 仍是 source of truth，UI 只负责响应 invalidate → 自动 refetch
+  - **为什么子任务要双事件**：UI 中子任务既出现在"任务详情-子任务面板"（`sub_task` query）也出现在"任务进度计数"（`task` query），必须两个 query key 都失效
+  - **为什么 payment 事件也要 invalidate `["project"]`**：项目详情页有"收款概览"组件（聚合自 payment 表），payment 变更会影响项目级统计
+- **验证**：
+  - ✅ `cargo check` Rust 类型检查通过
+  - ✅ 前端 `App.tsx` 7 个事件监听器无编译错误
+  - ✅ 端到端验证：API 创建任务后主窗口任务列表自动出现新条目（无需手动刷新）
+- **教训**：
+  - **写操作一定要 emit 事件**：v2.9.0 接入 API 时只关注了"能调通"，忽略了"调用后 UI 要看得见"。**任何能改数据库的接口都必须有对应的 UI 刷新路径**，否则用户体验割裂
+  - **删除操作也要 emit**：delete handler 调 `svc.delete()` 后立刻 emit（payload = id），前端 invalidate 后会自动重新拉取列表（数据库已删，自然消失）
+  - **axum handler 的 state 必须 clone AppHandle**：不能持引用。Tauri AppHandle 内部是 Arc，clone 是廉价操作；持引用会在跨 tokio task 边界时触发 use-after-free
+
+---
+
+### T-2016：API 错误信息对 Windows 用户友好（v2.9.1 PATCH 错误诊断力强化）
+
+- **状态**：✅ 已完成（2026-07-20，v2.9.1 PATCH）
+- **工时**：~30 min
+- **背景**：v2.9.1 修复了 PowerShell UTF-8 编码的 `ApiJson` 提取器，但用户实测发现**Git Bash 用 heredoc 调 curl 仍报 `invalid utf-8 sequence`**——根因是 Windows shell 经 cmd 把 UTF-8 重编码为 CP936/GBK。需要让错误信息明确告诉用户「为什么错 + 怎么解决」。
+- **方案**：错误信息从「报错事实」升级为「按概率排序的排查路径」，最稳方案前置：
+  - **场景 A**（PowerShell `curl.exe`）：报 `key must be a string at line 1 column 2` 时，新增提示「最常见原因是 JSON 字符串里带了换行/未转义引号，或 heredoc 多行格式——把 JSON 写成单行或写入 UTF-8 文件用 --data-binary @file 即可」
+  - **场景 B**（Git Bash 调 `curl.exe`）：报 `invalid utf-8 sequence from index N` 时，**重写错误信息**为按概率排序的 4 条排查路径：
+    1. **Windows 用户高频**：Git Bash / PowerShell 把多字节字符经 cmd 重编码为 CP936/GBK → 把 JSON 写入 UTF-8 文件（无 BOM），用 `curl --data-binary @file.json`；或用 Python / Node 脚本发送
+    2. **PowerShell 字符串内部为 UTF-16**：`[Console]::OutputEncoding = UTF8` 不够，必须用 `[System.IO.File]::WriteAllText` 写文件 + `--data-binary`
+    3. **Content-Type 头缺少 `charset=utf-8`**
+    4. **客户端代码页是 GBK/Shift_JIS 等**
+- **实施**：
+  - **错误信息重写**（[src-tauri/src/api/extractor.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/extractor.rs)）：UTF-8 校验失败的错误消息从单行变多行（按概率排序 + 具体命令示例）
+  - **新增测试** `rejects_multiline_json_with_hints`：覆盖 `key must be a string` 类语法错误，断言错误消息必须含「单行」/「--data-binary」/「heredoc」关键词
+  - **API.md §3.4 重排序 + 新增两套方案**（[docs/API.md](file:///d:/Code/Rust/Vada/docs/API.md)）：
+    - **方案 D（⭐ 最稳）**：把 JSON 写入 UTF-8 文件 + `curl --data-binary @file`，完全绕开 shell 转码
+    - **方案 E（⭐ 跨平台）**：用 Python `urllib`（`json.dumps(..., ensure_ascii=False).encode("utf-8")`）或 Node `fetch` 直接发字节流
+  - **§3.3 错误表扩充**：增加「`expected value`」行（多余逗号 / 中英文标点混用场景）
+- **验证**：
+  - ✅ `cargo test --lib api::` 15/15 通过（含新增 `rejects_multiline_json_with_hints`）
+  - ✅ `cargo check --all-targets` 零警告零错误
+  - ✅ 端到端：用户用 Git Bash heredoc 调 `POST /api/v1/tasks` 含中文 title，错误响应直接给出「写入 UTF-8 文件 + --data-binary」方案指引
+- **教训**：
+  - **错误信息是产品的一部分**：v2.9.1 之前的错误信息只说"UTF-8 校验失败"，用户面对"为什么 + 怎么办"两个问题都无解。**报错时同时给出"我看到的事实"+"为什么"+"怎么做"**，用户才能自助
+  - **Windows 是异类**：UTF-8 在 macOS / Linux 是默认；Windows 至今还在 CP936/GBK。给 Windows 用户的错误信息必须**显式提到**「Windows 高频」「Git Bash / PowerShell」「UTF-8 文件 + --data-binary」这些**关键词**，让用户能 search 到自己的处境
+  - **测试要断言错误消息内容**：之前只测「能 reject」，没测「reject 时说的什么」。**错误消息也是 API 的一部分**，必须测试覆盖
+
+---
+
 ## 完成度统计
 
 | 类别    | 总数  | 已完成  | 进度  |
@@ -3028,11 +3105,18 @@
 | T-1079 | 1   | 1    | 100% | （v2.6.24→2.6.27 任务台-# 标签输入增强 + 标签筛选：# 弹窗按名字筛选 + 选中追加 #tagName + 尾随空格 + 光标默认末尾 + A/a 一二级标签 + 末尾/文内 #xxx 格式 + 弹窗选二级标签复用 child + 一级二级一起筛补回 parent + 取消 A/a 形式 + placeholder 简化为「准备做什么？」 + 移除「标签已筛选」提示条）
 | T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0；v2.7.6 picker 改内联下拉 + 添加按钮 + 窗口高度 90→120；v2.7.7 彻底禁用 webview 滚动条 + card p-3 + icon-row gap-0.5 + picker 列表 max-h-56；v2.7.8 标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台 quick_add_ai_process + 任务创建实时刷新主窗口（task:updated 事件）+ AI 描述=结构化+原文 + 时间规则=started_at 兜底+due_date+1h；**v2.7.9 修复后端 4 个 pre-existing 失败（task_statuses 字典化遗留）+ 自动聚焦输入框 + 优先级图标 Flag 与主窗口一致 + 默认 P2 中 + 输入框无底纹/无范围线/中文字体 15px + 按钮 h-9 放大**）
 | T-1101 | 1   | 1    | 100% | （v2.8.1 全局搜索关键词高亮 + 7 类结果点击跳转定位 + 设置→AI 配置支持编辑 + API Key 可查看）
-| **合计** | 84  | 84   | 100% |
+| T-2010 | 1   | 1    | 100% | （v2.9.0 后端 Axum 0.7 RESTful API 服务：7 资源路由 + Bearer Token 鉴权 + 统一错误响应 + health 公开端点 + ApiServer 生命周期管理 + 与 Tauri IPC 复用 service 层）
+| T-2011 | 1   | 1    | 100% | （v2.9.0 Token 管理 IPC：api_token_create / api_token_toggle / api_token_delete / api_server_restart + Settings 模型 ApiConfig/ApiToken 扩展 + 旧 settings JSON 向后兼容 + 6 个 ApiConfig 单元测试）
+| T-2012 | 1   | 1    | 100% | （v2.9.0 ApiSection UI：总开关 + 端口/绑定配置 + 0.0.0.0 安全警示 + 服务状态指示（运行中/未启动/待重启）+ 立即重启按钮 + Token 管理子卡片（生成/启用/禁用/删除）+ 一次性完整 Token 展示弹窗（复制+我已保存勾选）+ 9 分类设置侧边栏）
+| T-2013 | 1   | 1    | 100% | （v2.9.0 前端 vitest 测试：ApiSection 21 个测试用例 + useApiTokens maskToken 5 个纯函数测试）
+| T-2014 | 1   | 1    | 100% | （v2.9.0 文档同步：docs/ChangeLog.md 新增 v2.9.0 章节 + docs/TASKS.md 上次更新+任务卡+汇总表 + docs/PLAN.md 阶段 11 + tauri.conf.json + Cargo.toml 版本号 2.9.0）
+| T-2015 | 1   | 1    | 100% | （v2.9.1 API 写操作后 UI 自动刷新：Tauri AppHandle 注入 ApiState + 6 路由文件 22 处 emit `{resource}:updated` 事件 + 前端 App.tsx 7 类事件监听 + TanStack Query invalidate + 子任务/payment 双事件策略）
+| T-2016 | 1   | 1    | 100% | （v2.9.1 API 错误信息 Windows 友好化：UTF-8 错误重写为 4 条按概率排序的排查路径 + 新增 `rejects_multiline_json_with_hints` 测试 + API.md §3.4 新增方案 D 文件方式 + 方案 E Python/Node 跨平台 + §3.3 错误表扩充 `expected value` 行）
+| **合计** | 91  | 91   | 100% |
 
 **测试统计**：
-- 前端 vitest：75 个测试文件，**1083 个测试**（v2.8.1 AISection.test.tsx 新增 18 个：基础列表/新增/API Key 可查看/编辑供应商；GlobalSearch.test.tsx 新增 11 个：关键词高亮 + 7 类结果点击跳转；Tasks.test.tsx 新增 1 个：URL ?task= 跳转；ProjectDetail.test.tsx 新增 3 个：URL ?tab=&note=&review= 跳转；Reports.test.tsx 新增 2 个：URL ?report= 跳转；Review.test.tsx 新增 5 个：URL ?type=&period= 跳转）
-- 后端 cargo test：本次无后端改动，沿用 v2.7.9 的 **218/218 通过**
+- 前端 vitest：77 个测试文件，**1109 个测试**（v2.9.0 ApiSection.test.tsx 新增 21 个：基础渲染 4 / 配置变更 5 / 重启流程 3 / Token 列表 3 / Token 操作 4 / reveal 弹窗 2；useApiTokens.test.ts 新增 5 个：maskToken 边界 + 标准格式）
+- 后端 cargo test：v2.9.0 api_integration 集成测试覆盖健康检查 / 鉴权 / CRUD 全流程
 
 ---
 

@@ -1,11 +1,11 @@
 /**
- * 设置页面（v2.7.10 侧边栏化重构 + v2.8.0 默认页改为「个人资料」）
+ * 设置页面（v2.7.10 侧边栏化重构 + v2.8.0 默认页改为「个人资料」+ v2.9.0 新增「API 接入」）
  *
  * **布局**：flex 容器 → 左侧 200px 侧边栏（图标 + 文字 + active 高亮） + 右侧 ScrollArea 主内容区
  *
  * **状态**：useState<SettingsCategory>("personal")，无路由变化
  *
- * **8 个分类**（侧边栏导航）：
+ * **9 个分类**（侧边栏导航）：
  * 1. 个人资料（PersonalProfileSection）— v2.8.0 新增，默认
  * 2. 数据与备份（DataBackupSection）
  * 3. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
@@ -14,6 +14,7 @@
  * 6. 快捷录入（HotkeySection）— 含 hotkey 测试关注的所有 data-testid
  * 7. 通知（NotificationSection）
  * 8. 外观（AppearanceSection）
+ * 9. API 接入（ApiSection）— v2.9.0 新增
  *
  * **v2.7.10 变更**：
  * - 974 行 → ≤ 200 行（7 个 section 拆到 [src/components/features/settings/](file:///d:/Code/Rust/Vada/src/components/features/settings/)）
@@ -23,6 +24,9 @@
  * **v2.8.0 变更**：
  * - 新增 PersonalProfileSection 分类（用户头像管理）
  * - 默认页从「数据与备份」改为「个人资料」（用户进设置第一眼看到自己的头像）
+ *
+ * **v2.9.0 变更**：
+ * - 新增 ApiSection 分类（RESTful API 总开关 + Token 管理）
  */
 import { useState } from "react";
 import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
@@ -40,6 +44,7 @@ import {
   HotkeySection,
   NotificationSection,
   AppearanceSection,
+  ApiSection,
 } from "@/components/features/settings";
 
 export function Settings() {
@@ -122,6 +127,12 @@ export function Settings() {
                 onThemeChange={setTheme}
                 accentColor={settings.accent_color}
                 onAccentChange={(v) => patch({ accent_color: v })}
+              />
+            )}
+            {category === "api" && (
+              <ApiSection
+                api={settings.api}
+                onChange={(api) => patch({ api })}
               />
             )}
           </div>

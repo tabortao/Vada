@@ -56,6 +56,75 @@ function App() {
     };
   }, [qc]);
 
+  // v2.9.1：监听项目更新事件（API 写操作后触发 UI 刷新）
+  useEffect(() => {
+    const unlisten = listen<void>("project:updated", () => {
+      qc.invalidateQueries({ queryKey: ["project"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
+  // v2.9.1：监听标签更新事件
+  useEffect(() => {
+    const unlisten = listen<void>("tag:updated", () => {
+      qc.invalidateQueries({ queryKey: ["tag"] });
+      qc.invalidateQueries({ queryKey: ["tags"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
+  // v2.9.1：监听子任务更新事件（同时刷新任务列表 — 父任务进度需更新）
+  useEffect(() => {
+    const unlisten = listen<void>("sub_task:updated", () => {
+      qc.invalidateQueries({ queryKey: ["sub_task"] });
+      qc.invalidateQueries({ queryKey: ["sub_tasks"] });
+      qc.invalidateQueries({ queryKey: ["task"] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
+  // v2.9.1：监听项目备注 / 复盘 / 合同更新事件
+  useEffect(() => {
+    const unlisten = listen<void>("project_note:updated", () => {
+      qc.invalidateQueries({ queryKey: ["project_note"] });
+      qc.invalidateQueries({ queryKey: ["project_notes"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
+  useEffect(() => {
+    const unlisten = listen<void>("project_review:updated", () => {
+      qc.invalidateQueries({ queryKey: ["project_review"] });
+      qc.invalidateQueries({ queryKey: ["project_reviews"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
+  useEffect(() => {
+    const unlisten = listen<void>("payment:updated", () => {
+      qc.invalidateQueries({ queryKey: ["payment"] });
+      qc.invalidateQueries({ queryKey: ["payments"] });
+      qc.invalidateQueries({ queryKey: ["project"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
   // 监听任务提醒到期事件，打开提醒弹窗
   useEffect(() => {
     console.log("[reminder] 开始监听 reminder:due 事件");

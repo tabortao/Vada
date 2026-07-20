@@ -44,4 +44,25 @@ export interface Settings {
   quick_add_popup_position: [number, number] | null;
   /** v2.8.0：用户头像文件绝对路径（设置页上传后写入） */
   avatar_path: string | null;
+  /** v2.9.0：RESTful API 接入配置 */
+  api: ApiConfig;
+}
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  /** 完整 Token 字符串（仅创建时返回一次；列表中显示掩码） */
+  token: string;
+  enabled: boolean;
+  /** ISO-8601 创建时间 */
+  created_at: string;
+  /** ISO-8601 最后使用时间，未使用过为 null */
+  last_used_at: string | null;
+}
+
+export interface ApiConfig {
+  enabled: boolean;
+  port: number;
+  bind: string;
+  tokens: ApiToken[];
 }

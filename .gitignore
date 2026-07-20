@@ -46,3 +46,4 @@ Thumbs.db
 test-output.txt
 temp_kanban_orig.txt
 .trae/documents/*.txt
+cargo_out.txt

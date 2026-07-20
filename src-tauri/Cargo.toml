@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.8.1"
+version = "2.9.1"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -52,6 +52,13 @@ tracing-appender = "0.2"
 
 once_cell = "1"
 dirs = "5"
+
+# v2.9.0：RESTful API（axum + tower）
+# - axum 0.7 与 tokio 1 完美匹配；关闭 http2 减小编译体积
+# - tower-http::trace 复用项目 tracing 体系
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio", "query"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace"] }
 
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

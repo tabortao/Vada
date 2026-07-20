@@ -63,6 +63,49 @@ pub struct AutoBackup {
 /// 单位：物理像素（与 main.outer_position() 返回值一致）。
 pub type ReminderPopupPosition = (f64, f64);
 
+/// v2.9.0：API 接入配置
+///
+/// 控制 Vada 内置 RESTful API 服务的启用、监听地址、端口和 Token 列表。
+/// `enabled = false` 时服务不启动；启用时所有 handler 走现有 service 层。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiConfig {
+    /// 是否启用 API 服务
+    pub enabled: bool,
+    /// 监听端口（默认 1421，避开 tauri dev 的 1420）
+    pub port: u16,
+    /// 绑定地址：默认 "127.0.0.1"；用户可显式切到 "0.0.0.0" 暴露局域网
+    pub bind: String,
+    /// Token 列表：明文存盘（本地工具可接受）
+    #[serde(default)]
+    pub tokens: Vec<ApiToken>,
+}
+
+/// v2.9.0：API 鉴权 Token
+///
+/// - `id` 为 UUID v4（前端主键）
+/// - `token` 为完整 Token 字符串（仅创建时返回一次，列表中显示掩码）
+/// - 软删除：`enabled = false` 即可禁用，不真正删除记录
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiToken {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    pub enabled: bool,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+}
+
+impl Default for ApiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 1421,
+            bind: "127.0.0.1".to_string(),
+            tokens: vec![],
+        }
+    }
+}
+
 /// 全局设置（单例）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -110,6 +153,10 @@ pub struct Settings {
     /// 物理文件存放在 `${data_dir}/avatars/avatar.png`（PNG 格式，最大 5MB）
     #[serde(default)]
     pub avatar_path: Option<String>,
+    /// v2.9.0 / RESTful API 接入配置
+    /// 默认 disabled；启用后会在 bind:port 上启动 axum HTTP 服务
+    #[serde(default)]
+    pub api: ApiConfig,
 }
 
 impl Default for Settings {
@@ -142,6 +189,12 @@ impl Default for Settings {
             quick_add_hotkey: Some("Alt+F".to_string()),
             quick_add_popup_position: None,
             avatar_path: None,
+            api: ApiConfig {
+                enabled: false,
+                port: 1421,
+                bind: "127.0.0.1".to_string(),
+                tokens: vec![],
+            },
         }
     }
 }

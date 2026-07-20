@@ -114,6 +114,13 @@ const DEFAULT_SETTINGS: SettingsType = {
   quick_add_popup_position: null,
   // v2.8.0：用户头像路径（测试中不验证头像，仅补字段以通过类型检查）
   avatar_path: null,
+  // v2.9.0：RESTful API 配置（测试中不验证 API，仅补字段以通过类型检查）
+  api: {
+    enabled: false,
+    port: 1421,
+    bind: "127.0.0.1",
+    tokens: [],
+  },
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

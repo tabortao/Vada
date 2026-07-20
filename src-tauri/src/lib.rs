@@ -2,10 +2,11 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 mod ai;
+mod api;
 mod backup;
 mod commands;
 mod db;
@@ -25,6 +26,14 @@ pub struct AppState {
     pub settings: Arc<SettingsService>,
     /// v2.5.0：应用数据目录（v2.5.8：全局报告落盘于 ${data_dir}/报告/{周报|月报|年报|临时}/）
     pub data_dir: PathBuf,
+    /// v2.9.0：RESTful API 服务（None = 禁用 / 启动失败）
+    pub api_server: Arc<tokio::sync::Mutex<Option<crate::api::ApiServer>>>,
+    /// v2.9.1：Tauri AppHandle 引用，用于 API 层在写操作后 emit 事件触发前端刷新
+    ///
+    /// 背景：之前 API 写操作只改 DB 不 emit 事件，导致 API 用户创建/更新/删除任务后
+    /// 前端 UI 不刷新。`task:updated` 事件可被 App.tsx 监听并 invalidate TanStack Query。
+    /// 必须用 AppHandle 而不是 EventName 字符串以保证事件名常量化和未来可扩展。
+    pub app: AppHandle,
 }
 
 /// 解析快捷键字符串为 `Shortcut`（v2.7.0 / T-1100）
@@ -225,9 +234,50 @@ pub fn run() {
                 settings: settings_service,
                 data_dir: data_dir.clone(),
                 // v2.7.6 / T-1100：picker 改为前端内联下拉，移除 PickerState
+                // v2.9.0：初始化为 None；下面根据 settings.api.enabled 决定是否启动
+                api_server: Arc::new(tokio::sync::Mutex::new(None)),
+                // v2.9.1：传入 AppHandle 让 API 写操作可 emit 事件
+                app: app.handle().clone(),
             });
 
             tracing::info!("Vada 启动完成 - 数据目录: {}", data_dir.display());
+
+            // v2.9.0：按 settings.api.enabled 决定是否启动 RESTful API 服务
+            // 启动失败必须 fail-soft（warn），不影响主应用
+            {
+                let app_handle_for_api = app.handle().clone();
+                let api_cfg = {
+                    let state = app_handle_for_api.state::<AppState>();
+                    let s = tauri::async_runtime::block_on(async { state.settings.get().await });
+                    s.ok().map(|s| s.api).unwrap_or_default()
+                };
+                if api_cfg.enabled {
+                    let state = app_handle_for_api.state::<AppState>();
+                    let api_state = crate::api::ApiState::from_app_state(
+                        state.db.clone(),
+                        state.sea.clone(),
+                        state.settings.clone(),
+                        state.data_dir.clone(),
+                        state.app.clone(),
+                    );
+                    let start_result = tauri::async_runtime::block_on(async {
+                        crate::api::ApiServer::start(api_state, api_cfg).await
+                    });
+                    match start_result {
+                        Ok(server) => {
+                            let mut guard =
+                                tauri::async_runtime::block_on(async { state.api_server.lock().await });
+                            *guard = Some(server);
+                            tracing::info!("RESTful API 已启动");
+                        }
+                        Err(e) => {
+                            tracing::warn!("RESTful API 启动失败（fail-soft）: {e}");
+                        }
+                    }
+                } else {
+                    tracing::info!("RESTful API 未启用（用户在设置中可启用）");
+                }
+            }
 
             // 后台任务提醒轮询（每 30 秒检查一次到期提醒）
             let app_handle = app.handle().clone();
@@ -371,6 +421,11 @@ pub fn run() {
             // v2.8.0：用户头像管理
             commands::settings::avatar_upload,
             commands::settings::avatar_clear,
+            // v2.9.0：RESTful API Token 管理
+            commands::settings::api_token_create,
+            commands::settings::api_token_toggle,
+            commands::settings::api_token_delete,
+            commands::settings::api_server_restart,
             commands::backup::backup_create,
             commands::backup::backup_list,
             commands::dashboard::dashboard_stats,

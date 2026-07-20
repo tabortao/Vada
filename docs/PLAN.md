@@ -31,6 +31,7 @@
 | M3   | W5-W6     | 合同 / 收款 / 复盘 / 报告 / 资料库              | 100% | ✅ 全部完成（M3-A+B+C+D v1.1.0 / v1.2.0） |
 | M4   | W7-W8     | AI 深度集成 / 备份 / 通知 / 调度               | 7%  | 🟡 M4-B 一键备份完成（T-1004 v1.3.0）；其余待启动 |
 | M5   | W9        | 打包优化 / Bug 修复 / 文档收尾                | 0%  | 📅 待启动 |
+| **M6** | **W10**  | **RESTful API 接入（Axum 0.7 + Bearer Token）** | **100%** | **✅ 全部完成（v2.9.0）** |
 | M-Enhance | — | AI 上下文 / 任务详情面板 / 工作台去二级面板 / 窄导航主题  | 100% | ✅ 全部完成（v1.2.0 内吸收） |
 | T-1008 | —      | 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开 | 100% | ✅ 完成（v1.4.0） |
 | T-1009 | —      | 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复 | 100% | ✅ 完成（v1.5.0） |
@@ -409,6 +410,49 @@ src-tauri/src/
 | M3 报告生成复杂度   | 中   | 先做周报模板，月报 / 年报复用           |
 | M4 备份与同步      | 中   | 简化版（仅 ZIP + 手动同步）         |
 | M5 性能优化 ROI  | 低   | 优先修 Bug，性能次之              |
+
+---
+
+## 七、M6 详细计划（W10）：RESTful API 接入（v2.9.0）
+
+### 7.1 范围
+
+- **后端 Axum 0.7 服务**（T-2010）
+  - 7 资源路由（projects / project_notes / project_reviews / tasks / sub_tasks / tags / payment_nodes / health）
+  - Bearer Token 鉴权中间件（与 `settings.api.tokens` 列表比对）
+  - 统一错误响应 `{ error: { code, message } }` + 4 类错误码
+  - ApiServer 生命周期管理（start / stop / restart via `api_server_restart` IPC）
+  - 与 Tauri IPC 复用相同 service 层（DTO 完全一致）
+- **Token 管理 IPC**（T-2011）
+  - `api_token_create` / `api_token_toggle` / `api_token_delete` / `api_server_restart`
+  - Settings 模型 `ApiConfig` / `ApiToken`（serde default 向后兼容）
+- **前端 ApiSection UI**（T-2012）
+  - 总开关 + 端口（1024-65535）+ 绑定地址（127.0.0.1 / 0.0.0.0）
+  - 0.0.0.0 安全警示
+  - 服务状态指示（运行中 / 未启动 / 配置已修改待重启）+ 立即重启
+  - Token 管理（生成 / 启用 / 禁用 / 删除）+ 一次性完整展示弹窗（复制 + "我已保存"勾选）
+  - 9 分类设置侧边栏（新增 "API 接入" Plug 图标）
+- **前端 vitest 测试**（T-2013）：ApiSection 21 用例 + useApiTokens maskToken 5 用例
+- **API 文档**（[docs/API.md](file:///d:/Code/Rust/Vada/docs/API.md) 491 行）：启用方式 / 鉴权 / 错误 / 通用约定 / 8 类端点 / curl 示例
+
+### 7.2 M6 验收标准
+
+- ✅ API 服务可启动 / 停止 / 重启（端口冲突时返回明确错误）
+- ✅ Bearer Token 鉴权生效（缺失 / 无效 / 禁用 Token 均返回 401）
+- ✅ 7 资源 CRUD 端点全部可用（与 IPC 返回结构一致）
+- ✅ 0.0.0.0 绑定时显示安全警示
+- ✅ Token 创建时一次性完整展示 + 必须勾选 "我已保存" 才能关闭
+- ✅ API 手册覆盖全部端点（含 curl 示例）
+- ✅ `pnpm tsc -b` / `pnpm test:run`（1109 通过）/ `cargo check` / `pnpm build` 全部通过
+
+### 7.3 风险
+
+| 风险         | 等级 | 缓解                              |
+| ---------- | -- | ------------------------------- |
+| 端口冲突      | 中 | 启动失败返回明确错误 + 前端展示给用户；推荐用户改 1421/8080 等 |
+| Token 泄露  | 高 | 默认绑定 127.0.0.1；0.0.0.0 时显示警示；Token 仅创建时显示一次 |
+| 长期运行的 API 服务内存累积 | 中 | 复用 `db` / `sea` 连接池；不创建新连接 |
+| Axum 引入增大包体积 | 低 | axum + tokio 增量约 1-2MB（Release LTO 后） |
 
 ---
 

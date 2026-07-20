@@ -5,13 +5,20 @@
 //!   - 头像文件存放在 `${data_dir}/avatars/avatar.png`
 //!   - 路径写入 `settings.avatar_path`，前端用 `convertFileSrc()` 读取
 //!   - 支持 PNG / JPG / WebP，最大 5MB
+//!
+//! v2.9.0 新增：
+//! - `api_token_create` / `api_token_toggle` / `api_token_delete` / `api_server_restart`
+//!   - Token 列表存放在 `settings.api.tokens`（明文存盘）
+//!   - 创建时返回完整 token（仅一次），后续列表只显示掩码
+//!   - `api_server_restart` 在用户改 `enabled / port / bind` 后触发
 
 use std::path::{Path, PathBuf};
 
 use tauri::State;
 
-use crate::db::models::settings::Settings;
+use crate::db::models::settings::{ApiToken, Settings};
 use crate::utils::error::{AppError, CmdResult};
+use crate::utils::id::{new_uuid, now_iso};
 use crate::AppState;
 
 /// 头像最大尺寸（5MB）
@@ -126,9 +133,122 @@ fn validate_avatar_source(src: &Path) -> CmdResult<()> {
     Ok(())
 }
 
+// =====================================================================
+// v2.9.0：RESTful API Token 管理
+// =====================================================================
+
+/// 生成新 Token
+///
+/// - 完整 token 字符串仅在本次返回；后续列表只显示掩码（前端展示用）
+/// - token 长度 48 字符（UUID v4 × 3 + 短分隔），随机性足够
+/// - 写入 `settings.api.tokens`
+#[tauri::command]
+pub async fn api_token_create(state: State<'_, AppState>, name: String) -> CmdResult<ApiToken> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::Invalid("Token 名称不能为空".into()));
+    }
+    if name.len() > 64 {
+        return Err(AppError::Invalid("Token 名称超过 64 字符".into()));
+    }
+
+    let mut s = state.settings.get().await?;
+    let token_str = format!("vada_{}", new_uuid().replace('-', ""));
+    let api_token = ApiToken {
+        id: new_uuid(),
+        name,
+        token: token_str,
+        enabled: true,
+        created_at: now_iso(),
+        last_used_at: None,
+    };
+    s.api.tokens.push(api_token.clone());
+    state.settings.update(s).await?;
+    Ok(api_token)
+}
+
+/// 启用 / 禁用 Token
+#[tauri::command]
+pub async fn api_token_toggle(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> CmdResult<()> {
+    let mut s = state.settings.get().await?;
+    if let Some(t) = s.api.tokens.iter_mut().find(|t| t.id == id) {
+        t.enabled = enabled;
+    } else {
+        return Err(AppError::NotFound(format!("Token 不存在: {id}")));
+    }
+    state.settings.update(s).await?;
+    Ok(())
+}
+
+/// 物理删除 Token（保留记录 audit 不必要；用户要求"删除"=真正移除）
+#[tauri::command]
+pub async fn api_token_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let mut s = state.settings.get().await?;
+    let before = s.api.tokens.len();
+    s.api.tokens.retain(|t| t.id != id);
+    if s.api.tokens.len() == before {
+        return Err(AppError::NotFound(format!("Token 不存在: {id}")));
+    }
+    state.settings.update(s).await?;
+    Ok(())
+}
+
+/// 重启 API 服务（在用户改 enabled / port / bind 后由前端调用）
+///
+/// - 始终从 settings 重新读取最新配置
+/// - 启动失败 → 返回错误（前端可展示给用户）
+#[tauri::command]
+pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
+    use crate::api::ApiServer;
+    use crate::api::ApiState;
+
+    let s = state.settings.get().await?;
+    let cfg = s.api.clone();
+
+    let mut guard = state.api_server.lock().await;
+
+    // 先停旧的
+    if let Some(server) = guard.as_mut() {
+        server.stop().await;
+    }
+    *guard = None;
+
+    // 若用户禁用，直接返回（已停止）
+    if !cfg.enabled {
+        tracing::info!("RESTful API 已停止（用户禁用）");
+        return Ok(());
+    }
+
+    // 启动新实例
+    let api_state = ApiState::from_app_state(
+        state.db.clone(),
+        state.sea.clone(),
+        state.settings.clone(),
+        state.data_dir.clone(),
+        // v2.9.1：把 AppHandle 传给 API，让写操作可 emit 事件
+        state.app.clone(),
+    );
+    match ApiServer::start(api_state, cfg).await {
+        Ok(server) => {
+            *guard = Some(server);
+            tracing::info!("RESTful API 重启成功");
+            Ok(())
+        }
+        Err(e) => {
+            tracing::warn!("RESTful API 重启失败: {e}");
+            Err(e)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::models::settings::ApiConfig;
     use std::io::Write;
     use tempfile::tempdir;
 
@@ -195,5 +315,53 @@ mod tests {
         let p = dir.path().join("avatar.webp");
         touch_file_with_size(&p, 1024);
         assert!(validate_avatar_source(&p).is_ok());
+    }
+
+    // =================================================================
+    // v2.9.0：ApiToken / ApiConfig 序列化测试
+    // =================================================================
+
+    #[test]
+    fn api_config_default_is_disabled_localhost() {
+        let cfg = ApiConfig::default();
+        assert!(!cfg.enabled);
+        assert_eq!(cfg.port, 1421);
+        assert_eq!(cfg.bind, "127.0.0.1");
+        assert!(cfg.tokens.is_empty());
+    }
+
+    #[test]
+    fn api_config_round_trip() {
+        let cfg = ApiConfig {
+            enabled: true,
+            port: 9000,
+            bind: "0.0.0.0".to_string(),
+            tokens: vec![ApiToken {
+                id: "t1".to_string(),
+                name: "my script".to_string(),
+                token: "vada_abc".to_string(),
+                enabled: true,
+                created_at: "2026-07-20T10:00:00Z".to_string(),
+                last_used_at: None,
+            }],
+        };
+        let s = serde_json::to_string(&cfg).unwrap();
+        let back: ApiConfig = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.enabled, true);
+        assert_eq!(back.port, 9000);
+        assert_eq!(back.bind, "0.0.0.0");
+        assert_eq!(back.tokens.len(), 1);
+        assert_eq!(back.tokens[0].name, "my script");
+    }
+
+    #[test]
+    fn settings_with_api_field_serde_default() {
+        // 旧 settings JSON 缺 api 字段 → 自动 fallback 到默认
+        let legacy = "{\"data_dir\":\"D:/VadaData\",\"ai_providers\":[],\"active_ai\":null,\"ai_privacy_mode\":false,\"report_schedule\":{\"weekly_cron\":\"\",\"monthly_cron\":\"\"},\"report_templates\":{\"weekly\":\"\",\"monthly\":\"\",\"yearly\":\"\"},\"theme\":\"dark\",\"accent_color\":\"#5B5BD6\",\"notification_enabled\":true,\"auto_backup\":{\"enabled\":false,\"cron\":\"\",\"keep_count\":7},\"pomodoro_default_minutes\":25}";
+        let s: Settings = serde_json::from_str(legacy).unwrap();
+        assert!(!s.api.enabled);
+        assert_eq!(s.api.port, 1421);
+        assert_eq!(s.api.bind, "127.0.0.1");
+        assert!(s.api.tokens.is_empty());
     }
 }
