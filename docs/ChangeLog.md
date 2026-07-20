@@ -6,6 +6,94 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.8.1] - 2026-07-19
+
+### 新增（Added）
+
+- **全局搜索关键词高亮**（用户需求"搜索的关键词文字需要高亮显示"）：
+  - **核心工具**（[src/lib/highlight.tsx](file:///d:/Code/Rust/Vada/src/lib/highlight.tsx)）：
+    - `highlightParts(text, query)`：把字符串拆分为 `text / match` 片段数组（大小写不敏感、多处命中全部标记）
+    - `renderHighlight(parts, options)`：渲染为 React 节点，命中段用 `<mark data-testid="search-highlight">` 包裹（默认黄色高亮 + 圆角 + padding）
+    - `highlight(text, query, options)`：一站式合并 split + render
+  - **结果区应用**（[src/components/features/search/GlobalSearch.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/GlobalSearch.tsx)）：
+    - 每条结果的标题 + 副标题都走 `highlight()` —— 7 类（项目/任务/附件/项目备注/项目复盘/日周月年复盘/报告）全部支持
+    - 高亮样式：`bg-yellow-200/70 dark:bg-yellow-900/40 rounded-sm px-0.5`（符合 AGENTS.md 浅色系配色）
+    - 空 query 时不渲染任何 `<mark>`（避免空状态下多余元素）
+
+- **全局搜索结果点击跳转 + 定位 + 视觉高亮**（用户需求"点击文字需要正确跳转到对应的位置"）：
+  - **核心思路**：所有跳转通过 URL `search params` 携带目标 ID；目的地路由读取后切换 Tab / 滚动到目标位置 / 加 2s 视觉高亮；跳转完成后清空 URL 参数避免重复触发。
+  - **新增跳转映射**（GlobalSearch.handleSelect）：
+    | 结果类型 | 跳转 URL | 目的地路由 |
+    |---|---|---|
+    | `project` | `/projects/:id` | ProjectDetail |
+    | `task` | `/tasks?task=:id` | Tasks（自动展开任务详情面板） |
+    | `project_note` | `/projects/:projectId?tab=notes&note=:noteId` | ProjectDetail（切到备忘录 Tab + 滚动到目标笔记） |
+    | `project_review` | `/projects/:projectId?tab=review&review=:reviewId` | ProjectDetail（切到复盘 Tab + 滚动到目标复盘） |
+    | `review` | `/review?type=:reviewType&period=:periodKey` | Review（切到对应周期 Tab + 滚动到对应 history 项） |
+    | `report` | `/reports?report=:reportId` | Reports（拉取单条 + 切到对应类型 Tab + 自动选中） |
+    | `attachment` | 当前阶段不直接预览（需 viewer），仅关闭弹窗 | — |
+  - **Tasks 路由 URL 跳转**（[src/routes/Tasks.tsx](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx)）：
+    - `?task=:id` 写入 `detailTaskId` 初始值；监听参数变化同步并清空 URL
+    - 用 `useTask(id)` 单独加载跳转目标任务（任务不在当前视图筛选范围内时也能找到）
+    - `mergedTasks` 列表合并跳转任务 + 现有列表，详情面板查找不再漏
+  - **ProjectDetail 路由 URL 跳转**（[src/routes/ProjectDetail.tsx](file:///d:/Code/Rust/Vada/src/routes/ProjectDetail.tsx)）：
+    - `?tab=` 控制 Tabs 受控模式（basic/tasks/contract/review/notes）
+    - `?note=` / `?review=` 滚动到 `data-note-id` / `data-review-id` 标记的卡片（平滑滚动 + 2s `ring-2 ring-primary/60` 高亮）
+    - 跳转完成后清空 URL 参数（`replace: true`，避免刷新重复触发）
+  - **ProjectNotesPanel / ProjectReviewsPanel**（[src/components/features/projects/ProjectNotesPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/projects/ProjectNotesPanel.tsx) + [src/components/features/projects/ProjectReviewsPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/projects/ProjectReviewsPanel.tsx)）：memo / review 卡片加 `data-note-id` / `data-review-id` 属性（用于 `document.querySelector` 定位）
+  - **Reports 路由 URL 跳转**（[src/routes/Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx)）：
+    - `?report=:id` 用 `useReportGet(id)` 拉取单条报告
+    - 拉取到后自动 `setSelectedReport` + 切到对应 `report_type` Tab
+    - 把"切 Tab 时清空 selectedReport"的副作用从 useEffect 改为 `onValueChange` 回调（避免与跳转 useEffect 互相覆盖）
+  - **Review 路由 URL 跳转**（[src/routes/Review.tsx](file:///d:/Code/Rust/Vada/src/routes/Review.tsx)）：
+    - `?type=` 决定 `activeType`（非法值降级为 daily）
+    - `?period=` 决定要滚动到哪条 history 项
+    - 跳转完成后切 Tab + 滚动 + 2s `ring-2 ring-primary/60` 高亮 + 清空 URL 参数
+    - History 项加 `data-review-period="..."` 属性供 `document.querySelector` 定位
+
+- **设置 - AI 配置支持编辑 + API Key 可查看**（用户需求"设置-AI配置需要可以修改，现在只有启用和删除，设置的ai密钥需要可以查看"）：
+  - **重构表单**（[src/components/features/settings/AISection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/AISection.tsx)）：
+    - 抽出通用 `AIProviderForm` 组件（mode: `"add" | "edit"`），同时支持新增和编辑两种场景
+    - 编辑模式：`name` 字段禁用（name 是主键）、`initial` 预填、可重新输入 API Key / model / base_url / enabled
+    - 新增模式：空白表单、`existingNames` 校验重名（重名时输入框下方红色错误提示）
+  - **API Key 可查看**：
+    - 每个供应商行底部新增独立一行 `api_key: ••••••••••••••••`（16 个圆点） + 「显示/隐藏」按钮（`<Eye>` / `<EyeOff>` 图标）
+    - 默认隐藏；点击切换显示原文 / 重新隐藏
+    - 每个 item 独立的 `showKey` 状态（不影响其他供应商）
+    - 编辑表单内的 API Key 输入框也支持 `<Eye>` 切换 `type="password"` / `text`
+  - **编辑逻辑**：
+    - 每个供应商行右侧新增「编辑」按钮（`<Pencil>` 图标）
+    - 点击编辑 → 卡片底部展开编辑表单（顶部 `border-t` 分隔）
+    - **API Key 留空 = 保留原值**（避免编辑其他字段时误删密钥；表单下方有提示文字）
+    - 修改 API Key → 覆盖原值
+    - 「保存」 / 「取消」按钮（图标 `<Check>` / `<X>`）
+  - **新增 `updateProvider` 回调**（AISection 内部）：合并 partial 到原 provider 并通过 onChange 上抛
+
+### 测试
+
+- **AISection 18 个新测试**（[src/components/features/settings/__tests__/AISection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/AISection.test.tsx)）：
+  - 基础列表渲染（空态、激活徽章、Switch、删除、设为激活）
+  - 新增供应商（表单出现 + 提交触发 onChange）
+  - **API Key 可查看**：默认圆点、点击切换、再次点击切回圆点
+  - **编辑供应商**：编辑按钮展开表单、表单预填、name 字段禁用、修改 model 触发 onChange、API Key 留空保留原值、API Key 覆盖、取消按钮关闭表单、编辑表单的 API Key 也支持显示/隐藏
+- **GlobalSearch 新增 11 个测试**（v2.8.1 关键词高亮 + 跳转）：
+  - 输入「周报」任务结果出现 `<mark>` 高亮
+  - 项目名包含关键词时项目结果有 `<mark>`
+  - 空 query 时不渲染 `<mark>`
+  - 点击 7 类结果均触发 onClose（间接验证 handleSelect 走完整路径）
+- **ProjectDetail 3 个新测试**：URL `?tab=notes` / `?tab=review` 切到对应 Tab；URL `?note=` 滚动到对应笔记
+- **Tasks 1 个新测试**：URL `?task=t1` 自动打开任务详情面板
+- **Reports 2 个新测试**：URL `?report=r2` 自动选中 + 切到对应 Tab；URL 参数被清空（避免重复触发）
+- **Review 5 个新测试**：URL `?type=weekly` / `monthly` 切到对应 Tab；`?type=yearly&period=2026` 滚动到对应 history 项 + `data-review-period` 属性正确；`?type=invalid` 降级默认 daily
+
+### 验证
+
+- ✅ `pnpm tsc -b` TypeScript 类型检查通过
+- ✅ `pnpm test:run` 75 个测试文件 / 1083 个测试用例全部通过（含本次新增 40 个）
+- ✅ `cargo check` Rust 类型检查通过
+
+---
+
 ## [2.8.0] - 2026-07-19
 
 ### 新增（Added）

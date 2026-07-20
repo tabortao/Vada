@@ -325,6 +325,7 @@ function ReviewCard({
     <div
       className="group rounded-lg border border-border bg-card p-3"
       data-testid="review-card"
+      data-review-id={review.id}
     >
       {/* 标题 + 心情 */}
       <div className="flex items-center justify-between">

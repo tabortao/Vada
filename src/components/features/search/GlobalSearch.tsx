@@ -36,6 +36,7 @@ import {
   type ReviewSearchResult,
   type ReportSearchResult,
 } from "@/lib/search";
+import { highlight } from "@/lib/highlight";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { useAttachmentList } from "@/hooks/useAttachments";
@@ -125,25 +126,37 @@ export function GlobalSearch({
   }, [flat.length, activeIdx]);
 
   // 选中项：处理跳转
+  // v2.8.1：所有跳转通过 URL search params 携带目标 ID，目的地路由读取后定位 + 滚动。
+  // - project          → /projects/:id
+  // - task             → /tasks?task=:id（Tasks 路由读 ?task= 自动打开详情面板）
+  // - project_note     → /projects/:projectId?tab=notes&note=:noteId
+  // - project_review   → /projects/:projectId?tab=review&review=:reviewId
+  // - review           → /review?type=:reviewType&period=:periodKey
+  // - report           → /reports?report=:reportId
   function handleSelect(r: SearchResult) {
     if (r.kind === "project") {
       navigate(`/projects/${r.id}`);
     } else if (r.kind === "task") {
-      // 跳转到任务台（点击会通过 onOpenDetail 展开详情面板）
-      // 但 modal 关闭后无法直接传 id，简化：跳转到任务台 view=all，依赖下次点击展开
-      navigate("/tasks?view=all");
+      // 通过 ?task=:id 跳转到任务台，由 Tasks 路由读取并自动展开详情面板
+      navigate(`/tasks?task=${encodeURIComponent(r.id)}`);
     } else if (r.kind === "project_note") {
-      // 跳转到对应项目详情
-      navigate(`/projects/${(r as ProjectNoteSearchResult).note.project_id}`);
+      const note = (r as ProjectNoteSearchResult).note;
+      navigate(
+        `/projects/${encodeURIComponent(note.project_id)}?tab=notes&note=${encodeURIComponent(note.id)}`,
+      );
     } else if (r.kind === "project_review") {
-      // 跳转到对应项目详情
-      navigate(`/projects/${(r as ProjectReviewSearchResult).review.project_id}`);
+      const review = (r as ProjectReviewSearchResult).review;
+      navigate(
+        `/projects/${encodeURIComponent(review.project_id)}?tab=review&review=${encodeURIComponent(review.id)}`,
+      );
     } else if (r.kind === "review") {
-      // 日/周/月/年复盘：跳转复盘中心
-      navigate("/review");
+      const review = (r as ReviewSearchResult).review;
+      navigate(
+        `/review?type=${encodeURIComponent(review.review_type)}&period=${encodeURIComponent(review.period_key)}`,
+      );
     } else if (r.kind === "report") {
-      // 报告：跳转报告中心
-      navigate("/reports");
+      const report = (r as ReportSearchResult).report;
+      navigate(`/reports?report=${encodeURIComponent(report.id)}`);
     } else {
       // 附件：当前阶段不直接预览（需要 viewer），仅关闭
     }
@@ -233,6 +246,7 @@ export function GlobalSearch({
                   flat={flat}
                   items={results.projects}
                   activeIdx={activeIdx}
+                  query={query}
                   onSelect={handleSelect}
                 />
               )}
@@ -243,6 +257,7 @@ export function GlobalSearch({
                   flat={flat}
                   items={results.tasks}
                   activeIdx={activeIdx}
+                  query={query}
                   onSelect={handleSelect}
                 />
               )}
@@ -253,6 +268,7 @@ export function GlobalSearch({
                   flat={flat}
                   items={results.attachments}
                   activeIdx={activeIdx}
+                  query={query}
                   onSelect={handleSelect}
                 />
               )}
@@ -263,6 +279,7 @@ export function GlobalSearch({
                   flat={flat}
                   items={results.projectNotes}
                   activeIdx={activeIdx}
+                  query={query}
                   onSelect={handleSelect}
                 />
               )}
@@ -273,6 +290,7 @@ export function GlobalSearch({
                   flat={flat}
                   items={results.projectReviews}
                   activeIdx={activeIdx}
+                  query={query}
                   onSelect={handleSelect}
                 />
               )}
@@ -283,6 +301,7 @@ export function GlobalSearch({
                   flat={flat}
                   items={results.reviews}
                   activeIdx={activeIdx}
+                  query={query}
                   onSelect={handleSelect}
                 />
               )}
@@ -293,6 +312,7 @@ export function GlobalSearch({
                   flat={flat}
                   items={results.reports}
                   activeIdx={activeIdx}
+                  query={query}
                   onSelect={handleSelect}
                 />
               )}
@@ -321,6 +341,7 @@ function ResultGroup({
   items,
   flat,
   activeIdx,
+  query,
   onSelect,
 }: {
   icon: React.ReactNode;
@@ -328,6 +349,8 @@ function ResultGroup({
   items: SearchResult[];
   flat: FlatResult[];
   activeIdx: number;
+  /** v2.8.1：高亮关键词 */
+  query: string;
   onSelect: (r: SearchResult) => void;
 }) {
   return (
@@ -341,6 +364,7 @@ function ResultGroup({
         {items.map((item) => {
           const flatIdx = flat.findIndex((f) => f.id === item.id && f.kind === item.kind);
           const isActive = flatIdx === activeIdx;
+          const title = renderResultTitle(item);
           return (
             <button
               key={`${item.kind}-${item.id}`}
@@ -352,8 +376,14 @@ function ResultGroup({
               data-testid={`global-search-result-${item.kind}-${item.id}`}
               data-active={isActive}
             >
-              <span className="flex-1 truncate">{renderResultTitle(item)}</span>
-              <span className="truncate text-[10px] text-muted-foreground">{item.subtitle}</span>
+              <span className="flex-1 truncate">
+                {highlight(title, query)}
+              </span>
+              {item.subtitle && (
+                <span className="truncate text-[10px] text-muted-foreground">
+                  {highlight(item.subtitle, query)}
+                </span>
+              )}
             </button>
           );
         })}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { FileText, Sparkles } from "lucide-react";
 
 import { TopBar } from "@/components/layout/TopBar";
@@ -12,6 +13,7 @@ import { TemplateManagerTab } from "@/components/features/reports/TemplateManage
 import { PeriodRangePicker } from "@/components/features/reports/PeriodRangePicker";
 import { AutoGenerateButton } from "@/components/features/reports/AutoGenerateButton";
 import {
+  useReportGet,
   useReportPlaceholders,
   useReportStats,
 } from "@/hooks/useReports";
@@ -74,13 +76,41 @@ export function Reports() {
   // v2.5.6 / T-1039：占位符列表（来自后端 `available_placeholders`）
   const { data: placeholders = [] } = useReportPlaceholders();
 
-  // 切顶部 Tab 时，重置时间范围到当前周期 + 清空选中的报告
+  // v2.8.1：URL ?report=:id 跳转到具体报告（来自 GlobalSearch 搜索结果）
+  const [searchParams, setSearchParams] = useSearchParams();
+  const jumpReportId = searchParams.get("report");
+  const { data: jumpedReport } = useReportGet(jumpReportId ?? undefined);
+  // 拉取到目标报告后 → 选中并切到对应 Tab；然后清空 URL 参数（避免重复触发）
   useEffect(() => {
-    if (activeTab !== "templates") {
-      setSelectedRange(reportPeriodRange(activeTab));
+    if (!jumpReportId || !jumpedReport) return;
+    // 选中目标报告
+    setSelectedReport(jumpedReport);
+    if (REPORT_TYPE_TABS.includes(jumpedReport.report_type as ReportType)) {
+      setActiveTab(jumpedReport.report_type as ReportType);
+    }
+    // 清空 URL 参数
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("report");
+        return next;
+      },
+      { replace: true },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpReportId, jumpedReport]);
+
+  /**
+   * v2.8.1：用户主动切 Tab 时，重置时间范围 + 清空选中的报告。
+   * （拆成 onValueChange 回调，避免与 jumpReportId 跳转 useEffect 互相覆盖）
+   */
+  function handleTabChange(v: ReportTab) {
+    setActiveTab(v);
+    if (v !== "templates") {
+      setSelectedRange(reportPeriodRange(v));
     }
     setSelectedReport(null);
-  }, [activeTab]);
+  }
 
   // 选中历史报告 → 自动切到对应 Tab
   function handleSelectReport(r: Report) {
@@ -142,7 +172,7 @@ export function Reports() {
         <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4">
           <Tabs
             value={activeTab}
-            onValueChange={(v) => setActiveTab(v as ReportTab)}
+            onValueChange={(v) => handleTabChange(v as ReportTab)}
             className="flex flex-1 flex-col"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">

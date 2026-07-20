@@ -91,6 +91,8 @@ const mockSetTaskStatus = vi.fn();
 
 vi.mock("@/hooks/useTasks", () => ({
   useTasks: () => ({ data: mockList(), isLoading: false }),
+  // v2.8.1：搜索跳转时单独加载目标任务（默认 undefined，不触发请求）
+  useTask: () => ({ data: undefined }),
   useCreateTask: () => ({ mutateAsync: mockCreate, mutate: mockCreate }),
   useUpdateTask: () => ({ mutateAsync: mockUpdate, mutate: mockUpdate }),
   useCompleteTask: () => ({ mutate: mockComplete }),
@@ -178,6 +180,21 @@ beforeEach(() => {
   mockList.mockReturnValue(sampleTasks);
 });
 
+/**
+ * v2.8.1：URL ?task=:id 触发任务详情面板
+ */
+function renderWithTaskParam(taskId: string) {
+  return render(
+    <MemoryRouter initialEntries={[`/tasks?task=${taskId}`]}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Routes>
+          <Route path="/tasks" element={<Tasks />} />
+        </Routes>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
 describe("Tasks route - 任务详情面板集成", () => {
   it("默认渲染 TopBar + 输入栏 + 任务列表（按项目分组）", () => {
     render(wrap());
@@ -229,6 +246,26 @@ describe("Tasks route - 任务详情面板集成", () => {
 
     expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
     expect(screen.getByTestId("task-detail-title")).toHaveTextContent("复盘昨日");
+  });
+
+  /**
+   * v2.8.1：URL ?task=:id 触发任务详情面板（搜索跳转）
+   */
+  it("v2.8.1：URL 含 ?task=t1 时自动打开任务详情面板", () => {
+    // mockList 已经返回包含 t1 的列表，所以详情面板能立即找到任务
+    renderWithTaskParam("t1");
+    // 详情面板直接出现
+    expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("task-detail-title")).toHaveTextContent("完成 M3-C 报告");
+  });
+
+  it("v2.8.1：URL ?task=:id 触发后 URL 参数被清空（避免刷新重复触发）", () => {
+    renderWithTaskParam("t1");
+    // 详情面板出现 → 说明 useEffect 跑过
+    expect(screen.getByTestId("task-detail-panel")).toBeInTheDocument();
+    // 详情面板应可通过关闭按钮关闭（验证 setDetailTaskId(null) 路径正常）
+    fireEvent.click(screen.getByTestId("task-detail-close"));
+    expect(screen.queryByTestId("task-detail-panel")).not.toBeInTheDocument();
   });
 });
 

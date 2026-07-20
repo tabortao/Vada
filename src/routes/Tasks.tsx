@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { useTasks, useTask, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { TopBar } from "@/components/layout/TopBar";
@@ -55,10 +55,37 @@ export function Tasks() {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+  // v2.8.1：detailTaskId 优先用 useState 内部状态；URL ?task=:id 写入作为初始值（搜索跳转）
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(
+    () => searchParams.get("task"),
+  );
+  // v2.8.1：监听 ?task= 参数变化（搜索跳转），同步到 detailTaskId 并清掉 URL 参数
+  useEffect(() => {
+    const taskParam = searchParams.get("task");
+    if (taskParam && taskParam !== detailTaskId) {
+      setDetailTaskId(taskParam);
+      // 清掉 URL 参数，避免刷新重复触发
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("task");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const filter = buildFilter(view, extra.status ?? null, tagParam);
   const { data: tasks = [], isLoading } = useTasks(filter);
+  // v2.8.1：搜索跳转时按 ID 单独加载目标任务，避免任务不在当前视图筛选范围内时取不到
+  const { data: jumpedTask } = useTask(detailTaskId ?? undefined);
+  // 把跳转任务合并进 tasks 列表，便于 detailTask 查找
+  const mergedTasks = useMemo(
+    () => (jumpedTask && !tasks.some((t) => t.id === jumpedTask.id) ? [...tasks, jumpedTask] : tasks),
+    [tasks, jumpedTask],
+  );
   // 视图过滤：today/week 在客户端按 due_date ?? started_at ?? created_at 兜底分类
   // （后端不再用 due_after/due_before，否则会排除无 due_date 的任务）
   const viewFiltered = filterByView(tasks, view);
@@ -118,8 +145,8 @@ export function Tasks() {
     return () => window.removeEventListener("keydown", onKey);
   }, [detailTaskId]);
 
-  // 详情任务对象
-  const detailTask = detailTaskId ? tasks.find((x) => x.id === detailTaskId) ?? null : null;
+  // 详情任务对象（v2.8.1：用 mergedTasks 包含搜索跳转的单独加载任务）
+  const detailTask = detailTaskId ? mergedTasks.find((x) => x.id === detailTaskId) ?? null : null;
   const detailProjectName = detailTask?.project_id
     ? projectMap.get(detailTask.project_id)?.name
     : "收件箱";

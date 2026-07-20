@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-19（v2.8.0 设置→个人资料（用户头像上传/清除/左下角展示）+ 全局搜索扩展到 7 类（项目备注/复盘/日周月年复盘/报告）+ 快捷键 Ctrl+P → Ctrl+K；20 个新测试；1021/1021 通过）
+> 上次更新：2026-07-19（v2.8.1 全局搜索关键词高亮 + 7 类结果点击跳转（Tasks/ProjectDetail/Reports/Review）+ 设置→AI 配置支持编辑 + API Key 可查看；40 个新测试；1083/1083 通过）
 
 ---
 
@@ -3026,11 +3026,13 @@
 | T-1074 | 1   | 1    | 100% | （v2.6.22 修复 #problems_and_diagnostics + 任务台-看板全屏看不到"已取消"）
 | T-1078 | 1   | 1    | 100% | （v2.6.23 任务台-左侧导航标签功能：标签 CRUD/二级层级/emoji picker/5 色系/右键菜单/任务打标/# 快速输入/标签过滤 + 修复 3 个 pre-existing 测试失败 + 提速 13%）
 | T-1079 | 1   | 1    | 100% | （v2.6.24→2.6.27 任务台-# 标签输入增强 + 标签筛选：# 弹窗按名字筛选 + 选中追加 #tagName + 尾随空格 + 光标默认末尾 + A/a 一二级标签 + 末尾/文内 #xxx 格式 + 弹窗选二级标签复用 child + 一级二级一起筛补回 parent + 取消 A/a 形式 + placeholder 简化为「准备做什么？」 + 移除「标签已筛选」提示条）
-| T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0；v2.7.6 picker 改内联下拉 + 添加按钮 + 窗口高度 90→120；v2.7.7 彻底禁用 webview 滚动条 + card p-3 + icon-row gap-0.5 + picker 列表 max-h-56；v2.7.8 标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台 quick_add_ai_process + 任务创建实时刷新主窗口（task:updated 事件）+ AI 描述=结构化+原文 + 时间规则=started_at 兜底+due_date+1h；**v2.7.9 修复后端 4 个 pre-existing 失败（task_statuses 字典化遗留）+ 自动聚焦输入框 + 优先级图标 Flag 与主窗口一致 + 默认 P2 中 + 输入框无底纹/无范围线/中文字体 15px + 按钮 h-9 放大**）| **合计** | 83  | 83   | 100% |
+| T-1100 | 1   | 1    | 100% | （v2.7.0 快捷任务功能：全局快捷键 Alt+F + 独立子窗口 + AI 解析（ai_extract_task）+ 剪贴板自动填入 + 位置持久化 + Settings 自定义快捷键 + AI 不可用兜底；v2.7.2 窗口重设计 + 选择器独立子窗口 + AI 增强；v2.7.3 AI 简化 + textarea + 窗口高度自适应 + 修复圆角阴影；v2.7.4 描述保留用户原文 + 3 按钮 icon-only + 选中态颜色 + textarea 取消 MAX_LINES 始终撑高 + placeholder"准备做什么" + 默认 2 行高度；v2.7.5 修复 picker 路由缺失 + 窗口高度上限 320→600 + 图标行加 shrink-0；v2.7.6 picker 改内联下拉 + 添加按钮 + 窗口高度 90→120；v2.7.7 彻底禁用 webview 滚动条 + card p-3 + icon-row gap-0.5 + picker 列表 max-h-56；v2.7.8 标签 picker 改树形+点击即确定 + AI 按钮立即关闭+后台 quick_add_ai_process + 任务创建实时刷新主窗口（task:updated 事件）+ AI 描述=结构化+原文 + 时间规则=started_at 兜底+due_date+1h；**v2.7.9 修复后端 4 个 pre-existing 失败（task_statuses 字典化遗留）+ 自动聚焦输入框 + 优先级图标 Flag 与主窗口一致 + 默认 P2 中 + 输入框无底纹/无范围线/中文字体 15px + 按钮 h-9 放大**）
+| T-1101 | 1   | 1    | 100% | （v2.8.1 全局搜索关键词高亮 + 7 类结果点击跳转定位 + 设置→AI 配置支持编辑 + API Key 可查看）
+| **合计** | 84  | 84   | 100% |
 
 **测试统计**：
-- 前端 vitest：72 个测试文件，**968 个测试**（v2.7.9 QuickAddWindow.test.tsx 新增 8 个：自动 focus / 美化样式（透明底+无边框+15px）/ 默认 P2 中（data-selected=true）/ picker 默认选中 P2 中 / picker 顺序 P0→P3 / 移除「未指定」按钮 / 默认 priority 提交 task_create / 默认 priority 提交 quick_add_ai_process；v2.7.7 累计 41 个 v2.7.7+ 测试，v2.7.8 新增 5 → 49）
-- 后端 cargo test：v2.7.8 quick_add.rs 新增 7 个测试（add_one_hour 4 + AiProcessInput/Result 3 = 11 → 9 测试，移除 v2.7.6 旧测试后 9/9 通过）；复用 v2.7.4 的 10 个 prompts + v2.7.3 的 10 个 ai_extract + v2.7.0 的 9 个 lib hotkey = 28 个 quick_add 相关；v2.7.9 修复 4 个 pre-existing 失败（task_statuses 字典化遗留）→ 总计 **218/218 通过**）
+- 前端 vitest：75 个测试文件，**1083 个测试**（v2.8.1 AISection.test.tsx 新增 18 个：基础列表/新增/API Key 可查看/编辑供应商；GlobalSearch.test.tsx 新增 11 个：关键词高亮 + 7 类结果点击跳转；Tasks.test.tsx 新增 1 个：URL ?task= 跳转；ProjectDetail.test.tsx 新增 3 个：URL ?tab=&note=&review= 跳转；Reports.test.tsx 新增 2 个：URL ?report= 跳转；Review.test.tsx 新增 5 个：URL ?type=&period= 跳转）
+- 后端 cargo test：本次无后端改动，沿用 v2.7.9 的 **218/218 通过**
 
 ---
 
@@ -3069,6 +3071,8 @@
 - **T-1064 `toISOString()` + `<input type="datetime-local">` 是隐形组合炸弹**：创建时调 toISOString() 把本地时间转 UTC 字符串存库——后续 `new Date(UTC).getHours()` 转本地读回似乎正确（双重时区转换相互抵消）。但用户编辑时，datetime-local 拿到 `"...Z"` 直接 slice 出来的 `"YYYY-MM-DDTHH:mm"`，**datetime-local 把它当本地时间**——用户看到"凌晨 06:44"。**正确做法**：编辑时**先转本地时区再填入**——这就是 `toLocalDateTimeInputValue` 函数的核心
 - **T-1064 "15 段时间轴"是日历周视图的最佳折衷**：24 行太密（夜间 0-7 点 7 行空着浪费屏幕）；12 段太粗（8-11 点 4 段合并失去参考价值）；15 段（合并"无任务的整段时间" + 保留"工作时间段"各自独立）——**贴合用户作息**
 - **T-1064 `rowCount: 1` 的统一行高是 15 段可计算性的基础**：任务块 top = `slotIdx * SLOT_HEIGHT + minuteRatio * SLOT_HEIGHT`，height = `taskDuration * SLOT_HEIGHT - 4`。如果每个 slot 的可视高度不统一（合并段 vs 单小时段不同），这个线性映射就破坏——KISS 妥协方案：**所有 slot 统一 1 行高**
+- **T-1101 跳转副作用要拆 `onValueChange` 而不是用 useEffect**：Reports 路由最初用 `useEffect([activeTab], () => setSelectedReport(null))` 来"切 Tab 时清空选中"，但 URL `?report=` 跳转流程也是 `setActiveTab + setSelectedReport`——两个 useEffect 互相覆盖导致跳转失败。**正确做法**：把"用户主动切 Tab"改用 `onValueChange` 显式回调，跳转逻辑仍在 useEffect；这样主动切 vs 程序跳转两条路径完全分离
+- **T-1101 `useQuery` mock 要 `enabled` 守门**：`useReportGet(id)` 用 `enabled: !!id` 守门时，单元测试里直接 `({ data: mockGet() })` 会让 `mockGet()` 每次 render 都执行（id 变化也会重新拿）。这没问题，但**不能用 `null` 当默认值**——否则 `setSelectedReport(null)` 会清掉跳转设的值。更好的 mock 模式：`vi.mocked(useReportGet).mockImplementation((id) => ({ data: id ? SAMPLE.find(r => r.id === id) : undefined }))`
 
 ---
 

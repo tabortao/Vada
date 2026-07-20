@@ -279,10 +279,10 @@ vi.mock("@/components/features/tasks/TaskDetailPanel", () => ({
     task ? <div data-testid="task-detail-panel">{task.id}</div> : null,
 }));
 
-function wrap() {
+function wrap(initialPath = "/projects/p1") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
-    <MemoryRouter initialEntries={["/projects/p1"]}>
+    <MemoryRouter initialEntries={[initialPath]}>
       <QueryClientProvider client={qc}>
         <Routes>
           <Route path="/projects/:id" element={<ProjectDetail />} />
@@ -408,5 +408,61 @@ describe("ProjectDetail - 项目-任务 Tab 5 状态分组（v2.6.22 T-1073）",
     expect(screen.getByTestId("project-col-long_term")).toBeInTheDocument();
     expect(screen.getByTestId("project-col-done")).toBeInTheDocument();
     expect(screen.getByTestId("project-col-cancelled")).toBeInTheDocument();
+  });
+});
+
+/**
+ * v2.8.1：搜索跳转（URL ?tab=&note=&review=）
+ *
+ * 验证：
+ * - URL ?tab=notes 切到备忘录 Tab
+ * - URL ?tab=review 切到复盘 Tab
+ * - URL ?tab=basic 切到基本信息 Tab
+ * - URL 含无效 ?tab=xxx 时回退到默认 tasks Tab
+ *
+ * 注：Radix TabsContent 默认 forceMount=false，未激活 tab 的内容不渲染。
+ * 因此这里通过 TabsTrigger 的 data-state 属性验证 tab 切换成功。
+ */
+describe("ProjectDetail - 搜索跳转（v2.8.1）", () => {
+  /** 通过 TabsTrigger 上的 data-state="active" 判断 tab 是否激活 */
+  function activeTabValue(): string | null {
+    const triggers = document.querySelectorAll('[role="tab"]');
+    for (const t of Array.from(triggers)) {
+      if (t.getAttribute("data-state") === "active") {
+        // Radix 把 value 编码在 id="radix-:r1:-trigger-{value}" 或 aria-controls="radix-:r1:-content-{value}"
+        const controls = t.getAttribute("aria-controls") ?? "";
+        const m = /-content-(.+)$/.exec(controls);
+        if (m) return m[1];
+        const id = t.getAttribute("id") ?? "";
+        const m2 = /-trigger-(.+)$/.exec(id);
+        if (m2) return m2[1];
+      }
+    }
+    return null;
+  }
+
+  it("URL ?tab=notes 切到备忘录 Tab", () => {
+    render(wrap("/projects/p1?tab=notes"));
+    expect(activeTabValue()).toBe("notes");
+  });
+
+  it("URL ?tab=review 切到复盘 Tab", () => {
+    render(wrap("/projects/p1?tab=review"));
+    expect(activeTabValue()).toBe("review");
+  });
+
+  it("URL ?tab=basic 切到基本信息 Tab", () => {
+    render(wrap("/projects/p1?tab=basic"));
+    expect(activeTabValue()).toBe("basic");
+  });
+
+  it("URL 含无效 ?tab=xxx 时回退到默认 tasks Tab", () => {
+    render(wrap("/projects/p1?tab=invalid"));
+    expect(activeTabValue()).toBe("tasks");
+  });
+
+  it("URL ?tab=contract 切到合同与收款 Tab", () => {
+    render(wrap("/projects/p1?tab=contract"));
+    expect(activeTabValue()).toBe("contract");
   });
 });

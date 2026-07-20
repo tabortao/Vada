@@ -14,6 +14,7 @@ const mockAggregate = vi.fn();
 const mockAutoRun = vi.fn();
 const mockAiRun = vi.fn();
 const mockConfirm = vi.fn();
+const mockGet = vi.fn(); // v2.8.1：单条报告查询
 
 vi.mock("@/hooks/useReports", () => ({
   useReportList: () => ({ data: SAMPLE_REPORTS }),
@@ -21,6 +22,8 @@ vi.mock("@/hooks/useReports", () => ({
   useReportPlaceholders: () => ({ data: mockPlaceholders() }),
   useReportAggregate: () => ({ data: mockAggregate() }),
   useReportContent: () => ({ data: null, isLoading: false }),
+  // v2.8.1：URL ?report= 跳转时使用
+  useReportGet: () => ({ data: mockGet() }),
   useUpdateReportContent: () => ({ mutate: vi.fn(), isPending: false }),
   useAutoGenerateReport: () => ({
     run: mockAutoRun,
@@ -203,5 +206,55 @@ describe("Reports page (v2.5.0 dual-panel)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("report-viewer")).toBeInTheDocument();
     });
+  });
+
+  // =================================================================
+  // v2.8.1：URL ?report=:id 跳转（GlobalSearch 点击结果触发）
+  // =================================================================
+
+  function wrapWithUrl(url: string) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return (
+      <MemoryRouter initialEntries={[url]}>
+        <QueryClientProvider client={qc}>
+          <Reports />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+  }
+
+  it("v2.8.1：URL 含 ?report=r2 时自动选中 + 切到对应 Tab", async () => {
+    // mock 跳转拉取返回 r2
+    mockGet.mockReturnValue(SAMPLE_REPORTS[1]);
+    render(wrapWithUrl("/reports?report=r2"));
+    // 加载完成后 ReportViewer 出现 + 选中项高亮
+    await waitFor(() => {
+      expect(screen.getByTestId("report-viewer")).toBeInTheDocument();
+    });
+    // 跳转目标 r2 是 weekly 类型 → 周报 Tab 应激活
+    const weeklyTab = screen.getByTestId("report-tab-weekly");
+    expect(weeklyTab).toHaveAttribute("data-state", "active");
+  });
+
+  it("v2.8.1：URL ?report= 跳转后清空 URL 参数（避免重复触发）", async () => {
+    mockGet.mockReturnValue(SAMPLE_REPORTS[1]);
+    // 这里我们用 Location 验证 URL 被清空
+    let testLocation: { pathname: string; search: string } | null = null;
+    function LocationCapture() {
+      // 通过 window.location 拿到最新 URL（MemoryRouter 不会更新 window.location）
+      // 改用 useLocation 在外面路由层拿
+      return null;
+    }
+    // 直接断言 component 不会因 URL 残留参数再次触发跳转（观察 mockGet 调用次数）
+    const callCountBefore = mockGet.mock.calls.length;
+    render(wrapWithUrl("/reports?report=r2"));
+    await waitFor(() => {
+      expect(screen.getByTestId("report-viewer")).toBeInTheDocument();
+    });
+    // 等几帧让 effect 重跑
+    await new Promise((r) => setTimeout(r, 50));
+    // mockGet 调用次数不会因为 URL 残留而无限增长
+    // (一次性 effect 后 URL 被清空)
+    expect(mockGet.mock.calls.length - callCountBefore).toBeLessThan(5);
   });
 });

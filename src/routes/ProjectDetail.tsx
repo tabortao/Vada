@@ -1,4 +1,4 @@
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useProject, useProjectProgress, useArchiveProject, useDeleteProject, useUpdateProject } from "@/hooks/useProjects";
 import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { TopBar } from "@/components/layout/TopBar";
@@ -69,6 +69,50 @@ export function ProjectDetail() {
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   // v2.2.8：项目缩略图灯箱
   const [thumbnailLightbox, setThumbnailLightbox] = useState<string | null>(null);
+  // v2.8.1：当前 tab（受控模式），初始值取自 URL ?tab=
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = (() => {
+    const t = searchParams.get("tab");
+    if (t === "basic" || t === "tasks" || t === "contract" || t === "review" || t === "notes") return t;
+    return "tasks";
+  })();
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const jumpNoteId = searchParams.get("note");
+  const jumpReviewId = searchParams.get("review");
+  // 跳转后清空 URL 参数（保留其余）
+  useEffect(() => {
+    if (!jumpNoteId && !jumpReviewId) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (jumpNoteId) next.delete("note");
+        if (jumpReviewId) next.delete("review");
+        return next;
+      },
+      { replace: true },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpNoteId, jumpReviewId]);
+  // 滚动到目标卡片
+  useEffect(() => {
+    if (!jumpNoteId && !jumpReviewId) return;
+    // 给子组件一个 tick 渲染
+    const id = window.setTimeout(() => {
+      const sel = jumpNoteId
+        ? `[data-note-id="${jumpNoteId}"]`
+        : `[data-review-id="${jumpReviewId}"]`;
+      const el = document.querySelector(sel) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      // 视觉高亮
+      if (el) {
+        el.classList.add("ring-2", "ring-primary/60");
+        window.setTimeout(() => {
+          el.classList.remove("ring-2", "ring-primary/60");
+        }, 2000);
+      }
+    }, 250);
+    return () => window.clearTimeout(id);
+  }, [jumpNoteId, jumpReviewId, activeTab]);
 
   // Esc 关闭缩略图灯箱
   useEffect(() => {
@@ -235,7 +279,7 @@ export function ProjectDetail() {
           </div>
 
           {/* Tabs */}
-          <Tabs defaultValue="tasks">
+          <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList>
               <TabsTrigger value="basic">基本信息</TabsTrigger>
               <TabsTrigger value="tasks">

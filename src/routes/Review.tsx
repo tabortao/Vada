@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -17,11 +18,61 @@ const REVIEW_TYPES: ReviewType[] = ["daily", "weekly", "monthly", "yearly"];
 
 /** 复盘中心：日 / 周 / 月 / 年 四种复盘共用一个面板 */
 export function Review() {
-  const [activeType, setActiveType] = useState<ReviewType>("daily");
+  const [searchParams, setSearchParams] = useSearchParams();
+  // v2.8.1：URL ?type=:reviewType 指定跳转目标；不传时默认 daily
+  const initialType = (() => {
+    const t = searchParams.get("type");
+    if (t && REVIEW_TYPES.includes(t as ReviewType)) return t as ReviewType;
+    return "daily" as ReviewType;
+  })();
+  const [activeType, setActiveType] = useState<ReviewType>(initialType);
+  // v2.8.1：URL ?period=:periodKey 指定要高亮的历史项
+  const jumpPeriod = searchParams.get("period");
+  // 拉取跳转目标类型的列表（如果是 weekly 跳转则拉 weekly）
+  const { data: jumpList = [] } = useReviewList({
+    review_type: initialType,
+    limit: 20,
+  });
   const { data: list = [] } = useReviewList({
     review_type: activeType,
     limit: 20,
   });
+
+  // v2.8.1：处理 URL ?type=&period= 跳转（来自 GlobalSearch）
+  // - 切换到对应 tab
+  // - 滚动到 history 列表中对应 period_key 项 + 视觉高亮
+  // - 清空 URL 参数（避免重复触发）
+  useEffect(() => {
+    if (!jumpPeriod && initialType === "daily") return;
+    if (initialType !== activeType) {
+      setActiveType(initialType);
+    }
+    // 滚动到 history 中对应项
+    const id = window.setTimeout(() => {
+      const el = document.querySelector(
+        `[data-review-period="${jumpPeriod ?? periodKeyFor(initialType)}"]`,
+      ) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (el) {
+        el.classList.add("ring-2", "ring-primary/60");
+        window.setTimeout(() => {
+          el.classList.remove("ring-2", "ring-primary/60");
+        }, 2000);
+      }
+    }, 250);
+    // 清空 URL 参数
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("type");
+        next.delete("period");
+        return next;
+      },
+      { replace: true },
+    );
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpPeriod, initialType]);
 
   return (
     <>
@@ -53,7 +104,7 @@ export function Review() {
                   <div>
                     <HistoryList
                       reviewType={t}
-                      list={list}
+                      list={t === activeType ? list : jumpList}
                       currentKey={periodKeyFor(t)}
                     />
                   </div>
@@ -105,6 +156,7 @@ function HistoryList({
                       : "border-border hover:border-primary/30 hover:bg-accent/30"
                   }`}
                   data-testid="review-history-item"
+                  data-review-period={r.period_key}
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-medium">

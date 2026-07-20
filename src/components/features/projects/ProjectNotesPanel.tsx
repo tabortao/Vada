@@ -473,6 +473,7 @@ function MemoCard({
     <div
       className="group rounded-lg border border-border bg-card p-3"
       data-testid="memo-card"
+      data-note-id={note.id}
     >
       {text && (
         <div className="whitespace-pre-wrap text-sm" data-testid="memo-text">
