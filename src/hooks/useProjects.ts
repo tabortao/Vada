@@ -6,6 +6,13 @@ export function useProjects(includeArchived = false) {
   return useQuery({
     queryKey: ["projects", includeArchived],
     queryFn: () => call<Project[]>("project_list", { includeArchived }),
+    // v2.10.0（T-2043）：CLI 修改数据库后主程序需要近实时刷新
+    // - refetchInterval: 5 秒主动轮询，捕捉 CLI 等外部进程的数据库变更
+    // - refetchOnWindowFocus: 窗口获得焦点时刷新（兜底，处理后台切前台）
+    // - refetchIntervalInBackground: false，仅在前台时轮询，省资源
+    refetchInterval: 5_000,
+    refetchOnWindowFocus: true,
+    refetchIntervalInBackground: false,
   });
 }
 

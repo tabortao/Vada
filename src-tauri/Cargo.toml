@@ -1,14 +1,30 @@
 [package]
 name = "vada"
-version = "2.9.1"
+version = "2.10.0"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
 rust-version = "1.77"
 
+# v2.10.0：显式指定默认 bin = "vada"（src/main.rs 主程序）
+# - src/main.rs  → Tauri 主程序 Vada.exe（默认）
+# - src/bin/vada.rs → vada-cli（Sidecar，独立运行）
+# - 不指定 default-run 时，多 bin 项目 cargo run / tauri build 会报
+#   "failed to find main binary" 错误
+default-run = "vada"
+
 [lib]
 name = "vada_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# v2.10.0：CLI 二进制（Tauri Sidecar 打包）
+# - Cargo bin 名为 "vada-cli"（避免与默认 vada 主 bin 冲突）
+# - 构建产物在 target/release/vada-cli.exe
+# - 由 scripts/stage-cli.js 重命名为 vada-<target-triple>.exe 供 Tauri externalBin 引用
+# - 安装后用户调用 `vada ...`（Vada.exe 是 Tauri 主程序）
+[[bin]]
+name = "vada-cli"
+path = "src/bin/vada.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -61,6 +77,15 @@ tower = "0.5"
 tower-http = { version = "0.6", features = ["trace"] }
 
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# v2.10.0：CLI 专属依赖（仅 vada-cli bin 使用，不影响主二进制）
+# - clap 4 derive + wrap_help + env：与 DIDA CLI 的 commander 风格对齐
+#   - derive：#[derive(Parser)] 派生参数结构
+#   - wrap_help：长 help 自动换行（Windows Terminal 友好）
+#   - env：#[arg(env = "VAR")] 支持环境变量回退
+# - comfy-table 7：人类可读表格输出
+clap = { version = "4", features = ["derive", "wrap_help", "env"] }
+comfy-table = "7"
 
 [dev-dependencies]
 tempfile = "3"

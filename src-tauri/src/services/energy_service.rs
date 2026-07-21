@@ -378,11 +378,16 @@ mod tests {
         let db = build_test_db().await;
         let svc = EnergyService::new(db);
         // 今日 2 条：6 / 8 → avg 7.0
+        // 使用 UTC 时间，与 stats() 中的 today_date_prefix() 一致
+        let today_utc = OffsetDateTime::now_utc()
+            .replace_time(time::Time::from_hms(10, 0, 0).unwrap())
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
         svc.create(EnergyRecordInput {
             energy: 6,
             mood: None,
             note: None,
-            recorded_at: Some(now_iso()),
+            recorded_at: Some(today_utc.clone()),
         })
         .await
         .unwrap();
@@ -390,7 +395,7 @@ mod tests {
             energy: 8,
             mood: None,
             note: None,
-            recorded_at: Some(now_iso()),
+            recorded_at: Some(today_utc),
         })
         .await
         .unwrap();

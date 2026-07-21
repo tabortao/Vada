@@ -13,6 +13,11 @@ mod db;
 mod services;
 mod utils;
 
+// v2.10.0：CLI 模块（Tauri Sidecar 二进制专用，主程序不用）
+// - 模块在 lib 中 pub 暴露，src/bin/vada.rs 通过 `use vada_lib::cli` 访问
+// - 内部不依赖 Tauri（仅 HTTP 客户端调本地 API）
+pub mod cli;
+
 use db::DbPool;
 use sea_orm::DatabaseConnection;
 use services::reminder_service::ReminderService;

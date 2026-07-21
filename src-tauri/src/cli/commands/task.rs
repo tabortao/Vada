@@ -1,0 +1,481 @@
+//! v2.10.0：task 子命令（T-2024 真实逻辑）
+//!
+//! ## 命令
+//! - `vada task list [--project <id>] [--status <s>] [--priority <0-3>] [--tag <id>] [--inbox] [--search <text>]`
+//! - `vada task get <id>`
+//! - `vada task create --title <t> [--project <id>] [--priority <0-3>] [--due <iso>] [--description <d>] [--tag <id,id,...>] [--inbox] [--started-at <iso>] [--estimate <min>]`
+//! - `vada task update <id> [--title] [--project] [--priority] [--due] [--description] [--estimate] [--started-at] [--tag]`
+//! - `vada task complete <id>`
+//! - `vada task reopen <id>`
+//! - `vada task delete <id> [--yes]`
+//! - `vada task set-status <id> <status>`
+//! - `vada task move <id> --project <new_id>` / `vada task move <id> --inbox`（移除项目）
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use clap::{Args, Subcommand};
+use sea_orm::DatabaseConnection;
+
+use crate::cli::error::CliError;
+use crate::cli::output::Output;
+use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate};
+use crate::services::task_service::TaskService;
+
+/// task 子命令动作
+#[derive(Subcommand, Debug)]
+pub enum TaskAction {
+    /// 列出任务
+    List(ListArgs),
+    /// 获取任务详情
+    Get { id: String },
+    /// 创建任务
+    Create(CreateArgs),
+    /// 更新任务
+    Update {
+        id: String,
+        #[command(flatten)]
+        args: CreateArgs,
+    },
+    /// 标记任务为已完成
+    Complete { id: String },
+    /// 重新打开已完成任务
+    Reopen { id: String },
+    /// 删除任务
+    Delete {
+        id: String,
+        /// 跳过确认提示
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 设置任务状态（短词：doing/short_term/long_term/done/cancelled）
+    SetStatus { id: String, status: String },
+    /// 跨项目移动任务（指定 --project 或 --inbox 移到收件箱）
+    Move {
+        id: String,
+        #[arg(long, conflicts_with = "inbox")]
+        project: Option<String>,
+        /// 移到收件箱
+        #[arg(long, conflicts_with = "project")]
+        inbox: bool,
+    },
+}
+
+/// task list 参数
+#[derive(Args, Debug, Default)]
+pub struct ListArgs {
+    /// 按项目过滤
+    #[arg(long)]
+    pub project: Option<String>,
+    /// 按状态过滤（short_term/doing/long_term/done/cancelled）
+    #[arg(long)]
+    pub status: Option<String>,
+    /// 按优先级过滤（0=P0 紧急 / 1=P1 高 / 2=P2 中 / 3=P3 低）
+    #[arg(long)]
+    pub priority: Option<i32>,
+    /// 按标签过滤
+    #[arg(long)]
+    pub tag: Option<String>,
+    /// 仅收件箱任务
+    #[arg(long)]
+    pub inbox: bool,
+    /// 按 title / description 模糊搜索
+    #[arg(long)]
+    pub search: Option<String>,
+    /// 仅到期早于该日期的任务（ISO 格式）
+    #[arg(long)]
+    pub due_before: Option<String>,
+    /// 仅到期晚于该日期的任务（ISO 格式）
+    #[arg(long)]
+    pub due_after: Option<String>,
+}
+
+/// task create / update 参数
+#[derive(Args, Debug, Clone, Default)]
+pub struct CreateArgs {
+    /// 任务标题
+    #[arg(long)]
+    pub title: Option<String>,
+    /// 所属项目 ID
+    #[arg(long)]
+    pub project: Option<String>,
+    /// 任务描述
+    #[arg(long)]
+    pub description: Option<String>,
+    /// 优先级（0=P0 紧急 / 1=P1 高 / 2=P2 中 / 3=P3 低）
+    #[arg(long)]
+    pub priority: Option<i32>,
+    /// 截止时间（ISO-8601）
+    #[arg(long)]
+    pub due: Option<String>,
+    /// 开始时间（ISO-8601）
+    #[arg(long)]
+    pub started_at: Option<String>,
+    /// 预计耗时（分钟）
+    #[arg(long)]
+    pub estimate: Option<i32>,
+    /// 标签 ID 列表（逗号分隔）
+    #[arg(long, value_delimiter = ',')]
+    pub tag: Vec<String>,
+    /// 加入收件箱
+    #[arg(long)]
+    pub inbox: bool,
+}
+
+/// task 子命令执行入口
+pub async fn execute(
+    db: Arc<DatabaseConnection>,
+    output: &Output,
+    action: TaskAction,
+) -> Result<()> {
+    let svc = TaskService::new(db.clone());
+
+    match action {
+        TaskAction::List(args) => cmd_list(&svc, output, args).await,
+        TaskAction::Get { id } => cmd_get(&svc, output, &id).await,
+        TaskAction::Create(args) => cmd_create(&svc, output, args).await,
+        TaskAction::Update { id, args } => cmd_update(&svc, output, &id, args).await,
+        TaskAction::Complete { id } => cmd_complete(&svc, output, &id, true).await,
+        TaskAction::Reopen { id } => cmd_complete(&svc, output, &id, false).await,
+        TaskAction::Delete { id, yes } => cmd_delete(&svc, output, &id, yes).await,
+        TaskAction::SetStatus { id, status } => {
+            cmd_set_status(&svc, output, &id, &status).await
+        }
+        TaskAction::Move { id, project, inbox } => {
+            cmd_move(&svc, output, &id, project, inbox).await
+        }
+    }
+}
+
+/// task list
+async fn cmd_list(svc: &TaskService, output: &Output, args: ListArgs) -> Result<()> {
+    let filter = TaskFilter {
+        project_id: args.project,
+        status: args.status,
+        priority: args.priority,
+        inbox: if args.inbox { Some(true) } else { None },
+        tag_id: args.tag,
+        search: args.search,
+        due_before: args.due_before,
+        due_after: args.due_after,
+    };
+    let items = svc.list(filter).await.map_err(CliError::from)?;
+    print_tasks(output, &items);
+    Ok(())
+}
+
+/// task get
+async fn cmd_get(svc: &TaskService, output: &Output, id: &str) -> Result<()> {
+    let t = svc.get(id).await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&t);
+    } else {
+        print_task_object(&t);
+    }
+    Ok(())
+}
+
+/// task create
+async fn cmd_create(svc: &TaskService, output: &Output, args: CreateArgs) -> Result<()> {
+    let title = args.title.unwrap_or_else(|| {
+        output.warn("--title 必填");
+        String::new()
+    });
+    if title.is_empty() {
+        return Err(CliError::Arg("--title 必填".into()).into());
+    }
+    let input = TaskInput {
+        title,
+        project_id: args.project,
+        description: args.description,
+        priority: args.priority.unwrap_or(2),
+        due_date: args.due,
+        started_at: args.started_at,
+        estimated_minutes: args.estimate,
+        is_favorite: false,
+        inbox: args.inbox,
+        tag_ids: args.tag,
+    };
+    let t = svc.create(input).await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&t);
+    } else {
+        output.success(&format!("已创建任务: {} ({})", t.title, t.id));
+        print_task_object(&t);
+    }
+    Ok(())
+}
+
+/// task update
+async fn cmd_update(
+    svc: &TaskService,
+    output: &Output,
+    id: &str,
+    args: CreateArgs,
+) -> Result<()> {
+    let upd = TaskUpdate {
+        title: args.title,
+        project_id: args.project,
+        description: args.description,
+        priority: args.priority,
+        status: None,
+        due_date: args.due,
+        started_at: args.started_at,
+        estimated_minutes: args.estimate,
+        is_favorite: None,
+        inbox: if args.inbox { Some(true) } else { None },
+        tag_ids: if args.tag.is_empty() { None } else { Some(args.tag) },
+    };
+    let t = svc.update(id, upd).await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&t);
+    } else {
+        output.success(&format!("已更新任务: {} ({})", t.title, t.id));
+    }
+    Ok(())
+}
+
+/// task complete / reopen
+async fn cmd_complete(
+    svc: &TaskService,
+    output: &Output,
+    id: &str,
+    completed: bool,
+) -> Result<()> {
+    let t = svc.complete(id, completed).await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&t);
+    } else {
+        output.success(&format!(
+            "已{}任务: {} ({})",
+            if completed { "完成" } else { "重开" },
+            t.title,
+            t.id
+        ));
+    }
+    Ok(())
+}
+
+/// task delete
+async fn cmd_delete(
+    svc: &TaskService,
+    output: &Output,
+    id: &str,
+    yes: bool,
+) -> Result<()> {
+    if !yes {
+        output.warn("未传 --yes，跳过删除（保护机制）。如确认删除请加 --yes");
+        return Ok(());
+    }
+    svc.delete(id).await.map_err(CliError::from)?;
+    output.success(&format!("已删除任务 {id}"));
+    Ok(())
+}
+
+/// task set-status
+async fn cmd_set_status(
+    svc: &TaskService,
+    output: &Output,
+    id: &str,
+    status: &str,
+) -> Result<()> {
+    let t = svc.set_status(id, status).await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&t);
+    } else {
+        output.success(&format!("已设置状态: {} → {} ({})", t.title, t.status, t.id));
+    }
+    Ok(())
+}
+
+/// task move
+async fn cmd_move(
+    svc: &TaskService,
+    output: &Output,
+    id: &str,
+    project: Option<String>,
+    inbox: bool,
+) -> Result<()> {
+    let target = if inbox { None } else { project };
+    let t = svc
+        .move_to_project(id, target.clone())
+        .await
+        .map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&t);
+    } else {
+        let target_str = target.as_deref().unwrap_or("收件箱");
+        output.success(&format!(
+            "已移动任务 {} → {} ({})",
+            t.title, target_str, t.id
+        ));
+    }
+    Ok(())
+}
+
+/// 打印任务列表（表格）
+fn print_tasks(output: &Output, items: &[Task]) {
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|t| {
+            vec![
+                t.id.chars().take(8).collect::<String>() + "…",
+                t.title.clone(),
+                priority_label(t.priority).to_string(),
+                t.status.clone(),
+                t.due_date.clone().unwrap_or_else(|| "—".into()),
+                if t.inbox { "✓".into() } else { "—".into() },
+                t.project_id
+                    .as_ref()
+                    .map(|s| s.chars().take(8).collect::<String>() + "…")
+                    .unwrap_or_else(|| "—".into()),
+            ]
+        })
+        .collect();
+    output.print_table(
+        &["ID", "标题", "优先级", "状态", "截止", "收件箱", "项目"],
+        &rows,
+    );
+}
+
+/// 任务详情（人类可读 key-value）
+fn print_task_object(t: &Task) {
+    use comfy_table::{Row, Table};
+    let mut table = Table::new();
+    table.set_header(vec!["字段", "值"]);
+    table.add_row(Row::from(vec!["ID", t.id.as_str()]));
+    table.add_row(Row::from(vec!["标题", t.title.as_str()]));
+    table.add_row(Row::from(vec![
+        "描述",
+        t.description.as_deref().unwrap_or("—"),
+    ]));
+    table.add_row(Row::from(vec![
+        "项目",
+        t.project_id.as_deref().unwrap_or("—"),
+    ]));
+    table.add_row(Row::from(vec![
+        "优先级",
+        priority_label(t.priority),
+    ]));
+    table.add_row(Row::from(vec!["状态", t.status.as_str()]));
+    table.add_row(Row::from(vec![
+        "截止",
+        t.due_date.as_deref().unwrap_or("—"),
+    ]));
+    table.add_row(Row::from(vec![
+        "开始",
+        t.started_at.as_deref().unwrap_or("—"),
+    ]));
+    table.add_row(Row::from(vec![
+        "完成",
+        t.completed_at.as_deref().unwrap_or("—"),
+    ]));
+    table.add_row(Row::from(vec![
+        "预估",
+        t.estimated_minutes
+            .map(|m| format!("{m} 分钟"))
+            .unwrap_or_else(|| "—".into())
+            .as_str(),
+    ]));
+    table.add_row(Row::from(vec![
+        "收藏",
+        if t.is_favorite { "✓" } else { "—" },
+    ]));
+    table.add_row(Row::from(vec![
+        "收件箱",
+        if t.inbox { "✓" } else { "—" },
+    ]));
+    table.add_row(Row::from(vec![
+        "标签",
+        if t.tag_ids.is_empty() {
+            "—".to_string()
+        } else {
+            t.tag_ids.join(", ")
+        }
+        .as_str(),
+    ]));
+    table.add_row(Row::from(vec!["创建", t.created_at.as_str()]));
+    table.add_row(Row::from(vec!["更新", t.updated_at.as_str()]));
+    println!("{table}");
+}
+
+fn priority_label(p: i32) -> &'static str {
+    match p {
+        0 => "P0 紧急",
+        1 => "P1 高",
+        2 => "P2 中",
+        3 => "P3 低",
+        _ => "未知",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::entities::{project, task, task_status, task_tag};
+    use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, Schema, Set};
+    use crate::utils::id::{new_uuid, now_iso};
+
+    async fn build_test_db() -> Arc<DatabaseConnection> {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = DbBackend::Sqlite;
+        let schema = Schema::new(backend);
+        let stmts = [
+            schema.create_table_from_entity(project::Entity),
+            schema.create_table_from_entity(task::Entity),
+            schema.create_table_from_entity(task_status::Entity),
+            schema.create_table_from_entity(task_tag::Entity),
+        ];
+        for stmt in stmts {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        // 预填 5 个状态
+        let now = now_iso();
+        for (id, value, label, color, kind, so) in [
+            ("ts_d1", "doing", "进行中", "#2563EB", "active", 0),
+            ("ts_d2", "short_term", "短期", "#64748B", "active", 1),
+            ("ts_d3", "long_term", "长期", "#7C3AED", "active", 2),
+            ("ts_d4", "done", "已完成", "#059669", "completed", 3),
+            ("ts_d5", "cancelled", "已取消", "#DC2626", "cancelled", 4),
+        ] {
+            let _ = task_status::ActiveModel {
+                id: Set(id.to_string()),
+                value: Set(value.to_string()),
+                label: Set(label.to_string()),
+                icon: Set(None),
+                color: Set(color.to_string()),
+                kind: Set(kind.to_string()),
+                sort_order: Set(so),
+                is_system: Set(1),
+                created_at: Set(now.clone()),
+            }
+            .insert(&db)
+            .await;
+        }
+        Arc::new(db)
+    }
+
+    #[tokio::test]
+    async fn create_and_complete_via_service() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc
+            .create(TaskInput {
+                title: "Hello".to_string(),
+                project_id: None,
+                description: None,
+                priority: 1,
+                due_date: None,
+                started_at: None,
+                estimated_minutes: None,
+                is_favorite: false,
+                inbox: true,
+                tag_ids: vec![],
+            })
+            .await
+            .unwrap();
+        let done = svc.complete(&t.id, true).await.unwrap();
+        assert_eq!(done.status, "done");
+        let _ = new_uuid; // suppress unused import
+    }
+}

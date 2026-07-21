@@ -6,6 +6,11 @@ export function useTasks(filter: TaskFilter = {}) {
   return useQuery({
     queryKey: ["tasks", filter],
     queryFn: () => call<Task[]>("task_list", { filter }),
+    // v2.10.0（T-2043）：CLI 创建/修改任务后主程序需要近实时刷新
+    // 与 useProjects 保持一致的轮询策略（5s/仅前台/窗口焦点）
+    refetchInterval: 5_000,
+    refetchOnWindowFocus: true,
+    refetchIntervalInBackground: false,
   });
 }
 

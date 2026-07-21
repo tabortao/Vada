@@ -10,8 +10,12 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
-      refetchOnWindowFocus: false,
-      staleTime: 30 * 1000,
+      // v2.10.0（T-2043）：改为 true，让窗口重新获得焦点时自动重新拉取数据
+      // 解决 CLI 修改数据库后主程序页面"等好半天才能看到结果"的问题
+      refetchOnWindowFocus: true,
+      // v2.10.0（T-2043）：缩短到 5 秒，确保多窗口/多显示器场景下也能及时刷新
+      // 配合各 hook 自身的 refetchInterval 主动轮询，做到近实时同步 CLI 改动
+      staleTime: 5 * 1000,
     },
   },
 });

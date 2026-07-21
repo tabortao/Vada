@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-20（v2.9.1 API 强化：PowerShell/Git Bash UTF-8 错误诊断优化 + API 写操作后 UI 自动刷新事件总线；15+10 测试通过）
+> 上次更新：2026-07-21（v2.10.0 增强：移除 TaskItem 4 个 hover 图标 + React Query 5s 轮询/窗口焦点刷新 + 修复 CLI 创建任务后页面延迟刷新问题）
 
 ---
 
@@ -2886,6 +2886,7 @@
     - 窗口高度由 `ResizeObserver` + `quick_add_set_height` 同步自适应
   - **placeholder + 默认高度**：
     - "粘贴文字或直接输入任务内容…（Enter 创建，Shift+Enter 换行）" → "**准备做什么**"
+
     - 默认高度调整为 2 行（`min-h-[60px]`）
 - **v2.7.3 第四次迭代（2026-07-18）**：
   - **AI 解析简化**：
@@ -3165,6 +3166,243 @@
 - 每个任务开始时：在本文件添加任务卡（含状态、工时、步骤、验收）
 - 每个任务完成时：勾选 ✅ + 填写实际工时 + 在 ChangeLog 加版本号
 - 每个阶段完成时：在本文件添加阶段总结
+
+---
+
+## v2.10.0：vada-cli 独立运行模式（2026-07-21）
+
+> **关键决策 D-122**：CLI 从 HTTP 客户端模式切换为直接 SQLite 访问模式
+> **用户需求**："vada-cli 必须在 Vada.exe 主程序启动才能用吗？这不是我想要的，不开启主程序时，直接调用 cli 就能创建 修改完成任务 操作项目等"
+
+### 任务清单
+
+- **T-2020 CLI 基础设施** ✅
+  - **状态**：已完成
+  - **内容**：clap 4 + 子命令结构（health / project / task / tag / sub_task / note / review / payment）+ 输出层（comfy-table 表格 / JSON）+ 错误处理（CliError + 退出码）
+  - **交付物**：
+    - [src-tauri/src/cli/mod.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/mod.rs)（Command 枚举 + run 调度）
+    - [src-tauri/src/cli/output.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/output.rs)（双模式输出）
+    - [src-tauri/src/cli/error.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/error.rs)（CliError + 6 类退出码）
+- **T-2021 数据库连接** ✅
+  - **状态**：已完成
+  - **内容**：sea-orm `Database::connect` + WAL + busy_timeout 5s + DB 路径解析（--db-path > VADA_DB_PATH > 默认）
+  - **交付物**：
+    - [src-tauri/src/cli/db.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/db.rs)（路径解析 + 连接初始化）
+    - [src-tauri/src/bin/vada.rs](file:///d:/Code/Rust/Vada/src-tauri/src/bin/vada.rs)（CLI 入口，4 个 clap 解析单测）
+  - **测试**：4 个 clap 解析单测 + 5 个 db 路径解析测试 = 9 通过
+- **T-2022 health 子命令** ✅
+  - **状态**：已完成
+  - **内容**：DB 可访问性检查 + 7 表行数统计 + 快捷键配置展示
+  - **交付物**：[src-tauri/src/cli/commands/health.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/health.rs)
+- **T-2023 project 子命令** ✅
+  - **状态**：已完成
+  - **内容**：list / get / create / update / delete / archive / unarchive（7 个动作）
+  - **交付物**：[src-tauri/src/cli/commands/project.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/project.rs)
+- **T-2024 task 子命令** ✅
+  - **状态**：已完成
+  - **内容**：list / get / create / update / complete / reopen / delete / status / move（9 个动作）
+  - **交付物**：[src-tauri/src/cli/commands/task.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/task.rs)
+  - **测试**：create_and_complete_via_service 单测
+- **T-2025 tag 子命令** ✅
+  - **状态**：已完成
+  - **内容**：list / create / update / delete（支持 root / child 二级标签）
+  - **交付物**：[src-tauri/src/cli/commands/tag.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/tag.rs)
+- **T-2026 sub_task 子命令** ✅
+  - **状态**：已完成
+  - **内容**：list / create / update / toggle / delete（5 个动作）
+  - **交付物**：[src-tauri/src/cli/commands/sub_task.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/sub_task.rs)
+  - **测试**：create_and_toggle 单测
+- **T-2027 note 子命令** ✅
+  - **状态**：已完成
+  - **内容**：list / get / create / update / delete（5 个动作）
+  - **交付物**：[src-tauri/src/cli/commands/note.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/note.rs)
+- **T-2028 review 子命令** ✅
+  - **状态**：已完成
+  - **内容**：list / get / create / update / delete（5 个动作）
+  - **交付物**：[src-tauri/src/cli/commands/review.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/review.rs)
+- **T-2029 payment 子命令** ✅
+  - **状态**：已完成
+  - **内容**：list / get / create / update / delete / receive / summary / overdue（8 个动作）
+  - **交付物**：[src-tauri/src/cli/commands/payment.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/payment.rs)
+- **T-2030 集成与测试** ✅
+  - **状态**：已完成
+  - **内容**：docs/CLI.md（10 节 / 9 命令参考 / 9 FAQ）+ cargo build --bin vada-cli + cargo test --bin vada-cli（4/4 通过）
+  - **交付物**：[docs/CLI.md](file:///d:/Code/Rust/Vada/docs/CLI.md)
+- **T-2031 单元测试** ✅
+  - **状态**：已完成
+  - **内容**：修复 5 个测试失败（sub_task 缺 projects 表 / task 缺 task_tags 表 / energy_service 时区 / focus_service 时区 / db 路径并行干扰）
+  - **结果**：280 测试通过 / 0 失败（lib 273 + bin/vada 4 + api_integration 3）
+- **T-2032 release 二进制** ✅
+  - **状态**：已完成
+  - **内容**：`cargo build --release --bin vada-cli` 生成 target\release\vada-cli.exe（约 5 min）
+- **T-2033 CLI 启动验证** ✅
+  - **状态**：已完成
+  - **内容**：
+    - `vada-cli --version` → `vada 2.10.0`
+    - `vada-cli --help` → 8 资源子命令 + 全局选项
+    - 实测：health / project list / project create+delete / task list / task create+delete
+- **T-2034 文档同步** ✅
+  - **状态**：已完成
+  - **内容**：docs/TASKS.md（本节） + docs/ChangeLog.md（v2.10.0 条目）
+- **T-2035 版本号同步** ✅
+  - **状态**：已完成
+  - **内容**：2.9.1 → 2.10.0
+  - **修改文件**：
+    - `src-tauri/tauri.conf.json` → `version: "2.10.0"`
+    - `src-tauri/Cargo.toml` → `version = "2.10.0"`
+
+### v2.10.0 增强：NSIS cli 子目录 + PATH 自动配置
+
+> **用户需求**："直接编译vada-cli.exe到 cli目录为vada.exe，用户安装后为： Vada.exe（主程序,,注意首字母是大写） cli目录（包含vada.exe 是cli程序） 把cli目录添加到环境变量，这样是不是就可以区分开了？ 如果可以，请修改程序，使得编译后的程序满足上述规则，nsis也需要满足"
+>
+> **关键决策**：用户安装后由 `vada.exe`（主程序，位于 `$INSTDIR\`）+ `cli\vada.exe`（CLI，位于 `$INSTDIR\cli\`）共存，NSIS 钩子把 `cli\` 加入 `HKCU\Environment\Path` 并广播 `WM_SETTINGCHANGE`
+
+- **T-2036 vada-cli sidecar stage** ✅
+  - **状态**：已完成
+  - **内容**：编译 release 二进制 → stage 到 `bin/vada-cli-x86_64-pc-windows-msvc.exe`（Tauri sidecar 命名规范）
+  - **命令**：`cargo build --release --bin vada-cli` + `Copy-Item target\release\vada-cli.exe bin\vada-cli-x86_64-pc-windows-msvc.exe`
+  - **产物大小**：约 5 MB
+- **T-2037 externalBin 注册** ✅
+  - **状态**：已完成
+  - **内容**：[src-tauri/tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) 的 `externalBin` 数组新增 `bin/vada-cli`，让 Tauri 把 CLI 打包进 NSIS 安装器
+  - **变更**：`["bin/vada"]` → `["bin/vada", "bin/vada-cli"]`
+- **T-2038 NSIS 安装钩子** ✅
+  - **状态**：已完成
+  - **内容**：[src-tauri/windows/nsis-hooks.nsh](file:///d:/Code/Rust/Vada/src-tauri/windows/nsis-hooks.nsh) 实现 3 阶段钩子
+    - `NSIS_HOOK_POSTINSTALL`：创建 `cli\` 目录 + 复制 vada-cli.exe 为 cli\vada.exe + 写入 PATH + 广播 WM_SETTINGCHANGE
+    - `NSIS_HOOK_PREUNINSTALL`：从 PATH 移除 `$INSTDIR\cli` + 广播
+    - `NSIS_HOOK_POSTUNINSTALL`：删除 `cli\vada.exe` + `cli\` 目录
+  - **关键技术**：用 `WordFunc.nsh` 的 `${WordReplace}` + 自定义 `!macro StrReplace` 实现字符串替换（避开 NSIS `un.` 段对 `StrFunc.nsh` 兼容性差的问题）
+  - **PATH 写入**：`HKCU\Environment\Path` 读写 + 重复检测（避免升级时重复追加）
+- **T-2039 pnpm tauri build 验证** ✅
+  - **状态**：已完成
+  - **命令**：`pnpm tauri build`（耗时约 12 分钟）
+  - **结果**：
+    - `vada.exe`（主程序）+ `vada-cli.exe`（sidecar）均安装到 `$INSTDIR\`
+    - NSIS 钩子在 install/uninstall 各阶段正确触发（`target\release\nsis\x64\installer.nsi` 生成确认）
+    - 产物：`target\release\bundle\nsis\Vada_2.10.0_x64-setup.exe`（约 5 MB）
+  - **installer.nsi 关键节**：
+    - 第 31 行：`!include "D:\Code\Rust\Vada\src-tauri\windows\nsis-hooks.nsh"`
+    - 第 644 行：`File /a "/oname=vada-cli.exe" "bin/vada-cli-x86_64-pc-windows-msvc.exe"`
+    - 第 707-708 行：`!ifmacrodef NSIS_HOOK_POSTINSTALL` / `!insertmacro NSIS_HOOK_POSTINSTALL`
+    - 第 752-753 行：`!ifmacrodef NSIS_HOOK_PREUNINSTALL` / `!insertmacro NSIS_HOOK_PREUNINSTALL`
+    - 第 843-844 行：`!ifmacrodef NSIS_HOOK_POSTUNINSTALL` / `!insertmacro NSIS_HOOK_POSTUNINSTALL`
+- **T-2040 文档同步** ✅
+  - **状态**：已完成
+  - **修改文件**：
+    - `docs/ChangeLog.md` v2.10.0 「新增」段补充 NSIS sidecar + cli 子目录 + PATH 自动配置条目
+    - `docs/CLI.md` §2.4 补充 sidecar 准备步骤与 `bin/` 目录结构
+    - `docs/TASKS.md` 本节（T-2036 ~ T-2040）
+- **T-2041 NSIS 0 字节主程序 bug 修复** ✅
+  - **状态**：已完成
+  - **问题**：用户安装 NSIS 后 `$INSTDIR\vada.exe` 是 0 字节，主程序无法启动
+  - **根因**：
+    - `src-tauri/bin/vada-x86_64-pc-windows-msvc.exe` 历史上是 0 字节空文件（被误当占位文件）
+    - `tauri.conf.json` 的 `externalBin: ["bin/vada", "bin/vada-cli"]` 让 Tauri 把 `bin/vada-x86_64-pc-windows-msvc.exe` 当作 sidecar 打包
+    - NSIS 模板生成的 `File /a "/oname=vada.exe" "bin/vada-x86_64-pc-windows-msvc.exe"` 指令在主程序安装（line 638）之后**覆盖**主二进制为空文件
+  - **修复**：
+    1. [src-tauri/tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) `externalBin` 移除 `bin/vada`，只保留 `bin/vada-cli`（主程序由 Tauri 自动从 `target/release/vada.exe` 检测）
+    2. 删除 0 字节的 `src-tauri/bin/vada-x86_64-pc-windows-msvc.exe`
+  - **验证**：
+    - `pnpm tauri build` 通过（5 min 50 s）
+    - 生成的 `target/release/nsis/x64/installer.nsi` 不再包含 `bin/vada-x86_64-pc-windows-msvc.exe` 引用
+    - `target/release/vada.exe` 仍为 11.6 MB（真实主程序）
+  - **文档**：
+    - `docs/ChangeLog.md` v2.10.0 「修复」段新增条目
+    - `docs/CLI.md` §2.4 增加「不要把主程序放 bin/」警告
+    - `docs/TASKS.md` 本节（T-2041）
+- **T-2042 NSIS perMachine 安装路径** ✅
+  - **状态**：已完成
+  - **需求**：用户要求"nsis安装时，路径需要默认为 C:\Program Files\Vada"
+  - **修改文件**：
+    1. [src-tauri/tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) `installMode: "currentUser"` → `"perMachine"`
+    2. [src-tauri/windows/nsis-hooks.nsh](file:///d:/Code/Rust/Vada/src-tauri/windows/nsis-hooks.nsh) 改造：
+       - 新增 `!macro ReadPath OUTVAR` / `!macro WritePath INPVAR`，内部用 `${If} ${INSTALLMODE} == "perMachine"` 条件选择 HKLM/HKCU
+       - perMachine 写 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment\Path` + `SetRegView 64` 访问 64 位注册表
+       - currentUser 写 `HKCU\Environment\Path`（保持原行为）
+       - `NSIS_HOOK_POSTINSTALL` / `NSIS_HOOK_PREUNINSTALL` 改用 `!insertmacro ReadPath` / `!insertmacro WritePath`
+  - **验证**：
+    - `pnpm tauri build` 通过（6 min 5 s）
+    - `target/release/nsis/x64/installer.nsi` line 40 `!define INSTALLMODE "perMachine"`（NSIS 模板确认）
+    - line 495 `StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"`（perMachine 默认安装路径）
+  - **副作用**：
+    - UAC 提权：安装/卸载时弹 UAC 对话框
+    - 多用户共享：所有 Windows 用户都能用 `vada` CLI
+    - CLI 数据仍按用户隔离在 `%LOCALAPPDATA%\com.vada.studio\`
+  - **文档**：
+    - `docs/ChangeLog.md` v2.10.0 「修复」段新增条目
+    - `docs/CLI.md` §1.4 / §2.1 更新为 perMachine 安装路径
+    - `docs/TASKS.md` 本节（T-2042）
+- **T-2043 任务行 UI 简化 + 数据实时刷新** ✅
+  - **状态**：已完成
+  - **需求**：
+    1. 项目-任务页面中，任务名称与下方按钮视觉重叠 → 取消"自动自由计时"等 4 个图标
+    2. CLI 创建任务后，项目主页面"得等好半天才能看到结果" → 修复刷新
+  - **修改文件**：
+    1. [src/components/features/tasks/TaskItem.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx)：
+       - 移除 4 个 hover 图标按钮：自由计时（Hourglass）、提醒（Bell/BellRing）、优先级下拉（Flag）、状态下拉（disp.Icon）
+       - 清理不再使用的 import：`Hourglass`、`Bell`、`BellRing`、`DropdownMenu*`、`useTaskStatusOptions`、`useStartFocus`、`useStopFocus`、`useFocusStats`、`useReminder`、`sendFloatingBallState`、`ReminderDialog`
+       - 移除 `handleStartFree` / `handlePriorityChange` / `handleStatusChange` / `reminderOpen` state / `hasReminder` 等仅服务于被移除按钮的逻辑
+       - 保留：标题、副标题（状态徽章/项目/截止日期/优先级徽章/标签）、右键菜单、Checkbox
+       - 迁移入口：自由计时 / 提醒 / 优先级 / 状态的修改入口迁到右键菜单「编辑」→ `TaskDetailPanel`（已有完整功能）
+    2. [src/main.tsx](file:///d:/Code/Rust/Vada/src/main.tsx)：
+       - `refetchOnWindowFocus: false` → `true`：窗口获得焦点时自动重新拉取
+       - `staleTime: 30 * 1000` → `5 * 1000`：5 秒后视为过期
+    3. [src/hooks/useProjects.ts](file:///d:/Code/Rust/Vada/src/hooks/useProjects.ts)：
+       - `useProjects` 添加 `refetchInterval: 5_000` + `refetchOnWindowFocus: true` + `refetchIntervalInBackground: false`
+    4. [src/hooks/useTasks.ts](file:///d:/Code/Rust/Vada/src/hooks/useTasks.ts)：
+       - `useTasks` 同样添加 5 秒轮询配置
+    5. [src/hooks/useDashboard.ts](file:///d:/Code/Rust/Vada/src/hooks/useDashboard.ts)：
+       - `useDashboard` 与 useProjects/useTasks 保持一致
+  - **验证**：
+    - `pnpm tsc -b` 通过
+    - `pnpm build` 通过（bundle 缩小 2.5 kB：522.75 → 520.22 kB）
+    - `pnpm test --run`：77 文件 / 1109 测试全部通过（无回归）
+  - **影响**：
+    - 移除的 4 个功能未丢失：可通过右键菜单「编辑」进入 `TaskDetailPanel` 完成所有操作
+    - 刷新策略：5 秒轮询 + 窗口焦点刷新 + 5 秒 staleTime，做到近实时同步 CLI 改动
+    - 仅前台时轮询（`refetchIntervalInBackground: false`），窗口最小化时不浪费 IPC
+  - **文档**：
+    - `docs/TASKS.md` 本节（T-2043）
+
+### 测试统计
+
+- **T-2031 单元测试**：280 通过 / 0 失败
+  - lib（services + commands + cli）：273
+  - bin/vada（CLI 入口）：4
+  - api_integration（HTTP 集成测试）：3
+  - **合计**：280
+
+### 关键文件变更
+
+| 文件 | 行数 | 说明 |
+| --- | --- | --- |
+| `src-tauri/src/cli/mod.rs` | 110 | Command 枚举 + run 调度 |
+| `src-tauri/src/cli/db.rs` | 220 | DB 路径解析 + sea-orm 连接 |
+| `src-tauri/src/cli/output.rs` | 220 | 双模式输出（comfy-table + JSON） |
+| `src-tauri/src/cli/error.rs` | 100 | CliError + 6 类退出码 |
+| `src-tauri/src/cli/commands/*.rs` | ~2000 | 8 资源子命令实装 |
+| `src-tauri/src/bin/vada.rs` | 180 | CLI 入口 + 4 个 clap 单测 |
+| `docs/CLI.md` | 434 | 完整教程（10 节） |
+| `docs/ChangeLog.md` | +50 | v2.10.0 条目 |
+| `docs/TASKS.md` | +90 | 本节 + 顶部时间更新 |
+
+### 验收清单
+
+- [x] `cargo build --bin vada-cli` 成功（debug 31s / release 5min）
+- [x] `cargo test --bin vada-cli` 通过（4/4）
+- [x] `cargo test` 全量通过（280/280）
+- [x] `vada-cli --version` 输出 `vada 2.10.0`
+- [x] `vada-cli --help` 显示 8 子命令
+- [x] `vada-cli health` 实测成功
+- [x] `vada-cli project list` 实测成功（2 个项目）
+- [x] `vada-cli task list --json` 实测成功（JSON 模式）
+- [x] `vada-cli project create / delete` 实测成功
+- [x] `vada-cli task create / delete` 实测成功
+- [x] 文档 `docs/CLI.md` 完整
+- [x] 文档 `docs/ChangeLog.md` 同步
+- [x] 文档 `docs/TASKS.md` 同步
+- [x] 版本号 `2.9.1 → 2.10.0` 同步（tauri.conf.json + Cargo.toml）
 
 ---
 

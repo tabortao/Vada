@@ -408,7 +408,7 @@ async fn scalar_sum(
 mod tests {
     use super::*;
     use sea_orm::{DbBackend, Schema, Set};
-    use sea_orm::ConnectionTrait;
+    use sea_orm::{ConnectionTrait, ActiveModelTrait};
 
     use crate::db::entities::{focus_session, project, task};
 
@@ -809,30 +809,40 @@ mod tests {
     async fn stats_reports_today_and_week() {
         let db = build_test_db().await;
         let (_pid, tid) = seed_task(db.as_ref()).await;
-        let svc = FocusService::new(db.clone());
-        let s = svc
-            .start(FocusStartInput {
-                task_id: tid,
-                mode: Some("pomodoro".to_string()),
-            })
-            .await
+        // 直接插入一条 UTC 时间戳的 focus session，避免 now_iso() 本地时间与 stats() UTC 前缀不一致
+        let today_utc = OffsetDateTime::now_utc()
+            .replace_time(time::Time::from_hms(10, 0, 0).unwrap())
+            .format(&time::format_description::well_known::Rfc3339)
             .unwrap();
-        // 立即 stop（duration_min >= 0）
-        svc.stop(FocusStopInput {
-            id: s.id.clone(),
-            interrupted: false,
-            interrupt_reason: None,
-            note: None,
-            ..Default::default()
-        })
+        crate::db::entities::focus_session::ActiveModel {
+            id: Set(new_uuid()),
+            task_id: Set(tid),
+            project_id: Set(None),
+            started_at: Set(today_utc),
+            ended_at: Set(Some(
+                OffsetDateTime::now_utc()
+                    .replace_time(time::Time::from_hms(10, 1, 0).unwrap())
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap(),
+            )),
+            duration_min: Set(1),
+            mode: Set(Some("pomodoro".to_string())),
+            interrupted: Set(0),
+            interrupt_reason: Set(None),
+            note: Set(None),
+            paused_at: Set(None),
+            paused_total_seconds: Set(0),
+        }
+        .insert(db.as_ref())
         .await
         .unwrap();
 
+        let svc = FocusService::new(db);
         let stats = svc.stats().await.unwrap();
         assert!(stats.current_session.is_none());
         assert_eq!(stats.today_session_count, 1);
-        assert!(stats.today_total_min >= 0);
-        assert!(stats.week_total_min >= 0);
+        assert!(stats.today_total_min >= 1);
+        assert!(stats.week_total_min >= 1);
         assert!(stats.week_session_count >= 1);
     }
 

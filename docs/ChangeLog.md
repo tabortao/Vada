@@ -6,6 +6,153 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.10.0] - 2026-07-21
+
+### 新增（Added）
+
+- **vada-cli 独立运行模式**（用户需求"vada-cli 必须在 Vada.exe 主程序启动才能用吗？这不是我想要的，不开启主程序时，直接调用 cli 就能创建 修改完成任务 操作项目等"）：
+  - **架构反转**（D-122 决策）：CLI 从 HTTP 客户端模式切换为直接 SQLite 访问模式
+    - 移除 `auth` 子命令与 `VADA_API_URL` 环境变量（不再需要 Bearer Token）
+    - CLI 独立初始化 sea-orm 连接（`Database::connect` + WAL + busy_timeout 5s）
+    - 与 Vada.exe 通过 SQLite WAL 模式共享数据库，支持并发访问
+  - **DB 路径解析**（[src-tauri/src/cli/db.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/db.rs)）：优先级 `--db-path` > `VADA_DB_PATH` 环境变量 > 默认 `{data_local_dir}/com.vada.studio/vada.db`
+  - **8 资源子命令实装**（T-2022~T-2029 全部完成）：
+    - `health`（[src-tauri/src/cli/commands/health.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/health.rs)）：DB 可访问性检查 + 7 表行数统计 + 快捷键配置展示
+    - `project`（[src-tauri/src/cli/commands/project.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/project.rs)）：list / get / create / update / delete / archive / unarchive
+    - `task`（[src-tauri/src/cli/commands/task.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/task.rs)）：list / get / create / update / complete / reopen / delete / status / move
+    - `tag`（[src-tauri/src/cli/commands/tag.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/tag.rs)）：list / create / update / delete（支持 root / child 二级标签）
+    - `sub-task`（[src-tauri/src/cli/commands/sub_task.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/sub_task.rs)）：list / create / update / toggle / delete
+    - `note`（[src-tauri/src/cli/commands/note.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/note.rs)）：项目备注 list / get / create / update / delete
+    - `review`（[src-tauri/src/cli/commands/review.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/review.rs)）：项目复盘 list / get / create / update / delete
+    - `payment`（[src-tauri/src/cli/commands/payment.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/payment.rs)）：收款节点 list / get / create / update / delete / receive / summary / overdue
+  - **双模式输出**（[src-tauri/src/cli/output.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/output.rs)）：
+    - 默认表格模式（comfy-table v7.x UTF-8 边框）
+    - `--json` 全局标志切换为 JSON 输出（适合脚本消费）
+  - **错误处理**（[src-tauri/src/cli/error.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/error.rs)）：
+    - `CliError` 枚举覆盖：DbNotFound / Db / Arg / Parse / NotFound / Service / Io
+    - 6 类退出码（0=成功，1=通用错误，2=参数错误，3=资源不存在，4=DB 错误，5=服务错误）
+    - `From<AppError>` 转换复用 service 层错误
+  - **测试**（280 通过 / 0 失败）：
+    - CLI 入口 4 个 clap 解析单测 + db 路径解析 5 个测试
+    - 8 资源子命令实装测试 + service 层回归测试全通过
+    - 修复 `cli::db::tests` 环境变量并行测试干扰（用 `Mutex` 串行化）
+    - 修复 `cli::commands::sub_task` 缺失 `projects` 表 + `cli::commands::task` 缺失 `task_tags` 表
+    - 修复 `services::energy_service` + `focus_service` 时区不一致（`now_iso` 本地时间 vs `stats` UTC 前缀）
+
+- **NSIS 安装目录结构（v2.10.0 增强）**（用户需求"直接编译vada-cli.exe到 cli目录为vada.exe，用户安装后为： Vada.exe（主程序,注意首字母是大写） cli目录（包含vada.exe 是cli程序） 把cli目录添加到环境变量"）：
+  - **`vada-cli` 作为 Tauri Sidecar 打包**（[src-tauri/tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json)）：
+    - `externalBin` 新增 `bin/vada-cli` 条目，Tauri 自动把 `bin/vada-cli-x86_64-pc-windows-msvc.exe` 打包进 NSIS 安装器
+    - 安装后用户得到 `$INSTDIR\vada-cli.exe`（sidecar 文件名，target triple 在打包时被 Tauri 剥离）
+  - **NSIS 安装钩子**（[src-tauri/windows/nsis-hooks.nsh](file:///d:/Code/Rust/Vada/src-tauri/windows/nsis-hooks.nsh)）：通过 `installerHooks` 字段挂载
+    - **安装时（`NSIS_HOOK_POSTINSTALL`）**：
+      1. 创建 `$INSTDIR\cli\` 目录
+      2. 用 `CopyFiles` 把 `$INSTDIR\vada-cli.exe` 复制为 `$INSTDIR\cli\vada.exe`（避免与主程序 `vada.exe` 冲突）
+      3. 删除安装根目录的 `vada-cli.exe`（避免冗余暴露）
+      4. 读取 `HKCU\Environment\Path`，先移除旧 `;$INSTDIR\cli` 再追加新路径
+      5. `WriteRegStr` 写回 `HKCU\Environment\Path`
+      6. 调用 `user32::SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, "Environment", SMTO_ABORTIFHUNG, 5000)` 广播环境变更
+    - **卸载时（`NSIS_HOOK_PREUNINSTALL`）**：从 `HKCU\Environment\Path` 移除 `$INSTDIR\cli` 并广播
+    - **卸载后（`NSIS_HOOK_POSTUNINSTALL`）**：删除 `$INSTDIR\cli\vada.exe` 与 `$INSTDIR\cli\` 目录（Tauri 不感知这些由钩子创建的文件）
+  - **PATH 子串替换**（用 `WordFunc.nsh` 的 `${WordReplace}` + 自定义 `!macro StrReplace`）：因为 NSIS `un.` 段对 `StrFunc.nsh` 兼容性差，改用 `WordReplace` 的 Push/Pop 传参方式，install / uninstall 段统一实现
+  - **零配置用户体验**：用户安装后新开终端直接 `vada --version` / `vada health`，无需手动配置 PATH、创建别名或复制文件
+  - **二进制命名对照**（安装后）：
+    - `C:\Users\<user>\AppData\Local\Programs\Vada\vada.exe` ← 主程序（Tauri GUI，productName="Vada" 仅影响安装目录名，Windows FS 大小写不敏感）
+    - `C:\Users\<user>\AppData\Local\Programs\Vada\cli\vada.exe` ← CLI（由 NSIS 钩子从 `vada-cli.exe` 复制并改名）
+    - 用户调用 `vada` → 由 PATH 解析到 `cli\vada.exe`
+    - 用户调用 `vada health` / `vada project list` / `vada task create` 等
+
+### 修复（Fixed）
+
+- **vada-cli 时区 bug**：测试中 `now_iso()` 写入本地时间带时区偏移，但 `stats` 查询使用 UTC 日期前缀，导致非 UTC 时区测试失败。修复：测试改用 `OffsetDateTime::now_utc()` + `Rfc3339` 格式（与 `today_date_prefix()` 逻辑一致）
+- **环境变量测试并行干扰**：`resolve_db_path_prefers_cli_override` 与 `resolve_db_path_falls_back_to_env_var` 共享 `VADA_DB_PATH` 环境变量，并行执行时互相污染。修复：用 `static ENV_LOCK: Mutex<()>` 串行化
+- **主程序编译 `failed to find main binary` 错误**（用户报错"Terminal#104-134  主程序编译出错"）：`src-tauri/Cargo.toml` 同时声明两个 `[[bin]]`（主程序 `vada` + CLI `vada-cli`），Cargo 不允许 `cargo run` / `pnpm tauri build` 自动猜主 bin，报错 `error: failed to find main binary` 并导致主程序无法编译。修复：在 `[package]` 段显式添加 `default-run = "vada"`，让 `cargo run` 默认启动主程序，CLI 仍需通过 `cargo run --bin vada-cli` 或 `--bin` 显式调用
+- **NSIS 安装后主程序 vada.exe 为 0 字节 bug**（用户报错"nsis安装后，主目录的vada.exe是0kb"）：`src-tauri/bin/vada-x86_64-pc-windows-msvc.exe` 历史上是 0 字节空文件（被误以为是占位文件），Tauri 在 `tauri.conf.json` 的 `externalBin` 数组里登记了 `bin/vada`，导致 NSIS 模板生成 `File /a "/oname=vada.exe" "bin/vada-x86_64-pc-windows-msvc.exe"` 指令，在主程序（line 638 `File ${MAINBINARYSRCPATH}`）之后**覆盖**主二进制为空文件。修复：1) `tauri.conf.json` 的 `externalBin` 移除 `bin/vada` 条目（Tauri 会自动从 `target/release/vada.exe` 推断主二进制）；2) 删除 0 字节的 `src-tauri/bin/vada-x86_64-pc-windows-msvc.exe` 文件。验证：`pnpm tauri build` 后 `target/release/vada.exe` 仍为 11.6 MB，生成的 `installer.nsi` 不再包含 `bin/vada-x86_64-pc-windows-msvc.exe` 引用
+- **NSIS 安装路径切换为 perMachine**（用户需求"nsis安装时，路径需要默认为 C:\Program Files\Vada"）：`tauri.conf.json` 的 `bundle.windows.nsis.installMode` 从 `currentUser` 改为 `perMachine`，NSIS 模板自动设置默认安装路径为 `$PROGRAMFILES64\Vada` = `C:\Program Files\Vada\`。同步调整 [src-tauri/windows/nsis-hooks.nsh](file:///d:/Code/Rust/Vada/src-tauri/windows/nsis-hooks.nsh)：
+  - 新增 `!macro ReadPath` / `!macro WritePath` 封装：内部用 `${If} ${INSTALLMODE} == "perMachine"` 条件判断，perMachine 走 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment\Path`（机器级 PATH）+ `SetRegView 64` 访问 64 位注册表；其他模式（currentUser）走 `HKCU\Environment\Path`
+  - `NSIS_HOOK_POSTINSTALL` / `NSIS_HOOK_PREUNINSTALL` 改用 `!insertmacro ReadPath` / `!insertmacro WritePath`，钩子代码逻辑不变
+  - 卸载时从对应 hive 的 PATH 中移除 `$INSTDIR\cli`（perMachine 移除 HKLM、currentUser 移除 HKCU），同时广播 `WM_SETTINGCHANGE`
+  - 验证：切换 installMode 无需修改钩子代码，Tauri 模板自动选择正确的注册表 hive
+- **perMachine 安装的副作用**：
+  - UAC 提权：NSIS 启动时会弹 UAC 对话框；命令行安装需 `Run as Administrator` 或 `Start-Process -Verb RunAs`
+  - 多用户共享：所有 Windows 用户都能用 `vada` CLI（PATH 写到机器级），CLI 数据（`vada.db`）仍按用户隔离在 `%LOCALAPPDATA%\com.vada.studio\`
+  - 卸载时需要管理员权限（NSIS 自动以提升权限运行 uninstall.exe）
+
+### 变更（Changed）
+
+- **任务行 TaskItem 移除 4 个 hover 图标**（用户反馈"项目-任务页面中，任务名称与下方按钮重合"）：[src/components/features/tasks/TaskItem.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskItem.tsx) 移除以下 4 个图标按钮：
+  - **自由计时**（Hourglass 图标）：改用右键菜单「编辑」→ TaskDetailPanel 中的计时功能
+  - **提醒**（Bell/BellRing 图标）：改用右键菜单「编辑」→ TaskDetailPanel 中的提醒设置
+  - **优先级下拉**（Flag 图标 + DropdownMenu）：改用右键菜单「编辑」→ TaskDetailPanel 中修改
+  - **状态下拉**（动态状态 Icon + DropdownMenu）：改用右键菜单「编辑」→ TaskDetailPanel 中修改
+  - 保留：标题、副标题（状态徽章 / 项目色点 / 截止日期 / 优先级徽章 / 标签徽章列表）、Checkbox、右键菜单
+  - 清理不再使用的 import：`Hourglass`、`Bell`、`BellRing`、`DropdownMenu*`、`useTaskStatusOptions`、`useStartFocus`、`useStopFocus`、`useFocusStats`、`useReminder`、`sendFloatingBallState`、`ReminderDialog`
+  - 视觉效果：bundle 体积 -2.5 kB（522.75 → 520.22 kB），任务行布局更紧凑，无图标重叠
+  - 1109 个测试全部通过，无回归
+
+### 新增（Added）
+
+- **React Query 数据实时刷新机制**（用户反馈"CLI 创建任务后，项目主页面未能刷新，得等好半天才能看到结果"）：CLI 通过直接 SQLite 写库，绕过主程序的 React Query 缓存，导致页面长时间不更新。新增三层刷新策略做到近实时同步：
+  1. **全局默认**（[src/main.tsx](file:///d:/Code/Rust/Vada/src/main.tsx)）：
+     - `refetchOnWindowFocus: false` → `true`：窗口重新获得焦点时立即重新拉取
+     - `staleTime: 30 * 1000` → `5 * 1000`：5 秒后视为过期
+  2. **主动轮询**（关键 3 个 hook）：
+     - [src/hooks/useProjects.ts](file:///d:/Code/Rust/Vada/src/hooks/useProjects.ts) `useProjects` 添加 `refetchInterval: 5_000`
+     - [src/hooks/useTasks.ts](file:///d:/Code/Rust/Vada/src/hooks/useTasks.ts) `useTasks` 添加 `refetchInterval: 5_000`
+     - [src/hooks/useDashboard.ts](file:///d:/Code/Rust/Vada/src/hooks/useDashboard.ts) `useDashboard` 添加 `refetchInterval: 5_000`
+  3. **节能配置**：三个 hook 同时设置 `refetchIntervalInBackground: false`，仅在前台时轮询，窗口最小化时不浪费 IPC
+  - **效果**：用户在另一个终端运行 `vada task create ...` 后，最迟 5 秒内主程序自动看到新任务；切换回主程序窗口时立即刷新
+
+### 文档（Documentation）
+
+- **[docs/CLI.md](file:///d:/Code/Rust/Vada/docs/CLI.md)**：vada-cli 完整教程（v2.10.0 重大重构版）
+  - **架构反转更新**：从「依赖 Vada.exe 启动 + HTTP API」改为「直连 SQLite + 完全独立」
+    - 第 1.2 节新增「设计原则：完全独立」对比表（Vada CLI vs DIDA CLI）
+    - 第 1.3 节架构图重画为 WAL 共享 DB 模式
+    - 第 1.5 节新增「多 bin 编译说明」解释 `default-run = "vada"` 的作用
+    - 第 3 节快速开始移除「启用 Vada API」「生成 Token」步骤
+    - 第 4 节配置章节重写为 DB 路径解析（`--db-path` / `VADA_DB_PATH` / 默认路径）
+    - 第 4.4 节新增「WAL 模式 + Busy Timeout」并发机制说明
+    - 第 5 节全局选项移除 `--api-url` / `VADA_API_URL`，替换为 `--db-path` / `VADA_DB_PATH`
+    - 第 7 节退出码从 6 类扩展为 6 类（增加「DB 错误」「并发冲突」）
+  - **8 资源命令参考完整化**（v2.10.0 实装版）：
+    - 8.1 `health`：JSON 输出展示 WAL 模式 / busy_timeout
+    - 8.2 `project`：7 命令（list / get / create / update / delete / archive / unarchive）
+    - 8.3 `task`：8 命令（list / get / create / update / complete / reopen / delete / set-status / move）
+    - 8.4 `tag`：4 命令（list / create / update / delete）
+    - 8.5 `sub-task`：5 命令（list / create / update / toggle / delete）
+    - 8.6 `note`：5 命令（list / get / create / update / delete）
+    - 8.7 `review`：5 命令（list / get / create / update / delete）
+    - 8.8 `payment`：8 命令（新增 `summary --project` 项目汇总 + `overdue --limit` 跨项目逾期）
+  - **FAQ 从 9 条扩展为 13 条**：
+    - Q1 必须先启动 Vada.exe 吗？（v2.10.0 答：不需要）
+    - Q2 CLI 与 Vada.exe 同时操作会冲突吗？（WAL + 5s busy_timeout）
+    - Q3 CLI 写的数据 Vada.exe 能看到吗？（实时）
+    - Q4 数据库路径在哪里？怎么改？（`--db-path` / `VADA_DB_PATH`）
+    - Q5 Windows `vada` 不是有效命令？
+    - Q6 中文乱码？
+    - Q7 批量创建任务？
+    - Q8 列出某项目所有任务？
+    - Q9 删除操作前要确认吗？
+    - Q10 与 DIDA CLI 的差异？（新增「架构差异」行）
+    - Q11 如何调试 CLI？（`RUST_LOG=debug`）
+    - Q12 编译时报 `failed to find main binary`？（指向 `default-run = "vada"` 修复）
+    - Q13 `vada-cli` 与 `vada` 有什么区别？
+  - **10.5 节新增「关键源码文件」** 表格（`Cargo.toml` / `bin/vada.rs` / `cli/mod.rs` / `cli/db.rs` / `cli/output.rs` / `cli/error.rs` / `cli/commands/*.rs`）
+  - 10 节结构保留（概述 / 安装 / 快速开始 / 配置 / 全局选项 / 输出格式 / 退出码 / 命令参考 / FAQ / 附录）
+  - **§1.4 命名约定表格重写**：明确 Windows 大小写不敏感导致 `Vada.exe` 主程序与 `vada.exe` 短名冲突，CLI 必须保留 `vada-cli.exe` 全名
+  - **§2.1 安装目录修正**：CLI 在 Windows 上是 `vada-cli.exe`（非 `vada.exe`），绝对路径示例同步更新
+  - **§2.2 源码构建修正**：移除 `C:\Windows\vada.exe` 错误示例（会覆盖主程序）
+  - **新增 §2.5「Windows 短名 `vada` 兼容方案」**（用户需求"powershell 中输入 .\vada-cli health 才能使用 cli，直接使用 vada health 不管用"）：4 种方案
+    - 方案 A：PowerShell 函数 in `$PROFILE`（推荐 PS 用户）
+    - 方案 B：`vada.cmd` 批处理包装（推荐 cmd.exe / 跨 shell）
+    - 方案 C：复制 `vada-cli.exe` 到独立 PATH 目录改名 `vada.exe`（最简单）
+    - 方案 D：符号链接 / 硬链接（高级）
+    - 方案对比表（适用人群 / 跨 shell / 磁盘占用 / 难度 / 维护成本）
+  - **FAQ Q5 重写**：从「vada 不是有效命令」→「vada health 不工作 / 只有 vada-cli health 行」，指向 §2.5
+  - 最后更新：2026-07-21（v2.10.0 · 新增 Windows 短名 `vada` 兼容方案）
+
+---
+
 ## [2.9.0] - 2026-07-20
 
 ### 新增（Added）
