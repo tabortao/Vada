@@ -16,3 +16,11 @@ pub mod project_review_service;
 pub mod reminder_service;
 pub mod sub_task_service;
 pub mod task_status_service;
+// v2.11.0：AI 灵魂三件套（SOUL.md / AGENTS.md / USER.md）
+pub mod ai_soul_service;
+// v2.11.0 T-3003：AI 记忆系统
+pub mod ai_memory_service;
+// v2.11.0 T-3004：AI 技能系统
+pub mod ai_skill_service;
+// v2.11.0 T-3005：AI 多对话历史
+pub mod ai_conversation_service;

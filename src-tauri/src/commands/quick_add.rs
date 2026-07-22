@@ -382,14 +382,8 @@ pub async fn quick_add_ai_process(
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let user_msg = format!("当前时间：{}\n\n用户输入：\n{}", now, original_text);
         let messages = vec![
-            ChatMessage {
-                role: "system".to_string(),
-                content: TASK_EXTRACT_SYSTEM_PROMPT.to_string(),
-            },
-            ChatMessage {
-                role: "user".to_string(),
-                content: user_msg,
-            },
+            ChatMessage::new("system", TASK_EXTRACT_SYSTEM_PROMPT),
+            ChatMessage::new("user", user_msg),
         ];
 
         // 调 AI

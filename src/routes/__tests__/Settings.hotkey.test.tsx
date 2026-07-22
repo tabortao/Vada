@@ -31,6 +31,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { Settings } from "../Settings";
 import type { Settings as SettingsType } from "@/types/settings";
 
@@ -126,9 +127,13 @@ const DEFAULT_SETTINGS: SettingsType = {
 function renderSettings(overrides: Partial<SettingsType> = {}) {
   mockSettingsRef.current = { ...DEFAULT_SETTINGS, ...overrides };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // v2.11.0 T-3006：Settings 内部用 useSearchParams 读取 ?category=ai
+  // 测试需要 MemoryRouter 提供 Router 上下文
   return render(
     <QueryClientProvider client={qc}>
-      <Settings />
+      <MemoryRouter initialEntries={["/settings"]}>
+        <Settings />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

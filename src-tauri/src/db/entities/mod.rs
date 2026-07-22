@@ -21,3 +21,8 @@ pub mod task_reminder;
 pub mod task_status;
 pub mod task_tag;
 pub mod sub_task;
+// v2.11.0 T-3003：AI 记忆系统
+pub mod ai_memory;
+// v2.11.0 T-3005：AI 多对话历史
+pub mod ai_conversation;
+pub mod ai_message;

@@ -24,8 +24,11 @@ export const useProjectsUIStore = create<ProjectsUIState>((set) => ({
 }));
 
 interface AIUIState {
+  /** v2.11.0 T-3005：当前激活会话 ID（null = 内存临时会话） */
+  currentConversationId: string | null;
   messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
   loading: boolean;
+  setCurrentConversationId: (id: string | null) => void;
   setMessages: (msgs: AIUIState["messages"]) => void;
   appendMessage: (msg: AIUIState["messages"][number]) => void;
   setLoading: (v: boolean) => void;
@@ -33,10 +36,12 @@ interface AIUIState {
 }
 
 export const useAIStore = create<AIUIState>((set) => ({
+  currentConversationId: null,
   messages: [],
   loading: false,
+  setCurrentConversationId: (id) => set({ currentConversationId: id }),
   setMessages: (messages) => set({ messages }),
   appendMessage: (msg) => set((s) => ({ messages: [...s.messages, msg] })),
   setLoading: (loading) => set({ loading }),
-  clear: () => set({ messages: [] }),
+  clear: () => set({ messages: [], currentConversationId: null }),
 }));

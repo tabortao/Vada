@@ -29,6 +29,7 @@
  * - 新增 ApiSection 分类（RESTful API 总开关 + Token 管理）
  */
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
 import { useUIStore } from "@/stores/ui";
 import { TopBar } from "@/components/layout/TopBar";
@@ -47,12 +48,43 @@ import {
   ApiSection,
 } from "@/components/features/settings";
 
+/**
+ * URL 参数 category 值 → SettingsCategory 映射
+ *
+ * v2.11.0 T-3006：让"AI 助理 → 前往配置"按钮直达 AI 设置页
+ */
+const CATEGORY_FROM_URL: Record<string, SettingsCategory> = {
+  personal: "personal",
+  "data-backup": "data-backup",
+  ai: "ai",
+  "task-status": "task-status",
+  focus: "focus",
+  hotkey: "hotkey",
+  notification: "notification",
+  appearance: "appearance",
+  api: "api",
+};
+
+function parseCategoryParam(s: string | null): SettingsCategory {
+  if (!s) return "personal";
+  return CATEGORY_FROM_URL[s] ?? "personal";
+}
+
 export function Settings() {
   const { data: settings, isLoading } = useSettings();
   const update = useUpdateSettings();
   const { theme, setTheme } = useUIStore();
-  // v2.8.0：默认进入「个人资料」（用户最常用的"改头像"）
-  const [category, setCategory] = useState<SettingsCategory>("personal");
+  // v2.11.0 T-3006：URL 参数 ?category=ai 可预选 AI 配置页
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [category, setCategoryState] = useState<SettingsCategory>(
+    parseCategoryParam(searchParams.get("category")),
+  );
+
+  function setCategory(next: SettingsCategory) {
+    setCategoryState(next);
+    // 同步到 URL（保持可分享 / 可前进后退）
+    setSearchParams({ category: next }, { replace: true });
+  }
 
   if (isLoading || !settings) {
     return (

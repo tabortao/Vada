@@ -233,6 +233,28 @@ pub fn run() {
                 settings_service.bootstrap().await.expect("设置初始化失败");
             });
 
+            // v2.11.0：AI 灵魂三件套 bootstrap（SOUL.md / AGENTS.md / USER.md）
+            {
+                use services::ai_soul_service::AiSoulService;
+                let soul_svc = AiSoulService::new(&data_dir);
+                tauri::async_runtime::block_on(async {
+                    if let Err(e) = soul_svc.bootstrap().await {
+                        tracing::warn!("AI 灵魂 bootstrap 失败: {e}");
+                    }
+                });
+            }
+
+            // v2.11.0 T-3004：AI 技能 bootstrap（${data_dir}/ai/skills/*.md）
+            {
+                use services::ai_skill_service::AiSkillService;
+                let skill_svc = AiSkillService::new(&data_dir);
+                tauri::async_runtime::block_on(async {
+                    if let Err(e) = skill_svc.bootstrap().await {
+                        tracing::warn!("AI 技能 bootstrap 失败: {e}");
+                    }
+                });
+            }
+
             app.manage(AppState {
                 db: pool.clone(),
                 sea: Arc::new(sea),
@@ -437,6 +459,47 @@ pub fn run() {
             commands::ai::ai_chat,
             commands::ai::ai_test_connection,
             commands::ai::ai_placeholders_list,
+            // v2.11.0：列出 AI 工具（前端展示 / 调试）
+            commands::ai::ai_tools_list,
+            // v2.11.0：灵魂三件套
+            commands::ai_soul::ai_soul_read,
+            commands::ai_soul::ai_soul_write,
+            commands::ai_soul::ai_soul_reset,
+            commands::ai_soul::ai_soul_open_in_editor,
+            commands::ai_soul::ai_soul_meta,
+            // v2.11.0 T-3003：AI 记忆系统
+            commands::ai_memory::ai_memory_list,
+            commands::ai_memory::ai_memory_get,
+            commands::ai_memory::ai_memory_create,
+            commands::ai_memory::ai_memory_update,
+            commands::ai_memory::ai_memory_delete,
+            commands::ai_memory::ai_memory_set_enabled,
+            commands::ai_memory::ai_memory_kind_stats,
+            commands::ai_memory::ai_memory_prompt_items,
+            commands::ai_memory::ai_memory_meta,
+            // v2.11.0 T-3004：AI 技能系统
+            commands::ai_skill::ai_skill_list,
+            commands::ai_skill::ai_skill_list_enabled,
+            commands::ai_skill::ai_skill_list_triggers,
+            commands::ai_skill::ai_skill_find,
+            commands::ai_skill::ai_skill_read,
+            commands::ai_skill::ai_skill_write,
+            commands::ai_skill::ai_skill_set_enabled,
+            commands::ai_skill::ai_skill_delete,
+            commands::ai_skill::ai_skill_open_dir,
+            commands::ai_skill::ai_skill_meta,
+            // v2.11.0 T-3005：AI 多对话历史
+            commands::ai_conversation::ai_conversation_list,
+            commands::ai_conversation::ai_conversation_get,
+            commands::ai_conversation::ai_conversation_create,
+            commands::ai_conversation::ai_conversation_rename,
+            commands::ai_conversation::ai_conversation_delete,
+            commands::ai_conversation::ai_conversation_archive,
+            commands::ai_conversation::ai_conversation_messages,
+            commands::ai_conversation::ai_conversation_append_message,
+            commands::ai_conversation::ai_conversation_delete_message,
+            commands::ai_conversation::ai_conversation_compress,
+            commands::ai_conversation::ai_conversation_meta,
             commands::util::util_open,
             commands::reminder::reminder_set,
             commands::reminder::reminder_get,

@@ -6,6 +6,134 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.11.1] - 2026-07-22
+
+### 变更（Changed）
+
+- **AI 助理面板布局紧凑化重构**（用户需求「AI 助理新建聊天页面不能占单独的一列...把新建聊天的页面融合到 AI 助理页面中，节省空间」）（T-3008）：
+  - **问题**：v2.11.0 引入的 [AIConversationSidebar](file:///d:/Code/Rust/Vada/src/components/features/ai/AIConversationList.tsx) 占用了 224px（`w-56`）独立列，导致 AI 助理聊天主区被严重挤压，消息气泡过窄无法正常显示
+  - **方案**：移除独立列，把会话管理融合到顶栏 36px 高度的 Popover 弹层
+  - **节省空间**：聊天主区宽度 +188px（224px → 36px）
+  - **改动文件**：
+    - [src/components/features/ai/AIConversationList.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIConversationList.tsx)（[原 AIConversationSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIConversationSidebar.tsx)，重命名）：
+      - 移除 `w-56 flex-shrink-0 border-r bg-muted/20` 容器
+      - 改造为「纯内容」组件（宽 360px），适配 Popover 嵌入
+      - 新增客户端搜索框（按 title + last_user_preview 过滤）
+      - 会话项操作改用 DropdownMenu 菜单（hover 显示 ⋯），替代原 hover 显示
+      - 重命名 / 删除改用 [Dialog](file:///d:/Code/Rust/Vada/src/components/ui/dialog.tsx) 弹窗（替代 confirm / 原生 input）
+      - 「包含归档」开关 + 计数显示从底部移入顶栏内
+      - 新增 `onSelect` / `onNew` 回调，让父组件在切换/新建后自动关闭 Popover
+    - [src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)：
+      - 移除 `<AIConversationSidebar />` 整列引用
+      - 顶栏（36px 高度）集成：`Popover` 触发器（显示当前会话标题 + Sparkles + ChevronDown）+ 「+ 新对话」按钮（MessageCirclePlus 图标）+ 「清屏」按钮
+      - 主区占满整个宽度
+  - **功能完整性**：所有原有功能 100% 保留（新建 / 切换 / 重命名 / 归档 / 删除 / 搜索 / 包含归档）
+
+### 重命名（Renamed）
+
+- `AIConversationSidebar.tsx` → `AIConversationList.tsx`：因为组件已不再是「侧边栏」语义，而是 Popover 弹层内容
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 349/349 通过
+- `pnpm tsc -b` 通过
+- `pnpm test:run` 1109/1109 通过（77 个 test file）
+
+---
+
+## [2.11.0] - 2026-07-22
+
+### 新增（Added）
+
+- **AI 多对话历史**（用户需求"AI 助理需要有记忆功能...可以启动不同的对话页面，可以访问历史对话页面"）（T-3005）：
+  - **数据库表**（[src-tauri/migrations/0016_ai_conversations.sql](file:///d:/Code/Rust/Vada/src-tauri/migrations/0016_ai_conversations.sql)）：
+    - `ai_conversations`（会话表）：id / title / system_snapshot / provider / archived / created_at / updated_at
+    - `ai_messages`（消息表）：id / conversation_id / role / content / tool_calls / tool_call_id / skill_trigger / created_at
+    - 外键 `ON DELETE CASCADE`：删除会话自动级联清理消息
+  - **Service 层**（[src-tauri/src/services/ai_conversation_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/ai_conversation_service.rs)）：
+    - 12 个方法：list / get / create / rename / delete / archive / touch / list_messages / append_message / delete_message / auto_title_from_first
+    - **上下文自动压缩**：`compress_if_needed()` 当消息 > 20 条时合并最早 10 条为 1 条 `[历史摘要]` system 消息
+    - **历史加载策略**：`load_history_for_chat()` 最多加载 30 条历史到 LLM（避免超出 token 限制）
+  - **IPC 命令**（[src-tauri/src/commands/ai_conversation.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai_conversation.rs)）：12 个 Tauri 命令暴露给前端
+  - **前端 UI**（[src/components/features/ai/AIConversationSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIConversationSidebar.tsx)）：
+    - 会话侧边栏：列表 / 新建 / 重命名 / 归档 / 删除 / 搜索
+    - 显示每条会话的消息数 + 最后一条 user 预览（前 30 字）
+    - 切换会话：自动加载历史消息 → 同步到 store
+  - **`ai_chat` 改造**（[src-tauri/src/commands/ai.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs)）：
+    - 新增 `conversation_id: Option<String>` 入参：None = 创建新会话；Some = 继续已有会话
+    - 新增 `user_message: String` 入参：单独传递本轮 user 消息用于持久化
+    - 自动加载历史（替代前端传 messages，避免状态不一致）
+    - 自动持久化 user + assistant 消息到 DB
+
+- **AI 长期记忆**（用户需求"AI 助理需要有记忆功能，可以记住用户经常让他做的事情，每次对话需要把记忆上下文发给AI"）（T-3003）：
+  - **数据库表**（[src-tauri/migrations/0015_ai_memories.sql](file:///d:/Code/Rust/Vada/src-tauri/migrations/0015_ai_memories.sql)）：
+    - `ai_memories`：id / key / value / scope / use_count / last_used_at / created_at / updated_at
+    - UNIQUE(key, scope) 约束
+  - **Service 层**（[src-tauri/src/services/ai_memory_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/ai_memory_service.rs)）：
+    - CRUD：list / get / create / update / delete
+    - 自动注入：`build_context()` 查询 top 20 条记忆拼到 system prompt
+    - 使用统计：`bump_used(ids)` 注入成功 +1 use_count
+  - **前端 UI**（[src/components/features/settings/MemorySection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/MemorySection.tsx)）：
+    - 列表 / 新增 / 编辑 / 删除
+    - 导入 / 导出 JSON 全量备份
+    - 按 use_count 倒序展示
+
+- **AI 灵魂三件套**（用户需求"学习openclaw那样给ai助理设置灵魂等，可以在设置中编辑修改，默认设置好这些文件"）（T-3002）：
+  - **3 份 Markdown 文件**（[src-tauri/src/services/ai_soul_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/ai_soul_service.rs)）：
+    - `SOUL.md`（人设：性格 / 语气 / 边界）
+    - `AGENTS.md`（行为规则：工具调用 / 报告生成 / 复盘）
+    - `USER.md`（用户信息：基本信息 / 偏好 / 当前重点）
+  - **存储位置**：`%LOCALAPPDATA%\com.vada.studio\ai\`
+  - **默认值**（[src-tauri/assets/ai_defaults/](file:///d:/Code/Rust/Vada/src-tauri/assets/ai_defaults/)）：编译期 `include_str!` 嵌入
+  - **bootstrap 机制**：启动时若 3 文件不存在自动从默认值复制
+  - **原子写**：先写 `.tmp` 再 `rename`，避免半写状态
+  - **设置中可使用 Markdown 编辑器打开编辑**（用户需求追加）
+
+- **AI 技能系统**（用户需求"AI助理需要拥有技能功能，按'/'出现已安装的技能，使用技能去处理一些事情。技能目前先让用户手动放到数据目录中的指定文件夹就可以调用"）（T-3004）：
+  - **技能文件结构**：技能存放于 `%LOCALAPPDATA%\com.vada.studio\ai\skills\`
+  - **文件名即触发词**（如 `weekly.md` → `/weekly`）
+  - **frontmatter**：`trigger / name / description / enabled`
+  - **4 个内置技能**（v2.11.0）：`/weekly` 周报生成 / `/risk` 风险扫描 / `/polish` 文本润色 / `/summary` 内容摘要
+  - **Service 层**（[src-tauri/src/services/ai_skill_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/ai_skill_service.rs)）：
+    - 启动时扫描 `skills/` 目录
+    - 解析 frontmatter + 正文
+    - 启用 / 禁用：修改 `enabled` 字段
+  - **前端 `/` 触发**：
+    - 输入框输入 `/` → 显示技能下拉建议
+    - 选择技能 → 自动填入触发词 → 发送时 `skill_trigger` 字段传给后端
+    - 后端查找匹配技能 → 拼到 system prompt
+
+- **「前往配置」按钮跳转修复**（用户需求"AI助理，点击'前往配置'，需要跳转到设置-AI配置页面"）（T-3006）：
+  - **问题**：点击「前往配置」跳转到 `/settings` 但停留在「个人资料」Tab
+  - **修复**（[src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx)）：
+    - `useSearchParams` 读取 `?category=ai` 参数
+    - 9 个 category 值映射到 SettingsCategory 枚举
+    - setCategory 时同步写回 URL（可分享 / 可前进后退）
+  - **AI 助理面板**（[src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)）的「前往配置」按钮链接改为 `/settings?category=ai`
+
+- **[docs/AI.md](file:///d:/Code/Rust/Vada/docs/AI.md)**：AI 助理使用文档（v2.11.0 全新）
+  - 11 节内容：概述 / 快速开始 / 多对话历史 / 长期记忆 / 灵魂三件套 / 技能系统 / 工具调用 / 隐私模式 / 设置入口 / 常见问题 / 版本演进
+  - 含数据库表结构、IPC 命令清单、参数调优、FAQ 等
+
+### 修复（Fixed）
+
+- **Rust warning 清理**：移除 `services::ai_conversation_service` 中未使用的 `sea_query::Expr` import、移除 `commands::ai` 中未使用的 `entities::ai_message` import、为 `db::models::ai_message::MessageRole` / `services::ai_soul_service::ai_dir` 添加 `#[allow(dead_code)]` 注解（公共 API 但当前未被调用）
+
+### 变更（Changed）
+
+- **AI 助理面板布局**（[src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)）：
+  - 左侧 56px → 224px（容纳会话侧边栏）
+  - 顶部欢迎条新增「当前会话标题」实时显示
+  - 新增「清屏」按钮（仅清空当前显示，不删除会话）
+  - 「新对话」按钮（清空 store + 创建新会话）
+
+### 文档（Documentation）
+
+- **[docs/AI.md](file:///d:/Code/Rust/Vada/docs/AI.md)**：AI 助理使用文档 v2.11.0 全新撰写
+
+---
+
 ## [2.10.0] - 2026-07-21
 
 ### 新增（Added）

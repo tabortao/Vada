@@ -42,6 +42,14 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
     ("0013_task_statuses_pastel_v2", include_str!("../../migrations/0013_task_statuses_pastel_v2.sql"), None),
     // v2.6.23 T-1075：标签增强（icon / parent_id / sort_order / pinned）
     ("0014_tags_v2", include_str!("../../migrations/0014_tags_v2.sql"), None),
+    // v2.11.0 T-3003：AI 记忆系统（ai_memories 表 + 索引）
+    ("0015_ai_memories", include_str!("../../migrations/0015_ai_memories.sql"), None),
+    // v2.11.0 T-3005：AI 多对话历史（ai_conversations + ai_messages 表 + 索引）
+    (
+        "0016_ai_conversations",
+        include_str!("../../migrations/0016_ai_conversations.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

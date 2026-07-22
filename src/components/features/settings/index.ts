@@ -1,20 +1,21 @@
 /**
- * Settings section 组件统一出口（v2.8.0 / v2.9.0）
+ * Settings section 组件统一出口（v2.8.0 / v2.9.0 / v2.11.0）
  *
  * 入口：[src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 通过
  *       `@/components/features/settings` 导入所有 section 组件。
  *
- * 包含 9 个分类 + 1 个侧边栏 + 1 个 AISection 类型：
+ * 包含 10 个分类 + 1 个侧边栏 + 1 个 AISection 类型：
  * 1. PersonalProfileSection - 个人资料（头像） v2.8.0 新增
  * 2. DataBackupSection     - 数据与备份（数据目录 + 备份与恢复占位）
- * 3. AISection             - AI 配置（已移除 AI 隐私模式）
+ * 3. AISection             - AI 配置（供应商管理）
  * 4. TaskStatusSection     - 任务状态字典
  * 5. FocusSection          - 专注计时
  * 6. HotkeySection         - 快捷录入全局快捷键
  * 7. NotificationSection   - 通知
  * 8. AppearanceSection     - 主题与外观
  * 9. ApiSection            - API 接入（v2.9.0 新增：RESTful API）
- * + SettingsSidebar        - 9 分类侧边栏导航
+ * 10. SoulSection          - AI 助理（v2.11.0 新增：灵魂三件套 + 记忆）
+ * + SettingsSidebar        - 10 分类侧边栏导航
  */
 export { SettingsSidebar, type SettingsCategory } from "./SettingsSidebar";
 export { PersonalProfileSection, AvatarPreview } from "./PersonalProfileSection";
@@ -26,3 +27,9 @@ export { HotkeySection } from "./HotkeySection";
 export { NotificationSection } from "./NotificationSection";
 export { AppearanceSection } from "./AppearanceSection";
 export { ApiSection } from "./ApiSection";
+// v2.11.0：AI 助理（灵魂 + 记忆 + 技能 三合一面板）
+export { SoulSection } from "./SoulSection";
+// v2.11.0 T-3003：记忆面板（被 SoulSection 引用，也可独立使用）
+export { MemoryPanel } from "./MemorySection";
+// v2.11.0 T-3004：技能面板（被 SoulSection 引用，也可独立使用）
+export { SkillPanel } from "./SkillSection";

@@ -1,7 +1,8 @@
 /**
- * 设置侧边栏导航（v2.8.0：新增「个人资料」分类 / v2.9.0：新增「API 接入」分类）
+ * 设置侧边栏导航（v2.8.0：新增「个人资料」分类 / v2.9.0：新增「API 接入」分类
+ *                    / v2.11.0：新增「AI 助理」分类）
  *
- * 9 个分类：图标 + 文字 + active 高亮
+ * 10 个分类：图标 + 文字 + active 高亮
  * 状态由父组件 useState 管理，无路由变化。
  *
  * 分类列表与图标：
@@ -14,6 +15,7 @@
  * 7. 通知（Bell）
  * 8. 外观（Palette）
  * 9. API 接入（Plug）            v2.9.0 新增
+ * 10. AI 助理（Bot）             v2.11.0 新增
  */
 import {
   UserCircle,
@@ -25,6 +27,7 @@ import {
   Bell,
   Palette,
   Plug,
+  Bot,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/cn";
@@ -38,7 +41,8 @@ export type SettingsCategory =
   | "hotkey"
   | "notification"
   | "appearance"
-  | "api";
+  | "api"
+  | "ai-assistant";
 
 const CATEGORIES: Array<{
   value: SettingsCategory;
@@ -54,6 +58,7 @@ const CATEGORIES: Array<{
   { value: "notification", label: "通知", icon: Bell },
   { value: "appearance", label: "外观", icon: Palette },
   { value: "api", label: "API 接入", icon: Plug },
+  { value: "ai-assistant", label: "AI 助理", icon: Bot },
 ];
 
 interface Props {

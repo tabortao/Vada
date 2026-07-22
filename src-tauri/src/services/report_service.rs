@@ -313,17 +313,14 @@ impl ReportService {
 
         // 4. 拼装 messages
         let messages = vec![
-            ChatMessage {
-                role: "system".to_string(),
-                content: REPORT_AI_SYSTEM_PROMPT.to_string(),
-            },
-            ChatMessage {
-                role: "user".to_string(),
-                content: format!(
+            ChatMessage::new("system", REPORT_AI_SYSTEM_PROMPT),
+            ChatMessage::new(
+                "user",
+                format!(
                     "{}\n\n---\n\n【真实周期数据】（请基于以下数据生成报告，**严格基于事实**，不要编造）：\n\n{}",
                     user_prompt_filled, data_md
                 ),
-            },
+            ),
         ];
 
         // 5. 调 LLM
