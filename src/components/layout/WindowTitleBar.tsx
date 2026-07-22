@@ -1,8 +1,10 @@
 /**
- * WindowTitleBar — Vada 自绘窗口标题栏（T-3014 / v2.11.7）
+ * WindowTitleBar — Vada 自绘窗口标题栏（T-3014 / v2.11.7 + T-3015 / v2.11.8）
  *
  * 设计要点：
- * - 高度 36px；左侧为可拖拽区（data-tauri-drag-region），右侧为窗口控制按钮
+ * - 高度 36px；左侧为可拖拽区（`data-tauri-drag-region`），右侧为窗口控制按钮
+ * - **T-3015 / v2.11.8**：拖拽区仅保留空白占位，不再渲染 Logo + 标题
+ *   （Logo 统一迁移到左侧导航栏 PrimaryNav，避免视觉重复）
  * - 三个控制按钮：最小化 / 最大化（切换） / 关闭
  * - 关闭按钮调用 `appWindow.close()`，由 Rust 端 `plugins::system_tray` 拦截
  *   `CloseRequested` 事件，按用户设置 `close_action` 决定隐藏到托盘 / 真正退出
@@ -20,13 +22,11 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Minus, Maximize2, Minimize2, X } from "lucide-react";
 
 interface WindowTitleBarProps {
-  /** 标题文本（可省略，仅显示 Vada Logo） */
-  title?: string;
   /** 拖拽区右侧的自定义工具区（如搜索、设置入口） */
   rightSlot?: ReactNode;
 }
 
-export function WindowTitleBar({ title, rightSlot }: WindowTitleBarProps) {
+export function WindowTitleBar({ rightSlot }: WindowTitleBarProps) {
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
@@ -86,24 +86,13 @@ export function WindowTitleBar({ title, rightSlot }: WindowTitleBarProps) {
       data-testid="window-title-bar"
       className="flex h-9 flex-shrink-0 items-center justify-between border-b border-border bg-card text-card-foreground select-none"
     >
-      {/* 左侧：拖拽区（logo + 标题） */}
+      {/* 左侧：拖拽区（T-3015 / v2.11.8：仅保留空白占位，Logo + 标题已移除） */}
       <div
         data-tauri-drag-region
         data-testid="window-title-bar-drag"
-        className="flex h-full flex-1 items-center gap-2 pl-3"
-      >
-        <div
-          aria-hidden="true"
-          className="flex h-5 w-5 items-center justify-center rounded bg-primary text-[11px] font-bold text-primary-foreground"
-        >
-          V
-        </div>
-        {title && (
-          <span className="text-[12px] font-medium text-muted-foreground">
-            {title}
-          </span>
-        )}
-      </div>
+        className="h-full flex-1"
+        aria-label="窗口拖拽区"
+      />
 
       {/* 中间：可选工具区（不参与拖拽） */}
       {rightSlot && (

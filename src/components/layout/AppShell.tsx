@@ -60,8 +60,8 @@ export function AppShell({ secondary, ai, children }: AppShellProps) {
         <SecondaryPanel isOpen={secondaryPanelOpen}>{secondary}</SecondaryPanel>
       )}
       <main className="relative flex flex-1 flex-col overflow-hidden">
-        {/* T-3014 / v2.11.7：自绘窗口标题栏（min/max/close + 托盘） */}
-        <WindowTitleBar title="Vada" />
+        {/* T-3014 / v2.11.7 + T-3015 / v2.11.8：自绘窗口标题栏（min/max/close + 托盘，v2.11.8 移除 Logo + 标题） */}
+        <WindowTitleBar />
         <div className="relative flex flex-1 flex-col overflow-hidden">
           {children}
         </div>

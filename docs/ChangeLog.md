@@ -6,6 +6,43 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.11.8] - 2026-07-23
+
+### 变更（Changed）
+
+- **窗口标题栏 UI 调整**（T-3015）：
+  - **移除标题栏左侧 Logo + 标题文字** [WindowTitleBar.tsx](file:///d:/Code/Rust/Vada/src/components/layout/WindowTitleBar.tsx)：
+    - 拖拽区（`data-tauri-drag-region`）不再渲染 V Logo 与「Vada」文字
+    - 仅保留空白占位，撑满左侧 100% 宽度（仍可拖拽）
+    - 移除 `title` prop；接口收敛为 `{ rightSlot? }`
+  - **左侧导航栏 Logo 升级为真实图标** [PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx)：
+    - 字符 "V" Logo 替换为 `<img src="/icons/vada-logo.png">`
+    - 源文件：[src-tauri/icons/64x64.png](file:///d:/Code/Rust/Vada/src-tauri/icons/64x64.png)（与系统托盘 / 安装包图标同源，保证视觉一致）
+    - 静态资源从 `src-tauri/icons` 复制到 [public/icons/vada-logo.png](file:///d:/Code/Rust/Vada/public/icons/vada-logo.png)（Vite 直接复制 `public/` 到 `dist` 根，运行时用绝对路径直接访问，无需 `convertFileSrc`）
+    - 升级图标只需重跑 `Copy-Item src-tauri/icons/64x64.png public/icons/vada-logo.png`
+
+### 设计要点
+
+- **Logo 单点统一**：原先标题栏 + 导航栏有两个 Logo（字符 "V"），现在统一到导航栏，标题栏只保留拖拽交互区，避免视觉重复
+- **图标资源最小代价**：Vite `public/` 静态资源方案比 `tauri://localhost` 协议简单；不需要 IPC 转换函数，渲染时直接 `/icons/vada-logo.png`
+
+### 测试
+
+- 前端 [WindowTitleBar.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/WindowTitleBar.test.tsx)：
+  - 新增「T-3015：拖拽区为空占位，不再渲染 V Logo + 标题文字」用例
+  - 更新「T-3015：占位渲染（不再有 title prop 渲染逻辑）」用例，断言整栏文字只剩按钮 aria-label
+- 前端 [PrimaryNav.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/PrimaryNav.test.tsx)（新建）：
+  - 9 个用例覆盖渲染 / 交互 / 用户头像分支
+  - 新增「T-3015：Logo 渲染为 <img> 指向 /icons/vada-logo.png」+「主导航区不再包含字符 V Logo」
+
+### 验证
+
+- `pnpm tsc -b` 0 error
+- `pnpm test:run` 全部通过（+9 个 PrimaryNav 用例 / WindowTitleBar 10 个用例）
+- `pnpm build` 0 error
+
+---
+
 ## [2.11.7] - 2026-07-22
 
 ### 新增（Added）

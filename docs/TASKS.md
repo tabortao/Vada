@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-22（v2.11.7 自定义窗口控制 + 系统托盘）
+> 上次更新：2026-07-23（v2.11.8 标题栏/导航栏 Logo UI 调整）
 
 ---
 
@@ -3926,6 +3926,51 @@
 - [x] **需求 4**：托盘右键菜单包含「显示主窗口」+「退出」
 - [x] **需求 5**：默认关闭行为 = 隐藏到托盘；可在设置中切换为「直接退出」
 - [x] **需求 6**：设置变更实时生效（Rust `settings_update` 刷新 `AppState.close_action` 缓存）
+
+---
+
+### T-3015：标题栏/导航栏 Logo UI 调整（v2.11.8） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **版本**：v2.11.8
+- **工时**：~25 min
+- **目标**：基于 T-3014 自绘标题栏做 UI 微调
+  1. 标题栏拖拽区移除 Logo + 标题文字，仅保留空白占位（用户明确）
+  2. 左侧导航栏 Logo 由字符 "V" 升级为 `src-tauri/icons` 中的真实图标
+- **关键产出**：
+  - 前端：[WindowTitleBar.tsx](file:///d:/Code/Rust/Vada/src/components/layout/WindowTitleBar.tsx)
+    - 移除 `title` prop；接口收敛为 `{ rightSlot? }`
+    - 拖拽区只渲染空白 div（`data-tauri-drag-region`），不再渲染 V Logo + 文字
+  - 前端：[PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx)
+    - 字符 Logo 改为 `<img src="/icons/vada-logo.png" alt="Vada" />`
+    - 容器 `h-10 w-10 overflow-hidden rounded-lg object-contain`
+  - 资源：[public/icons/vada-logo.png](file:///d:/Code/Rust/Vada/public/icons/vada-logo.png)（从 `src-tauri/icons/64x64.png` 复制）
+  - 前端：[AppShell.tsx](file:///d:/Code/Rust/Vada/src/components/layout/AppShell.tsx) 移除 `title="Vada"` 传参
+  - 配置：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) 版本号 2.11.7 → 2.11.8
+  - 配置：[Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 版本号 2.11.7 → 2.11.8
+- **测试**：
+  - 前端：[WindowTitleBar.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/WindowTitleBar.test.tsx)
+    - 新增「T-3015：拖拽区为空占位，不再渲染 V Logo + 标题文字」
+    - 更新「T-3015：占位渲染（不再有 title prop 渲染逻辑）」
+  - 前端：[PrimaryNav.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/PrimaryNav.test.tsx)（新建）
+    - 9 个用例：Logo 渲染为 `<img>` / 不再含字符 "V" / 6 主导航 / 3 工具按钮 / AI 助理交互 / 搜索交互 / 头像无 avatar_path / 头像有 avatar_path
+  - 前端：[AppShell.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/AppShell.test.tsx)（T-3014 已 mock Tauri webviewWindow，保持通过）
+- **设计决策**：
+  - D1：Logo 单点统一（标题栏 + 导航栏各 1 个 → 仅导航栏 1 个），避免视觉重复
+  - D2：图标资源放 Vite `public/` 静态目录（直接 `/icons/vada-logo.png`），比 `convertFileSrc` 简单
+  - D3：图标源 = `src-tauri/icons/64x64.png`（与系统托盘 / 安装包同源）；升级图标 = 重跑 `Copy-Item`
+  - D4：版本号 PATCH 升级（仅 UI 微调，不破坏 API）
+- **验证**：
+  - `pnpm tsc -b` 0 error
+  - `pnpm test:run` 全通过（+9 PrimaryNav 新用例 / WindowTitleBar 10 个用例 / AppShell 7 个用例保持绿）
+  - `pnpm build` 0 error
+
+### 阶段 19 验收清单
+
+- [x] **需求 1**：自绘标题栏拖拽区仅保留空白占位，无 Logo / 标题文字
+- [x] **需求 2**：左侧导航栏 Logo 改为真实图标（`/icons/vada-logo.png`，源 `src-tauri/icons/64x64.png`）
+- [x] **需求 3**：WindowTitleBar 接口收敛为 `{ rightSlot? }`，不再有 `title` prop
+- [x] **需求 4**：前端单测全部通过（PrimaryNav 新增 9 个 / WindowTitleBar 调整 2 个）
 
 ---
 

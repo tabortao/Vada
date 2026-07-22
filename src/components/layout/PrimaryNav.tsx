@@ -9,6 +9,8 @@
  * - v1.5.0 调整：移除「设置」导航项；点击用户头像进入设置页；AI 助理按钮上移
  * - v2.8.0：用户头像改为读 `settings.avatar_path`，有则用 `convertFileSrc` 渲染真实图片，
  *   无则回退默认 User 图标（保持原 PrimaryNav 视觉一致）
+ * - T-3015 / v2.11.8：Logo 从字符 "V" 改为真实图标（`public/icons/vada-logo.png`，
+ *   源文件 `src-tauri/icons/64x64.png`），视觉与系统托盘 / 安装包图标一致
  */
 import { NavLink } from "react-router-dom";
 import {
@@ -26,6 +28,14 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
 import { useUIStore } from "@/stores/ui";
 import { useSettings } from "@/hooks/useSettings";
+
+// T-3015 / v2.11.8：导航栏 Logo
+// - 源文件：src-tauri/icons/64x64.png（与系统托盘 / 应用安装包同源）
+// - 复制到 public/ 是因为 Vite + Tauri 静态资源最简方案：
+//   1) Vite 直接复制 public/ 到 dist 根目录
+//   2) 运行时可直接用 `/icons/vada-logo.png` 访问（无需 convertFileSrc 异步）
+//   3) 升级图标只需重新执行 `Copy-Item src-tauri/icons/64x64.png public/icons/vada-logo.png`
+const VADA_LOGO_URL = "/icons/vada-logo.png";
 
 const items = [
   { to: "/", icon: LayoutDashboard, label: "工作台" },
@@ -50,12 +60,17 @@ export function PrimaryNav() {
       data-testid="primary-nav"
       className="flex h-full w-[60px] flex-shrink-0 flex-col items-center border-r border-sidebar-border bg-sidebar py-3 text-sidebar-foreground"
     >
-      {/* Logo */}
+      {/* T-3015 / v2.11.8：Logo 改为真实图标（源 src-tauri/icons/64x64.png） */}
       <div
-        className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold"
+        className="mb-4 flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg"
         title="Vada"
       >
-        V
+        <img
+          src={VADA_LOGO_URL}
+          alt="Vada"
+          data-testid="primary-nav-logo"
+          className="h-full w-full object-contain"
+        />
       </div>
 
       {/* 主导航图标 */}

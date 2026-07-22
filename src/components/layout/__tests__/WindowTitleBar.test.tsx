@@ -1,8 +1,8 @@
 /**
- * WindowTitleBar 组件测试（T-3014 / v2.11.7）
+ * WindowTitleBar 组件测试（T-3014 / v2.11.7 + T-3015 / v2.11.8）
  *
  * 覆盖：
- * - 渲染：标题 / 三个按钮 / 拖拽区 / Logo
+ * - 渲染：拖拽区 + 三个按钮（T-3015 移除 Logo + 标题）
  * - 交互：点击最小化 / 最大化 / 关闭按钮 → 对应 Tauri API 被调用
  * - 状态：初始 isMaximized=false 时显示 Maximize2 图标
  * - props：rightSlot 正确渲染
@@ -44,19 +44,27 @@ describe("WindowTitleBar", () => {
     cleanup();
   });
 
-  it("渲染：标题 + Logo + 三个控制按钮", () => {
-    render(<WindowTitleBar title="Vada - 测试" />);
-    expect(screen.getByText("Vada - 测试")).toBeInTheDocument();
-    // Logo：第一个字符 "V"
-    expect(screen.getByText("V")).toBeInTheDocument();
+  it("渲染：拖拽区 + 三个控制按钮（T-3015：不再渲染 Logo + 标题）", () => {
+    render(<WindowTitleBar />);
     // 三个按钮（按 testid 查找）
     expect(screen.getByTestId("window-title-bar-minimize")).toBeInTheDocument();
     expect(screen.getByTestId("window-title-bar-maximize")).toBeInTheDocument();
     expect(screen.getByTestId("window-title-bar-close")).toBeInTheDocument();
+    // 拖拽区存在
+    expect(screen.getByTestId("window-title-bar-drag")).toBeInTheDocument();
+  });
+
+  it("T-3015：拖拽区为空占位，不再渲染 V Logo + 标题文字", () => {
+    const { container } = render(<WindowTitleBar />);
+    // 拖拽区不包含任何文字（无 "V" / "Vada" 等）
+    const dragRegion = screen.getByTestId("window-title-bar-drag");
+    expect(dragRegion.textContent).toBe("");
+    // 整个标题栏只渲染了控制按钮（无标题区文字）
+    expect(container.textContent).not.toContain("Vada");
   });
 
   it("渲染：拖拽区带有 data-tauri-drag-region 属性", () => {
-    render(<WindowTitleBar title="Vada" />);
+    render(<WindowTitleBar />);
     const dragRegion = screen.getByTestId("window-title-bar-drag");
     expect(dragRegion).toHaveAttribute("data-tauri-drag-region");
   });
@@ -100,7 +108,6 @@ describe("WindowTitleBar", () => {
   it("props：rightSlot 渲染在拖拽区与控制按钮之间", () => {
     render(
       <WindowTitleBar
-        title="Vada"
         rightSlot={<button data-testid="custom-slot">工具</button>}
       />,
     );
@@ -134,12 +141,20 @@ describe("WindowTitleBar", () => {
     expect(unlistenFn).toHaveBeenCalled();
   });
 
-  it("无 title 时不渲染标题文本", () => {
-    render(<WindowTitleBar />);
-    // 标题文本不渲染
-    expect(screen.queryByText("Vada -")).toBeNull();
-    // 但 Logo + 三个按钮仍在
-    expect(screen.getByText("V")).toBeInTheDocument();
-    expect(screen.getByTestId("window-title-bar-close")).toBeInTheDocument();
+  it("T-3015：占位渲染（不再有 title prop 渲染逻辑）", () => {
+    // v2.11.8 起 WindowTitleBar 不再接受 title prop，
+    // 即使不传任何 props 也只渲染拖拽区 + 三个按钮（无文字节点）
+    const { container } = render(<WindowTitleBar />);
+    // 整个标题栏除按钮 aria-label 外无任何文字节点
+    const bar = screen.getByTestId("window-title-bar");
+    // textContent 不包含 aria-label，因此应为空（拖拽区是空 div，按钮无文字节点）
+    expect(bar.textContent).toBe("");
+    // 三个按钮的 aria-label 仍然正确
+    expect(screen.getByTestId("window-title-bar-minimize")).toHaveAttribute("aria-label", "最小化");
+    expect(screen.getByTestId("window-title-bar-maximize")).toHaveAttribute("aria-label", "最大化");
+    expect(screen.getByTestId("window-title-bar-close")).toHaveAttribute("aria-label", "关闭");
+    // 不存在任何包含 "V" / "Vada" 文字的节点
+    expect(container.textContent).not.toContain("Vada");
+    expect(container.textContent).not.toMatch(/\bV\b/);
   });
 });
