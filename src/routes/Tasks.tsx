@@ -23,6 +23,8 @@ import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+// v2.11.4 T-3011：AI 助理打开时，看板自动隐藏「已完成」列
+import { useUIStore } from "@/stores/ui";
 
 type ViewKey = "all" | "inbox" | "today" | "week" | "doing";
 const VALID_VIEWS: ViewKey[] = ["all", "inbox", "today", "week", "doing"];
@@ -118,6 +120,8 @@ export function Tasks() {
   // 任务状态字典（v2.6.20：用 statusMap 查 kind，不再硬编码 status value）
   const statusMap = useTaskStatusMap();
   // v2.6.27 T-1079 第十一次迭代：移除 useTags / selectedTag（仅服务于"标签已筛选"提示条）
+  // v2.11.4 T-3011：AI 助理打开时，看板自动隐藏「已完成」列
+  const aiPanelOpen = useUIStore((s) => s.aiPanelOpen);
 
   // 分离活跃 / 已完成 / 已取消三组任务（v2.6.20：kind 由状态字典动态判定）
   const { active: activeSorted, done: completedSorted, cancelled: cancelledSorted } = splitTasks(sortedTasks, statusMap);
@@ -227,6 +231,8 @@ export function Tasks() {
               onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
               // v2.6.21 T-1072：筛选某状态时，看板只显示该状态列
               filterStatus={extra.status ?? null}
+              // v2.11.4 T-3011：AI 助理打开时自动隐藏「已完成」列
+              hideCompleted={aiPanelOpen}
             />
           ) : viewMode === "project" ? (
             <ProjectView

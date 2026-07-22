@@ -501,6 +501,8 @@ pub fn run() {
             commands::ai_conversation::ai_conversation_compress,
             commands::ai_conversation::ai_conversation_meta,
             commands::util::util_open,
+            // v2.10.1：CLI 信息（设置页「CLI 工具」分类）
+            commands::util::cli_get_info,
             commands::reminder::reminder_set,
             commands::reminder::reminder_get,
             commands::reminder::reminder_remove,

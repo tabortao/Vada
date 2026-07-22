@@ -58,6 +58,8 @@ interface Props {
   onMoveStatus?: (taskId: string, status: string) => void;
   /** v2.6.21 T-1072：筛选某状态后只显示该状态列 */
   filterStatus?: string | null;
+  /** v2.11.4 T-3011：AI 助理打开时隐藏「已完成」列（节省横向空间） */
+  hideCompleted?: boolean;
 }
 
 interface Column extends TaskStatusLite {
@@ -193,6 +195,7 @@ export function KanbanView({
   onOpenDetail,
   onMoveStatus,
   filterStatus,
+  hideCompleted = false,
 }: Props) {
   // 当前拖拽中的任务 id（用于高亮可放置列）
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -295,17 +298,24 @@ export function KanbanView({
   );
 
   // v2.6.22 T-1073：filterStatus 模式或宽度不足时，隐藏"已取消"列
+  // v2.11.4 T-3011：AI 助理打开时，隐藏"已完成"列
   const visibleColumns = useMemo(() => {
     let cols = orderedColumns;
     if (filterStatus) {
       // 筛选模式：只显示该列
       cols = cols.filter((c) => c.value === filterStatus);
-    } else if (!showCancelled) {
-      // 非全屏：隐藏"已取消"
-      cols = cols.filter((c) => c.value !== "cancelled");
+    } else {
+      if (!showCancelled) {
+        // 非全屏：隐藏"已取消"
+        cols = cols.filter((c) => c.value !== "cancelled");
+      }
+      if (hideCompleted) {
+        // v2.11.4 T-3011：AI 助理打开时：隐藏"已完成"列
+        cols = cols.filter((c) => c.kind !== "completed");
+      }
     }
     return cols;
-  }, [orderedColumns, filterStatus, showCancelled]);
+  }, [orderedColumns, filterStatus, showCancelled, hideCompleted]);
 
   // v2.6.21 T-1072：筛选单状态时，tasks 已经在 Tasks.tsx 走 filterByExtra 过滤过；
   // 这里再次按 filterStatus 严格过滤一遍（防 prop 误用导致跨列任务被兜底到第一列）。

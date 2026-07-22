@@ -6,6 +6,157 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.11.3] - 2026-07-22
+
+### 修复（Fixed）
+
+- **v2.10.0 NSIS 自动改 PATH 误删用户环境变量问题**（T-2044）：
+  - **事故背景**：v2.10.0 在 NSIS 安装器里把 `$INSTDIR\cli` 写入 `HKLM\SYSTEM\...\Path`（perMachine 模式）以实现"开箱即用 `vada`"。但 NSIS 宏替换在某些环境下有 bug，导致部分用户机器级 PATH 被完全覆盖成 `"$0;F:\Program Files\Vada\cli"`，其他系统级程序全部不可用（用户原话："你之前创建cli到环境变量，把系统之前的其他环境变量全部删除了，我要哭了"）。
+  - **根因分析**：
+    1. `StrFunc.nsh` 的 `${StrReplace}` 在 NSIS 卸载段（`un.`）下行为不一致
+    2. 自定义 `!macro StrReplace` 在多次调用时变量作用域污染，导致最终写入的 PATH 字符串被截断/覆盖
+    3. perMachine 写的是 `HKLM\...Environment\Path`，**机器级**变量一旦被破坏影响所有用户、所有程序
+  - **修复方案**（彻底取消自动改 PATH）：
+    1. [src-tauri/windows/nsis-hooks.nsh](file:///d:/Code/Rust/Vada/src-tauri/windows/nsis-hooks.nsh) 移除所有 `ReadPath` / `WritePath` 宏 + `${WordReplace}` 调用 + `WM_SETTINGCHANGE` 广播
+    2. NSIS 钩子只做两件事：安装时创建 `cli\vada.exe` + 卸载时清理 `cli\` 目录
+    3. 新增 [scripts/fix-path.ps1](file:///d:/Code/Rust/Vada/scripts/fix-path.ps1)：当用户 PATH 已被误改时，可一键恢复 Windows 11 默认 PATH + 选择性追加 Vada CLI
+  - **新增设置页「CLI 工具」分类**（v2.10.1）：
+    - 11 个分类中新增 "CLI 工具"（Terminal 图标），位置：API 接入 与 AI 助理之间
+    - 新增 [CLISection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/CLISection.tsx) 组件：
+      - 调用后端 [cli_get_info](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs#L73-L110) IPC 命令获取 CLI 真实安装路径（`${main_exe}/../cli/vada.exe`，NSIS 安装结构）
+      - 展示"CLI 目录"（用于加 PATH）和"CLI 完整路径"（用于绝对路径调用）两条路径，每个路径旁有「复制」按钮
+      - "在文件管理器中打开"按钮 → 调 `util_open` 用系统文件管理器打开 cli 目录
+      - 三种手动启用方式卡片：用户级 PATH（推荐·免管理员）/ 机器级 PATH（需管理员）/ 绝对路径调用（不改环境变量）
+      - 加载中 / IPC 失败 / 二进制缺失 三种状态分别用不同图标提示
+    - 新增 Tauri IPC 命令 [cli_get_info](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs#L73-L110)（[CliInfo](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs#L65-L71) 结构）：
+      - 优先检测 `${main_exe}/../cli/vada.exe`（NSIS 安装结构）
+      - 兜底 `${main_exe}/../vada-cli.exe`（开发模式 cargo build --bin vada-cli）
+      - 返回 cli_dir / cli_path / exists / main_path 四字段
+    - 新增 [CLISection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/CLISection.test.tsx) 测试（14 个用例）：
+      - 渲染测试：标题 / 描述 / 测试标识
+      - 状态测试：CLI 已就绪 / 未找到 / 检测中 / IPC 失败
+      - 交互测试：复制路径（成功 + clipboard 失败降级 + 都失败）/ 打开目录（成功 + 失败）
+      - 文档测试：3 种启用方式存在 + 绝对路径示例含 CLI 路径
+  - **更新文档**：
+    - [docs/CLI.md](file:///d:/Code/Rust/Vada/docs/CLI.md) §1.4.1 重写为「手动启用 CLI」三步说明（用户级 / 机器级 / PowerShell 脚本）
+    - [docs/CLI.md](file:///d:/Code/Rust/Vada/docs/CLI.md) §2.1 移除 v2.10.0 的「自动配置 CLI」描述，明确"v2.10.1 不再自动加 PATH"
+    - [docs/CLI.md](file:///d:/Code/Rust/Vada/docs/CLI.md) §2.4 同步 NSIS 钩子行为变更
+    - [src/components/features/settings/SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx) 新增 "cli" 分类 + Terminal 图标
+    - [src/components/features/settings/index.ts](file:///d:/Code/Rust/Vada/src/components/features/settings/index.ts) 导出 CLISection
+    - [src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 注册 `category === "cli"` 渲染分支 + URL 参数映射
+  - **设计原则**：
+    - **零自动修改**：Vada 不再自动写任何系统环境变量 / 注册表
+    - **完全用户控制**：CLI 是否加入 PATH、何时加入、加入哪一级，全由用户决定
+    - **零事故原则**：如果做不到"绝对安全"，就选择"完全不碰"——避免再次误删系统环境变量
+
+### 验证（完整 · 2026-07-22 12:35 全工具链恢复后）
+
+| 步骤 | 结果 |
+| --- | --- |
+| `cargo check`（后端） | ✅ 0 错误 / 0 警告（25.13s） |
+| `cargo test --lib`（后端） | ✅ **349 通过 / 0 失败**（0.24s） |
+| `pnpm tsc -b`（前端类型） | ✅ 0 错误（4s） |
+| `pnpm test:run`（前端测试） | ✅ **78 文件 / 1123 通过 / 0 失败**（35.40s；含 CLISection 14 新增用例） |
+| `pnpm build`（前端生产） | ✅ Vite 6.44s（dist 536 kB → 无变化） |
+
+**关键技术笔记**（CLISection 测试踩坑）：
+
+- **jsdom 26+ 原生 Clipboard 类**：`navigator.clipboard.writeText` 是 native non-configurable 方法
+  - `vi.spyOn` 静默失败（属性不可配置）
+  - `Object.defineProperty` 静默失败（同样原因）
+  - **唯一可靠方式**：`vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: mockFn } })` 替换整个 navigator
+  - **踩坑**：stubGlobal 必须在 `render()` 之前 + render 函数内重设（React render 过程会触发 navigator getter 重新求值）
+- **vi.mock factory 引用问题**：用 `vi.hoisted` 在 mock 之前创建可变对象（mockToast），避免 factory 内引用未初始化变量
+- **导出 copyToClipboard**：从 CLISection 导出为命名函数（而非内嵌），方便单测
+
+---
+
+## [2.11.4] - 2026-07-22
+
+### 新增（Added）
+
+- **看板-已完成列随 AI 助理开关自动隐藏**（T-3011）：
+  - [KanbanView.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx) 新增 `hideCompleted?: boolean` prop
+  - 当 `hideCompleted=true` 时，过滤掉 `kind === "completed"` 的列
+  - [Tasks.tsx](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) 联动 `useUIStore.aiPanelOpen`：AI 助理打开 → 看板自动隐藏「已完成」列；关闭 → 恢复显示
+  - 节省横向空间，让 AI 助理 + 看板共存时不被压缩
+- **AI 助理输入框自动变高**（T-3011）：
+  - [AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx) 移除固定 `min-h-[40px]`
+  - 新增 `useLayoutEffect` + `inputRef`，监听 `input` 变化 → 计算 `scrollHeight` → 动态设置 height
+  - 范围：最小 40px（单行），最大 200px（超过则出现滚动条）
+  - 发送后自动重置为 40px（input 清空时 useLayoutEffect 重新计算）
+- **AI 助理回复 Markdown 渲染**（T-3011）：
+  - 新建 [Markdown.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/Markdown.tsx) 组件
+  - 用 `marked`（解析）+ `dompurify`（防 XSS）双保险
+  - 支持：标题、加粗、斜体、删除线、内联代码、代码块、列表、引用、链接、表格、任务列表、水平线
+  - 样式写在 [globals.css](file:///d:/Code/Rust/Vada/src/styles/globals.css)（手写 minimal prose，不引 typography 插件）
+- **AI 助理回复一键复制**（T-3011）：
+  - [MessageBubble](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx#L419-L497) 加 Copy 按钮（仅 assistant 消息）
+  - 默认 `opacity-0`，hover 时 `opacity-100` 显示
+  - 复制成功后显示 ✓ 绿色对勾（1.5s 后恢复）
+  - 优先用 `navigator.clipboard.writeText`，兜底 `document.execCommand('copy')`
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 349/349 通过
+- `pnpm tsc -b` 通过
+- `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+---
+
+## [2.11.3] - 2026-07-22
+
+### 修复（Fixed）
+
+- **AI 助理页面 - 移除「本地优先 · 云端按需」文字**（T-3010）：
+  - 用户反馈该文字与 AI 助理页面其他元素（顶栏标题/按钮）混在一起，视觉冗余
+  - 移除 [AIAssistantPanelContent.tsx:248-250](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx#L248-L250) 的 `<div>本地优先 · 云端按需</div>` 文字
+  - 顶栏（36px 高度）现在更清爽：仅保留「▼ 当前会话标题」+ 「+ 新对话」+ 「清屏」三个核心控件
+- **设置页面 - 补上 AI 助理分类渲染**（T-3010 修复 v2.11.0 遗留 bug）：
+  - v2.11.0 在 [SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx) 中新增了「AI 助理」分类（11 个分类的第 11 个，Bot 图标）
+  - 但 [Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 路由中**没有挂载** `ai-assistant` 分类的渲染分支
+  - 表现：点击侧边栏「AI 助理」后右侧主内容区是**空白**
+  - 修复：补上 `{category === "ai-assistant" && <SoulSection />}` 渲染分支
+  - [SoulSection](file:///d:/Code/Rust/Vada/src/components/features/settings/SoulSection.tsx) 提供 5 个 Tab：灵魂（SOUL.md）/ 行为（AGENTS.md）/ 用户（USER.md）/ 记忆 / 技能
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 349/349 通过
+- `pnpm tsc -b` 通过
+- `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+---
+
+## [2.11.2] - 2026-07-22
+
+### 新增（Added）
+
+- **AI 助理 - 新对话创建页面**（T-3009）：
+  - 顶栏的"新对话"按钮改为点击打开 [Dialog](file:///d:/Code/Rust/Vada/src/components/ui/dialog.tsx) 弹窗，让用户输入对话标题
+  - Dialog 宽度 `w-[min(672px,calc(100vw-2rem))] sm:max-w-2xl`，跟 AI 助理页面视觉一致（672px）
+  - 最右侧 padding 留 4px（`pr-1`），避免贴边
+  - 支持 Enter 提交、Esc 取消、自动聚焦输入框
+  - 创建后自动切换到新对话 + 清空消息区
+
+### 修复（Fixed）
+
+- **AI 助理 - 点击历史对话不显示聊天记录**（T-3009 修复 v2.11.1 回归 bug）：
+  - v2.11.1 改造 [AIConversationSidebar](file:///d:/Code/Rust/Vada/src/components/features/ai/AIConversationList.tsx) 为 Popover 内容时，把 v2.11.0 引入的 `useConversationMessages → setMessages` 同步 useEffect 删除了
+  - 导致切换历史会话后，聊天区仍显示空白
+  - 修复方案：在 [AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx) 中重新引入 [useConversationMessages](file:///d:/Code/Rust/Vada/src/hooks/useAiConversations.ts#L40-L57) + useEffect 同步逻辑
+  - 监听 `currentConversationId` 变化 → 从后端拉取 → 过滤 user/assistant/system → `setMessages` 到 store
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 349/349 通过
+- `pnpm tsc -b` 通过
+- `pnpm test:run` 1109/1109 通过（77 个 test file）
+
+---
+
 ## [2.11.1] - 2026-07-22
 
 ### 变更（Changed）

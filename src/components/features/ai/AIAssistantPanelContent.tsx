@@ -10,7 +10,7 @@
  * - 切换会话 → useConversationMessages 自动加载 → setMessages 同步
  * - 发送消息 → ai_chat(conversation_id, user_message) → 后端自动持久化
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Bot,
   Send,
@@ -21,12 +21,23 @@ import {
   Plus,
   ChevronDown,
   MessageCirclePlus,
+  Copy,
+  Check,
 } from "lucide-react";
 import { call } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useAIStore } from "@/stores/feature";
 import { useSettings } from "@/hooks/useSettings";
 import { useTasks } from "@/hooks/useTasks";
@@ -35,9 +46,11 @@ import { buildAiContext } from "@/lib/ai_context";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/cn";
 import { AIConversationList } from "./AIConversationList";
+import { Markdown } from "./Markdown";
 import {
   useConversations,
   useCreateConversation,
+  useConversationMessages,
 } from "@/hooks/useAiConversations";
 import type { ChatOutput } from "@/types/ai";
 
@@ -53,9 +66,34 @@ export function AIAssistantPanelContent() {
   const { data: tasks = [] } = useTasks();
   const [input, setInput] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
+  /** v2.11.2 T-3009：新建对话 Dialog 状态 */
+  const [newConvOpen, setNewConvOpen] = useState(false);
+  const [newConvTitle, setNewConvTitle] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** v2.11.4 T-3011：输入框 ref（用于自动变高） */
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const createMut = useCreateConversation();
   const { data: conversations = [] } = useConversations(false);
+
+  /**
+   * v2.11.2 T-3009：点击历史会话时加载该会话的所有消息
+   * 监听 currentConversationId 变化 → 从后端拉取 → 同步到 store
+   */
+  const { data: currentMessages } = useConversationMessages(currentConversationId);
+  useEffect(() => {
+    if (!currentConversationId) {
+      setMessages([]);
+      return;
+    }
+    if (!currentMessages) return;
+    const msgs: ChatMessage[] = currentMessages
+      .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "system")
+      .map((m) => ({
+        role: m.role as ChatMessage["role"],
+        content: m.content,
+      }));
+    setMessages(msgs);
+  }, [currentConversationId, currentMessages, setMessages]);
 
   const hasActiveProvider = !!settings?.active_ai;
   const privacyMode = !!settings?.ai_privacy_mode;
@@ -72,6 +110,20 @@ export function AIAssistantPanelContent() {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages, loading]);
+
+  /**
+   * v2.11.4 T-3011：输入框自动变高
+   * - 最小 40px（单行），最大 200px（超过则滚动条）
+   * - 用 useLayoutEffect 在 DOM 更新后立即计算 scrollHeight（避免闪烁）
+   * - 重置时（如发送后）需手动调用 resetInputHeight
+   */
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const next = Math.min(Math.max(el.scrollHeight, 40), 200);
+    el.style.height = `${next}px`;
+  }, [input]);
 
   async function handleSend() {
     const text = input.trim();
@@ -139,9 +191,20 @@ export function AIAssistantPanelContent() {
   }
 
   function handleNewConversation() {
-    // 清空 store，会触发"新对话"空状态
-    setCurrentConversationId(null);
+    // v2.11.2 T-3009：改为打开 Dialog 弹窗让用户输入标题
+    setNewConvTitle("");
+    setNewConvOpen(true);
+  }
+
+  /** v2.11.2 T-3009：创建带标题的新对话 */
+  async function handleCreateWithTitle() {
+    const title = newConvTitle.trim();
+    if (!title) return;
+    const conv = await createMut.mutateAsync({ title });
+    setCurrentConversationId(conv.id);
     setMessages([]);
+    setNewConvOpen(false);
+    setNewConvTitle("");
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -150,6 +213,12 @@ export function AIAssistantPanelContent() {
       handleSend();
     }
   }
+
+  /**
+   * v2.11.4 T-3011：发送后重置输入框高度为 40px
+   * （useLayoutEffect 也会响应 input 变化，但发送时 setInput("") 后 useLayoutEffect
+   *  会重新计算 empty state 的 scrollHeight，所以这里不需要手动处理）
+   */
 
   // 关闭 Popover 后回调：切换/新建后自动关闭
   function closeHistoryPopover() {
@@ -200,10 +269,6 @@ export function AIAssistantPanelContent() {
           >
             <MessageCirclePlus className="h-3.5 w-3.5" />
           </Button>
-
-          <div className="ml-1 hidden text-[10px] text-muted-foreground sm:block">
-            本地优先 · 云端按需
-          </div>
         </div>
 
         {/* 右侧：清屏（仅在有消息时显示） */}
@@ -275,13 +340,19 @@ export function AIAssistantPanelContent() {
         <div className="flex-shrink-0 border-t border-border p-2">
           <div className="flex items-end gap-2">
             <Textarea
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="输入消息，回车发送，Shift+Enter 换行"
-              className="min-h-[40px] flex-1 resize-none text-xs"
+              // v2.11.4 T-3011：自动变高（min/max 由 useLayoutEffect 控制）
+              // - 取消 min-h-[40px] 固定值，避免与动态 height 冲突
+              // - rows={1} 仅作为初始 SSR 占位
+              // - overflow-y-auto 让超过 200px 时出现滚动条
+              className="flex-1 resize-none overflow-y-auto text-xs"
               rows={1}
               disabled={loading}
+              data-testid="ai-input"
             />
             <Button
               size="icon"
@@ -295,14 +366,89 @@ export function AIAssistantPanelContent() {
           </div>
         </div>
       </div>
+
+      {/* v2.11.2 T-3009：新建对话 Dialog（全宽，跟 AI 助理页面一致；最右侧留 pr-1 padding） */}
+      <Dialog open={newConvOpen} onOpenChange={setNewConvOpen}>
+        <DialogContent
+          className="w-[min(672px,calc(100vw-2rem))] pr-1 sm:max-w-2xl"
+          data-testid="ai-new-conv-dialog"
+        >
+          <DialogHeader>
+            <DialogTitle>创建新对话</DialogTitle>
+            <DialogDescription>
+              为此对话设置一个标题（可后续在历史菜单中重命名）
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={newConvTitle}
+            onChange={(e) => setNewConvTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleCreateWithTitle();
+              }
+            }}
+            placeholder="例如：本周工作规划"
+            autoFocus
+            data-testid="ai-new-conv-title"
+          />
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setNewConvOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleCreateWithTitle}
+              disabled={!newConvTitle.trim() || createMut.isPending}
+              data-testid="ai-new-conv-submit"
+            >
+              <Plus className="mr-1 h-3 w-3" />
+              创建
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
 function MessageBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
+  const isAssistant = message.role === "assistant";
+  /**
+   * v2.11.4 T-3011：复制反馈状态
+   * - 复制成功后 1.5s 显示"已复制"图标，然后恢复
+   */
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(message.content);
+      } else {
+        // 兜底：旧浏览器用 execCommand
+        const ta = document.createElement("textarea");
+        ta.value = message.content;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      console.error("复制失败", err);
+    }
+  }
+
   return (
-    <div className={cn("flex items-start gap-2", isUser && "flex-row-reverse")}>
+    <div className={cn("group flex items-start gap-2", isUser && "flex-row-reverse")}>
       <div
         className={cn(
           "mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full",
@@ -311,13 +457,40 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       >
         {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
       </div>
-      <div
-        className={cn(
-          "max-w-[80%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-xs leading-relaxed",
-          isUser ? "bg-primary text-primary-foreground" : "border border-border bg-card"
+      <div className="relative max-w-[80%]">
+        <div
+          className={cn(
+            "whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-xs leading-relaxed",
+            isUser ? "bg-primary text-primary-foreground" : "border border-border bg-card",
+            // v2.11.4 T-3011：assistant 消息默认无 whitespace-pre-wrap（让 Markdown 排版生效）
+            // user 消息保持原样（用户输入的就是纯文本）
+            isAssistant && "whitespace-normal",
+          )}
+        >
+          {isAssistant ? (
+            // v2.11.4 T-3011：assistant 消息用 Markdown 渲染
+            <Markdown content={message.content} />
+          ) : (
+            message.content
+          )}
+        </div>
+        {/* v2.11.4 T-3011：复制按钮（仅 assistant 消息） */}
+        {isAssistant && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            title={copied ? "已复制" : "复制回复"}
+            data-testid={`ai-msg-copy-${message.content.slice(0, 16)}`}
+            className={cn(
+              "absolute -bottom-2 -right-2 flex h-6 w-6 items-center justify-center rounded-md border border-border bg-card text-muted-foreground shadow-sm transition-all",
+              "opacity-0 group-hover:opacity-100",
+              "hover:bg-secondary hover:text-foreground",
+              copied && "text-green-600 dark:text-green-400",
+            )}
+          >
+            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          </button>
         )}
-      >
-        {message.content}
       </div>
     </div>
   );

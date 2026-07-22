@@ -1,86 +1,32 @@
 ; ============================================================================
-; Vada NSIS 安装钩子脚本（v2.10.0+）
+; Vada NSIS 安装钩子脚本（v2.10.1+ · 简化版）
 ; ============================================================================
 ; 作用：
 ;   安装时（NSIS_HOOK_POSTINSTALL）：
 ;     1. 在 $INSTDIR\cli\ 下创建 vada.exe（从外部 sidecar 复制并改名）
-;     2. 将 $INSTDIR\cli 添加到 PATH 环境变量
-;        - perMachine 安装：写入 HKLM\SYSTEM\...\Environment\Path（机器级）
-;        - currentUser 安装：写入 HKCU\Environment\Path（当前用户级）
-;     3. 删除安装根目录下的 sidecar 原始文件（避免冗余）
-;     4. 广播 WM_SETTINGCHANGE 让所有进程感知环境变量变化
+;     2. 删除安装根目录下的 sidecar 原始文件（避免冗余）
 ;
-;   卸载时（NSIS_HOOK_PREUNINSTALL）：
-;     1. 从对应注册表 hive 的 PATH 中移除 $INSTDIR\cli
-;     2. 广播 WM_SETTINGCHANGE 通知进程环境变更
-;
-;   卸载后（NSIS_HOOK_POSTUNINSTALL）：
+;   卸载时（NSIS_HOOK_POSTUNINSTALL）：
 ;     1. 删除 $INSTDIR\cli\vada.exe 与 $INSTDIR\cli\ 目录
 ;
-; 设计说明：
-;   - 用 WordFunc.nsh 的 ${WordReplace} 实现字符串替换
-;   - ${WordReplace} 内部用 Push/Pop 传参（输出变量），
-;     在 install / uninstall 段都能正常工作，避开 NSIS un. 前缀坑
-;   - 通过 ${INSTALLMODE} 条件判断选择 HKLM/HKCU
-;   - 写入 HKLM 时调用 SetRegView 64 访问 64 位注册表
+; v2.10.1 重大变更：取消自动修改 PATH 环境变量！
+;   - 历史原因：v2.10.0 尝试自动把 $INSTDIR\cli 写入 HKLM\...Environment\Path
+;     但 NSIS 的 StrReplace 宏参数有 bug（DELIM 参数缺失），把 Path 字符串改坏了
+;   - 用户反馈："环境变量path就剩$0和F:\Program Files\Vada\cli了"
+;   - 新策略：安装时不碰 PATH，让用户自己在 Vada 主程序的设置里看 cli 路径，
+;     手动加到系统 PATH（详见 docs/CLI.md 第 X 章"如何手动启用 CLI"）
+;   - 优势：零风险、零冲突、用户完全可控
 ;
-; 调用约定：
+; 设计说明：
 ;   - 此文件由 tauri.conf.json 的 bundle.windows.nsis.installerHooks 引用
 ;   - Tauri 2.x NSIS 模板会在安装/卸载的指定阶段自动调用同名宏
 ; ============================================================================
-
-!include "WordFunc.nsh"
-!include "LogicLib.nsh"
-
-; ----------------------------------------------------------------------------
-; 用 WordReplace 替换子串（Push/Pop 风格，避免参数解析坑）
-;   $0 = 输入字符串
-;   替换参数：Search, Replace, Delimiters
-;   输出到 $1
-; ----------------------------------------------------------------------------
-!macro StrReplace VAR_OUT INPUT SEARCH REPLACE DELIMS
-    Push "${INPUT}"
-    Push "${SEARCH}"
-    Push "${REPLACE}"
-    Push "${DELIMS}"
-    ${WordReplace} "$$0" "$$1" "$$2" "$$3" "${VAR_OUT}"
-!macroend
-
-; ----------------------------------------------------------------------------
-; 读取 PATH 环境变量
-;   - perMachine: HKLM\SYSTEM\...\Session Manager\Environment
-;   - currentUser: HKCU\Environment
-;   输出到 ${OUTVAR}
-; ----------------------------------------------------------------------------
-!macro ReadPath OUTVAR
-    ${If} ${INSTALLMODE} == "perMachine"
-        SetRegView 64
-        ReadRegStr ${OUTVAR} HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"
-    ${Else}
-        ReadRegStr ${OUTVAR} HKCU "Environment" "Path"
-    ${EndIf}
-!macroend
-
-; ----------------------------------------------------------------------------
-; 写入 PATH 环境变量
-;   - perMachine: HKLM\SYSTEM\...\Session Manager\Environment
-;   - currentUser: HKCU\Environment
-;   输入为 ${INPVAR}
-; ----------------------------------------------------------------------------
-!macro WritePath INPVAR
-    ${If} ${INSTALLMODE} == "perMachine"
-        SetRegView 64
-        WriteRegStr HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path" ${INPVAR}
-    ${Else}
-        WriteRegStr HKCU "Environment" "Path" ${INPVAR}
-    ${EndIf}
-!macroend
 
 ; ============================================================================
 ; 安装完成后钩子
 ; ============================================================================
 !macro NSIS_HOOK_POSTINSTALL
-    DetailPrint "Vada: 配置 CLI 快捷命令..."
+    DetailPrint "Vada: 准备 CLI 二进制..."
 
     ; 1. 创建 $INSTDIR\cli\ 目录
     CreateDirectory "$INSTDIR\cli"
@@ -92,43 +38,10 @@
     ; 3. 删除安装根目录下的原始 sidecar（避免冗余暴露）
     Delete /REBOOTOK "$INSTDIR\vada-cli.exe"
 
-    ; 4. 把 $INSTDIR\cli 写入 PATH（perMachine/HKLM or currentUser/HKCU）
-    !insertmacro ReadPath $0
-
-    ; 4.1 移除可能存在的旧版本（避免重复）
-    !insertmacro StrReplace $1 "$0" ";$INSTDIR\cli" "" "+"
-    !insertmacro StrReplace $1 "$1" "$INSTDIR\cli;" "" "+"
-    !insertmacro StrReplace $1 "$1" "$INSTDIR\cli" "" "+"
-
-    ; 4.2 追加新路径
-    ${If} $1 == ""
-        StrCpy $1 "$INSTDIR\cli"
-    ${Else}
-        StrCpy $1 "$1;$INSTDIR\cli"
-    ${EndIf}
-    !insertmacro WritePath $1
-
-    ; 5. 广播 WM_SETTINGCHANGE，让所有进程感知新的 PATH
-    System::Call 'user32::SendMessageTimeoutW(i ${HWND_BROADCAST}, i ${WM_SETTINGCHANGE}, i 0, t "Environment", i ${SMTO_ABORTIFHUNG}, i 5000, i 0)'
-
-    DetailPrint "Vada: CLI 已就绪。打开新终端，输入 'vada health' 验证。"
-!macroend
-
-; ============================================================================
-; 卸载前钩子
-; ============================================================================
-!macro NSIS_HOOK_PREUNINSTALL
-    ; 从对应 hive 的 PATH 移除 $INSTDIR\cli
-    !insertmacro ReadPath $0
-    ${If} $0 != ""
-        !insertmacro StrReplace $1 "$0" ";$INSTDIR\cli" "" "+"
-        !insertmacro StrReplace $1 "$1" "$INSTDIR\cli;" "" "+"
-        !insertmacro StrReplace $1 "$1" "$INSTDIR\cli" "" "+"
-        !insertmacro WritePath $1
-    ${EndIf}
-
-    ; 广播环境变更
-    System::Call 'user32::SendMessageTimeoutW(i ${HWND_BROADCAST}, i ${WM_SETTINGCHANGE}, i 0, t "Environment", i ${SMTO_ABORTIFHUNG}, i 5000, i 0)'
+    ; 4. 提示用户如何手动启用 CLI
+    DetailPrint "Vada: CLI 二进制已就绪于 $INSTDIR\cli\vada.exe"
+    DetailPrint "Vada: 如需在任意目录使用 vada 命令，请手动将 $\"$INSTDIR\cli$\" 添加到 PATH"
+    DetailPrint "Vada: 详细步骤见 docs/CLI.md 或 Vada 主程序设置页"
 !macroend
 
 ; ============================================================================

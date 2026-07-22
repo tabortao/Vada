@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-22（v2.11.1 紧凑布局：AI 助理移除 224px 独立列，会话管理融合到顶栏 Popover 弹层）
+> 上次更新：2026-07-22（v2.11.4 看板已完成列随 AI 开关自动隐藏 + 输入框自动变高 + 回复 Markdown 渲染 + 复制按钮）
 
 ---
 
@@ -99,6 +99,15 @@
 
 └─ 阶段 12：AI 助理 UI 紧凑化（v2.11.1）
     └─ T-3008 AI 助理移除 224px 独立列，会话管理融合到顶栏 Popover 弹层 ✅
+
+└─ 阶段 13：AI 助理 v2.11.2 增强（v2.11.2）
+    └─ T-3009 新对话创建 Dialog + 修复历史不显示聊天记录 ✅
+
+└─ 阶段 14：AI 助理 UI 清理 + 设置页 AI 助理分类（v2.11.3）
+    └─ T-3010 移除「本地优先·云端按需」+ 补上设置 AI 助理分类渲染 ✅
+
+└─ 阶段 15：AI 助理 + 看板联动（v2.11.4）
+    └─ T-3011 看板已完成列随 AI 助理开关自动隐藏 + 输入框自动变高 + 回复 Markdown 渲染 + 复制按钮 ✅
 ```
 
 ---
@@ -3377,6 +3386,60 @@
   - **文档**：
     - `docs/TASKS.md` 本节（T-2043）
 
+- **T-2044 取消 NSIS 自动改 PATH + 设置页「CLI 工具」手动启用说明** ✅
+  - **状态**：已完成
+  - **需求**：
+    1. 用户事故报告：v2.10.0 NSIS 安装器把机器级 PATH 改成了 `"$0;F:\Program Files\Vada\cli"`，其他系统级程序全部不可用（"我要哭了"）
+    2. 用户决定："你不要自动添加到环境变量了，让用户手动添加，我怕再出问题了"
+    3. 用户要求："在设置CLI中，告知用户如何启用cli功能"
+  - **修改文件**：
+    1. [src-tauri/windows/nsis-hooks.nsh](file:///d:/Code/Rust/Vada/src-tauri/windows/nsis-hooks.nsh)：
+       - 移除所有 PATH 读写相关宏（`ReadPath` / `WritePath` / `StrReplace` / `WordReplace`）+ `WM_SETTINGCHANGE` 广播
+       - NSIS 钩子只做两件事：`NSIS_HOOK_POSTINSTALL` 创建 `$INSTDIR\cli\vada.exe`，`NSIS_HOOK_POSTUNINSTALL` 删除 `cli\` 目录
+       - 卸载时不再触碰用户 PATH（避免误删）
+    2. [src-tauri/src/commands/util.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs)：
+       - 新增 `CliInfo` 结构（`cli_dir` / `cli_path` / `exists` / `main_path`）
+       - 新增 `cli_get_info` IPC 命令：通过 `std::env::current_exe()` 推算 CLI 路径（优先 `${main}/../cli/vada.exe` 兜底 `${main}/../vada-cli.exe`）
+    3. [src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs)：`invoke_handler` 注册 `commands::util::cli_get_info`
+    4. [src/components/features/settings/SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx)：
+       - 新增 "cli" 分类（Terminal 图标），位置：API 接入 与 AI 助理之间
+       - 11 个分类列表 + 类型联合更新
+    5. [src/components/features/settings/CLISection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/CLISection.tsx)（新增）：
+       - 调 `cli_get_info` IPC 拉 CLI 路径（5 秒 staleTime）
+       - 展示 CLI 目录 + 完整路径，每条旁有「复制」按钮
+       - 「在文件管理器中打开」按钮 → `util_open`
+       - 三种手动启用方式卡片（用户 PATH / 机器 PATH / 绝对路径）
+       - 验证步骤代码块（`vada --version` / `vada health`）
+       - 加载中 / IPC 失败 / 二进制缺失 三态显示
+    6. [src/components/features/settings/index.ts](file:///d:/Code/Rust/Vada/src/components/features/settings/index.ts)：导出 `CLISection`
+    7. [src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx)：导入 CLISection + 注册 `category === "cli"` 分支 + URL 参数映射加 `cli: "cli"`
+    8. [src/components/features/settings/__tests__/CLISection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/CLISection.test.tsx)（新增，14 个用例）：
+       - 渲染：标题 / 描述 / 测试标识
+       - 状态：CLI 已就绪 / 未找到 / 检测中 / IPC 失败
+       - 复制：clipboard API 成功 / clipboard 失败回退到 execCommand / 都失败
+       - 打开目录：util_open 成功 / 失败时 toast 错误
+       - 文档：3 种启用方式存在 + 绝对路径示例含 CLI 路径
+  - **验证**（完整 · 2026-07-22 12:35 全工具链恢复后）：
+    - `cargo check` ✅ 0 错误 0 警告（25.13s）
+    - `cargo test --lib` ✅ 349 通过 / 0 失败（0.24s）
+    - `pnpm tsc -b` ✅ 0 错误（4s）
+    - `pnpm test:run` ✅ **78 文件 / 1123 测试通过**（35.40s；含 CLISection 14 新增用例）
+    - `pnpm build` ✅ Vite 6.44s（dist 536 kB → 无变化）
+  - **踩坑笔记**（CLISection 测试）：
+    - jsdom 26+ 原生 Clipboard：`navigator.clipboard.writeText` 是 non-configurable native 方法
+    - `vi.spyOn` / `Object.defineProperty` 静默失败
+    - 唯一可靠方式：`vi.stubGlobal("navigator", { ...navigator, clipboard: stub })` 替换整个 navigator
+    - stubGlobal 必须在 `render()` 之前 + render 函数内重设（React render 触发 navigator getter 重新求值）
+    - vi.mock factory 用 `vi.hoisted` 提前定义可变对象
+  - **设计原则**：
+    - **零自动修改**：Vada 不再自动写任何系统环境变量 / 注册表
+    - **完全用户控制**：CLI 是否加入 PATH、何时加入、加入哪一级，全由用户决定
+    - **零事故原则**：如果做不到"绝对安全"，就选择"完全不碰"
+  - **文档**：
+    - `docs/ChangeLog.md` v2.11.3 新增条目
+    - `docs/CLI.md` §1.4.1 / §2.1 / §2.4 同步 v2.10.1 行为变更
+    - `docs/TASKS.md` 本节（T-2044）
+
 ### 测试统计
 
 - **T-2031 单元测试**：280 通过 / 0 失败
@@ -3619,18 +3682,116 @@
   - `pnpm tsc -b` 通过
   - `pnpm test:run` 1109/1109 通过（77 个 test file）
 
-### 阶段 12 验收清单
+### T-3009：AI 助理 v2.11.2 增强（新对话 Dialog + 修复历史不显示聊天记录） ✅
 
-- [x] AI 助理页面 **不再有独立的 224px 左侧列**
-- [x] 顶栏（36px 高度）集成：「▼ 当前会话标题」+ 「+ 新对话」 + 「清屏」
-- [x] 点「▼ 当前会话标题」展开 Popover 弹层显示所有会话
-- [x] 会话项可点击切换、右侧 ⋯ 弹出操作菜单（重命名 / 归档 / 删除）
-- [x] 新增客户端搜索框（按 title / last_user_preview 过滤）
-- [x] 新增「包含归档」开关 + 计数显示
-- [x] 重命名 / 删除改用 Dialog 弹窗
-- [x] 所有原有功能 100% 保留
-- [x] 聊天主区宽度 +188px
-- [x] `pnpm tauri build` 成功生成 `Vada_2.11.1_x64-setup.exe`
+- **状态**：✅ 已完成（2026-07-22）
+- **工时**：~30min
+- **前置依赖**：T-3008
+- **用户需求**：
+  1. 「AI 助理页面，新对话创建页面宽度需要和 AI 助理页面一致，新对话创建页面最右侧需要有一点点空格」
+  2. 「点击对话历史，需要显示之前对话的聊天记录」
+- **改动文件**：[src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)
+  - **需求 1**：顶栏"新对话"按钮改为点击打开 [Dialog](file:///d:/Code/Rust/Vada/src/components/ui/dialog.tsx) 弹窗
+    - 宽度：`w-[min(672px,calc(100vw-2rem))] sm:max-w-2xl`（跟 AI 助理页面视觉一致）
+    - 最右侧：`pr-1`（4px padding 留白）
+    - 内容：标题「创建新对话」+ 描述 + Input（autoFocus，Enter 提交）+ 取消/创建按钮
+    - 创建后自动切换到新对话 + 清空消息区
+  - **需求 2**：恢复 v2.11.0 的 useConversationMessages 同步逻辑（v2.11.1 改造时误删）
+    - 引入 [useConversationMessages](file:///d:/Code/Rust/Vada/src/hooks/useAiConversations.ts#L40-L57) hook
+    - 新增 useEffect：监听 `currentConversationId` 变化 → 从后端拉取 → 过滤 user/assistant/system → `setMessages` 到 store
+- **新增测试 ID**：`ai-new-conv-dialog` / `ai-new-conv-title` / `ai-new-conv-submit`
+- **验证**：
+  - `cargo check` 0 warning 0 error
+  - `cargo test --lib` 349/349 通过
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 1109/1109 通过
+
+### 阶段 13 验收清单
+
+- [x] **需求 1**：点"新对话"按钮打开全宽 Dialog（672px），含标题输入框，最右侧 padding 4px
+- [x] **需求 2**：点会话历史项后，聊天区自动加载并显示该会话的所有历史消息（修复 v2.11.1 回归 bug）
+- [x] 支持 Enter 提交、Esc 取消、自动聚焦
+- [x] `pnpm tauri build` 成功生成 `Vada_2.11.2_x64-setup.exe`
+
+---
+
+### T-3010：AI 助理 UI 清理 + 设置页 AI 助理分类（v2.11.3） ✅
+
+- **状态**：✅ 已完成（2026-07-22）
+- **工时**：~10min
+- **前置依赖**：T-3008, T-3009
+- **用户需求**：
+  1. 「AI 助理页面取消「本地优先 · 云端按需」」
+  2. 「设置页面中缺少 AI 助理相关设置」
+- **问题**：
+  - [AIAssistantPanelContent.tsx:248-250](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx#L248-L250) 顶栏显示「本地优先 · 云端按需」文字，视觉冗余
+  - [Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 路由中**没有挂载** `ai-assistant` 分类的渲染分支
+  - v2.11.0 [SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx) 已新增「AI 助理」侧边栏分类（11 个分类的第 11 个，Bot 图标）
+  - 表现：点击侧边栏「AI 助理」后右侧主内容区是空白
+- **改动文件**：
+  - [src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)：
+    - 删除顶栏 `<div>本地优先 · 云端按需</div>` 文字（line 248-250）
+  - [src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx)：
+    - imports 补上 `SoulSection`
+    - 主内容区补上 `{category === "ai-assistant" && <SoulSection />}`
+- **功能完整性**：
+  - [SoulSection](file:///d:/Code/Rust/Vada/src/components/features/settings/SoulSection.tsx) 提供 5 个 Tab：灵魂（SOUL.md）/ 行为（AGENTS.md）/ 用户（USER.md）/ 记忆 / 技能
+  - 用户可在此编辑 AI 人设、行为规则、用户信息、查看/管理长期记忆、查看/启用/禁用技能
+- **验证**：
+  - `cargo check` 0 warning 0 error
+  - `cargo test --lib` 349/349 通过
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+### 阶段 14 验收清单
+
+- [x] **需求 1**：AI 助理顶栏已移除「本地优先 · 云端按需」文字
+- [x] **需求 2**：设置页「AI 助理」分类可正常显示 [SoulSection](file:///d:/Code/Rust/Vada/src/components/features/settings/SoulSection.tsx)（5 Tab 灵魂/行为/用户/记忆/技能）
+- [x] 顶栏（36px 高度）现在更清爽：仅保留「▼ 当前会话标题」+ 「+ 新对话」+ 「清屏」三个核心控件
+- [x] `pnpm tauri build` 成功生成 `Vada_2.11.3_x64-setup.exe`
+
+---
+
+### T-3011：AI 助理 + 看板联动（v2.11.4） ✅
+
+- **状态**：✅ 已完成（2026-07-22）
+- **工时**：~1h
+- **前置依赖**：T-3010
+- **用户需求**：
+  1. 「任务台-看板，当用户打开 AI 助理页面时，隐藏看板中的已完成，当用户关闭 AI 助理页面时，显示看板中的已完成」
+  2. 「AI 助理下方的输入框大小，可以随输入内容多少自动变高，以适应内容显示」
+  3. 「AI 助理回复的内容需要可以一键复制，需要有个复制图标。回复内容默认是 Markdown 预览麻烦吗，不麻烦也实现下」
+- **改动文件**：
+  - [src/components/features/tasks/KanbanView.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/KanbanView.tsx)：
+    - 新增 `hideCompleted?: boolean` prop
+    - 在 `visibleColumns` 中过滤掉 `kind === "completed"` 的列
+  - [src/routes/Tasks.tsx](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx)：
+    - 联动 `useUIStore.aiPanelOpen` → 传 `hideCompleted={aiPanelOpen}` 给 KanbanView
+  - [src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)：
+    - 需求 2：`useLayoutEffect` + `inputRef` 监听 `input` 变化 → 动态计算 `scrollHeight` → 设置 height（40-200px）
+    - 需求 3：MessageBubble 改用 `<Markdown>` 渲染（仅 assistant 消息）+ 加 Copy 按钮（hover 显示，复制成功 1.5s 显示 ✓）
+  - [src/components/features/ai/Markdown.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/Markdown.tsx)（新建）：
+    - `marked` 解析 + `dompurify` 防 XSS
+    - 支持标题/段落/代码/列表/引用/链接/表格/水平线
+  - [src/styles/globals.css](file:///d:/Code/Rust/Vada/src/styles/globals.css)：
+    - 新增 `.markdown-body` 手写 minimal prose 样式（不引 typography 插件）
+- **复用现有依赖**：
+  - `marked`（[package.json](file:///d:/Code/Rust/Vada/package.json) 中已存在）
+  - `dompurify`（[package.json](file:///d:/Code/Rust/Vada/package.json) 中已存在）
+  - `useUIStore.aiPanelOpen`（[ui.ts](file:///d:/Code/Rust/Vada/src/stores/ui.ts) 中已存在）
+- **验证**：
+  - `cargo check` 0 warning 0 error
+  - `cargo test --lib` 349/349 通过
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+### 阶段 15 验收清单
+
+- [x] **需求 1**：打开 AI 助理 → 看板「已完成」列自动隐藏；关闭 AI 助理 → 自动恢复
+- [x] **需求 2**：AI 助理输入框随内容自动变高（40-200px），超过 200px 出现滚动条，发送后自动重置
+- [x] **需求 3-复制**：assistant 消息 hover 时显示复制图标，点击复制成功后变 ✓ 绿色对勾（1.5s）
+- [x] **需求 3-Markdown**：assistant 消息默认 Markdown 渲染（标题/代码/列表/引用/链接/表格/水平线）
+- [x] `pnpm tauri build` 成功生成 `Vada_2.11.4_x64-setup.exe`
 
 ---
 

@@ -61,7 +61,9 @@ Vada CLI 是一个随 Vada 主程序一起发布的**命令行客户端**（Taur
 
 ### 1.4 安装目录结构与二进制命名（v2.10.0+ 新约定）
 
-> ✅ **v2.10.0 重大变更**：NSIS 安装器采用 **`perMachine` 模式**（机器级安装），默认安装到 `C:\Program Files\Vada\`，自动把 CLI 放在 `cli/` 子目录并加入**机器级 PATH**，**用户**直接用 `vada`（短名）调用，**无需任何额外配置**（多用户机器也能共用 CLI）。
+> ✅ **v2.10.0 重大变更**：NSIS 安装器采用 **`perMachine` 模式**（机器级安装），默认安装到 `C:\Program Files\Vada\`，自动把 CLI 放在 `cli/` 子目录。
+>
+> 🚧 **v2.10.1 重要变更**：**取消自动修改 PATH**！v2.10.0 尝试自动把 `cli/` 加入系统 PATH，但 NSIS 宏参数有 bug 导致部分用户 PATH 被改坏（仅剩 `$0` 和 Vada cli 路径）。从 v2.10.1 起，**NSIS 安装器不再自动修改 PATH**，用户需要按 §1.4.1 手动启用 CLI。
 
 ```
 C:\Program Files\Vada\            ← perMachine 默认安装路径（v2.10.0+）
@@ -70,12 +72,12 @@ C:\Program Files\Vada\            ← perMachine 默认安装路径（v2.10.0+�
     └── vada.exe        # CLI（Tauri sidecar 重命名 + NSIS hook 复制）
 ```
 
-**关键设计**：
+**v2.10.1 关键设计**：
 
 - **perMachine 安装**：写到 `C:\Program Files\Vada\`（机器级，UAC 提权一次），所有用户都能用
-- **机器级 PATH**：NSIS 钩子把 `cli\` 目录加入 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment\Path`（系统级），`SetRegView 64` 访问 64 位注册表
-- **`${INSTALLMODE}` 条件判断**：NSIS 钩子通过 `${INSTALLMODE} == "perMachine"` 自动选择 HKLM；切回 `currentUser` 模式则自动改用 HKCU
-- **零额外步骤**：用户安装完即开箱即用 `vada --version` / `vada health`
+- **不自动修改 PATH**：安装器只创建 `cli\vada.exe`，**不**写入 `HKLM\...Environment\Path`
+- **零冲突**：主程序在安装根，CLI 在 `cli/` 子目录，互不覆盖
+- **用户完全可控**：CLI 是否加入 PATH、何时加入、加入机器级还是用户级，全由用户决定
 
 | 阶段 | 名称 | Windows 实际文件 |
 | --- | --- | --- |
@@ -85,10 +87,75 @@ C:\Program Files\Vada\            ← perMachine 默认安装路径（v2.10.0+�
 | 主程序安装后 | `Vada`（产品名） | `C:\...\Programs\Vada\vada.exe`（Windows FS 大小写不敏感） |
 | Cargo bin 名 | `vada-cli` | — |
 | CLI 编译产物 | `vada-cli` | `src-tauri/target/release/vada-cli.exe` |
-| CLI 安装后（NSIS 自动复制） | `vada`（短名） | `C:\...\Programs\Vada\cli\vada.exe` |
-| 用户调用 | `vada` | 由 PATH 解析到 `cli\vada.exe` |
+| CLI 安装后（NSIS 复制） | `vada` | `C:\...\Programs\Vada\cli\vada.exe` |
+| 用户调用 | `vada` | 用户手动加 PATH 后可省略 `cli\` 前缀 |
 
 > 💡 **为什么用 `cli/` 子目录而不是直接复制到安装根？** 直接在 `$INSTDIR` 下放 `vada.exe` 会与主程序冲突。`cli/` 子目录天然隔离，且容易加 PATH。
+
+### 1.4.1 如何手动启用 CLI（v2.10.1+ · 推荐方式）
+
+> v2.10.1 起，NSIS 安装器**不再自动修改 PATH**。以下是手动启用 CLI 的 3 种方式，按推荐顺序排列：
+
+#### 方式 1：添加到当前用户的 PATH（推荐 · 免管理员）
+
+**优点**：不需要管理员权限；只影响当前用户；容易撤销。
+
+**步骤**：
+1. `Win + R` → 输入 `sysdm.cpl` → 回车
+2. 切到「高级」选项卡 → 点「环境变量」
+3. 在「**用户变量**」列表里找到 `Path`（或 `PATH`），双击打开
+4. 点「新建」→ 输入 `C:\Program Files\Vada\cli`（或你实际安装的路径）
+5. 一路点「确定」保存
+6. **新打开一个终端**（让 PATH 生效）
+
+**验证**：
+```powershell
+vada --version    # 应输出 vada 2.10.1
+vada health       # 应输出 Vada 数据库可访问
+```
+
+#### 方式 2：添加到机器级 PATH（所有用户可用 · 需管理员）
+
+**优点**：所有 Windows 用户都能用 `vada`。
+**缺点**：需要管理员权限；卸载/修改需要管理员。
+
+**步骤**：
+1. `Win + R` → 输入 `sysdm.cpl` → 回车
+2. 切到「高级」选项卡 → 点「环境变量」
+3. 在「**系统变量**」列表里找到 `Path`，双击打开
+4. 点「新建」→ 输入 `C:\Program Files\Vada\cli`
+5. 一路点「确定」（中间会弹 UAC 确认）
+6. **新打开一个终端**
+
+#### 方式 3：用 PowerShell 脚本追加（开发/批量场景）
+
+**仓库自带脚本**：[scripts/fix-path.ps1](file:///d:/Code/Rust/Vada/scripts/fix-path.ps1)
+
+```powershell
+# 以管理员身份运行 PowerShell
+Set-ExecutionPolicy -Scope Process Bypass
+cd <仓库根目录>\scripts
+.\fix-path.ps1 -AddVadaCli     # 仅追加 Vada CLI（不破坏现有 PATH）
+```
+
+**高级用法**：
+```powershell
+.\fix-path.ps1 -Backup                        # 备份当前 PATH 到桌面
+.\fix-path.ps1 -RestoreDefault                # 恢复 Windows 11 默认 PATH
+.\fix-path.ps1 -RestoreDefault -AddVadaCli    # 恢复 + 追加 Vada CLI
+.\fix-path.ps1 -AddVadaCli -VadaCliPath "D:\Apps\Vada\cli"   # 自定义路径
+```
+
+#### 不启用 CLI（仅在 Vada 主程序里用）
+
+如果你只在 Vada 主程序里用，不需要 CLI，**完全不用动 PATH**。CLI 二进制仍在 `C:\Program Files\Vada\cli\vada.exe`，需要时可以用绝对路径调用：
+```powershell
+& "C:\Program Files\Vada\cli\vada.exe" health
+```
+
+#### 卸载时
+
+NSIS 卸载器会删除 `cli\vada.exe` 和 `cli/` 目录（Tauri 不感知这些文件，钩子负责清理）。**用户手动加到 PATH 的条目不会被自动移除**——这是设计：避免自动操作导致其他环境变量被误删。如需清理，按上面方式 1/2/3 移除对应条目即可。
 
 ### 1.5 多 bin 编译说明（v2.10.0 新增）
 
@@ -124,16 +191,20 @@ C:\Program Files\Vada\                ← perMachine 默认路径
     └── vada.exe        # CLI（NSIS 钩子从 vada-cli.exe 复制并改名）
 ```
 
-**PATH 自动配置**：安装时 NSIS 钩子（[src-tauri/windows/nsis-hooks.nsh](file:///d:/Code/Rust/Vada/src-tauri/windows/nsis-hooks.nsh)）自动把 `cli\` 目录加入**机器级 PATH**（`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment\Path`），并通过 `WM_SETTINGCHANGE` 广播让新进程立即生效。**所有用户**都能用 `vada`。
+**PATH 不再自动配置**（v2.10.1+）：NSIS 安装器**只**创建 `cli\vada.exe`，**不**修改 PATH 环境变量。CLI 是否可用、是否加入 PATH，由用户自己决定（详见 §1.4.1）。这样可以避免安装器误改系统环境变量导致其他程序不可用。
 
 **UAC 提权**：perMachine 安装需管理员权限，NSIS 启动时会弹 UAC 对话框；命令行安装用 `Run as Administrator` 或 `Start-Process -Verb RunAs`。
 
 **验证安装**：
 
 ```powershell
-# 新打开一个终端（让 PATH 生效）
+# 直接用绝对路径调用（不需要 PATH）
+& "C:\Program Files\Vada\cli\vada.exe" --version
+# vada 2.10.1
+
+# 如果已经按 §1.4.1 把 cli 目录加到 PATH，可以直接用：
 vada --version
-# vada 2.10.0
+# vada 2.10.1
 
 vada health
 # ✅ Vada 数据库可访问 ...
@@ -141,10 +212,10 @@ vada health
 
 > 💡 **命名对照**：
 > - 主程序：`Vada.exe` / `vada.exe`（Windows FS 大小写不敏感，productName "Vada" 仅影响**安装目录名**）
-> - CLI：`cli\vada.exe`（短名 `vada`，由 PATH 解析）
+> - CLI：`cli\vada.exe`（v2.10.1 不再自动加 PATH，需用户手动配置）
 > - **零冲突**：CLI 在子目录，主程序在根目录，互相不覆盖
 
-> 💡 **关于 currentUser 模式**：如果想给单个用户安装（不需 UAC）可改用 `installMode: "currentUser"`，NSIS 钩子会自动改写 `HKCU\Environment\Path`，无需修改钩子代码。
+> ⚠️ **v2.10.0 升级到 v2.10.1**：如果之前 v2.10.0 自动加的 PATH 条目还在，可保留也可手动删除（NSIS 卸载器不会动用户 PATH，避免误删）。
 
 ### 2.2 方式二：从源码构建（开发者）
 

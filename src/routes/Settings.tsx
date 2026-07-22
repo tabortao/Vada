@@ -1,11 +1,12 @@
 /**
- * 设置页面（v2.7.10 侧边栏化重构 + v2.8.0 默认页改为「个人资料」+ v2.9.0 新增「API 接入」）
+ * 设置页面（v2.7.10 侧边栏化重构 + v2.8.0 默认页改为「个人资料」+ v2.9.0 新增「API 接入」
+ *          + v2.10.1 新增「CLI 工具」+ v2.11.0 新增「AI 助理」）
  *
  * **布局**：flex 容器 → 左侧 200px 侧边栏（图标 + 文字 + active 高亮） + 右侧 ScrollArea 主内容区
  *
  * **状态**：useState<SettingsCategory>("personal")，无路由变化
  *
- * **9 个分类**（侧边栏导航）：
+ * **10 个分类**（侧边栏导航）：
  * 1. 个人资料（PersonalProfileSection）— v2.8.0 新增，默认
  * 2. 数据与备份（DataBackupSection）
  * 3. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
@@ -46,6 +47,8 @@ import {
   NotificationSection,
   AppearanceSection,
   ApiSection,
+  CLISection,
+  SoulSection,
 } from "@/components/features/settings";
 
 /**
@@ -63,6 +66,7 @@ const CATEGORY_FROM_URL: Record<string, SettingsCategory> = {
   notification: "notification",
   appearance: "appearance",
   api: "api",
+  cli: "cli",
 };
 
 function parseCategoryParam(s: string | null): SettingsCategory {
@@ -167,6 +171,9 @@ export function Settings() {
                 onChange={(api) => patch({ api })}
               />
             )}
+            {category === "cli" && <CLISection />}
+            {/* v2.11.3 T-3010：补上 AI 助理分类渲染（之前侧边栏有但路由未挂载 → 点击空白） */}
+            {category === "ai-assistant" && <SoulSection />}
           </div>
         </ScrollArea>
       </div>

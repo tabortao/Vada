@@ -5,6 +5,10 @@
 //! （plugin-shell 默认仅允许 http/https/mailto 等 URL 协议，
 //! 本地文件路径会被静默拒绝；改用原生进程命令直接打开）。
 
+use std::path::PathBuf;
+
+use serde::Serialize;
+
 use crate::utils::error::{AppError, CmdResult};
 
 /// 调用系统默认程序打开一个本地文件或目录。
@@ -47,4 +51,60 @@ pub async fn util_open(path: String) -> CmdResult<()> {
             .map_err(|e| AppError::Io(e))?;
     }
     Ok(())
+}
+
+/// v2.10.1：CLI 信息（用于设置页「CLI 工具」分类）
+///
+/// 返回 CLI 二进制的安装路径与状态，便于用户按路径手动加 PATH。
+///
+/// 字段：
+/// - `cli_dir`：CLI 所在目录（绝对路径；用于 `Path` 环境变量）
+/// - `cli_path`：CLI 完整路径（绝对路径；可直接双击或 `& "<path>"` 调用）
+/// - `exists`：CLI 二进制是否真实存在
+/// - `main_path`：主程序路径（用于诊断安装位置）
+#[derive(Debug, Serialize)]
+pub struct CliInfo {
+    pub cli_dir: String,
+    pub cli_path: String,
+    pub exists: bool,
+    pub main_path: String,
+}
+
+#[tauri::command]
+pub async fn cli_get_info() -> CmdResult<CliInfo> {
+    // v2.10.1：CLI 路径由主程序路径推算
+    // - 安装后：CLI 在 `${INSTDIR}/cli/vada.exe`
+    // - 开发模式：CLI 在 `${target_dir}/vada-cli.exe`（与主程序同目录，无 cli/）
+    let main_exe = std::env::current_exe().map_err(|e| AppError::Io(e))?;
+    let main_path = main_exe.to_string_lossy().to_string();
+
+    let cli_path: PathBuf = {
+        // 优先：main 同级的 `cli/vada.exe`（NSIS 安装结构）
+        let candidate = main_exe
+            .parent()
+            .map(|p| p.join("cli").join("vada.exe"))
+            .unwrap_or_else(|| PathBuf::from("cli/vada.exe"));
+        if candidate.exists() {
+            candidate
+        } else {
+            // 兜底：main 同级直接 `vada-cli.exe`（cargo build --bin vada-cli 默认位置）
+            main_exe
+                .parent()
+                .map(|p| p.join("vada-cli.exe"))
+                .unwrap_or_else(|| PathBuf::from("vada-cli.exe"))
+        }
+    };
+
+    let cli_dir = cli_path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let info = CliInfo {
+        cli_dir,
+        cli_path: cli_path.to_string_lossy().to_string(),
+        exists: cli_path.exists(),
+        main_path,
+    };
+    Ok(info)
 }
