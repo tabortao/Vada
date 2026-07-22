@@ -20,9 +20,13 @@ import {
   Settings as SettingsIcon,
   Plus,
   ChevronDown,
+  ChevronRight,
   MessageCirclePlus,
   Copy,
   Check,
+  ListTodo,
+  FileText,
+  Lightbulb,
 } from "lucide-react";
 import { call } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
@@ -39,6 +43,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAIStore } from "@/stores/feature";
+import { useUIStore } from "@/stores/ui";
 import { useSettings } from "@/hooks/useSettings";
 import { useTasks } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
@@ -65,6 +70,8 @@ export function AIAssistantPanelContent() {
   const { messages, loading, appendMessage, setLoading, clear, currentConversationId, setCurrentConversationId, setMessages } = useAIStore();
   const { data: projects = [] } = useProjects();
   const { data: tasks = [] } = useTasks();
+  // v2.11.6 T-3013：监听 AI 助理面板开关，让新对话 Dialog 居中时避开 320px 右侧面板
+  const aiPanelOpen = useUIStore((s) => s.aiPanelOpen);
   const [input, setInput] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   /** v2.11.2 T-3009：新建对话 Dialog 状态 */
@@ -335,24 +342,59 @@ export function AIAssistantPanelContent() {
         <ScrollArea className="flex-1">
           <div ref={scrollRef} className="space-y-3 p-3">
             {messages.length === 0 && (
-              <div className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                <Bot className="mx-auto mb-2 h-8 w-8 text-primary/50" />
-                <p className="font-medium text-foreground">你好，我是 Vada AI 助理</p>
-                <p className="mt-1">
-                  可问我项目、任务相关问题，或请求生成报告草稿。
-                </p>
+              <div className="flex h-full flex-col items-center justify-center px-6 py-8">
+                <Bot className="mb-3 h-10 w-10 text-primary/50" />
+                <p className="text-sm font-medium text-foreground">你好，我是 Vada AI 助理</p>
+                {/* v2.11.6 T-3013：3 个常用问题快捷按钮
+                 * - 点击后内容进入输入框（用户可继续完善或直接回车发送）
+                 * - 比纯文本提示更实用，符合主流 AI 助理 UX
+                 */}
+                <div className="mt-5 w-full max-w-md space-y-2">
+                  {[
+                    { icon: ListTodo, label: "列出本周到期任务", prompt: "列出本周到期的所有任务" },
+                    { icon: FileText, label: "生成本周工作周报", prompt: "基于本周完成的任务，生成本周工作周报" },
+                    { icon: Lightbulb, label: "梳理活跃项目进度", prompt: "梳理所有活跃项目的当前进度，并指出风险点" },
+                  ].map((q) => {
+                    const Icon = q.icon;
+                    return (
+                      <button
+                        key={q.label}
+                        type="button"
+                        data-testid={`ai-quick-q-${q.label}`}
+                        onClick={() => {
+                          setInput(q.prompt);
+                          // 光标定位到 prompt 末尾，方便继续输入
+                          requestAnimationFrame(() => {
+                            const el = inputRef.current;
+                            if (!el) return;
+                            el.focus();
+                            const pos = q.prompt.length;
+                            try {
+                              el.setSelectionRange(pos, pos);
+                            } catch {
+                              /* ignore */
+                            }
+                          });
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-left text-xs text-foreground transition-colors",
+                          "hover:border-primary/50 hover:bg-secondary",
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
+                        <span className="flex-1">{q.label}</span>
+                        <ChevronRight className="h-3 w-3 text-muted-foreground" />
+                      </button>
+                    );
+                  })}
+                </div>
                 {!hasActiveProvider && (
-                  <Button asChild variant="outline" size="sm" className="mt-3">
+                  <Button asChild variant="outline" size="sm" className="mt-5">
                     <Link to="/settings?category=ai">
                       <SettingsIcon className="mr-1 h-3 w-3" />
                       前往配置
                     </Link>
                   </Button>
-                )}
-                {conversations.length > 0 && (
-                  <p className="mt-3 text-[10px] text-muted-foreground/70">
-                    或点上方「▼ 当前标题」切换历史对话
-                  </p>
                 )}
               </div>
             )}
@@ -427,6 +469,14 @@ export function AIAssistantPanelContent() {
         <DialogContent
           className="w-[min(672px,calc(100vw-2rem))] pr-1 sm:max-w-2xl"
           data-testid="ai-new-conv-dialog"
+          // v2.11.6 T-3013：AI 助理面板打开时，让 Dialog 居中位置避开右侧 320px 面板
+          // 用 inline style 覆盖 radix 默认的 left:[50%] + translate-x-[-50%]
+          // - AI 面板开启：left: calc(50% - 168px)，translate(-50%, -50%)，整体左移 336px
+          // - AI 面板关闭：left: 50%，translate(-50%, -50%)，viewport 中央
+          style={{
+            left: aiPanelOpen ? "calc(50% - 168px)" : "50%",
+            transform: "translate(-50%, -50%)",
+          }}
         >
           <DialogHeader>
             <DialogTitle>创建新对话</DialogTitle>

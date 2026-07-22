@@ -71,6 +71,41 @@
 
 ---
 
+## [2.11.6] - 2026-07-22
+
+### 修复（Fixed）
+
+- **新对话 Dialog 居中位置被 AI 助理面板遮挡**（T-3013）：
+  - 修复 [AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx) DialogContent 居中位置
+  - 原因：Dialog 默认 `left:[50%]` + `translate-x-[-50%]` 居中于 viewport，但 AI 助理面板（320px）位于屏幕右侧，导致 Dialog 视觉上"贴右"
+  - 修复：用 inline style 动态偏移居中位置
+    - AI 面板开启：`left: calc(50% - 168px)`（整体左移 336px，避开右侧 320px 面板 + 8px 间距 + 自身 50% 8px）
+    - AI 面板关闭：`left: 50%`（viewport 中央）
+  - 用 inline style 覆盖 radix 默认的 `translate-x-[-50%]`
+
+### 改进（Changed）
+
+- **AI 助理空态：增加 3 个常用问题快捷按钮**（T-3013）：
+  - 替换 v2.11.5 中的"可问我项目、任务相关问题..."纯文本提示
+  - 改为 3 个一键填充按钮（点击后内容进入输入框 + 光标定位到末尾）：
+    1. 📋 **列出本周到期任务** → 提示语「列出本周到期的所有任务」
+    2. 📄 **生成本周工作周报** → 提示语「基于本周完成的任务，生成本周工作周报」
+    3. 💡 **梳理活跃项目进度** → 提示语「梳理所有活跃项目的当前进度，并指出风险点」
+  - 按钮样式：带 border + hover 高亮，符合主流 AI 助理 UX
+  - 删除「或点上方「▼ 当前标题」切换历史对话」副提示
+- **AI 助理空态：取消"可问我项目、任务相关问题..."纯文本**（T-3013）：
+  - 原因：纯文本描述信息密度低，改为 3 个快捷按钮更实用
+  - 保留"你好，我是 Vada AI 助理"主标题 + Bot icon
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 349/349 通过
+- `pnpm tsc -b` 通过
+- `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+---
+
 ## [2.11.5] - 2026-07-22
 
 ### 修复（Fixed）
@@ -97,6 +132,24 @@
 - **AI 助理发送按钮居中**（T-3012）：
   - 输入栏外层从 `items-end` 改为 `items-center`
   - 发送按钮在输入框垂直居中（更符合主流聊天应用的 UI 习惯）
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 349/349 通过
+- `pnpm tsc -b` 通过
+- `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+### 修复（Fixed，v2.11.5 重编译）
+
+- **AI 助理「/」技能面板 - 选中后光标未定位到 trigger 之后**（T-3012-fix）：
+  - 用户反馈：「输入/选择技能后，鼠标光标需要放到技能名称的后面，技能"/weekly"后面一个空格。然后是光标，这样方便使用」
+  - 原因：v2.11.5 初版的 `handleSelectSkill` 只调 `focus()`，未设置 `setSelectionRange`，光标位置在 textarea 末尾（即"末尾"而非"trigger + 空格之后"）
+  - 修复 [AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx#L228-L255)：
+    - 计算目标 cursor 位置 = `before.length + trigger.length + 1`（带空格）
+    - 在 `requestAnimationFrame` 中先 `focus()` 再 `setSelectionRange(cursorPos, cursorPos)`
+    - 用 `try/catch` 兜底部分浏览器的兼容问题
+  - 现在选中技能后，光标直接定位到 `/weekly `（斜杠命令 + 一个空格）之后，可立即继续输入
 
 ### 验证
 
