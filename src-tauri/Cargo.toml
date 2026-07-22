@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.11.6"
+version = "2.11.7"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -33,7 +33,7 @@ tauri-build = { version = "2", features = [] }
 # protocol-asset：启用 asset protocol，配合 tauri.conf.json 的
 # app.security.assetProtocol.scope= ["**"] 允许 convertFileSrc 读取任意本地路径
 # （如项目自定义目录 D:\Projects\...），用于附件图片缩略图预览
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-notification = "2"

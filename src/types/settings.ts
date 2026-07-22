@@ -46,6 +46,11 @@ export interface Settings {
   avatar_path: string | null;
   /** v2.9.0：RESTful API 接入配置 */
   api: ApiConfig;
+  /** T-3014 / v2.11.7：主窗口「关闭」按钮行为
+   * - "tray"：隐藏到系统托盘（默认）
+   * - "exit"：直接退出应用
+   */
+  close_action: "tray" | "exit";
 }
 
 export interface ApiToken {

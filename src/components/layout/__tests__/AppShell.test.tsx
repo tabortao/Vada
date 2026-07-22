@@ -15,6 +15,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { AppShell } from "../AppShell";
 
+// T-3014 / v2.11.7：AppShell 引入 WindowTitleBar，需要 mock Tauri webviewWindow API
+// （AppShell 测的是 keyboard / 渲染，不依赖真实窗口控制；mock 即可）
+vi.mock("@tauri-apps/api/webviewWindow", () => ({
+  getCurrentWebviewWindow: () => ({
+    minimize: vi.fn(),
+    toggleMaximize: vi.fn(),
+    close: vi.fn(),
+    isMaximized: vi.fn().mockResolvedValue(false),
+    onResized: vi.fn().mockResolvedValue(() => {}),
+  }),
+}));
+
 // v2.8.0：需要 QueryClientProvider 包裹（PrimaryNav / GlobalSearch 内部用 useSettings 等 hook）
 function renderWithProviders(ui: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

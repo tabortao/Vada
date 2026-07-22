@@ -10,6 +10,7 @@ mod api;
 mod backup;
 mod commands;
 mod db;
+mod plugins;
 mod services;
 mod utils;
 
@@ -39,6 +40,12 @@ pub struct AppState {
     /// 前端 UI 不刷新。`task:updated` 事件可被 App.tsx 监听并 invalidate TanStack Query。
     /// 必须用 AppHandle 而不是 EventName 字符串以保证事件名常量化和未来可扩展。
     pub app: AppHandle,
+    /// T-3014 / v2.11.7：缓存主窗口「关闭」按钮行为（"tray" | "exit"）
+    ///
+    /// - 在 setup 末尾从 settings 同步读一次初始化（默认 "tray"）
+    /// - 用户切换设置时由 [`commands::settings::settings_update`] 回调刷新
+    /// - 窗口 `CloseRequested` 事件用此缓存做 O(1) 决策，避免在窗口事件里 await DB
+    pub close_action: Arc<std::sync::RwLock<String>>,
 }
 
 /// 解析快捷键字符串为 `Shortcut`（v2.7.0 / T-1100）
@@ -179,6 +186,10 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_shell::init())
+        // T-3014 / v2.11.7：系统托盘插件（自定义关闭行为 + 托盘菜单）
+        // - 注册在 setup 阶段之前，确保 setup 内可访问 `app.tray_by_id("main-tray")`
+        // - close_action 由 `AppState.close_action` 缓存驱动，O(1) 决策
+        .plugin(plugins::system_tray::init())
         // v2.7.0 / T-1100：全局快捷键插件（捕获 Alt+F 等系统级组合键）
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -258,13 +269,26 @@ pub fn run() {
             app.manage(AppState {
                 db: pool.clone(),
                 sea: Arc::new(sea),
-                settings: settings_service,
+                settings: settings_service.clone(),
                 data_dir: data_dir.clone(),
                 // v2.7.6 / T-1100：picker 改为前端内联下拉，移除 PickerState
                 // v2.9.0：初始化为 None；下面根据 settings.api.enabled 决定是否启动
                 api_server: Arc::new(tokio::sync::Mutex::new(None)),
                 // v2.9.1：传入 AppHandle 让 API 写操作可 emit 事件
                 app: app.handle().clone(),
+                // T-3014 / v2.11.7：从 settings 同步读 close_action（默认 "tray"）
+                // 用 RwLock 让 commands::settings::settings_update 可热更新
+                close_action: Arc::new(std::sync::RwLock::new(
+                    tauri::async_runtime::block_on(async {
+                        // setup 阶段可能 settings 还没 bootstrap 完成，
+                        // 用 .unwrap_or_else 返回默认 "tray"，避免 panic
+                        settings_service
+                            .get()
+                            .await
+                            .map(|s| s.close_action)
+                            .unwrap_or_else(|_| "tray".to_string())
+                    }),
+                )),
             });
 
             tracing::info!("Vada 启动完成 - 数据目录: {}", data_dir.display());

@@ -122,6 +122,8 @@ const DEFAULT_SETTINGS: SettingsType = {
     bind: "127.0.0.1",
     tokens: [],
   },
+  // T-3014 / v2.11.7：关闭窗口行为（测试中不验证，仅补字段以通过类型检查）
+  close_action: "tray",
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

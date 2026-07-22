@@ -6,6 +6,60 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段。
 ---
 
+## [2.11.7] - 2026-07-22
+
+### 新增（Added）
+
+- **自定义窗口标题栏 + 系统托盘**（T-3014）：
+  - **自绘标题栏** [WindowTitleBar.tsx](file:///d:/Code/Rust/Vada/src/components/layout/WindowTitleBar.tsx)：
+    - 36px 高，左侧拖拽区（`data-tauri-drag-region`）含 Vada Logo + 标题
+    - 右侧 3 个控制按钮：最小化 / 最大化切换 / 关闭
+    - `isMaximized` 通过 `appWindow.onResized` 实时同步，按钮图标自动切换（Maximize2 / Minimize2）
+    - 颜色全部走 CSS 变量（`--card` / `--border` / `--muted-foreground`），亮/暗主题自动适配
+    - 关闭按钮由 Rust 端拦截 `CloseRequested` 事件（见下）
+  - **系统托盘插件** [system_tray.rs](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs)：
+    - 启动时自动创建托盘图标（`id = "main-tray"`），复用 `app.default_window_icon()`
+    - 托盘菜单：「显示主窗口」+ 分隔线 +「退出」
+    - **左键单击 = 显示主窗口**（`show()` + `unminimize()` + `set_focus()`）
+    - **右键 = 弹菜单**；选「退出」调 `app.exit(0)`
+    - `on_window_event(CloseRequested)` 拦截主窗口关闭：
+      - `close_action == "tray"` → `window.hide()` + `api.prevent_close()`（默认行为）
+      - `close_action == "exit"` → 不拦截，进程退出
+  - **关闭行为配置**：
+    - [settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs#L160-L170) 新增 `close_action: String` 字段（serde 默认 `"tray"`）
+    - [AppState](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs#L43-L48) 缓存 `close_action: Arc<RwLock<String>>` 让 close 事件做 O(1) 决策
+    - [settings_update](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs#L43-L65) 在用户切换时对比新旧值，差异时刷新缓存，变更立即生效
+  - **设置 UI**（v2.11.7 新增）：
+    - [AppearanceSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/AppearanceSection.tsx#L131-L174) 新增「关闭窗口行为」分组（2 个 radio 卡片）
+  - **窗口配置**：
+    - [tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) 主窗口 `decorations: false`（隐藏 OS 标题栏）+ `visible: true`
+  - **Cargo 依赖**：
+    - [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) `tauri` features 增加 `tray-icon`
+  - **权限**：
+    - [default.json](file:///d:/Code/Rust/Vada/src-tauri/capabilities/default.json) 补全 8 个 window 相关权限（minimize / toggle-maximize / is-maximized / unmaximize / unminimize / show / hide / set-focus / close / start-dragging）
+  - **测试**：
+    - Rust：[system_tray.rs tests](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs#L161-L196)（6 个纯函数单测：tray / exit / 大小写 / 未知值 / 空 / 前后空白）
+    - Rust：[commands/settings.rs tests](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs#L393-L405)（2 个 close_action serde default 单测）
+    - 前端：[WindowTitleBar.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/WindowTitleBar.test.tsx)（9 个用例）
+    - 前端：[Settings.hotkey.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/Settings.hotkey.test.tsx) DEFAULT_SETTINGS 补 `close_action: "tray"`
+
+### 设计要点
+
+- **缓存驱动决策**：`AppState.close_action` 用 `Arc<RwLock<String>>` 缓存；close 事件中无法 `await` DB，缓存保证 O(1) 决策
+- **默认保守**：`resolve_close_action` 未知值 / 空串 / 空白都兜底为 `Tray`（绝不误退）
+- **设置变更实时生效**：`settings_update` 在写库后对比新旧值，差异时刷新缓存（无需重启）
+- **不引入 `tauri-plugin-single-instance`**：Vada 已用 WAL+busy_timeout 处理多进程并发
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 全部通过（+8 个新增单测：6 system_tray + 2 close_action serde）
+- `pnpm tsc -b` 0 error
+- `pnpm test:run` 全部通过（+9 个 WindowTitleBar 用例）
+- `pnpm build` 0 error
+
+---
+
 ## [2.11.3] - 2026-07-22
 
 ### 修复（Fixed）

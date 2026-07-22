@@ -40,7 +40,28 @@ pub async fn settings_update(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> CmdResult<Settings> {
-    state.settings.update(settings).await
+    // T-3014 / v2.11.7：先取出旧值，更新后再对比 close_action
+    // 若发生变化 → 同步刷新 AppState.close_action 缓存，让 close 事件立即生效
+    let old_close_action = state
+        .close_action
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| "tray".to_string());
+
+    let updated = state.settings.update(settings).await?;
+
+    if updated.close_action != old_close_action {
+        if let Ok(mut guard) = state.close_action.write() {
+            *guard = updated.close_action.clone();
+        }
+        tracing::info!(
+            "settings_update: close_action {} -> {}",
+            old_close_action,
+            updated.close_action
+        );
+    }
+
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -363,5 +384,23 @@ mod tests {
         assert_eq!(s.api.port, 1421);
         assert_eq!(s.api.bind, "127.0.0.1");
         assert!(s.api.tokens.is_empty());
+    }
+
+    // =================================================================
+    // T-3014 / v2.11.7：close_action 字段 serde 默认值
+    // =================================================================
+
+    #[test]
+    fn close_action_serde_default_is_tray() {
+        // 旧 settings JSON 缺 close_action 字段 → 自动 fallback 到 "tray"
+        let legacy = "{\"data_dir\":\"D:/VadaData\",\"ai_providers\":[],\"active_ai\":null,\"ai_privacy_mode\":false,\"report_schedule\":{\"weekly_cron\":\"\",\"monthly_cron\":\"\"},\"report_templates\":{\"weekly\":\"\",\"monthly\":\"\",\"yearly\":\"\"},\"theme\":\"dark\",\"accent_color\":\"#5B5BD6\",\"notification_enabled\":true,\"auto_backup\":{\"enabled\":false,\"cron\":\"\",\"keep_count\":7},\"pomodoro_default_minutes\":25}";
+        let s: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(s.close_action, "tray");
+    }
+
+    #[test]
+    fn close_action_default_impl_is_tray() {
+        let s = Settings::default();
+        assert_eq!(s.close_action, "tray");
     }
 }

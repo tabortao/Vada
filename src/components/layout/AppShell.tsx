@@ -2,6 +2,7 @@ import { useEffect, ReactNode } from "react";
 import { PrimaryNav } from "./PrimaryNav";
 import { SecondaryPanel } from "./SecondaryPanel";
 import { AIAssistantPanel } from "./AIAssistantPanel";
+import { WindowTitleBar } from "./WindowTitleBar";
 import { GlobalSearch } from "@/components/features/search/GlobalSearch";
 import { useUIStore } from "@/stores/ui";
 import { useProjects } from "@/hooks/useProjects";
@@ -59,7 +60,11 @@ export function AppShell({ secondary, ai, children }: AppShellProps) {
         <SecondaryPanel isOpen={secondaryPanelOpen}>{secondary}</SecondaryPanel>
       )}
       <main className="relative flex flex-1 flex-col overflow-hidden">
-        {children}
+        {/* T-3014 / v2.11.7：自绘窗口标题栏（min/max/close + 托盘） */}
+        <WindowTitleBar title="Vada" />
+        <div className="relative flex flex-1 flex-col overflow-hidden">
+          {children}
+        </div>
       </main>
       <AIAssistantPanel>{ai}</AIAssistantPanel>
 

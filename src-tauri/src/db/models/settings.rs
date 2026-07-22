@@ -157,6 +157,16 @@ pub struct Settings {
     /// 默认 disabled；启用后会在 bind:port 上启动 axum HTTP 服务
     #[serde(default)]
     pub api: ApiConfig,
+    /// T-3014 / v2.11.7：主窗口「关闭」按钮行为
+    /// - `"tray"`：隐藏窗口到系统托盘（默认）
+    /// - `"exit"`：直接退出整个应用
+    /// 持久化到 settings 表；用户切换时由 `commands::settings::settings_update` 刷新 `AppState` 缓存
+    #[serde(default = "default_close_action")]
+    pub close_action: String,
+}
+
+fn default_close_action() -> String {
+    "tray".to_string()
 }
 
 impl Default for Settings {
@@ -195,6 +205,8 @@ impl Default for Settings {
                 bind: "127.0.0.1".to_string(),
                 tokens: vec![],
             },
+            // T-3014 / v2.11.7：默认隐藏到托盘（用户可切换为"直接退出"）
+            close_action: "tray".to_string(),
         }
     }
 }

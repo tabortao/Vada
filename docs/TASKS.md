@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-22（v2.11.6 新对话 Dialog 避开 AI 面板 + 3 个常用问题快捷按钮 + 取消提示文字）
+> 上次更新：2026-07-22（v2.11.7 自定义窗口控制 + 系统托盘）
 
 ---
 
@@ -114,6 +114,9 @@
 
 └─ 阶段 17：AI 助理 Dialog 偏移 + 空态快捷问题（v2.11.6）
     └─ T-3013 新对话 Dialog 避开 AI 助理面板 + 增加 3 个常用问题快捷按钮 + 取消提示文字 ✅
+
+└─ 阶段 18：自定义窗口控制 + 系统托盘（v2.11.7）
+    └─ T-3014 自绘标题栏（min/max/close）+ 系统托盘（show/quit）+ 关闭行为可配置 ✅
 ```
 
 ---
@@ -3872,6 +3875,57 @@
 - [x] **需求 2**：AI 助理空态显示 3 个常用问题快捷按钮（任务/周报/项目进度），点击后内容进入输入框 + 光标定位末尾
 - [x] **需求 3**：删除「可问我项目、任务相关问题...」+「或点上方「▼ 当前标题」切换历史对话」纯文本
 - [x] `pnpm tauri build` 成功生成 `Vada_2.11.6_x64-setup.exe`
+
+### T-3014：自定义窗口控制 + 系统托盘（v2.11.7） ✅
+
+- **状态**：✅ 已完成（2026-07-22）
+- **版本**：v2.11.7
+- **工时**：~1.5 h
+- **目标**：参考 [docs/Reference/tauri-app-template](file:///d:/Code/Rust/Vada/docs/Reference) 实现
+  1. 完全自定义窗口标题栏（min / max / close）
+  2. 系统托盘（左键显示主页面 / 右键菜单「显示主窗口」+「退出」）
+  3. 关闭按钮行为可配置（默认隐藏到托盘）
+- **关键产出**：
+  - 后端：[plugins/system_tray.rs](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs)（托盘 + 拦截 + 6 单测）
+  - 后端：[plugins/mod.rs](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/mod.rs)（新建模块）
+  - 后端：[Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 加 `tray-icon` feature + 版本 2.11.7
+  - 后端：[lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) `AppState.close_action` 缓存 + 插件注册
+  - 后端：[db/models/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) `close_action` 字段
+  - 后端：[commands/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs) 设置变更刷新缓存
+  - 前端：[WindowTitleBar.tsx](file:///d:/Code/Rust/Vada/src/components/layout/WindowTitleBar.tsx) 自绘标题栏
+  - 前端：[AppShell.tsx](file:///d:/Code/Rust/Vada/src/components/layout/AppShell.tsx) 集成标题栏
+  - 前端：[AppearanceSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/AppearanceSection.tsx) 关闭窗口行为 radio
+  - 前端：[Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 传递 closeAction props
+  - 前端：[types/settings.ts](file:///d:/Code/Rust/Vada/src/types/settings.ts) `close_action` 类型
+  - 配置：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) `decorations: false`
+  - 权限：[default.json](file:///d:/Code/Rust/Vada/src-tauri/capabilities/default.json) 8 个 window 权限
+- **测试**：
+  - Rust：`cargo test --lib system_tray` → 6 通过（resolve_close_action 全分支：tray / exit / 大小写 / 未知值 / 空 / 前后空白）
+  - Rust：`cargo test --lib close_action` → 2 通过（serde default + Default impl）
+  - 前端：`pnpm test:run WindowTitleBar` → 9 通过（渲染 / 拖拽区 / 3 按钮交互 / isMaximized 状态 / 卸载清理 / rightSlot / 无 title）
+  - 前端：`pnpm test:run Settings.hotkey` → 通过（DEFAULT_SETTINGS 补 `close_action: "tray"`）
+- **设计决策**：
+  - D1：`close_action` 缓存到 `AppState`，避免在 close 事件里 await DB（O(1) 决策）
+  - D2：`resolve_close_action` 未知值兜底 `Tray`（保守·绝不误退）
+  - D3：托盘菜单沿用模板「显示主窗口 / 退出」
+  - D4：左键 = 显示主页面（用户明确）
+  - D5：不引入 `tauri-plugin-single-instance`（Vada 已用 WAL 处理并发）
+  - D6：版本号 PATCH 升级（仅 UI 行为增强，不破坏 API）
+- **验证**：
+  - `cargo check` 0 error 0 warning
+  - `cargo test --lib` 全通过（349 → 含 +8 新单测）
+  - `pnpm tsc -b` 0 error
+  - `pnpm test:run` 全通过（1123 → 含 +9 WindowTitleBar 新用例）
+  - `pnpm build` 0 error
+
+### 阶段 18 验收清单
+
+- [x] **需求 1**：主窗口标题栏完全自定义（`decorations: false` + `WindowTitleBar` 自绘）
+- [x] **需求 2**：三个控制按钮（min / max / close）正常工作
+- [x] **需求 3**：系统托盘启动时创建，左键 = 显示主窗口
+- [x] **需求 4**：托盘右键菜单包含「显示主窗口」+「退出」
+- [x] **需求 5**：默认关闭行为 = 隐藏到托盘；可在设置中切换为「直接退出」
+- [x] **需求 6**：设置变更实时生效（Rust `settings_update` 刷新 `AppState.close_action` 缓存）
 
 ---
 

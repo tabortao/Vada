@@ -158,13 +158,16 @@ export function Settings() {
               />
             )}
             {category === "appearance" && (
-              <AppearanceSection
-                theme={theme}
-                onThemeChange={setTheme}
-                accentColor={settings.accent_color}
-                onAccentChange={(v) => patch({ accent_color: v })}
-              />
-            )}
+                <AppearanceSection
+                  theme={theme}
+                  onThemeChange={setTheme}
+                  accentColor={settings.accent_color}
+                  onAccentChange={(v) => patch({ accent_color: v })}
+                  // T-3014 / v2.11.7：关闭窗口行为
+                  closeAction={settings.close_action}
+                  onCloseActionChange={(v) => patch({ close_action: v })}
+                />
+              )}
             {category === "api" && (
               <ApiSection
                 api={settings.api}
