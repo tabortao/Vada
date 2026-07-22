@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-22（v2.11.4 看板已完成列随 AI 开关自动隐藏 + 输入框自动变高 + 回复 Markdown 渲染 + 复制按钮）
+> 上次更新：2026-07-22（v2.11.5 修复输入框空态高度 +「/」触发技能命令面板 + 发送按钮居中）
 
 ---
 
@@ -108,6 +108,9 @@
 
 └─ 阶段 15：AI 助理 + 看板联动（v2.11.4）
     └─ T-3011 看板已完成列随 AI 助理开关自动隐藏 + 输入框自动变高 + 回复 Markdown 渲染 + 复制按钮 ✅
+
+└─ 阶段 16：AI 助理输入框 + 技能命令面板（v2.11.5）
+    └─ T-3012 修复输入框空态高度 +「/」触发技能命令面板（类似 Trae IDE）+ 发送按钮居中 ✅
 ```
 
 ---
@@ -3792,6 +3795,44 @@
 - [x] **需求 3-复制**：assistant 消息 hover 时显示复制图标，点击复制成功后变 ✓ 绿色对勾（1.5s）
 - [x] **需求 3-Markdown**：assistant 消息默认 Markdown 渲染（标题/代码/列表/引用/链接/表格/水平线）
 - [x] `pnpm tauri build` 成功生成 `Vada_2.11.4_x64-setup.exe`
+
+---
+
+### T-3012：AI 助理输入框 + 技能命令面板（v2.11.5） ✅
+
+- **状态**：✅ 已完成（2026-07-22）
+- **工时**：~40min
+- **前置依赖**：T-3011
+- **用户需求**：
+  1. 「AI 助理输入框没有输入任何内容时，高度还是保持之前那样，现在怎么输入高度偏大了」
+  2. 「输入/时，需要可以弹出已安装的 skill 供用户选择，类似 trae 的输入框那样」
+  3. 「右侧的发送按钮要位于输入框的居中位置」
+- **改动文件**：
+  - [src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)：
+    - 修复 `useLayoutEffect`：input === "" 时**强制**设 `height = 40px`（不走 scrollHeight 计算）
+    - 输入栏外层 `items-end` → `items-center`（发送按钮居中）
+    - 输入栏外层加 `relative`，内嵌 `<SkillCommandPalette />`
+    - 新增 `handleSelectSkill(trigger)`：替换 input 中 `/xxx` 段为完整 trigger + 空格
+  - [src/components/features/ai/SkillCommandPalette.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/SkillCommandPalette.tsx)（新建）：
+    - 复用 [SkillMeta](file:///d:/Code/Rust/Vada/src/types/ai.ts#L94-L105) 类型
+    - 解析 input 文本：最后一个 `/` 前是空白/开头 → 触发面板
+    - 模糊匹配：trigger / name / description 任意字段子串（不区分大小写）
+    - 键盘交互：↑↓ 循环切换 / Esc 关闭（同时移除 `/xxx` 段）
+    - 列表项：trigger + name + description + 系统徽章
+- **复用现有后端 IPC**：
+  - `ai_skill_list` 返回 [SkillMeta](file:///d:/Code/Rust/Vada/src/types/ai.ts#L94-L105)[]（含 id / trigger / name / description / enabled）
+- **验证**：
+  - `cargo check` 0 warning 0 error
+  - `cargo test --lib` 349/349 通过
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+### 阶段 16 验收清单
+
+- [x] **需求 1**：AI 助理输入框空态时强制 40px，不再有"偏大"问题
+- [x] **需求 2**：输入 `/` 弹出技能命令面板（浮在输入栏上方），支持模糊搜索 + 上下选择 + Enter 插入
+- [x] **需求 3**：发送按钮位于输入框垂直居中
+- [x] `pnpm tauri build` 成功生成 `Vada_2.11.5_x64-setup.exe`
 
 ---
 

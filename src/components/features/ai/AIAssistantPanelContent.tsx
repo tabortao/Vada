@@ -47,6 +47,7 @@ import { Link } from "react-router-dom";
 import { cn } from "@/lib/cn";
 import { AIConversationList } from "./AIConversationList";
 import { Markdown } from "./Markdown";
+import { SkillCommandPalette } from "./SkillCommandPalette";
 import {
   useConversations,
   useCreateConversation,
@@ -114,15 +115,25 @@ export function AIAssistantPanelContent() {
   /**
    * v2.11.4 T-3011：输入框自动变高
    * - 最小 40px（单行），最大 200px（超过则滚动条）
+   * - v2.11.5 T-3012：input 为空时强制设 40px（解决浏览器默认 scrollHeight
+   *   在 rows={1} + padding 下略大于 40px 的问题）
    * - 用 useLayoutEffect 在 DOM 更新后立即计算 scrollHeight（避免闪烁）
-   * - 重置时（如发送后）需手动调用 resetInputHeight
    */
+  const MIN_INPUT_HEIGHT = 40;
+  const MAX_INPUT_HEIGHT = 200;
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    if (input === "") {
+      // 空态：强制 40px（不受浏览器 scrollHeight 计算影响）
+      el.style.height = `${MIN_INPUT_HEIGHT}px`;
+      el.style.overflowY = "hidden";
+      return;
+    }
     el.style.height = "auto";
-    const next = Math.min(Math.max(el.scrollHeight, 40), 200);
+    const next = Math.min(Math.max(el.scrollHeight, MIN_INPUT_HEIGHT), MAX_INPUT_HEIGHT);
     el.style.height = `${next}px`;
+    el.style.overflowY = next >= MAX_INPUT_HEIGHT ? "auto" : "hidden";
   }, [input]);
 
   async function handleSend() {
@@ -212,6 +223,35 @@ export function AIAssistantPanelContent() {
       e.preventDefault();
       handleSend();
     }
+  }
+
+  /**
+   * v2.11.5 T-3012：从技能面板选中一个 trigger
+   * - 替换 input 中最后一个 `/xxx` 段为完整的 trigger + 一个空格
+   * - 例如：input = "帮我 /wee" + 选中 /weekly → input = "帮我 /weekly "
+   *
+   * v2.11.5 T-3012-fix：选中后光标必须定位到 trigger + 空格**之后**，
+   *   方便用户直接继续输入。React 受控 input 的 setInput 是异步的，
+   *   需用 requestAnimationFrame 等待 DOM 同步后再 setSelectionRange。
+   */
+  function handleSelectSkill(trigger: string) {
+    const lastSlash = input.lastIndexOf("/");
+    if (lastSlash < 0) return;
+    const before = input.slice(0, lastSlash);
+    const newValue = before + trigger + " ";
+    const cursorPos = newValue.length; // 末尾（trigger + 空格之后）
+    setInput(newValue);
+    // 等 React 把新 value 同步到 DOM，再 focus + 设置光标位置
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      try {
+        el.setSelectionRange(cursorPos, cursorPos);
+      } catch {
+        // 部分浏览器在 textarea 受控情况下可能抛错，忽略
+      }
+    });
   }
 
   /**
@@ -337,19 +377,21 @@ export function AIAssistantPanelContent() {
         </ScrollArea>
 
         {/* 输入栏 */}
-        <div className="flex-shrink-0 border-t border-border p-2">
-          <div className="flex items-end gap-2">
+        {/* v2.11.5 T-3012：relative 让 SkillCommandPalette 绝对定位到上方 */}
+        <div className="relative flex-shrink-0 border-t border-border p-2">
+          {/* v2.11.5 T-3012：发送按钮位于输入框居中（items-center） */}
+          <div className="flex items-center gap-2">
             <Textarea
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="输入消息，回车发送，Shift+Enter 换行"
+              placeholder="输入消息，回车发送，Shift+Enter 换行。输入 / 选择技能"
               // v2.11.4 T-3011：自动变高（min/max 由 useLayoutEffect 控制）
+              // v2.11.5 T-3012：空态强制 40px，overflow-y 由 useLayoutEffect 控制
               // - 取消 min-h-[40px] 固定值，避免与动态 height 冲突
               // - rows={1} 仅作为初始 SSR 占位
-              // - overflow-y-auto 让超过 200px 时出现滚动条
-              className="flex-1 resize-none overflow-y-auto text-xs"
+              className="flex-1 resize-none text-xs"
               rows={1}
               disabled={loading}
               data-testid="ai-input"
@@ -358,12 +400,25 @@ export function AIAssistantPanelContent() {
               size="icon"
               onClick={handleSend}
               disabled={!input.trim() || loading}
-              className="h-8 w-8"
+              className="h-8 w-8 flex-shrink-0"
               title="发送"
             >
               <Send className="h-3.5 w-3.5" />
             </Button>
           </div>
+          {/* v2.11.5 T-3012：「/」触发技能命令面板（类似 Trae IDE） */}
+          <SkillCommandPalette
+            input={input}
+            onSelect={handleSelectSkill}
+            onClose={() => {
+              // 用户 Esc 关闭时：移除 `/xxx` 段
+              const lastSlash = input.lastIndexOf("/");
+              if (lastSlash >= 0) {
+                const before = input.slice(0, lastSlash);
+                setInput(before);
+              }
+            }}
+          />
         </div>
       </div>
 

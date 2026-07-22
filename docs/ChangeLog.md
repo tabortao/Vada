@@ -71,6 +71,42 @@
 
 ---
 
+## [2.11.5] - 2026-07-22
+
+### 修复（Fixed）
+
+- **AI 助理输入框空态高度异常**（T-3012）：
+  - 修复 [AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx) `useLayoutEffect` 中 v2.11.4 引入的"空态高度偏大"问题
+  - 原因：浏览器在 `rows={1}` + 默认 padding 下计算 `scrollHeight` 略大于 40px
+  - 修复：input === "" 时**强制**设 `height = 40px`（不走 scrollHeight 计算）
+
+### 新增（Added）
+
+- **AI 助理「/」触发技能命令面板**（T-3012，类似 Trae IDE）：
+  - 新建 [SkillCommandPalette.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/SkillCommandPalette.tsx) 组件
+  - **触发条件**：输入 `/`，且 `/` 前是空白或开头（避免匹配 URL 中的 `/`）
+  - **UI**：浮在输入栏上方 8px，最大高度 280px 滚动，列出已启用且匹配 query 的 skills
+  - **模糊匹配**：按 trigger / name / description 任意字段子串匹配（不区分大小写）
+  - **键盘交互**：
+    - `↑↓` 在候选间循环切换
+    - `Enter` 插入（由 Textarea 的 handleKeyDown 拦截用于发送，所以这里仅处理 ↑↓ / Esc）
+    - `Esc` 关闭（同时移除 `/xxx` 段）
+  - **点击插入**：替换 input 中 `/xxx` 段为完整 trigger + 空格
+  - **数据源**：复用后端 `ai_skill_list` IPC 命令（无需新加后端）
+  - **空态**：无匹配时显示"没有匹配的技能"提示
+- **AI 助理发送按钮居中**（T-3012）：
+  - 输入栏外层从 `items-end` 改为 `items-center`
+  - 发送按钮在输入框垂直居中（更符合主流聊天应用的 UI 习惯）
+
+### 验证
+
+- `cargo check` 0 warning 0 error
+- `cargo test --lib` 349/349 通过
+- `pnpm tsc -b` 通过
+- `pnpm test:run` 1123/1123 通过（78 个 test file）
+
+---
+
 ## [2.11.4] - 2026-07-22
 
 ### 新增（Added）
