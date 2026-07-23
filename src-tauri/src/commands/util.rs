@@ -128,3 +128,27 @@ pub fn app_exit(app: tauri::AppHandle) -> CmdResult<()> {
     // 显式 Ok：app.exit(0) 立即终止进程，正常情况下不会执行到这里
     Ok(())
 }
+
+/// T-3030 / v2.12.0：重启 Vada 应用
+///
+/// ## 用途
+/// - 前端在「数据恢复成功」或「修改数据目录成功」后调用
+/// - Tauri 2.x 内置 `app.restart()` 优雅退出并重新拉起
+/// - 所有 DB 连接、文件句柄会在进程退出时由 OS 释放
+///   → 前端无需主动关闭 r2d2 / sea-orm 连接池
+///
+/// ## 行为
+/// - 调用 `app.restart()` 立即终止当前进程
+/// - 操作系统会重启 Vada 进程（NSIS 安装模式下由 Tauri 注册的启动器触发）
+/// - 写 `tracing::info!` 日志，便于排查重启原因
+///
+/// `app.restart()` 内部调用 `std::process::exit(0)`，理论上不会返回。
+/// 用 `#[allow(unreachable_code)]` 抑制编译器警告并显式 `Ok(())` 与其他命令风格一致。
+#[tauri::command]
+#[allow(unreachable_code)]
+pub fn app_restart(app: tauri::AppHandle) -> CmdResult<()> {
+    tracing::info!("app_restart: 用户触发自动重启（数据恢复 / 数据目录迁移后）");
+    app.restart();
+    // app.restart() 内部 std::process::exit(0)，不会执行到这里
+    Ok(())
+}

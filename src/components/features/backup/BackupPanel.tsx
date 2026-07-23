@@ -1,17 +1,36 @@
-import { useEffect, useMemo } from "react";
-import { Database, FolderOpen, FolderSearch, Loader2, RotateCw, X } from "lucide-react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+/**
+ * 一键备份面板（T-3030 / v2.12.0 重构）
+ *
+ * ## 备份流程
+ * 1. 用户点击「立即备份」
+ * 2. 弹 useConfirm 二次确认（提示备份范围 + 等待说明）
+ * 3. 用户点「选择备份位置」→ 调 `@tauri-apps/plugin-dialog::save({ defaultPath, filters })`
+ * 4. 用户选路径 → 调 `backup_create_to_path(zipPath)` IPC 命令
+ * 5. 后端返回 BackupResult → 显示成功 banner + 历史列表 invalidate
+ *
+ * ## 历史列表
+ * - 从 `${dataDir}/backups` 读取（用户老备份还在那个目录）
+ * - 仅识别 `vada.YYYYMMDDHHMM.zip` 格式（与后端 list_backups 过滤一致）
+ * - 点击「打开历史目录」icon 按钮调 `onOpenBackupsDir` 回调
+ *
+ * ## Props
+ * - `dataDir`?: Vada 数据目录（历史列表读取）
+ * - `onOpenBackupsDir`?: 打开历史备份目录的回调（由父组件提供，绑定 util_open）
+ */
+import { useMemo } from "react";
+import { FolderOpen, Loader2, RotateCw, Save } from "lucide-react";
+import { save } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
-import { useBackupList, useCreateBackup } from "@/hooks/useBackup";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
+import {
+  useBackupList,
+  useCreateBackupToPath,
+} from "@/hooks/useBackup";
 
 interface Props {
-  /** Vada 数据目录（备份默认输出到 `${dataDir}/backups`） */
+  /** Vada 数据目录（历史列表从 `${dataDir}/backups` 读取） */
   dataDir?: string;
-  /** 用户自定义的备份目录（v1.5.0：可独立于 dataDir 单独配置） */
-  backupDirOverride?: string | null;
-  /** 通知设置层保存新的备份目录 */
-  onBackupDirChange?: (path: string | null) => void;
-  /** 暴露「打开备份目录」回调（由 settings 调用 shell:open） */
+  /** 打开历史备份目录的回调（父组件绑定 util_open） */
   onOpenBackupsDir?: (path: string) => void;
 }
 
@@ -23,61 +42,76 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
+/** 生成默认备份文件名（v2.12.0 格式）：`vada.YYYYMMDDHHMM.zip` */
+function defaultBackupFileName(): string {
+  const d = new Date();
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return `vada.${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
+}
+
 /**
- * 一键备份面板（T-1004 / v1.5.0 升级）
- *
- * - 备份目录优先级：`backupDirOverride` > `${dataDir}/backups`
- * - 「选择」按钮 → 调 Tauri `open({ directory: true })` → `onBackupDirChange`
- * - 「恢复默认」按钮 → 清空自定义，回到 `${dataDir}/backups`
- * - 点击「立即备份」→ 调用 `backup_create` → 刷新列表
- * - 列表显示文件名 + 字节数 + 创建时间，最新在前
+ * 一键备份面板
  */
-export function BackupPanel({
-  dataDir,
-  backupDirOverride,
-  onBackupDirChange,
-  onOpenBackupsDir,
-}: Props) {
-  // 实际生效的备份目录
-  const targetDir = useMemo(() => {
-    if (backupDirOverride && backupDirOverride.trim()) return backupDirOverride;
-    if (!dataDir) return undefined;
-    return `${dataDir.replace(/[/\\]+$/, "")}/backups`;
-  }, [backupDirOverride, dataDir]);
-
-  // 标记是否使用了自定义目录
-  const isCustom = !!(backupDirOverride && backupDirOverride.trim());
-
-  const list = useBackupList(targetDir);
-  const create = useCreateBackup();
+export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
+  const confirm = useConfirm();
+  const list = useBackupList(
+    dataDir ? `${dataDir.replace(/[/\\]+$/, "")}/backups` : undefined,
+  );
+  const create = useCreateBackupToPath();
   const creating = create.isPending;
   const last = create.data;
 
-  const handleCreate = async () => {
-    if (!targetDir) return;
+  const historyDir = useMemo(
+    () => (dataDir ? `${dataDir.replace(/[/\\]+$/, "")}/backups` : undefined),
+    [dataDir],
+  );
+
+  /**
+   * 备份完整流程：
+   * 1. useConfirm 弹二次确认
+   * 2. save dialog 选路径
+   * 3. 调 IPC backup_create_to_path
+   */
+  const handleBackup = async () => {
+    // 1. 二次确认（用户原话文案）
+    const ok = await confirm({
+      title: "备份全部数据？",
+      description:
+        "备份全部数据，包括聊天记录、设置、数据库等所有数据。\n请注意，备份过程可能需要一些时间，感谢您的耐心等待。",
+      confirmText: "选择备份位置",
+    });
+    if (!ok) return;
+
+    // 2. 弹原生 save dialog
+    let filePath: string | null = null;
     try {
-      await create.mutateAsync(targetDir);
+      filePath = await save({
+        defaultPath: defaultBackupFileName(),
+        filters: [{ name: "Vada 备份", extensions: ["zip"] }],
+      });
     } catch (e) {
-      // mutateAsync 抛错，错误信息显示在按钮旁
+      // dialog 自身失败（极少）
+      console.error("保存对话框失败:", e);
+      return;
+    }
+    if (!filePath) return; // 用户取消
+
+    // 3. 调后端
+    try {
+      await create.mutateAsync(filePath);
+    } catch (e) {
+      // 错误信息由下方 banner 显示
       console.error("备份失败:", e);
     }
   };
 
-  // 让列表在 targetDir 变化时自动刷新（TanStack Query 的 queryKey 已包含 targetDir）
-  useEffect(() => {
-    void list.refetch();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetDir]);
-
   return (
-    <section className="space-y-4" data-testid="backup-panel">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h3 className="text-sm font-medium text-foreground">数据备份</h3>
-        </div>
+    <div className="space-y-3" data-testid="backup-panel">
+      {/* 操作行：立即备份 + 打开历史目录 */}
+      <div className="flex items-center gap-2">
         <Button
-          onClick={handleCreate}
-          disabled={!targetDir || creating}
+          onClick={handleBackup}
+          disabled={creating}
           data-testid="backup-create-btn"
         >
           {creating ? (
@@ -87,72 +121,23 @@ export function BackupPanel({
             </>
           ) : (
             <>
-              <Database className="mr-1 h-4 w-4" />
+              <Save className="mr-1 h-4 w-4" />
               立即备份
             </>
           )}
         </Button>
-      </div>
-
-      {/* 备份路径 + 修改 / 打开 / 恢复默认 */}
-      <div className="space-y-2">
-        <div
-          className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
-          data-testid="backup-target-dir"
-        >
-          <code className="min-w-0 flex-1 truncate text-foreground/80">
-            {targetDir ?? "（未配置数据目录）"}
-          </code>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={async () => {
-                try {
-                  const picked = await openDialog({ directory: true, multiple: false });
-                  if (typeof picked === "string" && picked) {
-                    onBackupDirChange?.(picked);
-                  }
-                } catch {
-                  // ignore
-                }
-              }}
-              className="h-7 px-2"
-              data-testid="backup-pick-dir-btn"
-              title="选择备份目录"
-            >
-              <FolderSearch className="mr-1 h-3.5 w-3.5" />
-              选择
-            </Button>
-            {onOpenBackupsDir && targetDir && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onOpenBackupsDir(targetDir)}
-                className="h-7 px-2"
-                data-testid="backup-open-dir-btn"
-                title="在文件管理器中打开"
-              >
-                <FolderOpen className="mr-1 h-3.5 w-3.5" />
-                打开
-              </Button>
-            )}
-          </div>
-        </div>
-        {isCustom && onBackupDirChange && (
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-            <span>当前使用自定义目录</span>
-            <button
-              type="button"
-              onClick={() => onBackupDirChange(null)}
-              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-secondary/60 hover:text-foreground"
-              data-testid="backup-reset-dir-btn"
-              title="恢复为默认目录（${dataDir}/backups）"
-            >
-              <X className="h-3 w-3" />
-              恢复默认
-            </button>
-          </div>
+        {onOpenBackupsDir && historyDir && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onOpenBackupsDir(historyDir)}
+            className="h-8 px-2"
+            data-testid="backup-open-dir-btn"
+            title="在文件管理器中打开历史备份目录"
+          >
+            <FolderOpen className="mr-1 h-3.5 w-3.5" />
+            打开历史目录
+          </Button>
         )}
       </div>
 
@@ -162,7 +147,8 @@ export function BackupPanel({
           className="rounded-md border border-emerald-300/40 bg-emerald-50/40 px-3 py-2 text-xs text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300"
           data-testid="backup-last-result"
         >
-          ✓ 已生成 <code className="font-mono">{last.zip_path.split(/[\\/]/).pop()}</code>（{last.total_files} 个文件 · {formatBytes(last.total_bytes)} · {last.duration_ms} ms）
+          ✓ 已生成 <code className="font-mono">{last.zip_path.split(/[\\/]/).pop()}</code>
+          （{last.total_files} 个文件 · {formatBytes(last.total_bytes)} · {last.duration_ms} ms）
         </div>
       )}
       {create.isError && (
@@ -227,6 +213,6 @@ export function BackupPanel({
           </ul>
         )}
       </div>
-    </section>
+    </div>
   );
 }

@@ -118,12 +118,10 @@ export function Settings() {
           >
             {category === "personal" && <PersonalProfileSection />}
             {category === "data-backup" && (
-              <DataBackupSection
-                dataDir={settings.data_dir ?? ""}
-                backupDir={settings.backup_dir ?? null}
-                onDataDirChange={(v) => patch({ data_dir: v })}
-                onBackupDirChange={(v) => patch({ backup_dir: v })}
-              />
+              // T-3030 / v2.12.0：3 Card 布局（数据目录 / 备份 / 恢复）
+              // 移除 backupDir / onBackupDirChange / onDataDirChange props
+              // 新流程：DataBackupSection 内部用 useConfirm + 三个 IPC 命令
+              <DataBackupSection dataDir={settings.data_dir ?? ""} />
             )}
             {category === "ai" && (
               <AISection

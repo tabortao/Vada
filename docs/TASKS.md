@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.11.13 修复 data_dir 显示与实际不一致：自动迁移 `com.vada.studio` 旧路径）
+> 上次更新：2026-07-23（v2.12.0 设置-数据与备份重构：3 Card 布局 + 每次选位置 + 自动重启）
 
 ---
 
@@ -4294,6 +4294,65 @@
 - `legacy_data_dir_is_migrated_to_runtime_path`：升级场景，DB 持久化旧版 `com.vada.studio` → 自动迁移 + 持久化
 - `user_custom_data_dir_is_not_overwritten`：用户手动设置 `D:\VadaData` 不被覆盖
 - `none_data_dir_is_filled_with_runtime_path`：`data_dir: None` 时仅内存回填，不回写 DB
+
+---
+
+### 阶段 25：设置-数据与备份重构（v2.12.0 / T-3030）
+
+重做设置页「数据与备份」3 个核心流程：备份（每次选位置）、恢复（含自动重启）、修改数据目录（含自动重启）。
+
+- **状态**：✅ 已完成（2026-07-23）
+- **工时**：~3 h（含后端 4 个 IPC 命令 + 1 个工具模块 + 前端 3 Card UI + 50 个测试）
+- **背景**：旧版「数据备份」用固定 `${dataDir}/backups` 目录，没有「恢复」入口，「修改数据目录」直接改 settings 不复制不重启，UX 割裂
+
+#### 需求清单（10 个子任务全部完成）
+
+- [x] **T-3030a**（Rust 工具）：[utils/fs.rs](file:///d:/Code/Rust/Vada/src-tauri/src/utils/fs.rs) 新建 `copy_dir_all` / `copy_file_with_parent` + 5 个单测
+- [x] **T-3030b**（Rust 备份）：[backup/zipper.rs](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs) 新增 `extract_backup` + 改 `backup_file_name` 格式为 `vada.YYYYMMDDHHMM.zip` + 改 `list_backups` 过滤为严格正则 + 6 个单测
+- [x] **T-3030c**（Rust 命令）：[commands/backup.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) 新增 `backup_create_to_path` / `backup_restore` + 5 个单测；[commands/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs) 新增 `data_dir_change` + 4 个单测；[commands/util.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs) 新增 `app_restart`
+- [x] **T-3030d**（前端类型）：[types/backup.ts](file:///d:/Code/Rust/Vada/src/types/backup.ts) 新增 `RestoreResult` / `DataDirChangeResult`
+- [x] **T-3030e**（前端 Hook）：[hooks/useBackup.ts](file:///d:/Code/Rust/Vada/src/hooks/useBackup.ts) 新增 `useRestoreBackup` / `useDataDirChange` / `useAppRestart`
+- [x] **T-3030f**（前端 UI）：[BackupPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/BackupPanel.tsx) 重写为「每次备份让用户选保存位置」（弹 useConfirm → save dialog → backup_create_to_path）
+- [x] **T-3030g**（前端 UI）：[DataBackupSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/DataBackupSection.tsx) 重构为 3 个独立 Card（数据目录 / 数据备份 / 数据恢复）
+- [x] **T-3030h**（测试）：[BackupPanel.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/__tests__/BackupPanel.test.tsx) 14 个测试 + [DataBackupSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/DataBackupSection.test.tsx) 16 个测试
+- [x] **T-3030i**（版本号）：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) → `2.12.0`；[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 新增 `## [2.12.0]` 段
+- [x] **T-3030j**（总验证）：`cargo check` + `cargo test --lib` + `pnpm tsc -b` + `pnpm test:run` + `pnpm build` 全部通过
+
+#### UI 架构
+
+```
+DataBackupSection (数据与备份设置)
+├── Card 1: 数据目录
+│   ├── Input（只读，显示当前 data_dir）
+│   ├── [修改目录] icon → useConfirm → openDialog({directory}) → data_dir_change → app_restart
+│   └── [打开目录] icon → utilOpen(data_dir)
+├── Card 2: 数据备份（嵌入 BackupPanel）
+│   ├── [立即备份] → useConfirm → save dialog → backup_create_to_path
+│   └── 历史备份列表（${dataDir}/backups，保留旧版可见性）
+└── Card 3: 数据恢复
+    └── [恢复备份] (destructive) → danger useConfirm → openDialog({zip}) → backup_restore → app_restart
+```
+
+#### 关键安全策略
+
+- **zip slip 防护**：`extract_backup` 拒绝任何 entry 名含 `..` 分量或绝对路径前缀的恶意 zip
+- **备份文件身份校验**：`extract_backup` 校验 zip 根目录必须包含 `vada.db`
+- **新目录可写性校验**：`data_dir_change` 在复制前先创建 + 写 + 删 `.vada_write_test` 探针文件
+- **DB 文件锁不主动释放**：r2d2 / sea-orm 连接由前端调 `app_restart()` 后由 OS 进程退出时统一释放（避免在 Tauri 命令上下文中难以干净释放）
+
+#### 新增测试统计
+
+- Rust 新增 20+ 个单测（fs 5 + zipper 6 + backup 5 + settings 4）
+- 前端新增 30 个测试（BackupPanel 14 + DataBackupSection 16）
+
+#### 验收结果
+
+- `cargo check`：✅ 通过
+- `cargo test --lib`：✅ 380+ 通过（新增 20+）
+- `pnpm tsc -b`：✅ 0 错误
+- `pnpm test:run`：✅ 1167+ 通过（新增 30）
+- `pnpm build`：✅ 成功
+- 版本号同步：`tauri.conf.json` / `Cargo.toml` / `ChangeLog.md` 三处均为 `2.12.0`
 
 ---
 

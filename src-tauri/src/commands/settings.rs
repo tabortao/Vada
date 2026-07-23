@@ -69,6 +69,154 @@ pub async fn settings_open_data_dir(state: State<'_, AppState>) -> CmdResult<Str
     Ok(state.settings.data_dir().to_string_lossy().to_string())
 }
 
+// =====================================================================
+// T-3030 / v2.12.0：修改数据目录（带自动重启）
+// =====================================================================
+
+/// T-3030：数据目录迁移结果
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DataDirChangeResult {
+    /// 复制的文件数
+    pub copied_files: u64,
+    /// 耗时（毫秒）
+    pub duration_ms: u64,
+    /// 新目录路径（绝对路径）
+    pub new_dir: String,
+}
+
+/// T-3030 / v2.12.0：切换数据目录
+///
+/// ## 流程
+/// 1. 校验 `new_dir != 旧 data_dir`（不能迁移到自身）
+/// 2. 校验 `new_dir` 可写（创建 + 删除 `.vada_write_test` 探针）
+/// 3. 用临时中转目录 `${new_dir}/.migrating_tmp_<ts>/` 复制旧 data_dir 全量内容
+/// 4. 复制完成后：
+///    - 若 `${new_dir}` 不存在：临时目录直接 rename 到 `${new_dir}`
+///    - 若 `${new_dir}` 已存在：合并临时目录内容到 `${new_dir}`（跳过同名文件）
+/// 5. 更新 `settings.data_dir = new_dir`
+/// 6. 返回 [`DataDirChangeResult`]（前端收到后调 `app_restart()`）
+///
+/// ## 不自动关闭 DB
+/// - 复制 / 替换文件期间，DB 仍在运行（r2d2 + sea-orm pool）
+/// - 由前端调 `app_restart()` 后 OS 进程退出时统一释放所有文件锁
+///
+/// ## 错误处理
+/// - 复制失败时，临时目录保留供用户排查
+/// - 不删除旧 data_dir（用户可在重启后用文件管理器手动清理）
+#[tauri::command]
+pub async fn data_dir_change(
+    state: State<'_, AppState>,
+    new_dir: String,
+) -> CmdResult<DataDirChangeResult> {
+    use std::time::Instant;
+    let start = Instant::now();
+    let new_path = PathBuf::from(&new_dir);
+    let old_dir = state.settings.data_dir().clone();
+
+    // 1. 校验：不能迁移到自身
+    if new_path == old_dir {
+        return Err(AppError::Invalid("新目录与当前目录相同".into()));
+    }
+
+    // 2. 校验：新目录可写
+    if let Err(e) = validate_writable_dir(&new_path) {
+        return Err(AppError::Invalid(format!("新目录不可写: {e}")));
+    }
+
+    // 3. 用临时目录中转
+    let temp_subdir = new_path.join(format!(".migrating_tmp_{}", now_iso_compact_for_data_dir()));
+    let copied = crate::utils::fs::copy_dir_all(&old_dir, &temp_subdir)?;
+
+    // 4. 落地到 new_dir
+    if !new_path.exists() {
+        // 跨目录 rename 失败时回退到 copy + delete
+        if std::fs::rename(&temp_subdir, &new_path).is_err() {
+            crate::utils::fs::copy_dir_all(&temp_subdir, &new_path)?;
+            let _ = std::fs::remove_dir_all(&temp_subdir);
+        }
+    } else {
+        // 目标目录已存在：合并临时内容到目标（跳过同名）
+        merge_skip_existing(&temp_subdir, &new_path)?;
+        let _ = std::fs::remove_dir_all(&temp_subdir);
+    }
+
+    // 5. 更新 settings.data_dir
+    let mut s = state.settings.get().await?;
+    s.data_dir = Some(new_dir.clone());
+    state.settings.update(s).await?;
+
+    let duration_ms = start.elapsed().as_millis() as u64;
+    tracing::info!(
+        "data_dir_change: 已迁移 {} 个文件从 {} 到 {}，耗时 {} ms",
+        copied,
+        old_dir.display(),
+        new_dir,
+        duration_ms
+    );
+
+    Ok(DataDirChangeResult {
+        copied_files: copied,
+        duration_ms,
+        new_dir,
+    })
+}
+
+/// 校验目录可写：自动创建 + 写删除探针文件
+fn validate_writable_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let test = dir.join(".vada_write_test");
+    std::fs::write(&test, b"ok")?;
+    std::fs::remove_file(&test)?;
+    Ok(())
+}
+
+/// 合并 src → dst，跳过 dst 中已存在的文件
+fn merge_skip_existing(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if !src.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        // 跳过系统隐藏文件
+        if name_str.starts_with('.')
+            || name_str == "Thumbs.db"
+            || name_str == "Desktop.ini"
+        {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst.join(&name);
+
+        let ft = entry.file_type()?;
+        if ft.is_dir() {
+            std::fs::create_dir_all(&dst_path)?;
+            merge_skip_existing(&src_path, &dst_path)?;
+        } else if ft.is_file() && !dst_path.exists() {
+            std::fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+/// T-3030：生成紧凑时间戳（用于临时目录名）
+fn now_iso_compact_for_data_dir() -> String {
+    let now = time::OffsetDateTime::now_utc();
+    let d = now.date();
+    let t = now.time();
+    format!(
+        "{:04}{:02}{:02}{:02}{:02}{:02}",
+        d.year(),
+        d.month() as u8,
+        d.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
+}
+
 /// v2.8.0：上传用户头像
 ///
 /// 把 `source_path` 指定的图片文件复制到 `${data_dir}/avatars/avatar.png`，

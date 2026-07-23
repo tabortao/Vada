@@ -475,6 +475,8 @@ pub fn run() {
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::settings::settings_open_data_dir,
+            // T-3030 / v2.12.0：数据目录迁移（自动重启）
+            commands::settings::data_dir_change,
             // v2.8.0：用户头像管理
             commands::settings::avatar_upload,
             commands::settings::avatar_clear,
@@ -485,6 +487,12 @@ pub fn run() {
             commands::settings::api_server_restart,
             commands::backup::backup_create,
             commands::backup::backup_list,
+            // T-3030 / v2.12.0：备份到用户指定完整 zip 路径（前端 save dialog 选定）
+            commands::backup::backup_create_to_path,
+            // T-3030 / v2.12.0：数据恢复（自动重启）
+            commands::backup::backup_restore,
+            // T-3030 / v2.12.0：应用重启（数据恢复/数据目录迁移成功后调用）
+            commands::util::app_restart,
             commands::dashboard::dashboard_stats,
             commands::ai::ai_chat,
             commands::ai::ai_test_connection,

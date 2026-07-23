@@ -6,6 +6,51 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.12.0] - 2026-07-23
+
+### 新增（Added）
+
+- **设置 / 数据备份与恢复流程重构**（T-3030）：
+  - **数据备份**：每次点击「立即备份」先弹全局 `useConfirm` 二次确认（提示「备份全部数据…感谢您的耐心等待」），用户点「选择备份位置」调 `@tauri-apps/plugin-dialog::save()` 选保存路径，ZIP 命名格式从 `vada-backup-YYYYMMDD-HHmmss.zip` 简化为 `vada.YYYYMMDDHHMM.zip`（local time，12 位时间戳）。
+  - **数据恢复**：设置页新增「数据恢复」Card，含「恢复备份」按钮（destructive 变体）。点击弹 danger `useConfirm`（提示「恢复操作将使用备份数据覆盖当前所有应用数据…感谢您的耐心等待」），用户点「选择备份文件」选 zip → 后端 `backup_restore` 解压 + 原子替换 `vada.db` + 合并 `projects/` → 成功后前端调 `app_restart()` 自动重启。
+  - **修改数据目录**：设置页「数据目录」Card 新增「修改目录」icon 按钮。点击弹 `useConfirm`（提示「修改目录会将原始目录的全部数据复制到新位置，并自动重启应用」），用户点「选择新目录」→ 后端 `data_dir_change` 递归复制 → 写 `settings.data_dir` → 前端调 `app_restart()` 自动重启。
+  - **打开数据目录**：设置页「数据目录」Card 新增「打开目录」icon 按钮，点击调 `util_open(data_dir)` 打开 Windows 资源管理器。
+- **Rust 新增 4 个 IPC 命令**：
+  - [backup_create_to_path](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) — 备份到用户指定完整路径（不生成时间戳）。
+  - [backup_restore](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) — 恢复备份（zip slip 防护 + 必需含 `vada.db` 校验）。
+  - [data_dir_change](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs) — 切换数据目录（含可写性校验 + 临时中转目录 + 同名文件跳过合并策略）。
+  - [app_restart](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs) — 重启 Vada（Tauri 2.x `app.restart()`，由 OS 释放文件锁）。
+- **Rust 工具函数**（[utils/fs.rs](file:///d:/Code/Rust/Vada/src-tauri/src/utils/fs.rs) 新建）：
+  - `copy_dir_all(src, dst)` — 递归复制目录，跳过 macOS / Windows 系统隐藏文件。
+  - `copy_file_with_parent(src, dst)` — 单文件复制 + 自动创建父目录。
+- **前端类型与 Hook**：
+  - [RestoreResult / DataDirChangeResult](file:///d:/Code/Rust/Vada/src/types/backup.ts)。
+  - [useRestoreBackup / useDataDirChange / useAppRestart](file:///d:/Code/Rust/Vada/src/hooks/useBackup.ts)。
+
+### 变更（Changed）
+
+- **备份 ZIP 文件名格式**：`vada-backup-YYYYMMDD-HHmmss.zip` → `vada.YYYYMMDDHHMM.zip`（12 位时间戳，更紧凑；与 `list_backups` 过滤规则同步）。
+- **历史备份列表过滤**：从 `vada-backup-` 前缀改为严格的 `vada.YYYYMMDDHHMM.zip` 模式匹配（`is_valid_backup_filename` 校验 21 字符长度 + 中间 12 位数字）。
+- **设置页「数据与备份」UI 重构**：[DataBackupSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/DataBackupSection.tsx) 拆为 3 个独立 Card（数据目录 / 数据备份 / 数据恢复），操作流程更清晰。
+- **BackupPanel 备份流程**：[BackupPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/BackupPanel.tsx) 重写为「每次备份让用户选保存位置」，移除旧的「备份目录」可配置输入框（YAGNI：避免无意义的持久化配置）。
+
+### 修复（Fixed）
+
+- **备份目录配置 UI 移除**：旧版设置页有「备份目录」可配置输入框，新流程每次让用户选保存位置（YAGNI：避免无意义的持久化配置）。
+
+### 安全（Security）
+
+- **zip slip 防护**：`extract_backup` 拒绝任何 entry 名含 `..` 分量或绝对路径前缀的恶意 zip。
+- **备份文件身份校验**：`extract_backup` 校验 zip 根目录必须包含 `vada.db`，否则报错（防错选其他 zip）。
+- **新目录可写性校验**：`data_dir_change` 在复制前先创建 + 写 + 删 `.vada_write_test` 探针文件。
+
+### 测试（Test）
+
+- Rust 新增 20+ 个单测（`utils::fs::copy_dir_all_*` / `backup::zipper::extract_backup_*` / `commands::backup::restore_*` / `commands::settings::data_dir_change_*`）。
+- 前端新增 30 个测试（[BackupPanel.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/__tests__/BackupPanel.test.tsx) 14 个 + [DataBackupSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/DataBackupSection.test.tsx) 16 个）。
+
+---
+
 ## [2.11.13] - 2026-07-23
 
 ### 修复（Fixed）
