@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Sparkles, Save, Trash2, Calendar, Flame, Clock, Battery, Smile, Loader2 } from "lucide-react";
 
@@ -54,6 +54,25 @@ export function DailyReviewSection({
   const [completedTasks, setCompletedTasks] = useState<number | null>(null);
   const [totalMinutes, setTotalMinutes] = useState<number | null>(null);
   const [energyAvg, setEnergyAvg] = useState<number | null>(null);
+
+  /**
+   * T-3021 / v2.11.11：进入复盘页面时自动聚焦"复盘笔记"输入框
+   * - 行为：mount 时调 `notesRef.current?.focus()`，光标停在末尾
+   * - 触发点：日 / 周 / 月 / 年 任一复盘 tab 进入时
+   * - 用 setTimeout 0 让 Radix Card / 标签面板等初始化完成后再 focus
+   *   （与 TaskInputBar T-3019 / GlobalSearch L92 行为对齐）
+   */
+  const notesRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    setTimeout(() => {
+      const el = notesRef.current;
+      if (!el) return;
+      el.focus();
+      // 把光标钉到末尾（用户常希望续写昨日笔记）
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    }, 0);
+  }, []);
 
   // 同步服务端已有数据到本地 state
   useEffect(() => {
@@ -215,6 +234,7 @@ export function DailyReviewSection({
         <div>
           <div className="mb-1.5 text-xs text-muted-foreground">复盘笔记</div>
           <Textarea
+            ref={notesRef}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="今日完成的核心事项 / 遇到的挑战 / 明日计划"

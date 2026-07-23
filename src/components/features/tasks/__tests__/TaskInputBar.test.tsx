@@ -449,6 +449,31 @@ describe("TaskInputBar", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(mockCreate).not.toHaveBeenCalled();
   });
+
+  // ---- T-3019 / v2.11.11：进入 Tasks / ProjectDetail 时自动聚焦 ----
+
+  it("T-3019：mount 后主输入框自动获得焦点（不带选中态）", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    // setTimeout 0 后才会 focus
+    await waitFor(() => {
+      expect(document.activeElement).toBe(input);
+    });
+    // selectionRange 为 0,0（光标在末尾、未选中）
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(0);
+  });
+
+  it("T-3019：mount 后 focus 不被其他 input 抢占（用户可立即键入）", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input") as HTMLInputElement;
+    await waitFor(() => {
+      expect(document.activeElement).toBe(input);
+    });
+    // 模拟用户立即键入（不需先点输入框）
+    fireEvent.change(input, { target: { value: "立即键入测试" } });
+    expect(input.value).toBe("立即键入测试");
+  });
 });
 
 // ============================================================

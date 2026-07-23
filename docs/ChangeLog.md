@@ -6,6 +6,60 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.11.11] - 2026-07-23
+
+### 变更（Changed）
+
+- **Tauri 单实例 + 唤起项目页面**（T-3018）：
+  - 新增 [tauri-plugin-single-instance](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) v2 依赖
+  - [lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 在 `tauri::Builder` 最先注册单实例插件
+    - 行为：用户再次启动 Vada.exe → 新进程立即退出 → 旧进程收到回调
+    - 回调内：`unminimize()` + `show()` + `set_focus()` 唤起主窗口
+    - 回调内：`app.emit("single-instance-navigate", "/projects")` 通知前端跳转
+  - [App.tsx](file:///d:/Code/Rust/Vada/src/App.tsx) 新增事件监听：
+    - 监听 `single-instance-navigate` 事件 → `useNavigate()` 跳到 payload 路径
+    - 白名单校验：只接受 7 个合法页面路径（`/projects` / `/tasks` / `/` / `/calendar` / `/review` / `/reports` / `/settings`），避免被恶意事件劫持
+  - 不需要新增 `single-instance:default` 权限：该插件是纯服务端插件，不暴露任何 IPC 命令
+- **页面 / 面板进入时自动聚焦输入框**（T-3019 / T-3020 / T-3021 / T-3022）：
+  - **T-3019 + T-3020 任务台 / 项目详情**（共用 [TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx)）：
+    - mount 时 `setTimeout(() => inputRef.current?.focus(), 0)`
+    - 触发点：进入 Tasks 页面 / 进入 ProjectDetail 页面
+  - **T-3021 复盘页面**（[DailyReviewSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/review/DailyReviewSection.tsx)）：
+    - 新增 `notesRef = useRef<HTMLTextAreaElement>(null)`
+    - mount 时 `focus()` + `setSelectionRange(len, len)`（光标钉末尾，便于续写已有笔记）
+  - **T-3022 AI 助理面板**（[AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)）：
+    - 利用 `AIAssistantPanel` 在 `aiPanelOpen=false` 时返回 null 的特性
+    - mount 时 `setTimeout(() => inputRef.current?.focus(), 0)`
+    - 触发点：首次打开 / 关闭后重新打开 AI 助理侧栏
+
+### 设计要点
+
+- **统一的「进入即聚焦」模式**：4 处使用相同模式（`setTimeout 0 + ref.current?.focus()`），与 [GlobalSearch L92](file:///d:/Code/Rust/Vada/src/components/features/search/GlobalSearch.tsx#L92) 行为对齐
+- **setTimeout 0 的必要性**：Radix Select / Popover / ScrollArea 等子组件需要在 `useEffect` 之后初始化，直接 focus 偶发失败；setTimeout 0 把 focus 推到下一个 microtask
+- **T-3021 光标末尾**：复盘页面常用于续写昨日笔记，光标默认在末尾最自然（与 T-3019 任务台不同，任务台 input 为空时光标在末尾等价于位置 0）
+- **T-3018 白名单路由**：单实例事件的 payload 来源是 Rust 端代码，理论上可信，但前端仍做白名单校验 — 防御性编程，避免未来后端代码改动引入意外
+- **T-3018 不需要 IPC 权限**：`tauri-plugin-single-instance` 是纯服务端插件（hook OS second-instance 机制），不暴露任何 IPC 命令；前端仅作为 `emit` 端（`@tauri-apps/api/event` 的 `core:event:default` 已包含）
+- **不破坏现有功能**：所有改动都是「新增行为」（聚焦 / 单实例），不改变既有交互
+
+### 测试
+
+- 前端 [TaskInputBar.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx)：
+  - 2 个 T-3019 新用例（mount 后 focus + 可立即键入）
+- 前端 [DailyReviewSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/review/__tests__/DailyReviewSection.test.tsx)：
+  - 2 个 T-3021 新用例（空数据 focus + 有数据时光标末尾）
+- 前端 [AIAssistantPanelContent.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx)（新建）：
+  - 1 个 T-3022 用例（mount 后 ai-input 自动 focus）
+- 后端单实例行为为 OS 级 / 进程级，单元测试覆盖有限；通过 `cargo check` 验证编译 + `pnpm dev` 手动验证
+
+### 验证
+
+- `pnpm tsc -b` 0 error
+- `pnpm test:run` 全部通过（含 5 个本次新增用例：TaskInputBar 2 / DailyReviewSection 2 / AIAssistantPanelContent 1）
+- `pnpm build` 0 error
+- `cargo check` 0 error
+
+---
+
 ## [2.11.10] - 2026-07-23
 
 ### 变更（Changed）

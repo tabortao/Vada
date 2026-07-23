@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.11.10"
+version = "2.11.11"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -43,6 +43,8 @@ tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
 # v2.7.0 / T-1100：快捷录入 — 剪切板读取插件（窗口打开时自动读取剪贴板内容）
 tauri-plugin-clipboard-manager = "2"
+# T-3018 / v2.11.11：单实例插件（再次点击应用图标 → 唤起已有窗口 + 切到项目页面，而非多开）
+tauri-plugin-single-instance = "2"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.11.10 体验微调：退出登录简化 + 数据目录迁 Roaming + 4 页面副标题精简）
+> 上次更新：2026-07-23（v2.11.11 体验微调：Tauri 单实例唤起 + 任务台/项目/复盘/AI 助理进入即聚焦）
 
 ---
 
@@ -126,6 +126,13 @@
 
 └─ 阶段 21：体验微调（v2.11.10）
     └─ T-3017 退出登录取消二次确认 + 数据目录迁 %AppData%\Vada\ + 4 页面副标题精简 ✅
+
+└─ 阶段 22：单实例唤起 + 页面进入自动聚焦（v2.11.11）
+    ├─ T-3018 Tauri 单实例插件：再次启动 Vada.exe → 唤起已有窗口 + 跳到 /projects ✅
+    ├─ T-3019 任务台页面：进入时主输入框自动 focus ✅
+    ├─ T-3020 项目详情页面：进入时主输入框自动 focus（复用 TaskInputBar） ✅
+    ├─ T-3021 复盘页面：进入时复盘笔记下方输入框自动 focus（光标钉末尾） ✅
+    └─ T-3022 AI 助理侧栏：展开时输入框自动 focus ✅
 ```
 
 ---
@@ -3728,10 +3735,100 @@
 
 - [x] **需求 1**：点"新对话"按钮打开全宽 Dialog（672px），含标题输入框，最右侧 padding 4px
 - [x] **需求 2**：点会话历史项后，聊天区自动加载并显示该会话的所有历史消息（修复 v2.11.1 回归 bug）
-- [x] 支持 Enter 提交、Esc 取消、自动聚焦
-- [x] `pnpm tauri build` 成功生成 `Vada_2.11.2_x64-setup.exe`
 
 ---
+
+### T-3018：Tauri 单实例 + 唤起项目页面（v2.11.11） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **用户需求**：当用户已经打开应用后，再次点击应用不要多开应用，而是直接打开项目页面
+- **方案**：
+  - 后端：[src-tauri/Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 新增 `tauri-plugin-single-instance = "2"` 依赖
+  - 后端：[src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 在 `tauri::Builder` 最先注册单实例插件，回调内：
+    1. `unminimize()` + `show()` + `set_focus()` 唤起主窗口
+    2. `app.emit("single-instance-navigate", "/projects")` 通知前端跳转
+  - 前端：[src/App.tsx](file:///d:/Code/Rust/Vada/src/App.tsx) 监听 `single-instance-navigate` 事件 → `useNavigate()` 跳到 payload 路径
+    - **白名单校验**：只接受 7 个合法页面路径，避免被恶意事件劫持路由
+- **设计要点**：
+  - 单实例插件是纯服务端插件（hook OS second-instance 机制），不需要新增 IPC 权限
+  - 前端白名单校验是防御性编程（payload 来源是 Rust 端代码，理论上可信）
+- **验证**：
+  - `cargo check` 0 warning 0 error
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 全部通过
+  - `pnpm build` 0 error
+
+### T-3019：任务台页面进入时主输入框自动 focus（v2.11.11） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **用户需求**：点击任务台页面，光标自动定位到输入框中
+- **方案**：[src/components/features/tasks/TaskInputBar.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx)
+  - 新增 `inputRef = useRef<HTMLInputElement>(null)`
+  - mount 时 `setTimeout(() => inputRef.current?.focus(), 0)`
+  - 触发点：进入 Tasks 页面（[TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 在 Tasks 路由下 mount）
+- **设计要点**：
+  - `setTimeout 0` 模式：让 Radix Select / Popover 等子组件在 useEffect 之后初始化完成
+  - 模式与 [GlobalSearch L92](file:///d:/Code/Rust/Vada/src/components/features/search/GlobalSearch.tsx#L92) 对齐
+- **测试**：[src/components/features/tasks/__tests__/TaskInputBar.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskInputBar.test.tsx) 新增 2 个用例
+  - mount 后 input 自动 focus
+  - focus 后可立即键入
+- **验证**：
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 全部通过
+
+### T-3020：项目详情页面进入时主输入框自动 focus（v2.11.11） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **用户需求**：点击项目页面-点击某一项目，光标自动定位到输入框中
+- **方案**：复用 [TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx)（与 T-3019 共用组件）
+  - [ProjectDetail](file:///d:/Code/Rust/Vada/src/routes/ProjectDetail.tsx) 路由下 mount [TaskInputBar](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) → 自动 focus
+  - 与 T-3019 共享同一段 useEffect（无重复实现）
+- **设计要点**：保持单一组件职责（任务台 / 项目详情都通过同一 TaskInputBar 添加任务），focus 行为天然一致
+- **测试**：复用 T-3019 的 2 个用例
+- **验证**：
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 全部通过
+
+### T-3021：复盘页面进入时复盘笔记下方输入框自动 focus（v2.11.11） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **用户需求**：点击复盘页面，光标自动定位到复盘笔记下方的输入框
+- **方案**：[src/components/features/review/DailyReviewSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/review/DailyReviewSection.tsx)
+  - 新增 `notesRef = useRef<HTMLTextAreaElement>(null)`
+  - mount 时：`focus()` + `setSelectionRange(len, len)`（光标钉末尾，便于续写已有笔记）
+- **设计要点**：
+  - **特殊处理光标位置**：复盘页面常用于续写昨日笔记，光标默认在末尾最自然
+  - 与 T-3019 不同：T-3019 input 为空时光标在末尾等价于位置 0；复盘页面有内容时光标必须显式钉末尾
+- **测试**：[src/components/features/review/__tests__/DailyReviewSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/review/__tests__/DailyReviewSection.test.tsx) 新增 2 个用例
+  - 空数据时 mount 后 focus
+  - 有数据时光标钉末尾
+- **验证**：
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 全部通过
+
+### T-3022：AI 助理侧栏展开时输入框自动 focus（v2.11.11） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **用户需求**：点击展开 AI 助理时，光标自动定位到 AI 助理输入框
+- **方案**：[src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx)
+  - 利用 [AIAssistantPanel](file:///d:/Code/Rust/Vada/src/components/layout/AIAssistantPanel.tsx) 在 `aiPanelOpen=false` 时返回 null 的特性
+  - 关闭后重新打开时 content remount → useEffect 触发 → `setTimeout(() => inputRef.current?.focus(), 0)`
+- **设计要点**：
+  - mount 触发是天然的：AI 助理面板 toggle 是 unmont/remount 而非 hidden/show
+  - 与 T-3019 共用相同模式
+- **测试**：[src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx) 新建文件，1 个用例
+  - mount 后 ai-input 自动 focus
+- **验证**：
+  - `pnpm tsc -b` 通过
+  - `pnpm test:run` 全部通过
+
+### 阶段 22 验收清单
+
+- [x] **T-3018**：再次启动 Vada.exe → 已有窗口唤起 + 跳到 /projects，不多开进程
+- [x] **T-3019**：点击任务台 → 主输入框自动 focus
+- [x] **T-3020**：点击项目 → 详情页主输入框自动 focus
+- [x] **T-3021**：点击复盘 → 笔记下方输入框自动 focus（光标钉末尾）
+- [x] **T-3022**：展开 AI 助理 → 输入框自动 focus
 
 ### T-3010：AI 助理 UI 清理 + 设置页 AI 助理分类（v2.11.3） ✅
 

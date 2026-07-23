@@ -120,6 +120,19 @@ export function AIAssistantPanelContent() {
   }, [messages, loading]);
 
   /**
+   * T-3022 / v2.11.11：AI 助理面板展开时自动聚焦输入框
+   * - 行为：mount 时调 `inputRef.current?.focus()`，光标停在末尾
+   * - 触发点：用户首次打开 / 关闭后重新打开 AI 助理侧栏
+   *   （AIAssistantPanel 在 `aiPanelOpen=false` 时返回 null → content unmount，
+   *    重新打开时 remount → useEffect 触发）
+   * - 用 setTimeout 0 让 Radix Popover / ScrollArea 等初始化完成后再 focus
+   *   （与 TaskInputBar T-3019 / GlobalSearch L92 行为对齐）
+   */
+  useEffect(() => {
+    setTimeout(() => inputRef.current?.focus(), 0);
+  }, []);
+
+  /**
    * v2.11.4 T-3011：输入框自动变高
    * - 最小 40px（单行），最大 200px（超过则滚动条）
    * - v2.11.5 T-3012：input 为空时强制设 40px（解决浏览器默认 scrollHeight

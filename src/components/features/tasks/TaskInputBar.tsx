@@ -66,6 +66,16 @@ export function TaskInputBar({ projects, onCreate }: Props) {
   const [tagQuery, setTagQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   /**
+   * T-3019 / v2.11.11：进入 Tasks / ProjectDetail 页面时自动聚焦主输入框
+   * - 行为：mount 时调 `inputRef.current?.focus()`（不带选中态）
+   * - 触发点：从其他页面（工作台、设置、复盘、报告）跳到 Tasks / ProjectDetail 时
+   * - 用 setTimeout 0 让 Radix Select / TagSuggestPopover 初始化完成后再 focus
+   *   （与 GlobalSearch L92 行为对齐）
+   */
+  useEffect(() => {
+    setTimeout(() => inputRef.current?.focus(), 0);
+  }, []);
+  /**
    * 标记"刚刚由弹窗选中了标签"——用于在 useEffect 中显式把光标设到末尾
    * 背景：单纯 `focus()` 在 Tauri webview / Radix Popover 关闭时偶发会让光标回到位置 0
    * 解决：`setSelectionRange(value.length, value.length)` 强制钉在末尾

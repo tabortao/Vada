@@ -113,4 +113,40 @@ describe("DailyReviewSection", () => {
     render(wrap(<DailyReviewSection />));
     expect(screen.queryByTestId("review-delete")).not.toBeInTheDocument();
   });
+
+  // ---- T-3021 / v2.11.11：进入复盘页面时自动聚焦笔记输入框 ----
+
+  it("T-3021：mount 后「复盘笔记」输入框自动获得焦点", async () => {
+    render(wrap(<DailyReviewSection />));
+    const ta = screen.getByTestId("review-notes") as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(document.activeElement).toBe(ta);
+    });
+  });
+
+  it("T-3021：mount 时已有内容（pre-fill）→ 光标停在末尾（便于续写）", async () => {
+    mockByPeriod.mockReturnValue({
+      id: "r1",
+      review_type: "daily",
+      period_key: "2026-07-08",
+      period_start: "2026-07-08",
+      period_end: "2026-07-08",
+      notes: "昨日已写了一半的笔记",
+      mood: "good",
+      ai_summary: "",
+      completed_tasks: 5,
+      total_minutes: 200,
+      energy_avg: 8.0,
+      created_at: "2026-07-08T10:00:00Z",
+    });
+    render(wrap(<DailyReviewSection periodKey="2026-07-08" />));
+    // 等服务端数据同步进 state + setTimeout 0 触发 focus
+    await waitFor(() => {
+      const ta = screen.getByTestId("review-notes") as HTMLTextAreaElement;
+      expect(document.activeElement).toBe(ta);
+      // 光标在 value.length（即末尾）
+      expect(ta.selectionStart).toBe(ta.value.length);
+      expect(ta.selectionEnd).toBe(ta.value.length);
+    });
+  });
 });

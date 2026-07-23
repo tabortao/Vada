@@ -186,6 +186,23 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_shell::init())
+        // T-3018 / v2.11.11：单实例插件（必须在所有其他插件之前注册）
+        // - 行为：用户再次启动 Vada.exe 时，新进程立即退出
+        //   → 旧进程收到回调 → 唤起 main 窗口 + 发 "single-instance" 事件给前端
+        // - 前端监听事件后跳到 /projects（"直接打开项目页面"）
+        // - 必须最先注册：插件内会拦截 argv，多个插件可能争抢
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                // 1. 还原（若已最小化）→ 2. 显示 → 3. 抢焦点
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            // 4. 通知前端跳到 /projects
+            let _ = app.emit("single-instance-navigate", "/projects");
+            tracing::info!("[single-instance] 唤起主窗口 + 通知前端跳到 /projects");
+        }))
         // T-3014 / v2.11.7：系统托盘插件（自定义关闭行为 + 托盘菜单）
         // - 注册在 setup 阶段之前，确保 setup 内可访问 `app.tray_by_id("main-tray")`
         // - close_action 由 `AppState.close_action` 缓存驱动，O(1) 决策

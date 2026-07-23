@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "sonner";
@@ -145,6 +145,30 @@ function App() {
       void unlisten.then((u) => u());
     };
   }, []);
+
+  // T-3018 / v2.11.11：监听后端单实例插件的 "single-instance-navigate" 事件
+  // - 行为：用户再次启动 Vada.exe → 新进程被插件拦截立即退出 →
+  //   旧进程在 single_instance 回调中：unminimize + show + set_focus + 发该事件
+  // - 前端收到事件后 navigate 到 payload（默认 "/projects"）
+  // - 只允许跳到白名单路径，避免被恶意事件劫持路由
+  const navigate = useNavigate();
+  useEffect(() => {
+    const ALLOWED = new Set<string>(["/projects", "/tasks", "/", "/calendar", "/review", "/reports", "/settings"]);
+    const unlisten = listen<string>("single-instance-navigate", (e) => {
+      const path = e.payload || "/projects";
+      if (ALLOWED.has(path)) {
+        // eslint-disable-next-line no-console
+        console.log("[single-instance] 收到 navigate 事件 →", path);
+        navigate(path);
+      } else {
+        // eslint-disable-next-line no-console
+        console.warn("[single-instance] 收到非白名单路径，已忽略:", path);
+      }
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [navigate]);
 
   return (
     <>

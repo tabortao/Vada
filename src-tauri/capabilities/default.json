@@ -10,7 +10,6 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",
     "core:window:allow-unmaximize",
-    "core:window:allow-unminimize",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-focus",
