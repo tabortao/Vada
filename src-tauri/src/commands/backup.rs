@@ -1,19 +1,23 @@
 //! 备份 IPC 命令
+//!
+//! T-3031 / v2.12.1：备份整个 `data_dir`（不再单独收集项目文件夹）
 
 use std::path::PathBuf;
 
-use sea_orm::EntityTrait;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::backup::zipper::{
     create_backup, create_backup_to_path, extract_backup, list_backups, BackupInfo, BackupResult,
 };
-use crate::db::entities::project;
+use crate::db::models::settings::BackupHistoryEntry;
 use crate::utils::error::{AppError, CmdResult};
+use crate::utils::id::now_iso;
 use crate::AppState;
 
 /// 一键备份（手动指定目标目录）
+///
+/// T-3031 / v2.12.1：备份整个 `data_dir`，不再需要 `project_folders`。
 ///
 /// - `data_dir`：Vada 数据目录（默认从 settings 取，亦可由前端传入自定义）
 /// - `target_dir`：ZIP 输出目录
@@ -23,23 +27,15 @@ pub async fn backup_create(
     target_dir: String,
 ) -> CmdResult<BackupResult> {
     let data_dir = state.settings.data_dir().clone();
-
-    // 收集所有 active 项目的 folder_path
-    let all_projects = project::Entity::find()
-        .all(&*state.sea)
-        .await
-        .map_err(crate::utils::error::AppError::from)?;
-    let folders: Vec<PathBuf> = all_projects
-        .iter()
-        .map(|p| PathBuf::from(&p.folder_path))
-        .collect();
-
     let now = time::OffsetDateTime::now_utc();
     let target = PathBuf::from(&target_dir);
-    create_backup(&data_dir, &folders, &target, &now)
+    create_backup(&data_dir, &target, &now)
 }
 
 /// T-3030 / v2.12.0：备份到用户指定的完整 zip 路径
+///
+/// T-3031 / v2.12.1：备份整个 `data_dir`，不再需要 `project_folders`。
+/// 备份成功后写入 `last_backups` 历史记录。
 ///
 /// - `zip_path`：完整 ZIP 文件绝对路径（由前端 `@tauri-apps/plugin-dialog::save()` 拿到）
 /// - 不生成时间戳文件名，直接使用传入的路径
@@ -50,17 +46,6 @@ pub async fn backup_create_to_path(
     zip_path: String,
 ) -> CmdResult<BackupResult> {
     let data_dir = state.settings.data_dir().clone();
-
-    // 收集所有 active 项目的 folder_path
-    let all_projects = project::Entity::find()
-        .all(&*state.sea)
-        .await
-        .map_err(crate::utils::error::AppError::from)?;
-    let folders: Vec<PathBuf> = all_projects
-        .iter()
-        .map(|p| PathBuf::from(&p.folder_path))
-        .collect();
-
     let zip = PathBuf::from(&zip_path);
     if zip.as_os_str().is_empty() {
         return Err(AppError::Invalid("备份路径为空".into()));
@@ -71,7 +56,26 @@ pub async fn backup_create_to_path(
         return Err(AppError::Invalid("备份文件必须以 .zip 结尾".into()));
     }
 
-    create_backup_to_path(&data_dir, &folders, &zip)
+    let result = create_backup_to_path(&data_dir, &zip)?;
+
+    // T-3031 / v2.12.1：写入最近备份历史
+    let file_name = zip
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "backup.zip".to_string());
+    let entry = BackupHistoryEntry {
+        path: result.zip_path.clone(),
+        file_name,
+        size_bytes: result.total_bytes,
+        created_at: now_iso(),
+        total_files: result.total_files,
+    };
+    // 失败仅记录日志，不影响备份本身的成功返回
+    if let Err(e) = state.settings.record_backup_history(entry).await {
+        tracing::warn!("备份历史写入失败: {e}");
+    }
+
+    Ok(result)
 }
 
 /// 列出目标目录中的备份
@@ -79,6 +83,22 @@ pub async fn backup_create_to_path(
 pub async fn backup_list(target_dir: String) -> CmdResult<Vec<BackupInfo>> {
     let target = PathBuf::from(&target_dir);
     list_backups(&target)
+}
+
+/// T-3031 / v2.12.1：获取最近备份历史（从 settings.last_backups 读取）
+#[tauri::command]
+pub async fn backup_history(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<BackupHistoryEntry>> {
+    let s = state.settings.get().await?;
+    Ok(s.last_backups)
+}
+
+/// T-3031 / v2.12.1：清空最近备份历史
+#[tauri::command]
+pub async fn backup_history_clear(state: State<'_, AppState>) -> CmdResult<()> {
+    state.settings.clear_backup_history().await?;
+    Ok(())
 }
 
 /// T-3030 / v2.12.0：数据恢复结果
@@ -99,14 +119,15 @@ pub struct RestoreResponse {
 /// 2. 解压到临时目录 `${data_dir}/.restore_tmp_<ts>/`
 /// 3. 在 temp 中校验解压结果（必须含 vada.db）
 /// 4. 原子替换 `${data_dir}/vada.db`（先删后 rename，跨平台安全）
-/// 5. 合并 `${data_dir}/projects/`，**跳过同名文件**（保留用户在备份后新增的项目）
+/// 5. 合并 temp_dir 中所有非 vada.db 内容到 data_dir，**跳过同名文件**
+///   （保留用户在备份后新增的文件，T-3031 / v2.12.1 起整个 data_dir 备份）
 /// 6. 删除临时目录
 /// 7. 返回 [`RestoreResponse`]（前端收到后调 `app_restart` 让 OS 释放文件锁）
 ///
 /// ## 注意
 /// - **不关闭 DB 连接**：r2d2 / sea-orm 连接由前端调 `app_restart()` 后由 OS 释放
 /// - **不会失败回滚**：恢复是覆盖操作，成功即成功；失败时临时目录保留供排查
-/// - **不会删除 data_dir 中其他文件**（如 ${data_dir}/avatars、${data_dir}/reports 等）
+/// - **不会删除 data_dir 中其他文件**
 #[tauri::command]
 pub async fn backup_restore(
     state: State<'_, AppState>,
@@ -139,12 +160,31 @@ pub async fn backup_restore(
         let _ = std::fs::remove_file(&restored_db);
     }
 
-    // 4. 合并 projects/（跳过同名文件）
-    let temp_projects = temp_dir.join("projects");
-    if temp_projects.is_dir() {
-        let target_projects = data_dir.join("projects");
-        std::fs::create_dir_all(&target_projects)?;
-        copy_dir_all_skip_existing(&temp_projects, &target_projects)?;
+    // 4. T-3031 / v2.12.1：合并整个 data_dir 内容（除了 vada.db 已替换）
+    //    跳过 vada.db（已被替换）和以 `.` 开头的隐藏目录（vada 自身产生的临时目录）
+    //    跳过同名文件（保留用户在备份后新增的文件）
+    let entries: Vec<PathBuf> = std::fs::read_dir(&temp_dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let name = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            // 跳过 vada.db（已处理）和隐藏目录
+            name != "vada.db" && !name.starts_with('.')
+        })
+        .collect();
+    for entry in &entries {
+        let name = entry.file_name().unwrap();
+        let dst = data_dir.join(name);
+        if entry.is_dir() {
+            copy_dir_all_skip_existing(entry, &dst)?;
+        } else if entry.is_file() {
+            if !dst.exists() {
+                std::fs::copy(entry, &dst)?;
+            }
+            // 已存在的文件跳过（保留用户后续新增）
+        }
     }
 
     // 5. 清理临时目录

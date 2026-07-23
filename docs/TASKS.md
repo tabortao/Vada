@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.12.0 设置-数据与备份重构：3 Card 布局 + 每次选位置 + 自动重启）
+> 上次更新：2026-07-23（v2.12.1 备份整个 data_dir + 最近备份路径历史）
 
 ---
 
@@ -4317,6 +4317,22 @@
 - [x] **T-3030h**（测试）：[BackupPanel.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/__tests__/BackupPanel.test.tsx) 14 个测试 + [DataBackupSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/DataBackupSection.test.tsx) 16 个测试
 - [x] **T-3030i**（版本号）：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) → `2.12.0`；[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 新增 `## [2.12.0]` 段
 - [x] **T-3030j**（总验证）：`cargo check` + `cargo test --lib` + `pnpm tsc -b` + `pnpm test:run` + `pnpm build` 全部通过
+
+### 阶段 26：备份-整盘备份 + 最近路径历史（v2.12.1 / T-3031）
+
+> 用户反馈：v2.12.0 「立即备份」只备份 `vada.db`，漏掉 `avatars/` / `reports/` / `ai/` / `skill/` / `soul/`；「打开历史目录」按钮报错找不到 `${data_dir}/backups` 固定目录。
+> 方案：备份范围改为整个 `data_dir`（保留 exclusions）；历史改用 settings 持久化最近 20 条用户选定路径，每行提供「打开所在目录」直接定位 zip 真实位置。
+
+- [x] **T-3031a**（Rust 备份）：[zipper.rs::create_backup / create_backup_to_path](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs) 移除 `project_folders` 参数；`write_backup_contents` 改为遍历整个 `data_dir`；`collect_files` 新增 SQLite 锁文件 / 临时目录 / 旧版 zip 排除规则
+- [x] **T-3031b**（Rust 设置）：[settings.rs::Settings](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) 新增 `last_backups: Vec<BackupHistoryEntry>` 字段 + `BackupHistoryEntry` 结构体（`#[serde(default)]` 向前兼容）
+- [x] **T-3031c**（Rust 服务）：[settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) 新增 `record_backup_history`（头部插入 + 同 path 去重 + 20 条 FIFO 截断）+ `clear_backup_history` + 6 个单测
+- [x] **T-3031d**（Rust 命令）：[commands/backup.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) 新增 `backup_history` / `backup_history_clear`；`backup_create_to_path` 成功备份后自动写入 `last_backups`；`backup_restore` 合并逻辑改为遍历整个 `data_dir` 跳过 vada.db 和隐藏目录；[lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 注册新命令
+- [x] **T-3031e**（前端类型）：[types/backup.ts](file:///d:/Code/Rust/Vada/src/types/backup.ts) 新增 `BackupHistoryEntry`
+- [x] **T-3031f**（前端 Hook）：[useBackup.ts](file:///d:/Code/Rust/Vada/src/hooks/useBackup.ts) 新增 `useBackupHistory` / `useClearBackupHistory`；`useBackupList` 标 `@deprecated`；`useCreateBackupToPath` 成功时 invalidate `["backups", "history"]`
+- [x] **T-3031g**（前端 UI）：[BackupPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/BackupPanel.tsx) 重构：移除「打开历史目录」按钮 → 新增每行「打开所在目录」icon + 顶部「清空」按钮（二次 danger 确认）；[DataBackupSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/DataBackupSection.tsx) props 同步更新
+- [x] **T-3031h**（测试）：[BackupPanel.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/__tests__/BackupPanel.test.tsx) 重写（13 个测试，移除 useBackupList 依赖）；[settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) 新增 6 个 last_backups 测试；[zipper.rs](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs) 新增 2 个测试（lock + temp 排除 / avatars reports ai skill soul 完整包含）+ 重写 `extract_backup_restores` 测试
+- [x] **T-3031i**（版本号）：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) → `2.12.1`；[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 新增 `## [2.12.1]` 段
+- [x] **T-3031j**（总验证）：`cargo check` + `cargo test --lib` + `pnpm tsc -b` + `pnpm test:run` + `pnpm build` 全部通过
 
 #### UI 架构
 

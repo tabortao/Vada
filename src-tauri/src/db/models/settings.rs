@@ -163,6 +163,31 @@ pub struct Settings {
     /// 持久化到 settings 表；用户切换时由 `commands::settings::settings_update` 刷新 `AppState` 缓存
     #[serde(default = "default_close_action")]
     pub close_action: String,
+    /// T-3031 / v2.12.1：最近备份历史
+    ///
+    /// 每条 = 用户「立即备份」选定的一个 ZIP 完整路径 + 时间 + 大小。
+    /// 仅记录「用户主动选择的目标路径」的备份，不记录自动备份 / 旧版固定目录的备份。
+    /// 持久化到 settings 表（最多保留 20 条；FIFO 截断）。
+    /// 替代 v2.12.0 「打开 `${data_dir}/backups` 目录」按钮（该目录用户已不用）。
+    #[serde(default)]
+    pub last_backups: Vec<BackupHistoryEntry>,
+}
+
+/// T-3031 / v2.12.1：单条备份历史记录
+///
+/// 字段：
+/// - `path`：完整 ZIP 路径（用户选定）
+/// - `file_name`：仅文件名（展示用）
+/// - `size_bytes`：ZIP 字节数
+/// - `created_at`：ISO-8601 时间戳
+/// - `total_files`：包含的文件数（仅展示用）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupHistoryEntry {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+    pub total_files: usize,
 }
 
 fn default_close_action() -> String {
@@ -207,6 +232,8 @@ impl Default for Settings {
             },
             // T-3014 / v2.11.7：默认隐藏到托盘（用户可切换为"直接退出"）
             close_action: "tray".to_string(),
+            // T-3031 / v2.12.1：最近备份历史（初始为空）
+            last_backups: vec![],
         }
     }
 }

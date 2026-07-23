@@ -1,37 +1,36 @@
 /**
- * 一键备份面板（T-3030 / v2.12.0 重构）
+ * 一键备份面板（T-3031 / v2.12.1 重构）
  *
  * ## 备份流程
  * 1. 用户点击「立即备份」
  * 2. 弹 useConfirm 二次确认（提示备份范围 + 等待说明）
  * 3. 用户点「选择备份位置」→ 调 `@tauri-apps/plugin-dialog::save({ defaultPath, filters })`
  * 4. 用户选路径 → 调 `backup_create_to_path(zipPath)` IPC 命令
- * 5. 后端返回 BackupResult → 显示成功 banner + 历史列表 invalidate
+ * 5. 后端返回 BackupResult + 自动写入 settings.last_backups
+ * 6. 前端 invalidate `["backups", "history"]` 拉取最新历史
  *
- * ## 历史列表
- * - 从 `${dataDir}/backups` 读取（用户老备份还在那个目录）
- * - 仅识别 `vada.YYYYMMDDHHMM.zip` 格式（与后端 list_backups 过滤一致）
- * - 点击「打开历史目录」icon 按钮调 `onOpenBackupsDir` 回调
+ * ## 历史列表（T-3031 / v2.12.1 变更）
+ * - 不再扫描 `${dataDir}/backups`（该目录已废弃）
+ * - 从 `settings.last_backups` 读取用户「最近 20 条」选定路径
+ * - 每行提供「打开所在目录」icon（解析 `path` 的 parent 后调 `utilOpen`）
+ * - 顶部「清空历史」按钮
  *
  * ## Props
- * - `dataDir`?: Vada 数据目录（历史列表读取）
- * - `onOpenBackupsDir`?: 打开历史备份目录的回调（由父组件提供，绑定 util_open）
+ * - `onOpenContainingDir`?: 打开某条历史所在目录的回调（由父组件提供，绑定 utilOpen）
  */
-import { useMemo } from "react";
-import { FolderOpen, Loader2, RotateCw, Save } from "lucide-react";
-import { save } from "@tauri-apps/plugin-dialog";
-import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import {
-  useBackupList,
+  useBackupHistory,
+  useClearBackupHistory,
   useCreateBackupToPath,
 } from "@/hooks/useBackup";
+import { save } from "@tauri-apps/plugin-dialog";
+import { ExternalLink, Loader2, RotateCw, Save, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface Props {
-  /** Vada 数据目录（历史列表从 `${dataDir}/backups` 读取） */
-  dataDir?: string;
-  /** 打开历史备份目录的回调（父组件绑定 util_open） */
-  onOpenBackupsDir?: (path: string) => void;
+  /** 打开某条历史所在目录的回调（由父组件绑定 utilOpen） */
+  onOpenContainingDir?: (path: string) => void;
 }
 
 /** 字节数转可读字符串（"1.2 MB"） */
@@ -49,22 +48,22 @@ function defaultBackupFileName(): string {
   return `vada.${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
 }
 
+/** 解析 zip 路径所在的父目录（跨平台：支持 `\` 与 `/`） */
+function parentDirOf(filePath: string): string {
+  const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+  return idx > 0 ? filePath.slice(0, idx) : "";
+}
+
 /**
  * 一键备份面板
  */
-export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
+export function BackupPanel({ onOpenContainingDir }: Props) {
   const confirm = useConfirm();
-  const list = useBackupList(
-    dataDir ? `${dataDir.replace(/[/\\]+$/, "")}/backups` : undefined,
-  );
+  const history = useBackupHistory();
+  const clearHistory = useClearBackupHistory();
   const create = useCreateBackupToPath();
   const creating = create.isPending;
   const last = create.data;
-
-  const historyDir = useMemo(
-    () => (dataDir ? `${dataDir.replace(/[/\\]+$/, "")}/backups` : undefined),
-    [dataDir],
-  );
 
   /**
    * 备份完整流程：
@@ -105,9 +104,28 @@ export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
     }
   };
 
+  /**
+   * 清空历史（需二次确认）
+   */
+  const handleClearHistory = async () => {
+    const ok = await confirm({
+      title: "清空备份历史？",
+      description:
+        "将移除最近 20 条备份路径记录（不会删除实际的备份 zip 文件）。",
+      confirmText: "清空",
+      variant: "danger",
+    });
+    if (!ok) return;
+    try {
+      await clearHistory.mutateAsync();
+    } catch (e) {
+      console.error("清空备份历史失败:", e);
+    }
+  };
+
   return (
     <div className="space-y-3" data-testid="backup-panel">
-      {/* 操作行：立即备份 + 打开历史目录 */}
+      {/* 操作行：立即备份 */}
       <div className="flex items-center gap-2">
         <Button
           onClick={handleBackup}
@@ -126,19 +144,6 @@ export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
             </>
           )}
         </Button>
-        {onOpenBackupsDir && historyDir && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onOpenBackupsDir(historyDir)}
-            className="h-8 px-2"
-            data-testid="backup-open-dir-btn"
-            title="在文件管理器中打开历史备份目录"
-          >
-            <FolderOpen className="mr-1 h-3.5 w-3.5" />
-            打开历史目录
-          </Button>
-        )}
       </div>
 
       {/* 最近一次备份反馈 */}
@@ -160,24 +165,43 @@ export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
         </div>
       )}
 
-      {/* 备份历史列表 */}
+      {/* 备份历史列表（T-3031：从 settings.last_backups 读取） */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-medium text-muted-foreground">
-            历史备份
+            最近备份
           </h4>
-          {list.isFetching && (
-            <RotateCw className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-          )}
+          <div className="flex items-center gap-1">
+            {history.isFetching && (
+              <RotateCw
+                className="h-3.5 w-3.5 animate-spin text-muted-foreground"
+                data-testid="backup-history-loading"
+              />
+            )}
+            {history.data && history.data.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[10px]"
+                onClick={handleClearHistory}
+                disabled={clearHistory.isPending}
+                data-testid="backup-history-clear-btn"
+                title="清空最近 20 条备份路径记录（不会删除实际 zip）"
+              >
+                <Trash2 className="mr-1 h-3 w-3" />
+                清空
+              </Button>
+            )}
+          </div>
         </div>
 
-        {list.isLoading && (
+        {history.isLoading && (
           <div className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
             加载中…
           </div>
         )}
 
-        {list.data && list.data.length === 0 && (
+        {history.data && history.data.length === 0 && (
           <div
             className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground"
             data-testid="backup-empty"
@@ -186,28 +210,43 @@ export function BackupPanel({ dataDir, onOpenBackupsDir }: Props) {
           </div>
         )}
 
-        {list.data && list.data.length > 0 && (
+        {history.data && history.data.length > 0 && (
           <ul
             className="divide-y divide-border rounded-md border border-border"
             data-testid="backup-list"
           >
-            {list.data.map((b) => (
+            {history.data.map((b) => (
               <li
                 key={b.path}
                 className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
                 data-testid="backup-item"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono text-foreground/80">
+                  <div
+                    className="truncate font-mono text-foreground/80"
+                    title={b.path}
+                  >
                     {b.file_name}
                   </div>
                   <div className="mt-0.5 text-[10px] text-muted-foreground">
-                    {b.created_at}
+                    {b.created_at} · {b.total_files} 个文件
                   </div>
                 </div>
                 <div className="shrink-0 text-muted-foreground tabular-nums">
                   {formatBytes(b.size_bytes)}
                 </div>
+                {onOpenContainingDir && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7"
+                    onClick={() => onOpenContainingDir(parentDirOf(b.path))}
+                    title={`打开所在目录：${parentDirOf(b.path)}`}
+                    data-testid="backup-item-open-dir-btn"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </Button>
+                )}
               </li>
             ))}
           </ul>

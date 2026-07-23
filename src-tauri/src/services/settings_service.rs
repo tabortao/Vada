@@ -19,9 +19,12 @@ use std::sync::Arc;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Set};
 
 use crate::db::entities::settings::{ActiveModel, Entity, Model};
-use crate::db::models::settings::Settings;
+use crate::db::models::settings::{BackupHistoryEntry, Settings};
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::now_iso;
+
+/// v2.12.1 / T-3031：备份历史保留条数上限
+pub const BACKUP_HISTORY_LIMIT: usize = 20;
 
 /// v2.11.13：旧版 Tauri `app_local_data_dir()` 兜底路径特征子串
 ///
@@ -116,6 +119,33 @@ impl SettingsService {
     pub async fn update(&self, settings: Settings) -> CmdResult<Settings> {
         self.persist(&settings).await?;
         self.get().await
+    }
+
+    /// T-3031 / v2.12.1：追加一条备份历史，并截断到 [`BACKUP_HISTORY_LIMIT`] 条
+    ///
+    /// 行为：
+    /// 1. 把新条目插入到 `last_backups` 头部（最新在前）
+    /// 2. 同 path 视为同一条记录（如用户连续备份到同一路径），仅更新时间 / 大小
+    /// 3. 截断到最多 `BACKUP_HISTORY_LIMIT` 条
+    /// 4. 持久化到 DB
+    pub async fn record_backup_history(
+        &self,
+        entry: BackupHistoryEntry,
+    ) -> CmdResult<Settings> {
+        let mut s = self.get().await?;
+        s.last_backups.retain(|e| e.path != entry.path);
+        s.last_backups.insert(0, entry);
+        if s.last_backups.len() > BACKUP_HISTORY_LIMIT {
+            s.last_backups.truncate(BACKUP_HISTORY_LIMIT);
+        }
+        self.update(s).await
+    }
+
+    /// T-3031 / v2.12.1：清空备份历史
+    pub async fn clear_backup_history(&self) -> CmdResult<Settings> {
+        let mut s = self.get().await?;
+        s.last_backups.clear();
+        self.update(s).await
     }
 
     pub fn data_dir(&self) -> &PathBuf {
@@ -355,5 +385,149 @@ mod tests {
             s_db.data_dir.is_none(),
             "分支 1（None）不应回写 DB"
         );
+    }
+
+    // =================================================================
+    // T-3031 / v2.12.1：last_backups 备份历史
+    // =================================================================
+
+    fn make_backup_entry(path: &str, size: u64, files: usize) -> BackupHistoryEntry {
+        BackupHistoryEntry {
+            path: path.to_string(),
+            file_name: std::path::Path::new(path)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            size_bytes: size,
+            created_at: now_iso(),
+            total_files: files,
+        }
+    }
+
+    /// 初始：last_backups 为空
+    #[tokio::test]
+    async fn last_backups_initially_empty() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+        let s = svc.get().await.unwrap();
+        assert!(s.last_backups.is_empty());
+    }
+
+    /// 追加条目 → 持久化 + 头部插入
+    #[tokio::test]
+    async fn record_backup_history_inserts_and_persists() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+
+        svc.record_backup_history(make_backup_entry(
+            "D:/backups/vada.202607231416.zip",
+            1024,
+            5,
+        ))
+        .await
+        .unwrap();
+        let s = svc.get().await.unwrap();
+        assert_eq!(s.last_backups.len(), 1);
+        assert_eq!(
+            s.last_backups[0].path,
+            "D:/backups/vada.202607231416.zip"
+        );
+        assert_eq!(s.last_backups[0].total_files, 5);
+    }
+
+    /// 多次追加 → 最新在前
+    #[tokio::test]
+    async fn record_backup_history_orders_newest_first() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+
+        svc.record_backup_history(make_backup_entry("/p/a.zip", 1, 1))
+            .await
+            .unwrap();
+        svc.record_backup_history(make_backup_entry("/p/b.zip", 2, 2))
+            .await
+            .unwrap();
+        svc.record_backup_history(make_backup_entry("/p/c.zip", 3, 3))
+            .await
+            .unwrap();
+
+        let s = svc.get().await.unwrap();
+        assert_eq!(s.last_backups.len(), 3);
+        assert_eq!(s.last_backups[0].path, "/p/c.zip");
+        assert_eq!(s.last_backups[1].path, "/p/b.zip");
+        assert_eq!(s.last_backups[2].path, "/p/a.zip");
+    }
+
+    /// 同一 path 多次追加 → 仅保留最新一条（移到头部）
+    #[tokio::test]
+    async fn record_backup_history_dedup_by_path() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+
+        svc.record_backup_history(make_backup_entry("/p/a.zip", 1, 1))
+            .await
+            .unwrap();
+        svc.record_backup_history(make_backup_entry("/p/b.zip", 2, 2))
+            .await
+            .unwrap();
+        // 再次备份到 a.zip（用户覆盖了同路径）
+        svc.record_backup_history(make_backup_entry("/p/a.zip", 10, 10))
+            .await
+            .unwrap();
+
+        let s = svc.get().await.unwrap();
+        assert_eq!(s.last_backups.len(), 2, "同 path 应去重");
+        assert_eq!(s.last_backups[0].path, "/p/a.zip");
+        assert_eq!(s.last_backups[0].size_bytes, 10, "更新为最新大小");
+        assert_eq!(s.last_backups[1].path, "/p/b.zip");
+    }
+
+    /// 超过 20 条 → FIFO 截断
+    #[tokio::test]
+    async fn record_backup_history_truncates_to_limit() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+
+        // 写入 25 条
+        for i in 0..25 {
+            svc.record_backup_history(make_backup_entry(
+                &format!("/p/vada.{:02}.zip", i),
+                i as u64,
+                i,
+            ))
+            .await
+            .unwrap();
+        }
+
+        let s = svc.get().await.unwrap();
+        assert_eq!(s.last_backups.len(), BACKUP_HISTORY_LIMIT);
+        // 最新在头部（24）
+        assert!(s.last_backups[0].path.contains("24"));
+        // 最旧的是 24 - 19 = 5（前面 0..5 被截断）
+        assert!(s.last_backups[BACKUP_HISTORY_LIMIT - 1].path.contains("05"));
+    }
+
+    /// 清空备份历史
+    #[tokio::test]
+    async fn clear_backup_history_empties_list() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+
+        svc.record_backup_history(make_backup_entry("/p/a.zip", 1, 1))
+            .await
+            .unwrap();
+        svc.record_backup_history(make_backup_entry("/p/b.zip", 2, 2))
+            .await
+            .unwrap();
+        assert_eq!(svc.get().await.unwrap().last_backups.len(), 2);
+
+        svc.clear_backup_history().await.unwrap();
+        assert!(svc.get().await.unwrap().last_backups.is_empty());
     }
 }

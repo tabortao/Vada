@@ -6,6 +6,43 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.12.1] - 2026-07-23
+
+### 变更（Changed）
+
+- **备份范围：整个 data_dir**（T-3031）：旧版只备份 `vada.db` + `projects` 表中 `folder_path` 引用的文件夹，会漏掉 `avatars/` / `reports/` / `ai/` / `skill/` / `soul/` 等子目录。[zipper.rs::create_backup](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs) / `create_backup_to_path` 现直接遍历整个 `data_dir` 并写入 zip，同时跳过：
+  - 系统隐藏文件（`.DS_Store` / `Thumbs.db` / `Desktop.ini`）
+  - SQLite 运行时锁文件（`*.db-journal` / `*.db-wal` / `*.db-shm`）
+  - 临时目录（`.restore_tmp_*` / `.migrating_tmp_*` / `*.tmp`）
+  - 旧版备份自身（`vada.*.zip`），避免递归
+- **备份历史改用「最近备份路径」**（T-3031）：移除旧的「打开历史目录」按钮（用户已不用 `${dataDir}/backups` 固定目录），改在 settings 持久化最近 20 条用户「立即备份」选定的路径。
+- **恢复逻辑同步重写**：`backup_restore` 现在合并整个 `data_dir`（跳过 `vada.db` 已替换、跳过隐藏目录、跳过同名文件保留用户后续新增内容），不再单独处理 `projects/` 子目录。
+
+### 新增（Added）
+
+- **Settings 模型新增字段**（[settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs)）：`last_backups: Vec<BackupHistoryEntry>` + `BackupHistoryEntry` 结构体（path / file_name / size_bytes / created_at / total_files）。`#[serde(default)]` 兜底，向前兼容旧 settings JSON。
+- **SettingsService 新增 2 个方法**（[settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs)）：`record_backup_history(entry)`（头部插入 + 同 path 去重 + 20 条 FIFO 截断）、`clear_backup_history()`。
+- **Rust 新增 2 个 IPC 命令**：
+  - [backup_history](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) — 读取 `settings.last_backups`。
+  - [backup_history_clear](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) — 清空历史。
+  - `backup_create_to_path` 成功备份后自动写入 `last_backups` 头部。
+- **前端新增类型与 Hook**：
+  - [BackupHistoryEntry](file:///d:/Code/Rust/Vada/src/types/backup.ts)。
+  - [useBackupHistory / useClearBackupHistory](file:///d:/Code/Rust/Vada/src/hooks/useBackup.ts)，`useBackupList` 标 `@deprecated`。
+- **BackupPanel UI 改造**：[BackupPanel.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/BackupPanel.tsx) 移除「打开历史目录」按钮 → 新增每行「打开所在目录」icon 按钮（解析 zip 父目录调 `util_open`）+ 顶部「清空」按钮（二次 danger 确认）。
+
+### 修复（Fixed）
+
+- **「立即备份」只备份 db**：用户报告 v2.12.0 备份只包含 `vada.db`，漏掉 avatars/reports/ai 等。v2.12.1 改为遍历整个 `data_dir`，完整保留所有业务数据。
+- **「打开历史目录」报错找不到 backups 目录**：用户报告点击「打开历史目录」→ `Windows 找不到文件 C:\Users\yaole\AppData\Roaming\Vada/backups`。v2.12.0 备份已不写入固定目录，但 UI 仍引用旧路径。v2.12.1 改用 settings 持久化的「最近备份路径」，每行提供「打开所在目录」直接定位 zip 真实位置。
+
+### 测试（Test）
+
+- Rust 新增 6 个 settings_service 测试（last_backups 初始空 / 插入持久化 / 头部排序 / 同 path 去重 / 20 条 FIFO 截断 / 清空）+ 2 个 zipper 测试（lock + temp 文件跳过 / avatars reports ai skill soul 完整包含）+ 重写 extract_backup_restores 测试以适配新路径结构。
+- 前端 [BackupPanel.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/__tests__/BackupPanel.test.tsx) 重写：移除 useBackupList 依赖，改测 useBackupHistory / 清空历史 / 「打开所在目录」按钮解析父目录。
+
+---
+
 ## [2.12.0] - 2026-07-23
 
 ### 新增（Added）

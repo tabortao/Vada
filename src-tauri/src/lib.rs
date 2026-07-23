@@ -486,11 +486,14 @@ pub fn run() {
             commands::settings::api_token_delete,
             commands::settings::api_server_restart,
             commands::backup::backup_create,
-            commands::backup::backup_list,
-            // T-3030 / v2.12.0：备份到用户指定完整 zip 路径（前端 save dialog 选定）
-            commands::backup::backup_create_to_path,
-            // T-3030 / v2.12.0：数据恢复（自动重启）
-            commands::backup::backup_restore,
+              commands::backup::backup_list,
+              // T-3030 / v2.12.0：备份到用户指定完整 zip 路径（前端 save dialog 选定）
+              commands::backup::backup_create_to_path,
+              // T-3030 / v2.12.0：数据恢复（自动重启）
+              commands::backup::backup_restore,
+              // T-3031 / v2.12.1：备份历史（最近 20 条用户选定路径）
+              commands::backup::backup_history,
+              commands::backup::backup_history_clear,
             // T-3030 / v2.12.0：应用重启（数据恢复/数据目录迁移成功后调用）
             commands::util::app_restart,
             commands::dashboard::dashboard_stats,

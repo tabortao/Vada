@@ -205,8 +205,7 @@ export function DataBackupSection({ dataDir }: Props) {
         </CardHeader>
         <CardContent>
           <BackupPanel
-            dataDir={dataDir}
-            onOpenBackupsDir={async (p) => {
+            onOpenContainingDir={async (p) => {
               await utilOpen(p);
             }}
           />
