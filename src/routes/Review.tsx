@@ -78,7 +78,6 @@ export function Review() {
     <>
       <TopBar
         title="复盘中心"
-        subtitle="日 / 周 / 月 / 年 多维度回顾"
       />
       <ScrollArea className="flex-1">
         <div className="mx-auto max-w-5xl space-y-4 p-6">

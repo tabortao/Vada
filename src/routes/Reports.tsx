@@ -134,7 +134,6 @@ export function Reports() {
     <>
       <TopBar
         title="报告中心"
-        subtitle="AI 自动汇总 · Markdown 预览 · 版本历史"
         right={
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
             <FileText className="h-3 w-3" />

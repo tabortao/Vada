@@ -37,7 +37,7 @@ import { cn } from "@/lib/cn";
 import { call } from "@/lib/tauri";
 import { useUIStore } from "@/stores/ui";
 import { useSettings } from "@/hooks/useSettings";
-import { useConfirm } from "@/components/ui/ConfirmDialog";
+// T-3017 / v2.11.10：useConfirm 已移除（退出登录不再二次确认）
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -67,24 +67,16 @@ export function PrimaryNav() {
   const { data: settings } = useSettings();
   // v2.11.9：点击「设置」菜单项导航到 /settings
   const navigate = useNavigate();
-  // v2.11.9：退出登录二次确认
-  const confirm = useConfirm();
+  // T-3017 / v2.11.10：useConfirm 已移除（退出登录直接退出，无二次确认）
 
   const avatarSrc = settings?.avatar_path
     ? convertFileSrc(settings.avatar_path)
     : null;
 
   // v2.11.9：点击「退出登录」菜单项
-  // - 先弹 confirm（防误操作）
-  // - 确认后调 `app_exit` IPC → Rust 端 `AppHandle.exit(0)` 关闭整个 Vada 应用
+  // - T-3017 / v2.11.10：移除二次确认（用户偏好极简流程）
+  // - 直接调 `app_exit` IPC → Rust 端 `AppHandle.exit(0)` 关闭整个 Vada 应用
   const handleSignOut = async () => {
-    const ok = await confirm({
-      title: "退出登录",
-      description: "确认退出 Vada？应用将被关闭。",
-      variant: "danger",
-      confirmText: "退出登录",
-    });
-    if (!ok) return;
     try {
       await call<void>("app_exit");
     } catch (e) {

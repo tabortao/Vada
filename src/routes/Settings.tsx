@@ -106,7 +106,7 @@ export function Settings() {
 
   return (
     <>
-      <TopBar title="设置" subtitle="个性化 Vada 的行为与外观" />
+      <TopBar title="设置" />
       <div className="flex flex-1 overflow-hidden">
         {/* 左侧侧边栏 */}
         <SettingsSidebar value={category} onChange={setCategory} />

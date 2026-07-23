@@ -28,7 +28,7 @@ use vada_lib::cli;
                   2. 或手动用 --db-path 指定数据库路径"
 )]
 struct Cli {
-    /// 数据库文件路径（默认 {data_local_dir}/com.vada.studio/vada.db）
+    /// 数据库文件路径（默认 {Roaming AppData}/Vada/vada.db，T-3017 调整）
     #[arg(
         long,
         global = true,

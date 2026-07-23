@@ -194,7 +194,6 @@ export function CalendarPage() {
     <>
       <TopBar
         title="日历"
-        subtitle="按日期查看所有项目任务"
         right={
           <Button size="sm" onClick={handleCreate} data-testid="cal-create-btn">
             <Plus className="h-3.5 w-3.5" />

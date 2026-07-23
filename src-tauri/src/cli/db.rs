@@ -3,14 +3,14 @@
 //! ## DB 路径解析优先级
 //! 1. `--db-path` 命令行参数（最高）
 //! 2. `VADA_DB_PATH` 环境变量
-//! 3. `{dirs::data_local_dir()}/com.vada.studio/vada.db`（默认）
+//! 3. `{dirs::data_dir()}/Vada/vada.db`（默认，T-3017 / v2.11.10 调整）
 //!
-//! ## 跨平台默认路径
+//! ## 跨平台默认路径（T-3017 / v2.11.10 调整后）
 //! | 平台 | 路径 |
 //! | --- | --- |
-//! | Windows | `C:\Users\<You>\AppData\Local\com.vada.studio\vada.db` |
-//! | macOS | `~/Library/Application Support/com.vada.studio/vada.db` |
-//! | Linux | `~/.local/share/com.vada.studio/vada.db` |
+//! | Windows | `C:\Users\<You>\AppData\Roaming\Vada\vada.db` |
+//! | macOS | `~/Library/Application Support/Vada/vada.db` |
+//! | Linux | `~/.local/share/Vada/vada.db` |
 //!
 //! ## 连接特性
 //! - 启用 WAL 模式（多进程并发读，写互斥）
@@ -24,18 +24,28 @@ use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statemen
 
 use crate::cli::error::{CliError, CliResult};
 
-/// 应用 ID（与 `tauri.conf.json` 一致）
+/// Tauri 应用 ID（与 `tauri.conf.json` 一致，用于应用元数据，非默认数据目录）
 pub const APP_ID: &str = "com.vada.studio";
+
+/// T-3017 / v2.11.10：默认数据目录名（与 `paths.rs::resolve_data_dir` 保持一致）
+///
+/// 为什么不用 `APP_ID`？
+/// - 原实现把 `com.vada.studio` 作为本地数据目录名 → `AppData\Local\com.vada.studio\`
+/// - 该路径被 Tauri 同时用于 EBWebView 缓存、Crashpad 转储等非业务数据，定位/备份不直观
+/// - 现统一改为 Roaming AppData 下的 `Vada` 目录，与主程序 `paths.rs` 完全对齐
+const DEFAULT_DATA_DIR_NAME: &str = "Vada";
 
 /// 数据库文件名
 pub const DB_FILE_NAME: &str = "vada.db";
 
-/// 默认数据目录（跨平台）
+/// 默认数据目录（跨平台，T-3017 / v2.11.10 改用 Roaming + "Vada"）
 pub fn default_data_dir() -> PathBuf {
-    dirs::data_local_dir()
-        .or_else(dirs::data_dir)
+    // T-3017：从 `data_local_dir()` 改用 `data_dir()`（Windows 上是 Roaming AppData）
+    // - 与 Vada.exe 的 `paths.rs::resolve_data_dir` 走同一根目录
+    // - 避免与 Tauri 的 EBWebView 缓存（仍在 Local AppData/com.vada.studio）混在一起
+    dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(APP_ID)
+        .join(DEFAULT_DATA_DIR_NAME)
 }
 
 /// 默认 DB 路径
@@ -143,9 +153,15 @@ mod tests {
     fn default_db_path_ends_with_vada_db() {
         let p = default_db_path();
         assert_eq!(p.file_name().and_then(|s| s.to_str()), Some("vada.db"));
+        // T-3017 / v2.11.10：默认路径应在 Roaming AppData 下的 "Vada" 目录
         assert!(
-            p.to_string_lossy().contains("com.vada.studio"),
-            "默认路径应包含 app id，实际: {p:?}"
+            p.to_string_lossy().contains("Vada"),
+            "默认路径应包含 Vada 目录名，实际: {p:?}"
+        );
+        // T-3017：不再使用 com.vada.studio 作为目录名（避免与 Tauri EBWebView 混在一起）
+        assert!(
+            !p.to_string_lossy().contains("com.vada.studio"),
+            "默认路径不应再含 com.vada.studio，实际: {p:?}"
         );
     }
 

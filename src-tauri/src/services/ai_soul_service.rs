@@ -71,7 +71,7 @@ impl AiSoulService {
     /// 构造
     ///
     /// `data_dir` 来自 `state.settings.data_dir()`，
-    /// 通常是 `%LOCALAPPDATA%\com.vada.studio`
+    /// T-3017 / v2.11.10 后通常是 `%APPDATA%\Vada`（Roaming AppData）
     pub fn new(data_dir: &Path) -> Self {
         Self {
             ai_dir: data_dir.join("ai"),

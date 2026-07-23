@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.11.9 导航栏 UI 重构：Logo 改头像 + 退出登录）
+> 上次更新：2026-07-23（v2.11.10 体验微调：退出登录简化 + 数据目录迁 Roaming + 4 页面副标题精简）
 
 ---
 
@@ -123,6 +123,9 @@
 
 └─ 阶段 20：导航栏 UI 重构（v2.11.9）
     └─ T-3016 顶部 Logo 替换为用户头像 + 头像菜单（设置 / 退出登录） + 删除底部头像 ✅
+
+└─ 阶段 21：体验微调（v2.11.10）
+    └─ T-3017 退出登录取消二次确认 + 数据目录迁 %AppData%\Vada\ + 4 页面副标题精简 ✅
 ```
 
 ---
@@ -4032,6 +4035,70 @@
 - [x] **需求 7**：确认后调 `app_exit` IPC → Rust 端 `AppHandle.exit(0)` 关闭 Vada
 - [x] **需求 8**：底部 NavLink 头像块（`nav-settings`）已删除，只剩 AI 助理 + 搜索
 - [x] **需求 9**：`PrimaryNav.test.tsx` 13 个用例全部通过（mock ConfirmDialog / call / useNavigate）
+
+---
+
+### T-3017：体验微调（v2.11.10） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **版本**：v2.11.10
+- **工时**：~25 min
+- **目标**：3 项用户明确要求的小改（极简流程 + 数据目录 + 页面副标题）
+  1. 「退出登录」移除红色二次确认对话框，点击直接退出应用
+  2. 默认数据目录从 `AppData\Local\com.vada.studio\` 改为 `%AppData%\Vada\`
+  3. 日历 / 复盘 / 报告 / 设置 4 页面移除 `TopBar.subtitle` 副标题
+- **关键产出**：
+  - 前端 [PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx)
+    - 移除 `useConfirm` import + 调用
+    - `handleSignOut` 直接 `call<void>("app_exit")`，失败仅 `console.error` 不抛出
+    - 注释更新：标注 v2.11.9 → v2.11.10 变更
+  - 前端 [PrimaryNav.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/PrimaryNav.test.tsx)
+    - 删除 3 个 `mockConfirm` 用例（`useConfirm` 已无引用）
+    - 新增 2 个 T-3017 用例：直接调 `app_exit` / 失败仅 `console.error`
+  - 后端 [paths.rs](file:///d:/Code/Rust/Vada/src-tauri/src/utils/paths.rs)
+    - 兜底分支 `app_local_data_dir()` → `data_dir()`（Windows Roaming AppData）
+    - 结果再 `.join("Vada")`，得到 `C:\Users\<User>\AppData\Roaming\Vada\`
+  - 后端 [cli/db.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/db.rs)
+    - 新增 `DEFAULT_DATA_DIR_NAME = "Vada"` 常量（与主程序 `paths.rs` 对齐）
+    - `default_data_dir()` 从 `data_local_dir() / APP_ID` 改为 `data_dir() / "Vada"`
+    - 更新 `default_db_path_ends_with_vada_db` 测试：断言含 `Vada` 且不含 `com.vada.studio`
+  - 后端 [ai_soul_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/ai_soul_service.rs) 文档注释更新（数据目录路径）
+  - 后端 [bin/vada.rs](file:///d:/Code/Rust/Vada/src-tauri/src/bin/vada.rs) `--db-path` 注释更新
+  - 前端 [Calendar.tsx](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) 移除 `subtitle="按日期查看所有项目任务"`
+  - 前端 [Review.tsx](file:///d:/Code/Rust/Vada/src/routes/Review.tsx) 移除 `subtitle="日 / 周 / 月 / 年 多维度回顾"`
+  - 前端 [Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) 移除 `subtitle="AI 自动汇总 · Markdown 预览 · 版本历史"`
+  - 前端 [Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 移除 `subtitle="个性化 Vada 的行为与外观"`
+  - 配置 [tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) / [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 版本号 2.11.9 → 2.11.10
+- **测试**：
+  - 前端：`pnpm test:run PrimaryNav` → 12 通过（13 - 3 旧 confirm + 2 新 T-3017 = 12）
+  - 后端：`cargo test --lib cli::db::` → 6 通过（含 `default_db_path_ends_with_vada_db` 调整）
+- **设计决策**：
+  - D1：「退出登录」不再二次确认（用户明确要求；项目无多用户，语义=退出应用）
+  - D2：默认数据目录用 `data_dir()`（Roaming）+ `"Vada"` 而非 `data_local_dir()` + `com.vada.studio`
+    - 原因：原 `AppData\Local\com.vada.studio\` 同时被 Tauri 用于 EBWebView 缓存、Crashpad 转储等运行时数据，定位/备份时与业务数据混在一起
+    - 跨平台一致性：`data_dir()` 在 Windows/macOS/Linux 均为「用户数据」根目录
+  - D3：Vada.exe + vada-cli 默认路径必须同时更新，否则两个进程会指向不同 DB
+  - D4：保留 `APP_ID = "com.vada.studio"` 常量（仍用于应用元数据），新增 `DEFAULT_DATA_DIR_NAME = "Vada"` 表达「数据目录名」概念
+  - D5：4 页面 `TopBar` 仅保留 `title`（+ `right` 槽位），符合「极简 UI 元素」原则
+  - D6：版本 PATCH 升级 2.11.9 → 2.11.10（仅 UX/路径调整，无 API 变更）
+- **验证**：
+  - `pnpm tsc -b` 0 error
+  - `pnpm test:run PrimaryNav` 12/12 通过
+  - `cargo check` 0 error
+  - `cargo test --lib cli::db::` 6/6 通过
+
+### 阶段 21 验收清单
+
+- [x] **需求 1**：PrimaryNav 顶部头像菜单点击「退出登录」直接调 `app_exit`，无二次确认对话框
+- [x] **需求 2**：`app_exit` 失败仅 `console.error`，不抛出到 UI
+- [x] **需求 3**：[PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx) 中 `useConfirm` import 与调用已删除
+- [x] **需求 4**：[PrimaryNav.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/PrimaryNav.test.tsx) 移除 3 个 `mockConfirm` 用例，新增 2 个 T-3017 用例，12/12 通过
+- [x] **需求 5**：[paths.rs](file:///d:/Code/Rust/Vada/src-tauri/src/utils/paths.rs) 兜底分支用 `data_dir()` + `"Vada"`，默认数据目录为 `C:\Users\<User>\AppData\Roaming\Vada\`
+- [x] **需求 6**：[cli/db.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/db.rs) 默认 DB 路径同步改为 `{Roaming AppData}/Vada/vada.db`，确保 CLI 与主程序指向同一 DB
+- [x] **需求 7**：[cli/db.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/db.rs) `default_db_path_ends_with_vada_db` 测试断言新路径策略
+- [x] **需求 8**：[Calendar.tsx](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) / [Review.tsx](file:///d:/Code/Rust/Vada/src/routes/Review.tsx) / [Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) / [Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) `TopBar` 移除 `subtitle` 属性
+- [x] **需求 9**：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 版本号同步 2.11.9 → 2.11.10
+- [x] **需求 10**：[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 添加 [2.11.10] 段
 
 ---
 

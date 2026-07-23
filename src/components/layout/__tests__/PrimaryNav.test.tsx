@@ -1,5 +1,5 @@
 /**
- * PrimaryNav 组件测试（T-3015 / v2.11.8 + T-3016 / v2.11.9）
+ * PrimaryNav 组件测试（T-3015 / v2.11.8 + T-3016 / v2.11.9 + T-3017 / v2.11.10）
  *
  * 覆盖：
  * - 渲染：6 个主导航项 + AI 助理 + 搜索（底部 2 个工具按钮，T-3016 移除原设置头像）
@@ -9,7 +9,9 @@
  *   - 无 avatar_path 时回退项目 logo `/icons/vada-logo.png`
  *   - 点击弹出 DropdownMenu（含「设置」+「退出登录」）
  *   - 点击「设置」菜单项 → navigate("/settings")
- *   - 点击「退出登录」菜单项 → useConfirm 二次确认 + call("app_exit")
+ * - **T-3017 / v2.11.10 退出登录简化**：
+ *   - 点击「退出登录」菜单项 → 直接调 call("app_exit")，无二次确认
+ *   - app_exit 失败时仅 console.error，不抛出
  * - 激活项高亮：NavLink isActive
  * - 交互：点击 AI 助理 / 搜索按钮触发回调
  */
@@ -31,8 +33,7 @@ const mockNavigate = vi.fn();
 let mockAiPanelOpen = false;
 let mockSettings: { avatar_path?: string | null } | undefined = { avatar_path: null };
 
-// T-3016：useConfirm mock（默认 confirm 返回 true）
-const mockConfirm = vi.fn().mockResolvedValue(true);
+// T-3017：useConfirm 不再需要 mock（退出登录无二次确认）
 
 // T-3016：call mock（用于验证 app_exit 被调用）
 const mockCall = vi.fn().mockResolvedValue(undefined);
@@ -58,11 +59,6 @@ vi.mock("@/stores/ui", () => ({
 
 vi.mock("@/hooks/useSettings", () => ({
   useSettings: () => ({ data: mockSettings }),
-}));
-
-vi.mock("@/components/ui/ConfirmDialog", () => ({
-  // v2.11.9：退出登录用 useConfirm() 二次确认
-  useConfirm: () => mockConfirm,
 }));
 
 // T-3016：useNavigate mock（保留 MemoryRouter 的其他功能）
@@ -104,8 +100,7 @@ describe("PrimaryNav", () => {
     mockToggleAiPanel.mockClear();
     mockOpenGlobalSearch.mockClear();
     mockNavigate.mockClear();
-    mockConfirm.mockClear();
-    mockConfirm.mockResolvedValue(true);
+    // T-3017：mockConfirm 已移除
     mockCall.mockClear();
     mockCall.mockResolvedValue(undefined);
     mockConvertFileSrc.mockClear();
@@ -172,54 +167,35 @@ describe("PrimaryNav", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/settings");
   });
 
-  it("T-3016：点击「退出登录」菜单项 → useConfirm 确认后调 app_exit", async () => {
+  it("T-3017：点击「退出登录」菜单项 → 直接调 app_exit，无二次确认", async () => {
     const user = userEvent.setup();
     renderNav();
     await openAvatarMenu();
     // Radix DropdownMenuItem 的 onSelect 是 async，
     // 用 userEvent.click 触发完整事件序列
     await user.click(screen.getByTestId("nav-menu-signout"));
-    // 给 microtask 时间完成（confirm → call 链）
+    // 给 microtask 时间完成（直接 call 链）
     await new Promise((r) => setTimeout(r, 50));
-    // 验证：confirm 被调用（variant=danger, confirmText=退出登录）
-    expect(mockConfirm).toHaveBeenCalledTimes(1);
     // 验证：call 至少被调用一次，第一个参数是 "app_exit"
     expect(mockCall).toHaveBeenCalled();
     expect(mockCall.mock.calls[0][0]).toBe("app_exit");
   });
 
-  it("T-3016：点击「退出登录」但 confirm 取消 → 不调 app_exit", async () => {
-    // confirm 返回 false（用户取消）
-    mockConfirm.mockResolvedValueOnce(false);
+  it("T-3017：app_exit 失败时仅 console.error，不抛出", async () => {
+    mockCall.mockRejectedValueOnce(new Error("ipc 失败"));
     const user = userEvent.setup();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     renderNav();
     await openAvatarMenu();
     await user.click(screen.getByTestId("nav-menu-signout"));
-    await waitFor(() => {
-      expect(mockConfirm).toHaveBeenCalledTimes(1);
-    });
-    // 给 microtask 时间完成（确认取消后无后续动作）
     await new Promise((r) => setTimeout(r, 50));
-    // 不应调 app_exit
+    // call("app_exit", undefined) 也算"调用过 app_exit"
     const calledWithAppExit = mockCall.mock.calls.some(
-      (call) => call[0] === "app_exit",
+      (c) => c[0] === "app_exit",
     );
-    expect(calledWithAppExit).toBe(false);
-  });
-
-  it("T-3016：confirm variant=danger confirmText=「退出登录」", async () => {
-    renderNav();
-    await openAvatarMenu();
-    fireEvent.click(screen.getByTestId("nav-menu-signout"));
-    await waitFor(() => {
-      expect(mockConfirm).toHaveBeenCalled();
-    });
-    expect(mockConfirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        variant: "danger",
-        confirmText: "退出登录",
-      }),
-    );
+    expect(calledWithAppExit).toBe(true);
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   // ---- T-3016 / v2.11.9：底部工具区 ----
