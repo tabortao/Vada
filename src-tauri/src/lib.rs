@@ -252,6 +252,17 @@ pub fn run() {
             // 1. 解析数据目录
             let data_dir = utils::paths::resolve_data_dir(app.handle())?;
             std::fs::create_dir_all(&data_dir).ok();
+
+            // 1.5 T-3032 / v2.12.2：检查待恢复标记，在 init_pool 之前完成文件替换
+            //   - 此时 SQLite 还未打开，没有文件锁，可以安全替换 vada.db
+            //   - 解决「恢复失败：另一个程序正在使用此文件」(os error 32) 问题
+            if let Err(e) = backup::restore::apply_pending_restore(&data_dir) {
+                tracing::error!(
+                    "apply_pending_restore 失败：{}（请手动处理 .restore_pending + .restore_tmp_xxx）",
+                    e
+                );
+            }
+
             let db_path = data_dir.join("vada.db");
 
             // 2. 初始化 rusqlite 连接池（settings / 旧 service 强依赖）

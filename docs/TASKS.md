@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.12.1 备份整个 data_dir + 最近备份路径历史）
+> 上次更新：2026-07-23（v2.12.2 备份恢复分阶段，修复 os error 32）
 
 ---
 
@@ -4333,6 +4333,19 @@
 - [x] **T-3031h**（测试）：[BackupPanel.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/backup/__tests__/BackupPanel.test.tsx) 重写（13 个测试，移除 useBackupList 依赖）；[settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) 新增 6 个 last_backups 测试；[zipper.rs](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs) 新增 2 个测试（lock + temp 排除 / avatars reports ai skill soul 完整包含）+ 重写 `extract_backup_restores` 测试
 - [x] **T-3031i**（版本号）：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) → `2.12.1`；[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 新增 `## [2.12.1]` 段
 - [x] **T-3031j**（总验证）：`cargo check` + `cargo test --lib` + `pnpm tsc -b` + `pnpm test:run` + `pnpm build` 全部通过
+
+### 阶段 27：备份恢复-分阶段避免 SQLite 文件锁（v2.12.2 / T-3032）
+
+> 用户反馈：v2.12.0/v2.12.1 恢复备份时 Windows 报 `os error 32` (ERROR_SHARING_VIOLATION)「另一个程序正在使用此文件」。
+> 根因：SQLite 仍持有 vada.db 文件句柄（r2d2 + sea-orm 双连接），应用运行中无法替换。
+> 方案：分两阶段——阶段 1（IPC）解压+写标记，关闭 sea-orm；阶段 2（setup 阶段 init_pool 之前）替换 vada.db + 合并子目录。
+
+- [x] **T-3032a**（Rust 模块）：新增 [backup/restore.rs](file:///d:/Code/Rust/Vada/src-tauri/src/backup/restore.rs) 包含 `prepare_restore` / `apply_pending_restore` / `RestorePending` 标记文件结构 + 6 个测试
+- [x] **T-3032b**（Rust 工具）：[utils/fs.rs](file:///d:/Code/Rust/Vada/src-tauri/src/utils/fs.rs) 新增 `copy_dir_all_skip_existing`（跳过已存在，保留用户后续新增）+ 3 个测试
+- [x] **T-3032c**（Rust 命令）：[commands/backup.rs::backup_restore](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) 重写：阶段 1 调 prepare_restore + 关闭 sea-orm 连接 + 不直接操作 vada.db；返回类型统一为 `RestoreResult`
+- [x] **T-3032d**（Rust 入口）：[lib.rs::setup()](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 在 `init_pool` 之前调 `apply_pending_restore`，失败仅日志（用户可手动处理 .restore_pending + .restore_tmp_xxx）
+- [x] **T-3032e**（版本号）：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) → `2.12.2`；[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 新增 `## [2.12.2]` 段
+- [x] **T-3032f**（总验证）：`cargo check` + `cargo test --lib`（392/392） + `pnpm tsc -b` + `pnpm test:run`（1153/1153） + `pnpm build` 全部通过
 
 #### UI 架构
 

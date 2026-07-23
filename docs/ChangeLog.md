@@ -6,6 +6,34 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.12.2] - 2026-07-23
+
+### 修复（Fixed）
+
+- **「恢复备份」os error 32**（T-3032）：用户报告 v2.12.0/v2.12.1 在 Windows 上点恢复备份失败：`IO 错误: 另一个程序正在使用此文件，进程无法访问。 (os error 32)`。根因是 SQLite 仍持有 `vada.db` 文件句柄（r2d2 + sea-orm 双连接），应用运行中无法直接删除/重命名被锁定的 vada.db。
+
+### 变更（Changed）
+
+- **恢复流程改用分阶段**（[backup/restore.rs](file:///d:/Code/Rust/Vada/src-tauri/src/backup/restore.rs)）：
+  - **阶段 1**（IPC `backup_restore`）：解压 zip 到临时目录 → 写 `${data_dir}/.restore_pending` 标记 → 关闭 sea-orm 连接 → 返回 success（不直接操作 vada.db）。
+  - **阶段 2**（应用重启后由 [`apply_pending_restore`](file:///d:/Code/Rust/Vada/src-tauri/src/backup/restore.rs) 在 `lib.rs::setup()` 开头、init_pool **之前**执行）：此时 SQLite 还未打开，没有文件锁 → 原子替换 vada.db + 合并子目录 + 清理临时目录和标记。
+- **前端流程不变**：restore → restart。
+
+### 新增（Added）
+
+- **新模块** [`backup::restore`](file:///d:/Code/Rust/Vada/src-tauri/src/backup/restore.rs)：`prepare_restore`（阶段 1）+ `apply_pending_restore`（阶段 2）+ `RestorePending` 标记文件结构 + 6 个测试。
+- **新工具函数** [`utils::fs::copy_dir_all_skip_existing`](file:///d:/Code/Rust/Vada/src-tauri/src/utils/fs.rs)：跳过目标中已存在的文件，保留用户恢复后新增内容（+ 3 个测试）。
+- **lib.rs setup()** 在 init_pool 之前调用 `apply_pending_restore`，添加失败日志指引（用户可手动处理 .restore_pending + .restore_tmp_xxx）。
+
+### 容错
+
+- 阶段 1 失败：清理临时目录，保持现状
+- 阶段 2 失败：保留 temp_dir + .restore_pending，下次启动重试
+- 用户在阶段 1 后手动关掉应用：重启时自动继续执行阶段 2
+- `.restore_pending` 格式错误：自动删除标记（避免每次启动失败）
+
+---
+
 ## [2.12.1] - 2026-07-23
 
 ### 变更（Changed）

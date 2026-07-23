@@ -227,7 +227,7 @@ vada health
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/your-org/vada.git
+git clone https://github.com/tabortao/vada.git
 cd vada
 
 # 2. 安装前端依赖（CLI 不需要，但仓库要一致）

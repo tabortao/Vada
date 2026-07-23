@@ -91,6 +91,61 @@ pub fn copy_file_with_parent(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// T-3032 / v2.12.2：递归复制 src → dst，**跳过** dst 中已存在的文件
+///
+/// ## 与 [`copy_dir_all`] 的差异
+/// - `copy_dir_all` 总是覆盖目标文件
+/// - `copy_dir_all_skip_existing` 跳过目标中已存在的文件（保留用户后续新增）
+///
+/// ## 用途
+/// 备份恢复时合并 `${data_dir}/.restore_tmp_xxx` 到 `${data_dir}`：
+/// 备份中已存在的项目不会覆盖用户后续新增的内容（避免恢复清空新增任务）。
+pub fn copy_dir_all_skip_existing(src: &Path, dst: &Path) -> io::Result<u64> {
+    if !src.is_dir() {
+        return Ok(0);
+    }
+    fs::create_dir_all(dst)?;
+    let mut count: u64 = 0;
+    copy_dir_all_skip_existing_inner(src, dst, &mut count)?;
+    Ok(count)
+}
+
+fn copy_dir_all_skip_existing_inner(
+    src: &Path,
+    dst: &Path,
+    count: &mut u64,
+) -> io::Result<()> {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+
+        // 跳过 macOS / Windows 系统隐藏文件
+        if name_str.starts_with('.')
+            || name_str == "Thumbs.db"
+            || name_str == "Desktop.ini"
+        {
+            continue;
+        }
+
+        let src_path = entry.path();
+        let dst_path = dst.join(&name);
+        let file_type = entry.file_type()?;
+
+        if file_type.is_dir() {
+            fs::create_dir_all(&dst_path)?;
+            copy_dir_all_skip_existing_inner(&src_path, &dst_path, count)?;
+        } else if file_type.is_file() {
+            // 跳过已存在的文件（保留用户后续新增）
+            if !dst_path.exists() {
+                fs::copy(&src_path, &dst_path)?;
+                *count += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +277,59 @@ mod tests {
         let r = copy_file_with_parent(&src, &dst);
         assert!(r.is_err());
         assert_eq!(r.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+
+    // =================================================================
+    // T-3032 / v2.12.2：copy_dir_all_skip_existing
+    // =================================================================
+
+    #[test]
+    fn copy_dir_all_skip_existing_preserves_dst() {
+        let src = tempdir().unwrap();
+        let dst = tempdir().unwrap();
+
+        // 源中：1.txt=from_src, 2.txt=from_src
+        write_file(&src.path().join("1.txt"), b"from_src");
+        write_file(&src.path().join("2.txt"), b"from_src");
+
+        // 目标中：1.txt=existing（不应被覆盖）
+        write_file(&dst.path().join("1.txt"), b"existing");
+
+        let count = copy_dir_all_skip_existing(src.path(), dst.path()).unwrap();
+        assert_eq!(count, 1, "只复制 2.txt");
+        assert_eq!(
+            std::fs::read_to_string(dst.path().join("1.txt")).unwrap(),
+            "existing"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.path().join("2.txt")).unwrap(),
+            "from_src"
+        );
+    }
+
+    #[test]
+    fn copy_dir_all_skip_existing_recursive() {
+        let src = tempdir().unwrap();
+        let dst = tempdir().unwrap();
+
+        write_file(&src.path().join("a").join("b.txt"), b"b");
+        write_file(&src.path().join("a").join(".hidden"), b"skip");
+        write_file(&src.path().join(".DS_Store"), b"skip");
+
+        let count = copy_dir_all_skip_existing(src.path(), dst.path()).unwrap();
+        assert_eq!(count, 1);
+        assert!(dst.path().join("a").join("b.txt").exists());
+        assert!(!dst.path().join("a").join(".hidden").exists());
+        assert!(!dst.path().join(".DS_Store").exists());
+    }
+
+    #[test]
+    fn copy_dir_all_skip_existing_handles_missing_src() {
+        let tmp = tempdir().unwrap();
+        let missing = tmp.path().join("nope");
+        let dst = tmp.path().join("dst");
+        let r = copy_dir_all_skip_existing(&missing, &dst);
+        assert!(r.is_ok());
+        assert_eq!(r.unwrap(), 0);
     }
 }
