@@ -108,3 +108,23 @@ pub async fn cli_get_info() -> CmdResult<CliInfo> {
     };
     Ok(info)
 }
+
+/// T-3016 / v2.11.9：退出整个 Vada 应用
+///
+/// - 前端「设置 / 退出登录」菜单触发
+/// - 与系统托盘「退出」行为一致（见 `plugins::system_tray`）
+/// - 二次确认由前端 `useConfirm()` 处理，此处不再校验
+///
+/// 参数：
+/// - `app`：Tauri 自动注入的 AppHandle（用 `#[tauri::command]` 规范签名）
+///
+/// 副作用：
+/// - 调用 `app.exit(0)` 正常退出整个进程
+/// - 写一条 `tracing::info!` 日志，便于排查用户主动退出原因
+#[tauri::command]
+pub fn app_exit(app: tauri::AppHandle) -> CmdResult<()> {
+    tracing::info!("app_exit: 用户主动退出应用（来自导航栏「退出登录」菜单）");
+    app.exit(0);
+    // 显式 Ok：app.exit(0) 立即终止进程，正常情况下不会执行到这里
+    Ok(())
+}

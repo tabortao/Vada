@@ -527,6 +527,8 @@ pub fn run() {
             commands::util::util_open,
             // v2.10.1：CLI 信息（设置页「CLI 工具」分类）
             commands::util::cli_get_info,
+            // T-3016 / v2.11.9：前端「退出登录」菜单触发，关闭整个 Vada 应用
+            commands::util::app_exit,
             commands::reminder::reminder_set,
             commands::reminder::reminder_get,
             commands::reminder::reminder_remove,

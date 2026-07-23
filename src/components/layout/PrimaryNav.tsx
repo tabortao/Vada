@@ -1,18 +1,25 @@
 /**
- * 窄导航栏（v1.5.0）
+ * 窄导航栏（v1.5.0 / T-3014~T-3016）
  *
  * - 60px 宽，垂直居中
  * - 颜色完全由 `sidebar` / `sidebar-foreground` / `sidebar-accent` / `sidebar-border` CSS 变量驱动
  *   亮 / 暗主题自动切换：亮主题 → 白底深字；暗主题 → 深底浅字
  * - 激活项使用 `bg-primary/15 text-primary`，两个主题下都保持蓝紫色高亮
- * - 底部布局（v1.5.0）：AI 助理图标 → 搜索图标（Ctrl+K）→ 用户头像（点击进入设置页）
- * - v1.5.0 调整：移除「设置」导航项；点击用户头像进入设置页；AI 助理按钮上移
+ *
+ * 布局演进：
+ * - v1.5.0：底部布局（AI 助理图标 → 搜索图标（Ctrl+K）→ 用户头像（点击进入设置页））
  * - v2.8.0：用户头像改为读 `settings.avatar_path`，有则用 `convertFileSrc` 渲染真实图片，
  *   无则回退默认 User 图标（保持原 PrimaryNav 视觉一致）
- * - T-3015 / v2.11.8：Logo 从字符 "V" 改为真实图标（`public/icons/vada-logo.png`，
- *   源文件 `src-tauri/icons/64x64.png`），视觉与系统托盘 / 安装包图标一致
+ * - v2.11.8（T-3015）：Logo 从字符 "V" 改为真实图标（`public/icons/vada-logo.png`，
+ *   源文件 `src-tauri/icons/64x64.png`）
+ * - **v2.11.9（T-3016）导航栏 UI 重构**：
+ *   - 顶部 logo → 用户头像（h-10 w-10 rounded-lg 方形圆角）
+ *   - 头像 = Radix DropdownMenu 触发器
+ *   - 菜单内容：「设置」（`Settings` 图标）+ 分隔线 +「退出登录」（`LogOut` 图标，红色）
+ *   - 退出登录走 `useConfirm` 二次确认 + 调 `app_exit` IPC（关闭整个 Vada 应用）
+ *   - 底部工具区删除原「设置头像」NavLink，只保留 AI 助理 + 搜索
  */
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   CheckSquare,
@@ -21,21 +28,28 @@ import {
   Brain,
   FileText,
   Bot,
-  User,
   Search,
+  Settings,
+  LogOut,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
+import { call } from "@/lib/tauri";
 import { useUIStore } from "@/stores/ui";
 import { useSettings } from "@/hooks/useSettings";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 
-// T-3015 / v2.11.8：导航栏 Logo
+// T-3016 / v2.11.9：无用户头像时的 fallback logo
 // - 源文件：src-tauri/icons/64x64.png（与系统托盘 / 应用安装包同源）
-// - 复制到 public/ 是因为 Vite + Tauri 静态资源最简方案：
-//   1) Vite 直接复制 public/ 到 dist 根目录
-//   2) 运行时可直接用 `/icons/vada-logo.png` 访问（无需 convertFileSrc 异步）
-//   3) 升级图标只需重新执行 `Copy-Item src-tauri/icons/64x64.png public/icons/vada-logo.png`
-const VADA_LOGO_URL = "/icons/vada-logo.png";
+// - 与 v2.11.8 顶部 logo 复用同一份资源（现在仅作为头像 fallback）
+const FALLBACK_AVATAR_URL = "/icons/vada-logo.png";
 
 const items = [
   { to: "/", icon: LayoutDashboard, label: "工作台" },
@@ -49,29 +63,93 @@ const items = [
 
 export function PrimaryNav() {
   const { aiPanelOpen, toggleAiPanel, openGlobalSearch } = useUIStore();
-  // v2.8.0：读取用户头像路径（用于左下角真实头像展示）
+  // v2.8.0：读取用户头像路径（顶部头像渲染）
   const { data: settings } = useSettings();
+  // v2.11.9：点击「设置」菜单项导航到 /settings
+  const navigate = useNavigate();
+  // v2.11.9：退出登录二次确认
+  const confirm = useConfirm();
+
   const avatarSrc = settings?.avatar_path
     ? convertFileSrc(settings.avatar_path)
     : null;
+
+  // v2.11.9：点击「退出登录」菜单项
+  // - 先弹 confirm（防误操作）
+  // - 确认后调 `app_exit` IPC → Rust 端 `AppHandle.exit(0)` 关闭整个 Vada 应用
+  const handleSignOut = async () => {
+    const ok = await confirm({
+      title: "退出登录",
+      description: "确认退出 Vada？应用将被关闭。",
+      variant: "danger",
+      confirmText: "退出登录",
+    });
+    if (!ok) return;
+    try {
+      await call<void>("app_exit");
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error("[PrimaryNav] app_exit 失败:", e);
+    }
+  };
 
   return (
     <aside
       data-testid="primary-nav"
       className="flex h-full w-[60px] flex-shrink-0 flex-col items-center border-r border-sidebar-border bg-sidebar py-3 text-sidebar-foreground"
     >
-      {/* T-3015 / v2.11.8：Logo 改为真实图标（源 src-tauri/icons/64x64.png） */}
-      <div
-        className="mb-4 flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg"
-        title="Vada"
-      >
-        <img
-          src={VADA_LOGO_URL}
-          alt="Vada"
-          data-testid="primary-nav-logo"
-          className="h-full w-full object-contain"
-        />
-      </div>
+      {/* T-3016 / v2.11.9：顶部用户头像 + DropdownMenu 菜单
+          - 方形圆角 h-10 w-10 rounded-lg
+          - 有 avatar_path 时渲染真实头像，否则回退项目 logo */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            data-testid="nav-avatar-top"
+            aria-label="用户菜单"
+            title="账户"
+            className="mb-4 flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border border-sidebar-border bg-card transition-colors hover:bg-sidebar-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {avatarSrc ? (
+              <img
+                src={avatarSrc}
+                alt="用户头像"
+                data-testid="nav-avatar-img"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <img
+                src={FALLBACK_AVATAR_URL}
+                alt="Vada"
+                data-testid="nav-avatar-fallback"
+                className="h-full w-full object-contain p-1"
+              />
+            )}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          side="right"
+          sideOffset={8}
+          className="min-w-[160px]"
+        >
+          <DropdownMenuItem
+            data-testid="nav-menu-settings"
+            onSelect={() => navigate("/settings")}
+          >
+            <Settings className="mr-2 h-3.5 w-3.5" />
+            设置
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            data-testid="nav-menu-signout"
+            className="text-destructive focus:text-destructive"
+            onSelect={handleSignOut}
+          >
+            <LogOut className="mr-2 h-3.5 w-3.5" />
+            退出登录
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       {/* 主导航图标 */}
       <nav className="flex flex-1 flex-col items-center gap-1">
@@ -99,9 +177,10 @@ export function PrimaryNav() {
         })}
       </nav>
 
-      {/* 底部工具区：AI 助理 → 搜索 → 头像(进入设置) */}
+      {/* T-3016 / v2.11.9：底部工具区（原「设置头像」已迁移到顶部菜单）
+          - AI 助理 → 搜索（Ctrl+K） */}
       <div className="mt-2 flex w-full flex-col items-center gap-1">
-        {/* AI 助理（点击切换右侧 AI 侧栏）—— 移至头像上方 */}
+        {/* AI 助理（点击切换右侧 AI 侧栏） */}
         <button
           onClick={toggleAiPanel}
           title="AI 助理"
@@ -117,7 +196,7 @@ export function PrimaryNav() {
           <Bot className="h-4 w-4" />
         </button>
 
-        {/* 全局搜索（Ctrl+K）—— v2.8.0：快捷键提示改为 Ctrl+K */}
+        {/* 全局搜索（Ctrl+K） */}
         <button
           onClick={openGlobalSearch}
           title="搜索 (Ctrl+K)"
@@ -130,34 +209,6 @@ export function PrimaryNav() {
         >
           <Search className="h-4 w-4" />
         </button>
-
-        {/* 用户头像：点击进入设置页（v1.5.0 替代「设置」导航项） */}
-        {/* v2.8.0：有 avatar_path 时用 <img> 显示真实头像，否则回退 User 图标 */}
-        <NavLink
-          to="/settings"
-          title="个人设置"
-          aria-label="个人设置"
-          data-testid="nav-settings"
-          data-has-avatar={avatarSrc ? "true" : "false"}
-          className={({ isActive }) =>
-            cn(
-              "flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-primary/20 text-primary transition-colors",
-              "hover:bg-primary/30",
-              isActive && "bg-primary/30 ring-2 ring-primary/40"
-            )
-          }
-        >
-          {avatarSrc ? (
-            <img
-              src={avatarSrc}
-              alt="用户头像"
-              className="h-full w-full object-cover"
-              data-testid="nav-avatar-img"
-            />
-          ) : (
-            <User className="h-4 w-4" data-testid="nav-avatar-default" />
-          )}
-        </NavLink>
       </div>
     </aside>
   );

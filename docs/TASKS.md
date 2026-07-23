@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.11.8 标题栏/导航栏 Logo UI 调整）
+> 上次更新：2026-07-23（v2.11.9 导航栏 UI 重构：Logo 改头像 + 退出登录）
 
 ---
 
@@ -117,6 +117,12 @@
 
 └─ 阶段 18：自定义窗口控制 + 系统托盘（v2.11.7）
     └─ T-3014 自绘标题栏（min/max/close）+ 系统托盘（show/quit）+ 关闭行为可配置 ✅
+
+└─ 阶段 19：标题栏/导航栏 Logo UI 调整（v2.11.8）
+    └─ T-3015 移除标题栏 Logo+标题 + 导航栏 Logo 改用 src-tauri/icons 真实图标 ✅
+
+└─ 阶段 20：导航栏 UI 重构（v2.11.9）
+    └─ T-3016 顶部 Logo 替换为用户头像 + 头像菜单（设置 / 退出登录） + 删除底部头像 ✅
 ```
 
 ---
@@ -3971,6 +3977,61 @@
 - [x] **需求 2**：左侧导航栏 Logo 改为真实图标（`/icons/vada-logo.png`，源 `src-tauri/icons/64x64.png`）
 - [x] **需求 3**：WindowTitleBar 接口收敛为 `{ rightSlot? }`，不再有 `title` prop
 - [x] **需求 4**：前端单测全部通过（PrimaryNav 新增 9 个 / WindowTitleBar 调整 2 个）
+
+---
+
+### T-3016：导航栏 UI 重构（v2.11.9） ✅
+
+- **状态**：✅ 已完成（2026-07-23）
+- **版本**：v2.11.9
+- **工时**：~30 min
+- **目标**：基于 T-3015 导航栏顶部 logo 做 UI 重构
+  1. 顶部 logo 替换为用户头像（方形圆角 h-10 w-10 rounded-lg）
+  2. 无头像时 fallback 项目 logo
+  3. 点击头像弹出 DropdownMenu（设置 + 退出登录）
+  4. 删除底部原「设置头像」NavLink
+- **关键产出**：
+  - 前端：[PrimaryNav.tsx](file:///d:/Code/Rust/Vada/src/components/layout/PrimaryNav.tsx)
+    - 顶部：Radix `DropdownMenu` 触发器 = 头像（h-10 w-10 rounded-lg）
+    - 菜单内容：「设置」（`Settings` 图标 + `navigate("/settings")`）+ 分隔线 +「退出登录」（`LogOut` 图标，红色）
+    - 退出登录走 `useConfirm` 二次确认（`variant: "danger"`，`confirmText: "退出登录"`），确认后调 `app_exit` IPC
+    - 底部工具区：删除原 NavLink 头像块，只剩 AI 助理 + 搜索
+  - 前端：[PrimaryNav.test.tsx](file:///d:/Code/Rust/Vada/src/components/layout/__tests__/PrimaryNav.test.tsx)（13 个用例）
+    - mock `@tauri-apps/api/core` / `@/lib/tauri` / `@/components/ui/ConfirmDialog` / `react-router-dom` useNavigate
+    - 用 `@testing-library/user-event` 触发完整 pointer 事件序列
+  - 后端：[commands/util.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs) 新增 `app_exit` IPC 命令
+    - 调用 `tauri::AppHandle::exit(0)` 关闭整个 Vada 应用
+    - 与系统托盘「退出」行为一致
+  - 后端：[lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs#L530-L531) 在 `invoke_handler` 注册 `commands::util::app_exit`
+  - 配置：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) / [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 版本号 2.11.8 → 2.11.9
+- **测试**：
+  - 前端：`pnpm test:run PrimaryNav` → 13 通过（5 T-3016 新用例：触发器形状 / fallback / 真实头像 / 菜单展开 / 设置导航 / 退出登录 confirm+app_exit / confirm 取消 / confirm 参数 / 底部无头像 / 6 主导航 / AI 助理 / 搜索 / T-3015 字符 V）
+- **设计决策**：
+  - D1：「退出登录」语义 = 整个应用退出（用户明确选择，无真实多用户登录机制）
+  - D2：用 `useConfirm` 二次确认（防误操作；项目已有全局 hook）
+  - D3：Radix DropdownMenu 触发器（项目已有 `Projects.tsx:192-239` 用法）
+  - D4：方形圆角 h-10 w-10 rounded-lg（用户明确选择；与原 logo 视觉重量一致）
+  - D5：fallback = `/icons/vada-logo.png`（用户明确选择；保留品牌一致性）
+  - D6：菜单项前置 `Settings` / `LogOut` 图标（用户明确要求）
+  - D7：新增 `app_exit` Rust IPC（Tauri 2 `@tauri-apps/api/app` 不暴露 `exit()`，需自定义命令调 `AppHandle.exit(0)`）
+  - D8：版本 PATCH 升级 2.11.8 → 2.11.9（仅 UI 重构，无 API / 数据格式变更）
+- **验证**：
+  - `pnpm tsc -b` 0 error
+  - `pnpm test:run` 全通过（1127 → 1133，+6 PrimaryNav 新用例 / 0 回归）
+  - `pnpm build` 0 error
+  - `cargo check` 0 error
+
+### 阶段 20 验收清单
+
+- [x] **需求 1**：导航栏顶部不再渲染 v2.11.8 加的 `/icons/vada-logo.png` logo，改为 h-10 w-10 rounded-lg 头像
+- [x] **需求 2**：无 `settings.avatar_path` 时回退显示项目 logo `/icons/vada-logo.png`
+- [x] **需求 3**：点击头像弹出 Radix DropdownMenu（菜单向右侧展开）
+- [x] **需求 4**：菜单含「设置」+ 分隔线 +「退出登录」三项，每项前置图标
+- [x] **需求 5**：点击「设置」调用 `navigate("/settings")`
+- [x] **需求 6**：点击「退出登录」先弹 `useConfirm` 二次确认（`variant: "danger"`）
+- [x] **需求 7**：确认后调 `app_exit` IPC → Rust 端 `AppHandle.exit(0)` 关闭 Vada
+- [x] **需求 8**：底部 NavLink 头像块（`nav-settings`）已删除，只剩 AI 助理 + 搜索
+- [x] **需求 9**：`PrimaryNav.test.tsx` 13 个用例全部通过（mock ConfirmDialog / call / useNavigate）
 
 ---
 
