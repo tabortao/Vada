@@ -41,7 +41,11 @@ struct HealthReport {
     ok: bool,
     db_path: String,
     db_size_bytes: u64,
+    /// v2.11.13：从 settings 表读出的 data_dir（v2.11.10 之前可能存了旧版 `com.vada.studio` 路径，
+    /// 已被 `SettingsService::get()` 自动迁移；正常情况下与 `runtime_data_dir` 一致）
     settings_data_dir: Option<String>,
+    /// v2.11.13：CLI 解析的运行时默认 data_dir（与 Vada.exe 共享同一逻辑）
+    runtime_data_dir: String,
     settings_quick_add_hotkey: Option<String>,
     counts: TableCounts,
 }
@@ -60,7 +64,14 @@ pub async fn execute(db: Arc<DatabaseConnection>, output: &Output) -> Result<()>
     .map_err(|e| CliError::Db(e))?;
 
     // 2) 读取 settings
-    let settings_svc = SettingsService::new(db.clone(), db_path.clone());
+    // v2.11.13：data_dir 参数必须传父目录（不带 vada.db 后缀），
+    // 否则 SettingsService 自动迁移会把父目录推断为「vada.db」目录
+    let data_dir = db_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| db::default_data_dir());
+    let settings_svc = SettingsService::new(db.clone(), data_dir);
+    // v2.11.13：调 get() 会自动迁移旧版 data_dir 路径（见 SettingsService 实现）
     let settings = settings_svc.get().await.ok();
 
     // 3) 统计各表行数
@@ -76,6 +87,7 @@ pub async fn execute(db: Arc<DatabaseConnection>, output: &Output) -> Result<()>
         db_path: db_path_str.clone(),
         db_size_bytes,
         settings_data_dir: settings.as_ref().and_then(|s| s.data_dir.clone()),
+        runtime_data_dir: db::default_data_dir().to_string_lossy().to_string(),
         settings_quick_add_hotkey: settings
             .as_ref()
             .and_then(|s| s.quick_add_hotkey.clone()),
@@ -95,6 +107,8 @@ pub async fn execute(db: Arc<DatabaseConnection>, output: &Output) -> Result<()>
         if let Some(dir) = &report.settings_data_dir {
             println!("  设置 data_dir: {dir}");
         }
+        // v2.11.13：始终显示 CLI 解析的运行时默认 data_dir，便于核对
+        println!("  运行时 data_dir: {}", report.runtime_data_dir);
         if let Some(hk) = &report.settings_quick_add_hotkey {
             println!("  快捷键: {hk}");
         }

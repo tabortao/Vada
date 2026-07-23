@@ -2,6 +2,16 @@
 //!
 //! 替换原 `rusqlite` 实现，使用 `sea_orm::DatabaseConnection`。
 //! `bootstrap` 在启动时同步上下文调用（用 `block_on` 启动）。
+//!
+//! v2.11.13：自动迁移旧版 `com.vada.studio` 路径
+//! - 升级 v2.11.10 后 `paths.rs` 兜底改为 `%APPDATA%/Vada`
+//! - 但 DB 里 `settings.data_dir` 字段可能仍存着旧版 `com.vada.studio` 路径
+//!   （用户在设置页选过、或 v2.11.10 之前的 bootstrap 写过）
+//! - 由于 `get()` 仅在 `data_dir.is_none()` 时回填，旧值不会被自动纠正
+//! - 现在 `get()` 检测到旧版路径（含 `com.vada.studio` 子串）→ 用 `self.data_dir` 覆盖并持久化
+//! - 只针对历史兜底子串 `com.vada.studio`，不会误伤用户手动设置到 `D:\VadaData` 之类
+//! - 旧位置 `AppData\Local\com.vada.studio` 实际上只有 Tauri 的 EBWebView 缓存，
+//!   Vada 业务数据（项目文件夹、附件、AI、报告）从 v2.11.10 起就写入新位置 → 自动覆盖安全
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,6 +22,15 @@ use crate::db::entities::settings::{ActiveModel, Entity, Model};
 use crate::db::models::settings::Settings;
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::now_iso;
+
+/// v2.11.13：旧版 Tauri `app_local_data_dir()` 兜底路径特征子串
+///
+/// v2.11.10 之前 `paths.rs` 用 `app.path().app_local_data_dir()`，
+/// 对 Tauri App ID `com.vada.studio` 解析出 `AppData\Local\com.vada.studio`。
+/// 现统一为 `%APPDATA%/Vada`。
+///
+/// 检测到 `settings.data_dir` 包含此子串时自动迁移。
+const LEGACY_DATA_DIR_MARKER: &str = "com.vada.studio";
 
 /// 设置服务
 #[derive(Clone)]
@@ -44,6 +63,11 @@ impl SettingsService {
     }
 
     /// 读取设置
+    ///
+    /// v2.11.13：自动迁移旧版 `com.vada.studio` 路径
+    /// - 检测 `settings.data_dir` 含 `com.vada.studio` 子串 → 用运行时路径覆盖
+    /// - 持久化回 DB
+    /// - 只针对 v2.11.10 之前的 Tauri 默认兜底子串
     pub async fn get(&self) -> CmdResult<Settings> {
         let m: Model = Entity::find_by_id(1i32)
             .one(self.db.as_ref())
@@ -51,15 +75,31 @@ impl SettingsService {
             .ok_or_else(|| AppError::NotFound("设置不存在".into()))?;
         let mut s: Settings = serde_json::from_str(&m.payload)
             .map_err(|e| AppError::Other(format!("设置解析失败: {e}")))?;
+
+        let runtime_data_dir = self.data_dir.to_string_lossy().to_string();
+
+        // 分支 1：从未设置过 → 用运行时路径填充
         if s.data_dir.is_none() {
-            s.data_dir = Some(self.data_dir.to_string_lossy().to_string());
+            s.data_dir = Some(runtime_data_dir);
         }
+        // 分支 2：检测到 v2.11.10 之前的旧版路径 → 自动迁移
+        else if s.data_dir.as_deref().unwrap_or("").contains(LEGACY_DATA_DIR_MARKER) {
+            tracing::info!(
+                "检测到旧版 data_dir '{}'，自动迁移到 '{}'（T-3029 / v2.11.13）",
+                s.data_dir.as_deref().unwrap_or(""),
+                runtime_data_dir
+            );
+            s.data_dir = Some(runtime_data_dir.clone());
+            // 持久化回 DB：避免每次启动都重复触发迁移逻辑 + 让前端/CLI 立即看到新值
+            self.persist(&s).await?;
+        }
+
         Ok(s)
     }
 
-    /// 写回设置
-    pub async fn update(&self, settings: Settings) -> CmdResult<Settings> {
-        let payload = serde_json::to_string(&settings)?;
+    /// 内部：把 settings 持久化到 DB（v2.11.13 自动迁移专用）
+    async fn persist(&self, s: &Settings) -> CmdResult<()> {
+        let payload = serde_json::to_string(s)?;
         let now = now_iso();
         let m = Entity::find_by_id(1i32)
             .one(self.db.as_ref())
@@ -69,6 +109,12 @@ impl SettingsService {
         active.payload = Set(payload);
         active.updated_at = Set(now);
         active.update(self.db.as_ref()).await?;
+        Ok(())
+    }
+
+    /// 写回设置
+    pub async fn update(&self, settings: Settings) -> CmdResult<Settings> {
+        self.persist(&settings).await?;
         self.get().await
     }
 
@@ -183,5 +229,131 @@ mod tests {
         svc.update(s3).await.unwrap();
         let s4 = svc.get().await.unwrap();
         assert!(s4.avatar_path.is_none());
+    }
+
+    // =================================================================
+    // T-3029 / v2.11.13：旧版 data_dir 路径自动迁移
+    // =================================================================
+
+    /// 升级场景：DB 里持久化的是 v2.11.10 之前的旧版 `com.vada.studio` 路径
+    /// → `get()` 应自动迁移到运行时路径并持久化
+    #[tokio::test]
+    async fn legacy_data_dir_is_migrated_to_runtime_path() {
+        let db = build_test_db().await;
+        let runtime = PathBuf::from("/tmp/vada-new");
+        let svc = SettingsService::new(db.clone(), runtime.clone());
+        svc.bootstrap().await.unwrap();
+
+        // 手动把 DB 里的 data_dir 改写成旧版路径（模拟 v2.11.10 之前的持久化）
+        let m = Entity::find_by_id(1i32)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut s: Settings = serde_json::from_str(&m.payload).unwrap();
+        s.data_dir = Some(
+            "C:\\Users\\tester\\AppData\\Local\\com.vada.studio".to_string(),
+        );
+        let payload = serde_json::to_string(&s).unwrap();
+        let mut active: ActiveModel = m.into();
+        active.payload = Set(payload);
+        active.updated_at = Set(now_iso());
+        active.update(db.as_ref()).await.unwrap();
+
+        // 触发 get()：应检测到旧路径并自动迁移
+        let s_after = svc.get().await.unwrap();
+        assert_eq!(
+            s_after.data_dir.as_deref(),
+            Some(runtime.to_string_lossy().as_ref()),
+            "旧版 data_dir 应被自动迁移到运行时路径"
+        );
+
+        // 验证 DB 已被持久化（第二次 get() 不再触发迁移逻辑）
+        let m_after = Entity::find_by_id(1i32)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        let s_db: Settings = serde_json::from_str(&m_after.payload).unwrap();
+        assert_eq!(
+            s_db.data_dir.as_deref(),
+            Some(runtime.to_string_lossy().as_ref()),
+            "迁移结果应已持久化到 DB"
+        );
+    }
+
+    /// 用户场景：DB 里持久化的是用户手动设置的自定义路径（如 `D:\VadaData`）
+    /// → `get()` **不应**自动覆盖（避免误伤用户主动选择）
+    #[tokio::test]
+    async fn user_custom_data_dir_is_not_overwritten() {
+        let db = build_test_db().await;
+        let runtime = PathBuf::from("/tmp/vada-runtime");
+        let svc = SettingsService::new(db.clone(), runtime);
+        svc.bootstrap().await.unwrap();
+
+        // 写入用户自定义路径
+        let m = Entity::find_by_id(1i32)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut s: Settings = serde_json::from_str(&m.payload).unwrap();
+        s.data_dir = Some("D:\\VadaData".to_string());
+        let payload = serde_json::to_string(&s).unwrap();
+        let mut active: ActiveModel = m.into();
+        active.payload = Set(payload);
+        active.updated_at = Set(now_iso());
+        active.update(db.as_ref()).await.unwrap();
+
+        // get() 不应修改
+        let s_after = svc.get().await.unwrap();
+        assert_eq!(
+            s_after.data_dir.as_deref(),
+            Some("D:\\VadaData"),
+            "用户自定义 data_dir 不应被自动覆盖"
+        );
+    }
+
+    /// 边界场景：data_dir 是 None（首次启动 / 用户在 UI 选过 None 之类）
+    /// → 走分支 1：直接用运行时路径填充（不持久化，仅内存回填）
+    #[tokio::test]
+    async fn none_data_dir_is_filled_with_runtime_path() {
+        let db = build_test_db().await;
+        let runtime = PathBuf::from("/tmp/vada-runtime");
+        let svc = SettingsService::new(db.clone(), runtime.clone());
+        svc.bootstrap().await.unwrap();
+
+        // 强制把 data_dir 设为 None
+        let m = Entity::find_by_id(1i32)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut s: Settings = serde_json::from_str(&m.payload).unwrap();
+        s.data_dir = None;
+        let payload = serde_json::to_string(&s).unwrap();
+        let mut active: ActiveModel = m.into();
+        active.payload = Set(payload);
+        active.updated_at = Set(now_iso());
+        active.update(db.as_ref()).await.unwrap();
+
+        // get()：内存回填
+        let s_after = svc.get().await.unwrap();
+        assert_eq!(
+            s_after.data_dir.as_deref(),
+            Some(runtime.to_string_lossy().as_ref())
+        );
+
+        // DB 应保持 None（不回写）
+        let m_db = Entity::find_by_id(1i32)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        let s_db: Settings = serde_json::from_str(&m_db.payload).unwrap();
+        assert!(
+            s_db.data_dir.is_none(),
+            "分支 1（None）不应回写 DB"
+        );
     }
 }

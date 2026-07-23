@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.11.12 启动速度 + 内存优化：黑屏消除 + 路由 lazy + 全局搜索按需加载 + Rust setup 异步化）
+> 上次更新：2026-07-23（v2.11.13 修复 data_dir 显示与实际不一致：自动迁移 `com.vada.studio` 旧路径）
 
 ---
 
@@ -4251,6 +4251,49 @@
 - 5s 轮询的并发数：6 → 0
 - CRUD 触发的全量 invalidate：6 → 0
 - TanStack Query GC 时间：5min → 2min（长会话累计内存降低）
+
+### 阶段 24：data_dir 显示一致性修复（v2.11.13）
+
+修复 v2.11.10 数据目录路径迁移后遗留的「DB 持久化旧路径 vs 实际运行新路径」不一致问题。
+
+- **状态**：✅ 已完成（2026-07-23）
+- **工时**：~25 min
+- **背景**：用户反馈 `vada-cli health` 与设置页「数据目录」仍显示 `C:\Users\yaole\AppData\Local\com.vada.studio`，与实际 DB 路径 `C:\Users\yaole\AppData\Roaming\Vada` 不一致
+- **根因诊断**：
+  1. v2.11.10 之前 `paths.rs` 兜底为 `app_local_data_dir()` → `AppData\Local\com.vada.studio`
+  2. 此路径被持久化到 `settings.data_dir` 字段（用户在设置页选过、或 v2.11.10 之前的 bootstrap 写入过）
+  3. v2.11.10 把兜底改成 `data_dir().join("Vada")`，但 `SettingsService::get()` 只在 `data_dir.is_none()` 时回填
+  4. 已有 `Some(...)` 值不会被自动纠正 → 显示与实际不一致
+- **核心修复**：
+  - [settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) `get()` 新增旧版路径检测分支
+  - 当 `s.data_dir` 包含 `com.vada.studio` 子串时 → 用运行时路径覆盖并持久化
+  - 只针对历史兜底子串，不会误伤用户手动设置路径
+  - 抽出 `persist()` 私有方法供 `update()` 与迁移复用
+- **CLI health 增强**：
+  - [health.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/health.rs) 新增 `runtime_data_dir` 字段
+  - 人类可读输出多一行 `运行时 data_dir:` 与 `设置 data_dir:` 并列展示
+  - JSON 模式同步增加 `runtime_data_dir` 字段
+
+#### 需求清单（3 个全部完成）
+
+- [x] **需求 1（T-3029）**：[settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) `get()` 新增 `LEGACY_DATA_DIR_MARKER = "com.vada.studio"` 常量 + 旧版路径自动检测 + 覆盖并持久化
+- [x] **需求 2（T-3029）**：[settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) 抽出 `persist()` 私有方法，`update()` 改为复用 `persist()`（DRY）
+- [x] **需求 3（T-3029）**：[health.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/health.rs) `HealthReport` 新增 `runtime_data_dir` 字段 + 人类可读输出多一行 + JSON 模式同步
+
+#### 验证结果
+
+- `cargo check`：✅ 通过
+- `cargo test --lib`：✅ 360 / 360 通过（含 3 个新增迁移场景测试）
+- `pnpm tsc -b`：✅ 0 错误
+- `pnpm test:run`：✅ 1137 / 1137 通过
+- `pnpm build`：✅ 成功
+- 手动验证 `vada-cli health`：`设置 data_dir` 与 `运行时 data_dir` 均为 `C:\Users\yaole\AppData\Roaming\Vada`，DB 中旧值已自动迁移
+
+#### 新增单元测试（settings_service.rs）
+
+- `legacy_data_dir_is_migrated_to_runtime_path`：升级场景，DB 持久化旧版 `com.vada.studio` → 自动迁移 + 持久化
+- `user_custom_data_dir_is_not_overwritten`：用户手动设置 `D:\VadaData` 不被覆盖
+- `none_data_dir_is_filled_with_runtime_path`：`data_dir: None` 时仅内存回填，不回写 DB
 
 ---
 

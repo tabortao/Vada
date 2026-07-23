@@ -1,9 +1,51 @@
 # 变更日志（ChangeLog）
 
 本项目所有显著变更均记录于此文件。格式遵循 [Keep a Changelog 1.0.0](https://keepachangelog.com/zh-CN/1.0.0/)，
-> 版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
+> 版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/zh-CN/)。
 > 规则：MAJOR.MINOR.PATCH；同日内所有修改合并到同一版本号。
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
+---
+
+## [2.11.13] - 2026-07-23
+
+### 修复（Fixed）
+
+- **设置 / CLI 显示 data_dir 与实际不一致**（T-3029）：
+  - **问题**：v2.11.10 之后 `paths.rs` 默认数据目录从 `AppData\Local\com.vada.studio` 改到 `AppData\Roaming\Vada`，
+    但 DB 中 `settings.data_dir` 字段可能仍存着 v2.11.10 之前的旧版 `com.vada.studio` 路径
+    （用户在设置页选过、或 v2.11.10 之前的 bootstrap 写入过）。
+    `SettingsService::get()` 原本仅在 `data_dir.is_none()` 时回填，**已有值不会自动纠正**，
+    导致设置页 `数据目录` 输入框、`vada-cli health` 输出仍显示旧路径，与实际运行路径不一致。
+  - **修复**：[settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs)
+    在 `get()` 中新增「旧版路径检测」分支：
+    - 当 `settings.data_dir` 包含 `com.vada.studio` 子串时（v2.11.10 之前的 Tauri `app_local_data_dir()` 兜底特征），
+      自动用运行时路径（`paths.rs::resolve_data_dir` 解析结果）覆盖
+    - 持久化回 DB，避免每次启动重复触发迁移
+    - 走 `tracing::info!` 记录一次（运维可观测）
+  - **安全性**：
+    - 只针对历史兜底子串 `com.vada.studio`，**不会**误伤用户在设置页手动指定的路径（如 `D:\VadaData`）
+    - 旧位置 `AppData\Local\com.vada.studio` 实际上只有 Tauri 的 EBWebView 缓存，Vada 业务数据（项目文件夹、附件、AI、报告）从 v2.11.10 起就写入新位置 → 自动覆盖安全
+- **CLI health 输出更清晰**：
+  - [health.rs](file:///d:/Code/Rust/Vada/src-tauri/src/cli/commands/health.rs) 新增 `runtime_data_dir` 字段
+  - 人类可读输出多一行 `运行时 data_dir: ...`，与 `设置 data_dir:` 并列展示，便于核对两者是否一致
+  - JSON 模式同步增加 `runtime_data_dir` 字段
+
+### 设计要点
+
+- **不在 setup 阶段自动迁移文件**：旧位置 `AppData\Local\com.vada.studio` 只有 Tauri EBWebView 缓存（Crashpad / GPU 缓存等），
+  没有 Vada 业务数据。物理文件 move 由 Tauri 自己处理（首次启动会自动建新 EBWebView 目录），无需 Vada 介入。
+- **不动用户主动选择的路径**：仅匹配历史兜底子串 `com.vada.studio`，用户在设置页选过的其他目录完全保留。
+- **`tracing::info!` 而非 `warn!`**：属于历史包袱清理，非错误，未来再次出现同样的旧值也只是一次性 info 日志。
+
+### 验证
+
+- `cargo check`：通过
+- `cargo test --lib`：360 / 360 通过（含 3 个新增迁移场景测试）
+- `pnpm tsc -b`：0 错误
+- `pnpm test:run`：1137 / 1137 通过
+- `pnpm build`：成功
+- 手动验证：`vada-cli health` 输出 `设置 data_dir` 与 `运行时 data_dir` 均为 `C:\Users\yaole\AppData\Roaming\Vada`，DB 中旧值已自动迁移
+
 ---
 
 ## [2.11.12] - 2026-07-23
