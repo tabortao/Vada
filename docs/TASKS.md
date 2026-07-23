@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.11.11 体验微调：Tauri 单实例唤起 + 任务台/项目/复盘/AI 助理进入即聚焦）
+> 上次更新：2026-07-23（v2.11.12 启动速度 + 内存优化：黑屏消除 + 路由 lazy + 全局搜索按需加载 + Rust setup 异步化）
 
 ---
 
@@ -133,6 +133,14 @@
     ├─ T-3020 项目详情页面：进入时主输入框自动 focus（复用 TaskInputBar） ✅
     ├─ T-3021 复盘页面：进入时复盘笔记下方输入框自动 focus（光标钉末尾） ✅
     └─ T-3022 AI 助理侧栏：展开时输入框自动 focus ✅
+
+└─ 阶段 23：启动速度 + 内存优化（v2.11.12 / 参考 tauri-app-template）
+    ├─ T-3023 窗口可见性策略：tauri.conf.json main.visible:false + 前端 mount 后 show() ✅
+    ├─ T-3024 路由级 React.lazy：11 个路由懒加载 + Suspense，主入口 574→275 KB（-52%） ✅
+    ├─ T-3025 AppShell GlobalSearch 按需加载：移除 6 个全量数据 hooks，enabled: open 控 IPC ✅
+    ├─ T-3026 Rust setup() 异步化：SOUL/技能/API/reminder/快捷键 → tauri::async_runtime::spawn ✅
+    ├─ T-3027 Vite 构建微调：target esnext + modulePreload polyfill off + favicon 修复 ✅
+    └─ T-3028 TanStack Query 内存调优：gcTime 5min→2min，GlobalSearch 关闭后自动 GC ✅
 ```
 
 ---
@@ -4196,6 +4204,53 @@
 - [x] **需求 8**：[Calendar.tsx](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) / [Review.tsx](file:///d:/Code/Rust/Vada/src/routes/Review.tsx) / [Reports.tsx](file:///d:/Code/Rust/Vada/src/routes/Reports.tsx) / [Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) `TopBar` 移除 `subtitle` 属性
 - [x] **需求 9**：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 版本号同步 2.11.9 → 2.11.10
 - [x] **需求 10**：[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 添加 [2.11.10] 段
+
+### 阶段 23：启动速度 + 内存优化（v2.11.12）
+
+参考 [`docs/Reference/tauri-app-template`](file:///d:/Code/Rust/Vada/docs/Reference/tauri-app-template) 的「窗口先加载再显示」模式，结合路由级懒加载 + Rust setup 异步化，全面优化启动速度与运行内存。
+
+- **状态**：✅ 已完成（2026-07-23）
+- **工时**：~60 min
+- **背景**：用户反馈"现在项目启动会黑屏一小会才加载出页面"
+- **核心问题诊断**：
+  1. Tauri 启动后 `visible: true`，WebView2 还没准备好 → 用户看到 `#16161a` 背景色
+  2. 主入口 `index-*.js` 574 KB（gzip 167 KB）一次性加载
+  3. Rust `setup()` 多个 `block_on`（SOUL/技能/API/reminder/快捷键）→ 阻塞窗口就绪
+  4. AppShell 在每个路由都加载 6 个全量数据 hook，5s 轮询，内存常驻
+
+#### 需求清单（10 个全部完成）
+
+- [x] **需求 1（T-3023）**：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) main 窗口 `visible: true` → `false`
+- [x] **需求 2（T-3023）**：[main.tsx](file:///d:/Code/Rust/Vada/src/main.tsx) `Root` mount 后 `requestAnimationFrame` 双帧后调 `getCurrentWindow().show() + setFocus()`
+- [x] **需求 3（T-3024）**：[App.tsx](file:///d:/Code/Rust/Vada/src/App.tsx) 11 个路由改为 `React.lazy` + 加 `<Suspense fallback={...}>` 包裹
+- [x] **需求 4（T-3025）**：[AppShell.tsx](file:///d:/Code/Rust/Vada/src/components/layout/AppShell.tsx) 移除 6 个全量数据 hooks
+- [x] **需求 5（T-3025）**：[GlobalSearch.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/GlobalSearch.tsx) 内部调 7 个 hooks，`enabled: open` 控制
+- [x] **需求 6（T-3025）**：7 个 `useQuery` hook 加 `ExtraOptions` 第二参数（[useProjects](file:///d:/Code/Rust/Vada/src/hooks/useProjects.ts) / [useTasks](file:///d:/Code/Rust/Vada/src/hooks/useTasks.ts) / [useProjectNoteList](file:///d:/Code/Rust/Vada/src/hooks/useProjectNotes.ts) / [useProjectReviewList](file:///d:/Code/Rust/Vada/src/hooks/useProjectReviews.ts) / [useReviewList](file:///d:/Code/Rust/Vada/src/hooks/useReviews.ts) / [useReportList](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) / [useAttachmentList](file:///d:/Code/Rust/Vada/src/hooks/useAttachments.ts)）
+- [x] **需求 7（T-3025）**：[GlobalSearch.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/__tests__/GlobalSearch.test.tsx) 重写为 `vi.mock` 7 个 hooks + `setOverrides` 切换数据（25 个测试全部通过）
+- [x] **需求 8（T-3026）**：[lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) `setup()` 把 SOUL/技能/bootstrap/close_action 刷新/API 启动/reminder 轮询/快捷键注册 全部移到 `tauri::async_runtime::spawn`
+- [x] **需求 9（T-3027）**：[vite.config.ts](file:///d:/Code/Rust/Vada/vite.config.ts) `target: 'esnext'` + `modulePreload.polyfill: false` + `cssCodeSplit: true`；[index.html](file:///d:/Code/Rust/Vada/index.html) favicon `/vite.svg` → `/icons/vada-logo.png`，加 `theme-color` + `color-scheme`
+- [x] **需求 10（T-3028）**：[main.tsx](file:///d:/Code/Rust/Vada/src/main.tsx) `gcTime` 5min → 2min；[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 版本号 2.11.11 → 2.11.12；[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 添加 [2.11.12] 段
+
+#### 验证结果
+
+- `pnpm tsc -b`：✅ 0 错误
+- `pnpm test:run`：✅ 1137 / 1137 通过（80 个测试文件）
+- `pnpm build`：✅ 成功（vite 5.80s）
+- `cargo check`：✅ 通过（49.58s 增量编译）
+- `cargo test --lib`：✅ 357 / 357 通过
+
+#### 关键产物大小变化
+
+- `index-*.js`：574.14 KB → 274.97 KB（**-52%**）
+- `index-*.js` gzip：167.63 KB → 87.39 KB（**-48%**）
+- 路由拆分新增 chunks：Settings 78 KB、Tasks 35 KB、ProjectDetail 38 KB 等独立按需加载
+
+#### 内存与 IPC 优化
+
+- AppShell 全量数据 hooks：6 → 0（首屏零并发 IPC）
+- 5s 轮询的并发数：6 → 0
+- CRUD 触发的全量 invalidate：6 → 0
+- TanStack Query GC 时间：5min → 2min（长会话累计内存降低）
 
 ---
 

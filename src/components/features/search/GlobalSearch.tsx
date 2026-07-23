@@ -13,6 +13,11 @@
  * - 点击结果：项目 / 任务 / 复盘 → navigate；附件 / 报告 → 调用 onOpenAttachment 回调（外部决定动作）
  * - 上下方向键切换选中项，Enter 触发
  * - ESC 关闭
+ *
+ * **T-3025 / v2.11.12**：所有 7 类数据 hook 改为在 GlobalSearch 内部调用，
+ * 通过 `enabled: open` 标志控制仅在打开时才发起 IPC 与缓存数据。
+ * 之前由 AppShell 在每个路由都加载 6 个全量数据，5s 轮询，内存占用大；
+ * 现在 AppShell 零数据查询，内存峰值显著降低。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -40,6 +45,12 @@ import { highlight } from "@/lib/highlight";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { useAttachmentList } from "@/hooks/useAttachments";
+import { useProjects } from "@/hooks/useProjects";
+import { useTasks } from "@/hooks/useTasks";
+import { useProjectNoteList } from "@/hooks/useProjectNotes";
+import { useProjectReviewList } from "@/hooks/useProjectReviews";
+import { useReviewList } from "@/hooks/useReviews";
+import { useReportList } from "@/hooks/useReports";
 import type { Project } from "@/types/project";
 import type { Task } from "@/types/task";
 import type { Attachment } from "@/types/attachment";
@@ -51,37 +62,28 @@ import type { Report } from "@/types/report";
 interface Props {
   open: boolean;
   onClose: () => void;
-  projects: Project[];
-  tasks: Task[];
-  /** v2.8.0：项目备注 */
-  projectNotes?: ProjectNote[];
-  /** v2.8.0：项目内复盘 */
-  projectReviews?: ProjectReview[];
-  /** v2.8.0：日/周/月/年复盘 */
-  reviews?: Review[];
-  /** v2.8.0：报告 */
-  reports?: Report[];
 }
 
 /** 扁平化的搜索结果（带键盘导航索引），用于 ↑↓ / Enter 选中 */
 type FlatResult = SearchResult & { flatIndex: number };
 
-export function GlobalSearch({
-  open,
-  onClose,
-  projects,
-  tasks,
-  projectNotes = [],
-  projectReviews = [],
-  reviews = [],
-  reports = [],
-}: Props) {
+export function GlobalSearch({ open, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const navigate = useNavigate();
-  // v2.2.9：按需加载附件数据（仅搜索弹窗打开时拉取），避免 AppShell 整树重渲染
-  const { data: attachments = [] } = useAttachmentList();
+
+  // T-3025 / v2.11.12：7 类数据全部在 GlobalSearch 内部按需加载
+  // - enabled: open 标志让查询仅在弹窗打开时启用，关闭后 5 分钟无活跃使用自动 GC
+  // - 关闭后 7 个 hook 全部处于 idle 状态，内存释放
+  const { data: projects = [] as Project[] } = useProjects(false, { enabled: open });
+  const { data: tasks = [] as Task[] } = useTasks({}, { enabled: open });
+  // v2.2.9：按需加载附件（仅搜索弹窗打开时拉取）
+  const { data: attachments = [] as Attachment[] } = useAttachmentList(undefined, { enabled: open });
+  const { data: projectNotes = [] as ProjectNote[] } = useProjectNoteList({}, { enabled: open });
+  const { data: projectReviews = [] as ProjectReview[] } = useProjectReviewList({}, { enabled: open });
+  const { data: reviews = [] as Review[] } = useReviewList({}, { enabled: open });
+  const { data: reports = [] as Report[] } = useReportList({}, { enabled: open });
 
   // 重新打开时重置
   useEffect(() => {

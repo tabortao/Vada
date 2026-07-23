@@ -8,11 +8,18 @@ import type {
   ReviewStats,
 } from "@/types/review";
 
+/** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
+type ExtraOptions = { enabled?: boolean };
+
 /** 列出复盘（按 filter） */
-export function useReviewList(filter: ReviewFilter = {}) {
+export function useReviewList(
+  filter: ReviewFilter = {},
+  extra: ExtraOptions = {},
+) {
   return useQuery({
     queryKey: ["reviews", "list", filter],
     queryFn: () => call<Review[]>("review_list", { filter }),
+    ...extra,
   });
 }
 

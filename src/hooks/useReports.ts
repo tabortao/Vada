@@ -18,11 +18,18 @@ import type {
   ReportUpdateInput,
 } from "@/types/report";
 
+/** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
+type ExtraOptions = { enabled?: boolean };
+
 /** 列出报告 */
-export function useReportList(filter: ReportFilter = {}) {
+export function useReportList(
+  filter: ReportFilter = {},
+  extra: ExtraOptions = {},
+) {
   return useQuery({
     queryKey: ["reports", "list", filter],
     queryFn: () => call<Report[]>("report_list", { filter }),
+    ...extra,
   });
 }
 

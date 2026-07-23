@@ -29,11 +29,18 @@ export function useDeleteAttachment() {
   });
 }
 
+/** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
+type ExtraOptions = { enabled?: boolean };
+
 /** 列出附件 */
-export function useAttachmentList(filter: AttachmentFilter = {}) {
+export function useAttachmentList(
+  filter: AttachmentFilter = {},
+  extra: ExtraOptions = {},
+) {
   return useQuery({
     queryKey: ["attachments", "list", filter],
     queryFn: () => call<Attachment[]>("attachment_list", { filter }),
+    ...extra,
   });
 }
 

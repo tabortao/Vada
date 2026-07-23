@@ -7,11 +7,18 @@ import type {
   ProjectReviewInput,
 } from "@/types/projectReview";
 
+/** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
+type ExtraOptions = { enabled?: boolean };
+
 /** 列出项目复盘 */
-export function useProjectReviewList(filter: ProjectReviewFilter = {}) {
+export function useProjectReviewList(
+  filter: ProjectReviewFilter = {},
+  extra: ExtraOptions = {},
+) {
   return useQuery({
     queryKey: ["project-reviews", "list", filter],
     queryFn: () => call<ProjectReview[]>("project_review_list", { filter }),
+    ...extra,
   });
 }
 

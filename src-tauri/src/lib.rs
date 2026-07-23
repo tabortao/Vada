@@ -240,87 +240,132 @@ pub fn run() {
         // v2.7.0 / T-1100：剪切板读取插件（窗口打开时自动读取剪贴板内容）
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
-            // 解析数据目录
+            // =================================================================
+            // T-3026 / v2.11.12：setup 阶段只保留首屏强依赖的同步初始化
+            // - 必须同步：data_dir / DB 连接池 / 迁移 / SeaORM / settings bootstrap
+            // - 后台 spawn：SOUL bootstrap / 技能 bootstrap / close_action 缓存刷新
+            //   / API 配置读取与启动 / reminder 轮询 / 全局快捷键注册
+            // - 效果：setup() 快速返回（约 100-300 ms 级别）→ 窗口能尽快就绪
+            //   → 前端 React mount 调 getCurrentWindow().show() 几乎无感
+            // =================================================================
+
+            // 1. 解析数据目录
             let data_dir = utils::paths::resolve_data_dir(app.handle())?;
             std::fs::create_dir_all(&data_dir).ok();
             let db_path = data_dir.join("vada.db");
 
-            // 初始化 rusqlite 连接池
+            // 2. 初始化 rusqlite 连接池（settings / 旧 service 强依赖）
             let pool = db::init_pool(&db_path).expect("数据库初始化失败");
             db::migrations::run(&pool, &data_dir).expect("数据库迁移失败");
 
-            // 初始化 SeaORM 异步连接（同步上下文用 block_on 启动）
+            // 3. 初始化 SeaORM 异步连接
             let sea = tauri::async_runtime::block_on(async {
                 db::init_sea(&db_path).await.expect("SeaORM 初始化失败")
             });
             let sea_poll = sea.clone(); // 克隆一份给后台轮询使用
 
-            // 初始化设置
+            // 4. 初始化设置（首屏 settings.get() 强依赖）
             let settings_service = Arc::new(SettingsService::new(Arc::new(sea.clone()), data_dir.clone()));
             tauri::async_runtime::block_on(async {
                 settings_service.bootstrap().await.expect("设置初始化失败");
             });
 
-            // v2.11.0：AI 灵魂三件套 bootstrap（SOUL.md / AGENTS.md / USER.md）
-            {
-                use services::ai_soul_service::AiSoulService;
-                let soul_svc = AiSoulService::new(&data_dir);
-                tauri::async_runtime::block_on(async {
-                    if let Err(e) = soul_svc.bootstrap().await {
-                        tracing::warn!("AI 灵魂 bootstrap 失败: {e}");
-                    }
-                });
-            }
-
-            // v2.11.0 T-3004：AI 技能 bootstrap（${data_dir}/ai/skills/*.md）
-            {
-                use services::ai_skill_service::AiSkillService;
-                let skill_svc = AiSkillService::new(&data_dir);
-                tauri::async_runtime::block_on(async {
-                    if let Err(e) = skill_svc.bootstrap().await {
-                        tracing::warn!("AI 技能 bootstrap 失败: {e}");
-                    }
-                });
-            }
-
+            // 5. 注入 AppState（close_action 默认 "tray"，后台异步刷新一次）
             app.manage(AppState {
                 db: pool.clone(),
                 sea: Arc::new(sea),
                 settings: settings_service.clone(),
                 data_dir: data_dir.clone(),
-                // v2.7.6 / T-1100：picker 改为前端内联下拉，移除 PickerState
-                // v2.9.0：初始化为 None；下面根据 settings.api.enabled 决定是否启动
                 api_server: Arc::new(tokio::sync::Mutex::new(None)),
-                // v2.9.1：传入 AppHandle 让 API 写操作可 emit 事件
                 app: app.handle().clone(),
-                // T-3014 / v2.11.7：从 settings 同步读 close_action（默认 "tray"）
-                // 用 RwLock 让 commands::settings::settings_update 可热更新
-                close_action: Arc::new(std::sync::RwLock::new(
-                    tauri::async_runtime::block_on(async {
-                        // setup 阶段可能 settings 还没 bootstrap 完成，
-                        // 用 .unwrap_or_else 返回默认 "tray"，避免 panic
-                        settings_service
-                            .get()
-                            .await
-                            .map(|s| s.close_action)
-                            .unwrap_or_else(|_| "tray".to_string())
-                    }),
-                )),
+                close_action: Arc::new(std::sync::RwLock::new("tray".to_string())),
             });
 
-            tracing::info!("Vada 启动完成 - 数据目录: {}", data_dir.display());
+            tracing::info!("Vada 核心就绪 - 数据目录: {}", data_dir.display());
 
-            // v2.9.0：按 settings.api.enabled 决定是否启动 RESTful API 服务
-            // 启动失败必须 fail-soft（warn），不影响主应用
-            {
-                let app_handle_for_api = app.handle().clone();
-                let api_cfg = {
-                    let state = app_handle_for_api.state::<AppState>();
-                    let s = tauri::async_runtime::block_on(async { state.settings.get().await });
-                    s.ok().map(|s| s.api).unwrap_or_default()
-                };
+            // =================================================================
+            // 6. 后台异步初始化（不影响首屏显示）
+            //    全部用 tauri::async_runtime::spawn 派发到 Tokio 运行时
+            //    任一任务失败仅 tracing::warn，不阻塞主流程
+            // =================================================================
+            let app_handle = app.handle().clone();
+            let data_dir_for_bg = data_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                // 6.1 SOUL 三件套 bootstrap（v2.11.0）
+                use services::ai_soul_service::AiSoulService;
+                let soul_svc = AiSoulService::new(&data_dir_for_bg);
+                if let Err(e) = soul_svc.bootstrap().await {
+                    tracing::warn!("AI 灵魂 bootstrap 失败: {e}");
+                }
+
+                // 6.2 技能 bootstrap（v2.11.0 T-3004）
+                use services::ai_skill_service::AiSkillService;
+                let skill_svc = AiSkillService::new(&data_dir_for_bg);
+                if let Err(e) = skill_svc.bootstrap().await {
+                    tracing::warn!("AI 技能 bootstrap 失败: {e}");
+                }
+
+                // 6.3 异步刷新 close_action 缓存（默认已是 "tray"，这里用真实设置覆盖）
+                let state = app_handle.state::<AppState>();
+                if let Ok(s) = state.settings.get().await {
+                    if let Ok(mut guard) = state.close_action.write() {
+                        *guard = s.close_action;
+                    }
+                }
+
+                // 6.4 后台任务提醒轮询（每 30 秒检查一次到期提醒）
+                let app_handle_for_reminder = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+                    // 跳过首次立即触发（给应用启动留缓冲）
+                    interval.tick().await;
+                    loop {
+                        interval.tick().await;
+                        let service = ReminderService::new(Arc::new(sea_poll.clone()));
+                        match service.check_due().await {
+                            Ok(due) => {
+                                for d in due {
+                                    tracing::info!("任务提醒到期: {} - {}", d.task_id, d.task_title);
+                                    if let Err(e) = app_handle_for_reminder.emit("reminder:due", &d) {
+                                        tracing::error!("emit reminder:due 失败: {e}");
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                tracing::error!("check_due 轮询失败: {e}");
+                            }
+                        }
+                    }
+                });
+
+                // 6.5 全局快捷键注册（从 settings 读取）
+                let app_handle_for_shortcut = app_handle.clone();
+                let shortcut_str = state.settings.get().await.ok().and_then(|s| s.quick_add_hotkey);
+                if let Some(s) = shortcut_str.as_deref() {
+                    let parsed = parse_hotkey_string(s).or_else(|| {
+                        tracing::error!("global_shortcut: 解析快捷键失败: {s}，回退到默认 Alt+F");
+                        parse_hotkey_string("Alt+F")
+                    });
+                    if let Some(shortcut) = parsed {
+                        if let Err(e) = app_handle_for_shortcut.global_shortcut().on_shortcut(
+                            shortcut,
+                            |_app, _shortcut, _event| {
+                                tracing::debug!("global_shortcut: 已注册");
+                            },
+                        ) {
+                            tracing::error!("global_shortcut: 注册失败: {e}");
+                        } else {
+                            tracing::info!("global_shortcut: 已注册 {s}");
+                        }
+                    }
+                } else {
+                    tracing::info!("global_shortcut: 用户禁用快捷键");
+                }
+
+                // 6.6 RESTful API 服务启动决策（按 settings.api.enabled）
+                // 启动失败必须 fail-soft（warn），不影响主应用
+                let api_cfg = state.settings.get().await.ok().map(|s| s.api).unwrap_or_default();
                 if api_cfg.enabled {
-                    let state = app_handle_for_api.state::<AppState>();
                     let api_state = crate::api::ApiState::from_app_state(
                         state.db.clone(),
                         state.sea.clone(),
@@ -328,13 +373,9 @@ pub fn run() {
                         state.data_dir.clone(),
                         state.app.clone(),
                     );
-                    let start_result = tauri::async_runtime::block_on(async {
-                        crate::api::ApiServer::start(api_state, api_cfg).await
-                    });
-                    match start_result {
+                    match crate::api::ApiServer::start(api_state, api_cfg).await {
                         Ok(server) => {
-                            let mut guard =
-                                tauri::async_runtime::block_on(async { state.api_server.lock().await });
+                            let mut guard = state.api_server.lock().await;
                             *guard = Some(server);
                             tracing::info!("RESTful API 已启动");
                         }
@@ -345,61 +386,9 @@ pub fn run() {
                 } else {
                     tracing::info!("RESTful API 未启用（用户在设置中可启用）");
                 }
-            }
 
-            // 后台任务提醒轮询（每 30 秒检查一次到期提醒）
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-                // 跳过首次立即触发（给应用启动留缓冲）
-                interval.tick().await;
-                loop {
-                    interval.tick().await;
-                    let service = ReminderService::new(Arc::new(sea_poll.clone()));
-                    match service.check_due().await {
-                        Ok(due) => {
-                            for d in due {
-                                tracing::info!("任务提醒到期: {} - {}", d.task_id, d.task_title);
-                                if let Err(e) = app_handle.emit("reminder:due", &d) {
-                                    tracing::error!("emit reminder:due 失败: {e}");
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            tracing::error!("check_due 轮询失败: {e}");
-                        }
-                    }
-                }
+                tracing::info!("Vada 后台初始化完成");
             });
-
-            // v2.7.0 / T-1100：注册全局快捷键（从 settings 读取）
-            // - None → 禁用
-            // - 解析失败 → 回退到默认 Alt+F
-            // - 解析成功 → 调用 global_shortcut().on_shortcut() 注册
-            let app_handle_for_shortcut = app.handle().clone();
-            let shortcut_str = {
-                let state = app_handle_for_shortcut.state::<AppState>();
-                let s = tauri::async_runtime::block_on(async { state.settings.get().await });
-                s.ok().and_then(|s| s.quick_add_hotkey)
-            };
-            if let Some(s) = shortcut_str.as_deref() {
-                let parsed = parse_hotkey_string(s).or_else(|| {
-                    tracing::error!("global_shortcut: 解析快捷键失败: {s}，回退到默认 Alt+F");
-                    parse_hotkey_string("Alt+F")
-                });
-                if let Some(shortcut) = parsed {
-                    match app.global_shortcut().on_shortcut(shortcut, |_app, _shortcut, _event| {
-                        // handler 已在 plugin builder 中通过 with_handler 注册
-                        // 这里只做"启用该快捷键的注册"
-                        tracing::debug!("global_shortcut: 已注册");
-                    }) {
-                        Ok(_) => tracing::info!("global_shortcut: 已注册 {s}"),
-                        Err(e) => tracing::error!("global_shortcut: 注册失败: {e}"),
-                    }
-                }
-            } else {
-                tracing::info!("global_shortcut: 用户禁用快捷键");
-            }
 
             Ok(())
         })

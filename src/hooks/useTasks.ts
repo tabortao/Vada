@@ -2,7 +2,13 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
 import type { Task, TaskFilter, TaskInput, TaskUpdate } from "@/types/task";
 
-export function useTasks(filter: TaskFilter = {}) {
+/** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
+type ExtraOptions = { enabled?: boolean };
+
+export function useTasks(
+  filter: TaskFilter = {},
+  extra: ExtraOptions = {},
+) {
   return useQuery({
     queryKey: ["tasks", filter],
     queryFn: () => call<Task[]>("task_list", { filter }),
@@ -11,6 +17,7 @@ export function useTasks(filter: TaskFilter = {}) {
     refetchInterval: 5_000,
     refetchOnWindowFocus: true,
     refetchIntervalInBackground: false,
+    ...extra,
   });
 }
 

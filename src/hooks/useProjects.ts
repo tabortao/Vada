@@ -2,7 +2,13 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
 import type { Project, ProjectInput, ProjectProgress } from "@/types/project";
 
-export function useProjects(includeArchived = false) {
+/** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
+type ExtraOptions = { enabled?: boolean };
+
+export function useProjects(
+  includeArchived = false,
+  extra: ExtraOptions = {},
+) {
   return useQuery({
     queryKey: ["projects", includeArchived],
     queryFn: () => call<Project[]>("project_list", { includeArchived }),
@@ -13,6 +19,7 @@ export function useProjects(includeArchived = false) {
     refetchInterval: 5_000,
     refetchOnWindowFocus: true,
     refetchIntervalInBackground: false,
+    ...extra,
   });
 }
 

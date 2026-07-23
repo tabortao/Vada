@@ -1,23 +1,41 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
+// T-3024 / v2.11.12：路由级 React.lazy 拆分
+// - 首屏路由 /（Dashboard）保持静态 import（避免 Suspense 闪烁）
+// - 其他路由（Tasks / Projects / ProjectDetail / Calendar / Review / Reports / Settings）
+//   改为动态 import，首屏不再加载这些大组件
+// - 预期：主入口 index-*.js 从 574 KB → ~280 KB，首屏 JS 减少约 290 KB
+// - 子窗口（QuickAddWindow / ReminderPopup / SnoozePopup / FloatingBall）也走 lazy
+//   （它们的主程序首屏不需要）
 import { Dashboard } from "@/routes/Dashboard";
-import { Tasks } from "@/routes/Tasks";
-import { Projects } from "@/routes/Projects";
-import { ProjectDetail } from "@/routes/ProjectDetail";
-import { CalendarPage } from "@/routes/Calendar";
+const Tasks = lazy(() => import("@/routes/Tasks").then((m) => ({ default: m.Tasks })));
+const Projects = lazy(() => import("@/routes/Projects").then((m) => ({ default: m.Projects })));
+const ProjectDetail = lazy(() =>
+  import("@/routes/ProjectDetail").then((m) => ({ default: m.ProjectDetail })),
+);
+const CalendarPage = lazy(() =>
+  import("@/routes/Calendar").then((m) => ({ default: m.CalendarPage })),
+);
+const Review = lazy(() => import("@/routes/Review").then((m) => ({ default: m.Review })));
+const Reports = lazy(() => import("@/routes/Reports").then((m) => ({ default: m.Reports })));
+const Settings = lazy(() => import("@/routes/Settings").then((m) => ({ default: m.Settings })));
+const FloatingBall = lazy(() =>
+  import("@/routes/FloatingBall").then((m) => ({ default: m.FloatingBall })),
+);
+const ReminderPopup = lazy(() =>
+  import("@/routes/ReminderPopup").then((m) => ({ default: m.ReminderPopup })),
+);
+const SnoozePopup = lazy(() =>
+  import("@/routes/SnoozePopup").then((m) => ({ default: m.SnoozePopup })),
+);
+const QuickAddWindow = lazy(() =>
+  import("@/routes/QuickAddWindow").then((m) => ({ default: m.QuickAddWindow })),
+);
 // v2.6.17：取消"资料库"路由（功能合并到项目文件夹 + 全局搜索）
-import { Review } from "@/routes/Review";
-import { Reports } from "@/routes/Reports";
-import { Settings } from "@/routes/Settings";
-import { FloatingBall } from "@/routes/FloatingBall";
-import { ReminderPopup } from "@/routes/ReminderPopup";
-import { SnoozePopup } from "@/routes/SnoozePopup";
-// v2.7.0 / T-1100：快捷录入子窗口（Tauri WebviewUrl::App("quick-add") 加载该路由）
-import { QuickAddWindow } from "@/routes/QuickAddWindow";
 // v2.7.6 / T-1100 重构：picker 改为内联下拉（v2.7.2 ~ v2.7.5 的独立子窗口已废弃）
 // 之前 picker 用 Tauri 独立子窗口实现，Tauri 2.x 上 Focused(false) 监听器会立即触发，
 // 导致 picker "一闪就消失"。现在 picker 是 QuickAddWindow 内部的内联下拉。
@@ -172,6 +190,22 @@ function App() {
 
   return (
     <>
+    {/* T-3024 / v2.11.12：路由级懒加载的 Suspense fallback
+     * - 路由切换时显示占位骨架屏（深色背景 + 居中加载指示），避免白屏闪烁
+     * - 与 AppShell 顶部 WindowTitleBar 高度（36px）保持视觉一致 */}
+    <Suspense
+      fallback={
+        <div
+          data-testid="route-loading"
+          className="flex h-screen w-screen items-center justify-center bg-background text-muted-foreground"
+        >
+          <div className="flex flex-col items-center gap-3">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <div className="text-xs">加载中…</div>
+          </div>
+        </div>
+      }
+    >
     <Routes>
       <Route
         path="/"
@@ -272,6 +306,7 @@ function App() {
       <Route path="/quick-add" element={<QuickAddWindow />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
     {/* v2.3.0：全局确认对话框 Host（任意 useConfirm() 触发时统一弹出） */}
     <ConfirmHost />
     {/* v2.5.0：Sonner 全局 toast 通知（异步操作反馈：保存成功 / 失败 / 自动保存提示） */}

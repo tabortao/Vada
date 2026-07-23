@@ -6,6 +6,66 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.11.12] - 2026-07-23
+
+### 新增（Added）
+
+- **Tauri 窗口「先加载再显示」策略**（T-3023 / 参考 `docs/Reference/tauri-app-template`）：
+  - [tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) 主窗口 `visible: true` → `false`
+  - [main.tsx](file:///d:/Code/Rust/Vada/src/main.tsx) 在 React mount 后 `requestAnimationFrame` 双帧后调 `getCurrentWindow().show() + setFocus()`
+  - 效果：彻底消除「窗口先出现 → WebView 黑屏 → 内容出现」中间一段黑屏阶段
+
+### 变更（Changed）
+
+- **路由级 `React.lazy` 拆分**（T-3024）：
+  - [App.tsx](file:///d:/Code/Rust/Vada/src/App.tsx) 把 Tasks / Projects / ProjectDetail / Calendar / Review / Reports / Settings / 4 个子窗口 共 11 个路由改为 `lazy(() => import(...))`
+  - 加 `<Suspense fallback={...}>` 包裹 `<Routes>`，路由切换显示深色骨架屏
+  - 首屏路由 `/`（Dashboard）保持静态 import，避免首屏闪烁
+  - **构建结果**：主入口 `index-*.js` 从 **574 KB → 275 KB**（gzip 167 → 87 KB，**-48%**）
+- **AppShell GlobalSearch 按需加载**（T-3025 / 内存优化）：
+  - [AppShell.tsx](file:///d:/Code/Rust/Vada/src/components/layout/AppShell.tsx) 移除 6 个全量数据 hooks（projects / tasks / projectNotes / projectReviews / reviews / reports）
+  - [GlobalSearch.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/GlobalSearch.tsx) 内部直接调 7 个 hooks，全部用 `enabled: open` 控制仅在弹窗打开时拉取
+  - 7 个 `useQuery` hook（[useProjects](file:///d:/Code/Rust/Vada/src/hooks/useProjects.ts) / [useTasks](file:///d:/Code/Rust/Vada/src/hooks/useTasks.ts) / [useProjectNoteList](file:///d:/Code/Rust/Vada/src/hooks/useProjectNotes.ts) / [useProjectReviewList](file:///d:/Code/Rust/Vada/src/hooks/useProjectReviews.ts) / [useReviewList](file:///d:/Code/Rust/Vada/src/hooks/useReviews.ts) / [useReportList](file:///d:/Code/Rust/Vada/src/hooks/useReports.ts) / [useAttachmentList](file:///d:/Code/Rust/Vada/src/hooks/useAttachments.ts)）加 `ExtraOptions` 第二参数，向后兼容
+  - **效果**：
+    - 首屏 IPC 并发数从 6 个降到 0 个
+    - 主入口 5s 轮询的 6 个并发请求消除
+    - 任何 CRUD 触发的 6 个全量数据 invalidate 消除
+    - 长会话内存峰值显著降低（按数据规模）
+  - 测试更新：[GlobalSearch.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/search/__tests__/GlobalSearch.test.tsx) 改用 `vi.mock` 7 个 hooks + `setOverrides` 切换数据
+- **Rust `setup()` 异步化**（T-3026）：
+  - [lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 把非关键初始化（SOUL bootstrap / 技能 bootstrap / close_action 缓存刷新 / API 配置读取与启动 / reminder 后台轮询 / 全局快捷键注册）全部移到 `tauri::async_runtime::spawn`
+  - 同步保留：data_dir 解析 / DB 连接池 / 迁移 / SeaORM / settings bootstrap / `app.manage(AppState)`
+  - **效果**：setup() 快速返回，窗口能尽快就绪
+  - 行为兼容：所有后台任务失败仅 `tracing::warn`，不影响主流程
+- **Vite 构建微调**（T-3027）：
+  - [vite.config.ts](file:///d:/Code/Rust/Vada/vite.config.ts) 加 `target: 'esnext'` + `modulePreload.polyfill: false` + `cssCodeSplit: true` 显式声明
+  - [index.html](file:///d:/Code/Rust/Vada/index.html) favicon 从缺失的 `/vite.svg` 改为 `/icons/vada-logo.png`，加 `theme-color` + `color-scheme: dark`
+- **TanStack Query GC 时间调整**（T-3028 / 内存优化）：
+  - [main.tsx](file:///d:/Code/Rust/Vada/src/main.tsx) `gcTime` 默认值 5min → 2min
+  - 配合 T-3025 `enabled: open`，GlobalSearch 关闭后 2min 内缓存自动释放
+  - 保留 `staleTime: 5s`（v2.10 决策：CLI 同步）
+
+### 设计要点
+
+- **黑屏根因**：Tauri 启动后立即 `visible: true`，但 WebView2 还没准备好 → 用户看到一段 `#16161a` 背景色（黑屏）
+  - 解决：`visible: false` + 前端 mount 后 `show()`，窗口在 WebView 内容就绪后才出现
+- **JS 主入口瘦身的连锁收益**：路由级 lazy 让 Settings（78 KB）、ProjectDetail（38 KB）等大块不进首屏 → 首屏 JS 解析时间降低
+- **`enabled: open` 模式**：7 个全量数据 query 用 `open` 标志启用，符合 TanStack Query 推荐的"声明式缓存失效"
+- **Rust setup 异步化的 fail-soft 设计**：后台任务失败仅 warn，不影响主应用；首屏用户感知不到后台初始化
+
+### 验证
+
+- `pnpm tsc -b`：0 错误
+- `pnpm test:run`：1137 / 1137 通过（80 个测试文件）
+- `pnpm build`：成功（vite 5.80s）
+- `cargo check`：通过（49.58s 增量编译）
+- `cargo test --lib`：357 / 357 通过
+- 关键产物大小变化：
+  - `index-*.js`：574.14 KB → 274.97 KB（**-52%**）
+  - `index-*.js` gzip：167.63 KB → 87.39 KB（**-48%**）
+
+---
+
 ## [2.11.11] - 2026-07-23
 
 ### 变更（Changed）
