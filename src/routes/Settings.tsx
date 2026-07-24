@@ -1,12 +1,12 @@
 /**
  * 设置页面（v2.7.10 侧边栏化重构 + v2.8.0 默认页改为「个人资料」+ v2.9.0 新增「API 接入」
- *          + v2.10.1 新增「CLI 工具」+ v2.11.0 新增「AI 助理」）
+ *          + v2.10.1 新增「CLI 工具」+ v2.11.0 新增「AI 助理」+ v2.13.0 新增「MCP 工具」）
  *
  * **布局**：flex 容器 → 左侧 200px 侧边栏（图标 + 文字 + active 高亮） + 右侧 ScrollArea 主内容区
  *
  * **状态**：useState<SettingsCategory>("personal")，无路由变化
  *
- * **10 个分类**（侧边栏导航）：
+ * **12 个分类**（侧边栏导航）：
  * 1. 个人资料（PersonalProfileSection）— v2.8.0 新增，默认
  * 2. 数据与备份（DataBackupSection）
  * 3. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
@@ -16,6 +16,9 @@
  * 7. 通知（NotificationSection）
  * 8. 外观（AppearanceSection）
  * 9. API 接入（ApiSection）— v2.9.0 新增
+ * 10. CLI 工具（CLISection）— v2.10.1 新增
+ * 11. AI 助理（SoulSection）— v2.11.0 新增
+ * 12. MCP 工具（McpSection）— v2.13.0 新增
  *
  * **v2.7.10 变更**：
  * - 974 行 → ≤ 200 行（7 个 section 拆到 [src/components/features/settings/](file:///d:/Code/Rust/Vada/src/components/features/settings/)）
@@ -28,6 +31,9 @@
  *
  * **v2.9.0 变更**：
  * - 新增 ApiSection 分类（RESTful API 总开关 + Token 管理）
+ *
+ * **v2.13.0 变更**：
+ * - 新增 McpSection 分类（共享 RESTful API 端口 + Token，启用第三方 AI 工具调用）
  */
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -49,6 +55,7 @@ import {
   ApiSection,
   CLISection,
   SoulSection,
+  McpSection,
 } from "@/components/features/settings";
 
 /**
@@ -67,6 +74,9 @@ const CATEGORY_FROM_URL: Record<string, SettingsCategory> = {
   appearance: "appearance",
   api: "api",
   cli: "cli",
+  "ai-assistant": "ai-assistant",
+  // T-3033 / v2.13.0：MCP 工具
+  mcp: "mcp",
 };
 
 function parseCategoryParam(s: string | null): SettingsCategory {
@@ -175,6 +185,17 @@ export function Settings() {
             {category === "cli" && <CLISection />}
             {/* v2.11.3 T-3010：补上 AI 助理分类渲染（之前侧边栏有但路由未挂载 → 点击空白） */}
             {category === "ai-assistant" && <SoulSection />}
+            {/* T-3033 / v2.13.0：MCP 工具（共享 RESTful API 端口 + Token） */}
+            {category === "mcp" && (
+              <McpSection
+                api={settings.api}
+                mcp={settings.mcp}
+                onChange={(mcp) => patch({ mcp })}
+                // v2.13.1 / T-3033-fix：用户开启 MCP 时自动开启 API
+                // （MCP 与 RESTful 共用 1421 端口，API 未启用则 MCP 不可用）
+                onApiChange={(api) => patch({ api })}
+              />
+            )}
           </div>
         </ScrollArea>
       </div>

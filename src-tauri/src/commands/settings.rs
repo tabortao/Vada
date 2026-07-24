@@ -13,6 +13,7 @@
 //!   - `api_server_restart` 在用户改 `enabled / port / bind` 后触发
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tauri::State;
 
@@ -366,10 +367,12 @@ pub async fn api_token_delete(state: State<'_, AppState>, id: String) -> CmdResu
     Ok(())
 }
 
-/// 重启 API 服务（在用户改 enabled / port / bind 后由前端调用）
+/// T-3033 / v2.13.0：API + MCP 服务重启（修改任一配置后触发）
 ///
 /// - 始终从 settings 重新读取最新配置
 /// - 启动失败 → 返回错误（前端可展示给用户）
+/// - 同步把 `settings.mcp` 写入 `ApiState.mcp_config`，使 `/mcp` 路由
+///   在重建 Router 时按最新 `mcp.enabled` 决定是否挂载
 #[tauri::command]
 pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
     use crate::api::ApiServer;
@@ -377,6 +380,7 @@ pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
 
     let s = state.settings.get().await?;
     let cfg = s.api.clone();
+    let mcp_cfg = s.mcp.clone();
 
     let mut guard = state.api_server.lock().await;
 
@@ -386,14 +390,14 @@ pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
     }
     *guard = None;
 
-    // 若用户禁用，直接返回（已停止）
+    // 若用户禁用 API，直接返回（API 关闭则 MCP 也不可用）
     if !cfg.enabled {
-        tracing::info!("RESTful API 已停止（用户禁用）");
+        tracing::info!("RESTful API 已停止（用户禁用；MCP 也随之下线）");
         return Ok(());
     }
 
     // 启动新实例
-    let api_state = ApiState::from_app_state(
+    let mut api_state = ApiState::from_app_state(
         state.db.clone(),
         state.sea.clone(),
         state.settings.clone(),
@@ -401,6 +405,9 @@ pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
         // v2.9.1：把 AppHandle 传给 API，让写操作可 emit 事件
         state.app.clone(),
     );
+    // T-3033 / v2.13.0：把最新 mcp 配置写入 ApiState
+    api_state.mcp_config = Arc::new(mcp_cfg);
+
     match ApiServer::start(api_state, cfg).await {
         Ok(server) => {
             *guard = Some(server);

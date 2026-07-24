@@ -152,6 +152,7 @@ async fn cmd_list(svc: &TaskService, output: &Output, args: ListArgs) -> Result<
     let filter = TaskFilter {
         project_id: args.project,
         status: args.status,
+        status_in: None,
         priority: args.priority,
         inbox: if args.inbox { Some(true) } else { None },
         tag_id: args.tag,

@@ -10,6 +10,12 @@
 //! - [project_reviews] /api/v1/projects/:project_id/reviews[/:id]
 //! - [payment_nodes]   /api/v1/projects/:project_id/payments[/:id]
 //!
+//! T-3033 / v2.13.0：在 `mcp.enabled = true` 时 merge MCP 子路由
+//! - `POST   /mcp`         JSON-RPC 2.0 请求
+//! - `GET    /mcp`         server→client SSE 流（暂 405）
+//! - `DELETE /mcp`         会话终止（暂 405）
+//! - `GET    /mcp/health`  健康检查（非 JSON-RPC）
+//!
 //! 所有写操作复用既有 `*Service`，handler 只做 DTO 转换。
 
 pub mod health;
@@ -24,15 +30,18 @@ pub mod tasks;
 use axum::middleware;
 use axum::routing::{get, patch, post, put};
 use axum::Router;
+use tracing::info;
 
 use crate::api::auth::auth_middleware;
+use crate::api::mcp::build_mcp_router;
 use crate::api::state::ApiState;
 
 /// 构造完整 axum Router
 ///
 /// - 公开端点：`/api/v1/health`
 /// - 鉴权端点：所有 `/api/v1/*`（除 health 外）走 [auth_middleware]
-pub fn build_router(state: ApiState) -> Router {
+/// - T-3033 / v2.13.0：MCP 端点（按 `mcp.enabled` 决定是否挂载）
+pub async fn build_router(state: ApiState) -> Router {
     // 受保护子路由（全部走鉴权）
     let protected = Router::new()
         // 项目
@@ -127,13 +136,22 @@ pub fn build_router(state: ApiState) -> Router {
     // 公开子路由（不需要鉴权）
     let public = Router::new().route("/api/v1/health", get(health::health));
 
-    // 合并
-    Router::new()
+    // 合并公开 + 受保护
+    let mut router = Router::new()
         .merge(public)
         .merge(protected)
-        .with_state(state)
-        // 默认 404 处理器：返回标准 JSON 错误
-        .fallback(not_found_handler)
+        .with_state(state.clone());
+
+    // T-3033 / v2.13.0：MCP 子路由（按 mcp.enabled 决定是否挂载）
+    // - 与 RESTful API 共用端口 1421 + 共享 Bearer Token
+    // - 独立的 CORS 层（不影响 /api/v1/*）
+    if state.mcp_config.enabled {
+        router = router.merge(build_mcp_router(state.clone()));
+        info!("MCP 端点已挂载到 /mcp（与 RESTful API 共端口 1421）");
+    }
+
+    // 默认 404 处理器：返回标准 JSON 错误
+    router.fallback(not_found_handler)
 }
 
 /// 404 fallback：返回结构化 JSON

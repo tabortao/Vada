@@ -48,6 +48,7 @@ impl ListQuery {
         TaskFilter {
             project_id: self.project_id,
             status: self.status,
+            status_in: None,
             priority: self.priority,
             inbox: self.inbox,
             tag_id: self.tag_id,

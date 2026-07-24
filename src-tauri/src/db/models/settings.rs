@@ -171,6 +171,52 @@ pub struct Settings {
     /// 替代 v2.12.0 「打开 `${data_dir}/backups` 目录」按钮（该目录用户已不用）。
     #[serde(default)]
     pub last_backups: Vec<BackupHistoryEntry>,
+    /// T-3033 / v2.13.0：MCP（Model Context Protocol）端点配置
+    ///
+    /// 与 RESTful API 共享同端口 1421 + 共享 ApiConfig.tokens。
+    /// 启用后第三方 AI 工具（Claude Desktop / Cursor / Windsurf / Cherry Studio）
+    /// 可通过 `POST/GET/DELETE /mcp`（JSON-RPC 2.0 over Streamable HTTP）
+    /// 调用 Vada 全部 17 个 AI 工具。
+    ///
+    /// - `enabled`：是否注册 /mcp 路由（不影响 /api/v1/*）
+    /// - `cors_enabled`：是否启用 CORS 层（手机 / 浏览器客户端需要）
+    /// - `cors_origins`：允许的 Origin 列表；包含 `"*"` 时全放行
+    #[serde(default)]
+    pub mcp: McpConfig,
+}
+
+/// T-3033 / v2.13.0：MCP 端点配置
+///
+/// 与 RESTful API 共用端口 / Token，**不**单独维护 port / bind / tokens。
+/// 仅控制 `/mcp` 路由是否挂载以及 CORS 行为。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpConfig {
+    /// 是否启用 MCP 端点
+    pub enabled: bool,
+    /// 是否启用 CORS（手机远程 / 浏览器客户端场景需开启）
+    pub cors_enabled: bool,
+    /// 允许的 Origin 列表。
+    /// 包含 `"*"` 表示全放行（`CorsLayer::allow_origin(Any)`）；
+    /// 否则按列表逐项校验（每个 origin 需能被 [axum::http::HeaderValue] 接受）。
+    #[serde(default = "default_cors_origins")]
+    pub cors_origins: Vec<String>,
+}
+
+fn default_cors_origins() -> Vec<String> {
+    vec!["*".to_string()]
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            // v2.13.1 / T-3033-fix：用户反馈默认开启 CORS 不安全，改为关闭
+            // 本地 Claude Desktop / Cursor 等不需要 CORS；只有浏览器 / 手机远程客户端需要
+            // 由用户在「允许跨域连接」开关中显式开启
+            cors_enabled: false,
+            cors_origins: vec!["*".to_string()],
+        }
+    }
 }
 
 /// T-3031 / v2.12.1：单条备份历史记录
@@ -234,6 +280,8 @@ impl Default for Settings {
             close_action: "tray".to_string(),
             // T-3031 / v2.12.1：最近备份历史（初始为空）
             last_backups: vec![],
+            // T-3033 / v2.13.0：MCP 端点默认禁用，由用户在「设置 - MCP 工具」中启用
+            mcp: McpConfig::default(),
         }
     }
 }

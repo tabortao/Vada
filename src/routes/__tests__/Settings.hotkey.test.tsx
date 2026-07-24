@@ -124,6 +124,10 @@ const DEFAULT_SETTINGS: SettingsType = {
   },
   // T-3014 / v2.11.7：关闭窗口行为（测试中不验证，仅补字段以通过类型检查）
   close_action: "tray",
+  // T-3031 / v2.12.1：最近备份历史（测试中不验证，仅补字段以通过类型检查）
+  last_backups: [],
+  // T-3033 / v2.13.0：MCP 端点配置（测试中不验证，仅补字段以通过类型检查）
+  mcp: { enabled: false, cors_enabled: false, cors_origins: [] },
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

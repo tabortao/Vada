@@ -51,6 +51,21 @@ export interface Settings {
    * - "exit"：直接退出应用
    */
   close_action: "tray" | "exit";
+  /** T-3031 / v2.12.1：最近备份历史（仅用户主动备份的 ZIP） */
+  last_backups: BackupHistoryEntry[];
+  /** T-3033 / v2.13.0：MCP（Model Context Protocol）端点配置
+   * - 与 RESTful API 共享同端口 1421 + 共享 ApiConfig.tokens
+   * - 启用后第三方 AI 工具可调用 Vada 全部 17 个 AI 工具
+   */
+  mcp: McpConfig;
+}
+
+export interface BackupHistoryEntry {
+  path: string;
+  file_name: string;
+  size_bytes: number;
+  created_at: string;
+  total_files: number;
 }
 
 export interface ApiToken {
@@ -70,4 +85,18 @@ export interface ApiConfig {
   port: number;
   bind: string;
   tokens: ApiToken[];
+}
+
+/** T-3033 / v2.13.0：MCP 端点配置
+ *
+ * 与 RESTful API 共享端口和 Token；
+ * 仅控制 `/mcp` 路由是否挂载以及 CORS 行为。
+ */
+export interface McpConfig {
+  /** 是否启用 /mcp 端点（不影响 /api/v1/*） */
+  enabled: boolean;
+  /** 是否启用 CORS（手机远程 / 浏览器客户端需开启） */
+  cors_enabled: boolean;
+  /** 允许的 Origin 列表；包含 `"*"` 时全放行 */
+  cors_origins: string[];
 }

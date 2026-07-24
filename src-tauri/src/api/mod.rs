@@ -9,12 +9,14 @@
 //! - [auth]   Bearer Token 鉴权中间件
 //! - [error]  统一 ApiError → JSON 响应
 //! - [routes] 按资源拆分的 handler
+//! - [mcp]    v2.13.0：MCP（Model Context Protocol）服务子模块
 //! - [state]  ApiState（axum State 适配）
 //! - [server] 启动 / 停止 / 重启
 
 pub mod auth;
 pub mod error;
 pub mod extractor;
+pub mod mcp;
 pub mod routes;
 pub mod server;
 pub mod state;

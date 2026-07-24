@@ -1,8 +1,9 @@
 /**
  * 设置侧边栏导航（v2.8.0：新增「个人资料」分类 / v2.9.0：新增「API 接入」分类
- *                    / v2.11.0：新增「AI 助理」分类 / v2.10.1：新增「CLI 工具」分类）
+ *                    / v2.11.0：新增「AI 助理」分类 / v2.10.1：新增「CLI 工具」分类
+ *                    / v2.13.0：新增「MCP 工具」分类）
  *
- * 11 个分类：图标 + 文字 + active 高亮
+ * 12 个分类：图标 + 文字 + active 高亮
  * 状态由父组件 useState 管理，无路由变化。
  *
  * 分类列表与图标：
@@ -17,6 +18,7 @@
  * 9. API 接入（Plug）            v2.9.0 新增
  * 10. CLI 工具（Terminal）        v2.10.1 新增（手动启用说明）
  * 11. AI 助理（Bot）             v2.11.0 新增
+ * 12. MCP 工具（Bot 重复用）      v2.13.0 新增（Model Context Protocol）
  */
 import {
   UserCircle,
@@ -30,6 +32,7 @@ import {
   Plug,
   Terminal,
   Bot,
+  Cable,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/cn";
@@ -45,7 +48,8 @@ export type SettingsCategory =
   | "appearance"
   | "api"
   | "cli"
-  | "ai-assistant";
+  | "ai-assistant"
+  | "mcp";
 
 const CATEGORIES: Array<{
   value: SettingsCategory;
@@ -63,6 +67,8 @@ const CATEGORIES: Array<{
   { value: "api", label: "API 接入", icon: Plug },
   { value: "cli", label: "CLI 工具", icon: Terminal },
   { value: "ai-assistant", label: "AI 助理", icon: Bot },
+  // T-3033 / v2.13.0：MCP 端点（用 Cable 图标，区别于 Plug 表示"对接 / 协议层"）
+  { value: "mcp", label: "MCP 工具", icon: Cable },
 ];
 
 interface Props {

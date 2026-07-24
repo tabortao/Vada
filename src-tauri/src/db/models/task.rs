@@ -115,6 +115,11 @@ pub struct TaskFilter {
     pub project_id: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    /// 多状态过滤（`status_in` 优先于 `status`）。
+    /// 用于 MCP list_tasks 的「active（未完成）」等聚合别名查询：
+    /// AI 传 `status="active"` → 服务端映射为 `["doing","short_term","long_term"]` 写入此字段。
+    #[serde(default)]
+    pub status_in: Option<Vec<String>>,
     #[serde(default)]
     pub priority: Option<i32>,
     #[serde(default)]

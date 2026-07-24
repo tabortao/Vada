@@ -35,7 +35,21 @@ impl TaskService {
         if let Some(pid) = &filter.project_id {
             q = q.filter(Column::ProjectId.eq(pid.clone()));
         }
-        if let Some(s) = &filter.status {
+        // v2.13.1 / T-3033-fix：status_in 优先于 status
+        // 用于 MCP list_tasks 的「active / 未完成」聚合别名查询
+        if let Some(s_list) = &filter.status_in {
+            if !s_list.is_empty() {
+                // SQL：status IN ('a','b','c')，单引号转义避免注入
+                let in_list: Vec<String> = s_list
+                    .iter()
+                    .map(|s| format!("'{}'", s.replace('\'', "''")))
+                    .collect();
+                q = q.filter(Expr::cust(format!(
+                    "status IN ({})",
+                    in_list.join(",")
+                )));
+            }
+        } else if let Some(s) = &filter.status {
             q = q.filter(Column::Status.eq(s.clone()));
         }
         if let Some(p) = filter.priority {

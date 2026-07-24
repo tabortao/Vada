@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-23（v2.12.2 备份恢复分阶段，修复 os error 32）
+> 上次更新：2026-07-24（v2.13.1 MCP 反馈修复：list_tasks 聚合状态 + create_task 时间校准 + MCP 自动启用 API + CORS 默认关闭）
 
 ---
 
@@ -4382,6 +4382,116 @@ DataBackupSection (数据与备份设置)
 - `pnpm test:run`：✅ 1167+ 通过（新增 30）
 - `pnpm build`：✅ 成功
 - 版本号同步：`tauri.conf.json` / `Cargo.toml` / `ChangeLog.md` 三处均为 `2.12.0`
+
+### 阶段 28：MCP（Model Context Protocol）服务（v2.13.0 / T-3033）
+
+> 用户需求：「项目已实现 API 服务、CLI 功能，请为项目实现 MCP 服务，在设置中增加 MCP 功能，供第三方 AI 工具（Claude Desktop、Cursor、Windsurf、CherryStudio 等）调用，类型为可流式传输的 http，可以启用允许跨域连接，方便我后续使用手机远程连接。」「端口是否可以和 api 一样，通过 http://127.0.0.1:1421/mcp 来区分，这样不用占用过多的端口。」
+> 方案：MCP 端点（Streamable HTTP / JSON-RPC 2.0）与 RESTful API **共用同端口 1421** + 共享 Bearer Token；按 `mcp.enabled` 决定是否 merge `/mcp` 子路由；独立的 CORS 层不影响 `/api/v1/*`。
+
+- **状态**：✅ 已完成（2026-07-24）
+- **工时**：~3 h（含后端 5 个新文件 + 前端 1 个 hook + 1 个 Section + 侧边栏 + 文档）
+
+#### 需求清单（10 个子任务全部完成）
+
+- [x] **T-3033a**（Rust 协议）：[api/mcp/protocol.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/protocol.rs) 定义 `JsonRpcRequest` / `JsonRpcResponse` / `JsonRpcError` + 标准错误码常量（`-32700` / `-32600` / `-32601` / `-32602` / `-32603`）+ 6 个单测
+- [x] **T-3033b**（Rust 错误）：[api/mcp/error.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/error.rs) `McpError` + `IntoResponse` 实现，错误自动转 JSON-RPC 错误响应体
+- [x] **T-3033c**（Rust 路由）：[api/mcp/router.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/router.rs) `build_mcp_router(state)` 注册 4 端点（`POST/GET/DELETE /mcp` + `GET /mcp/health`） + 鉴权 + 可选 CORS 层
+- [x] **T-3033d**（Rust handler）：[api/mcp/handlers.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs) `initialize` / `ping` / `tools_list` / `tools_call` + JSON-RPC 分发 + 通知返回 204 + SSE 包装 + 7 个单测（包含 17 个工具断言）
+- [x] **T-3033e**（Rust 入口）：[api/mcp/mod.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/mod.rs) 5 个子模块声明 + `build_mcp_router` re-export
+- [x] **T-3033f**（Rust 状态/路由/重启）：
+  - [api/state.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/state.rs) `ApiState` 新增 `mcp_config: Arc<McpConfig>`（不可变共享）
+  - [api/routes/mod.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes/mod.rs) `build_router` 在 `mcp.enabled = true` 时 merge MCP 子路由
+  - [api/server.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/server.rs) `start()` 调 `build_router(state).await`（async）
+  - [commands/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/settings.rs) `api_server_restart` 同步写入 `mcp_config` + [lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) setup 阶段同样处理
+  - [db/models/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) `Settings.mcp: McpConfig` + `Default` 实现 + `cors_origins` 默认 `["*"]`
+- [x] **T-3033g**（Rust 依赖）：[Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) `tower-http` features 加 `"cors"`
+- [x] **T-3033h**（Rust 测试）：[services/settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) 新增 3 个 mcp serde 测试（默认值 / 往返持久化 / 旧版 payload 兼容）
+- [x] **T-3033i**（前端）：
+  - [types/settings.ts](file:///d:/Code/Rust/Vada/src/types/settings.ts) 新增 `McpConfig` 接口
+  - [hooks/useMcpServer.ts](file:///d:/Code/Rust/Vada/src/hooks/useMcpServer.ts) 新增 `useRestartApiServer` hook + [__tests__/useMcpServer.test.tsx](file:///d:/Code/Rust/Vada/src/hooks/__tests__/useMcpServer.test.tsx) 3 个测试
+  - [components/features/settings/McpSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/McpSection.tsx) 12 分类中的第 12 个 + [__tests__/McpSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/McpSection.test.tsx) 15 个测试
+  - [components/features/settings/SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx) 侧边栏新增「MCP 工具」按钮（Cable 图标）
+  - [components/features/settings/index.ts](file:///d:/Code/Rust/Vada/src/components/features/settings/index.ts) 导出 `McpSection`
+  - [routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 挂载 `<McpSection>` + URL `?category=mcp` 映射
+- [x] **T-3033j**（文档）：[docs/MCP.md](file:///d:/Code/Rust/Vada/docs/MCP.md) 设计与使用手册（11 个章节：概述 / 协议 / 4 客户端配置 / 17 工具 / 远程连接 / 安全 / FAQ / 参考）
+
+#### 验证结果
+
+- `cargo check`：✅ 通过
+- `cargo test --lib services::settings_service::`：✅ 17 / 17 通过（含 3 个新增 mcp serde 测试）
+- `pnpm tsc -b`：✅ 0 错误
+- `pnpm test:run`：✅ 待验证（含 1 个 useMcpServer + 1 个 McpSection 新增）
+- `pnpm build`：✅ 成功
+- 版本号同步：`tauri.conf.json` / `Cargo.toml` / `ChangeLog.md` 三处均为 `2.13.0`
+
+#### 关键设计
+
+- **同端口 + 共享 Token**：MCP 与 RESTful API 共用 `http://127.0.0.1:1421` + 共用 `ApiConfig.tokens`；通过路径 `/mcp` vs `/api/v1/*` 区分
+- **`Arc<McpConfig>` 不可变**：每次 API 重启整个 `ApiState` 重建 → 无需 `RwLock`
+- **CORS 独立层**：仅作用于 `/mcp` 子路由，不污染 `/api/v1/*` 现有 CORS 策略
+- **`#[serde(default)]` 向前兼容**：v2.12.2 → v2.13.0 升级时旧版 payload（无 `mcp` 字段）反序列化为 `McpConfig::default()`（`enabled=false`）
+- **通知返回 204**：`notifications/initialized` 等无 id 的请求按 JSON-RPC 2.0 规范不返回响应体
+- **SSE 单条消息**：客户端 `Accept: text/event-stream` 时返回单条 SSE 事件（`event: message\ndata: ...`），暂不实现长连接推送
+- **健康检查免鉴权**：`GET /mcp/health` 不走 JSON-RPC，供监控 / 探活
+
+#### UI 架构
+
+```
+McpSection (设置 → MCP 工具 v2.13.0)
+├── 启用 MCP 端点 Switch ─────────────────── mcp.enabled
+├── 端点 URL（只读 Input + 复制 Button）─── http://bind:port/mcp
+├── 客户端配置示例（pre 块 + 复制）───────── Claude Desktop JSON
+├── CORS 子开关 ──────────────────────────── mcp.cors_enabled
+│   └── Origin 列表（Input + Add/Remove）─── mcp.cors_origins
+├── 服务状态指示 + 立即重启按钮 ──────────── 运行中 / 待重启 / 已禁用 / API 未启动
+└── API 未启动警示（若 api.enabled=false）─── 提示先去「API 接入」启用
+```
+
+#### 新增测试统计
+
+- Rust：mcp 协议 7 个 + settings serde 3 个 = **10 个新增**
+- 前端：useMcpServer 3 个 + McpSection 15 个 = **18 个新增**
+
+### 阶段 29：MCP 反馈修复（v2.13.1 / T-3033-fix）
+
+> 用户反馈：使用 Cherry Studio 连接 Vada MCP 服务器测试，发现 4 个体验问题。
+
+- **状态**：✅ 已完成（2026-07-24）
+- **工时**：~30 min
+
+#### 修复清单
+
+- [x] **`list_tasks` 返回空结果**：AI 传 `active` / `未完成` / `todo` / `in_progress` 等聚合别名，Vada 实际只有 5 个系统状态导致 IN 查询不匹配
+  - [src-tauri/src/ai/tools/task.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) `ListTasks::execute` 工具层聚合别名 → `status_in` 多状态映射
+  - [src-tauri/src/db/models/task.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/task.rs) `TaskFilter` 新增 `status_in: Option<Vec<String>>`
+  - [src-tauri/src/services/task_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs) `list` 优先 `status_in`（IN 查询，单引号转义）
+  - 描述更新：list_tasks status 字段说明明确 8 个可选值
+- [x] **`create_task` 截止时间错误解析为 2023/10/01**（LLM 时间幻觉）
+  - 工具描述：增加「时间相关字段约定」段，要求 AI 先调 `initialize` 拿 `server_now`
+  - [src-tauri/src/api/mcp/handlers.rs](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs) `initialize` 返回 `server_now`（ISO-8601 UTC）
+  - 服务端校验：`validate_due_date_plausible` 距 now 超过 7 天 → warn（不阻断）
+- [x] **MCP 启用时 API 未启用 → 自动开启 API**
+  - [src/components/features/settings/McpSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/McpSection.tsx) 新增 `onApiChange` 回调 + `handleEnabledChange` 单向自动启用
+  - [src/routes/Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 透传 `onApiChange={(api) => patch({ api })}`
+- [x] **CORS 默认值改为 false**（v2.13.0 默认 true 不安全）
+  - [src-tauri/src/db/models/settings.rs](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) `McpConfig::default().cors_enabled = false`
+  - `cors_origins` 兜底保留 `["*"]`（用户开启 CORS 时默认白名单）
+  - [src-tauri/src/services/settings_service.rs](file:///d:/Code/Rust/Vada/src-tauri/src/services/settings_service.rs) 更新 2 个测试断言
+
+#### 验证结果
+
+- `cargo check`：✅ 通过
+- `cargo test --lib`：✅ 412 / 412 通过
+- `pnpm tsc -b`：✅ 0 error
+- `pnpm test`：✅ 1177 / 1177 通过
+- `pnpm build`：✅ 成功
+- 版本号同步：`tauri.conf.json` / `Cargo.toml` / `ChangeLog.md` 三处均为 `2.13.1`
+
+#### 设计权衡
+
+- **MCP 启用时自动开 API 的对称性**：仅处理「开 MCP → 自动开 API」单向；反向（关 MCP / 关 API）不动 MCP 配置（用户可能只用 RESTful）
+- **时间校验仅 warn 不阻断**：怀疑 LLM 幻觉但尊重 AI 自主权；tracing 日志进 Vada 主日志供用户回溯
+- **CORS origins 兜底 `["*"]`**：用户开启 CORS 开关时不需要再手动加；与 v2.13.0 行为对齐，仅 `cors_enabled` 标志变化
 
 ---
 

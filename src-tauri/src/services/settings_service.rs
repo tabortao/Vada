@@ -530,4 +530,105 @@ mod tests {
         svc.clear_backup_history().await.unwrap();
         assert!(svc.get().await.unwrap().last_backups.is_empty());
     }
+
+    // =====================================================================
+    // T-3033 / v2.13.0：MCP 端点配置 serde 兼容 + 持久化往返
+    // =====================================================================
+
+    /// T-3033：默认 settings.mcp 字段是禁用的
+    #[tokio::test]
+    async fn mcp_default_is_disabled() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+        let s = svc.get().await.unwrap();
+        assert!(!s.mcp.enabled);
+        // v2.13.1 / T-3033-fix：CORS 默认关闭（用户反馈默认开启不安全）
+        // 本地 Claude Desktop / Cursor 不需要 CORS；由用户显式开启
+        assert!(!s.mcp.cors_enabled);
+        // origins 兜底保留 ["*"]（用户开启 CORS 时默认白名单）
+        assert_eq!(s.mcp.cors_origins, vec!["*".to_string()]);
+    }
+
+    /// T-3033：启用 + 修改 CORS 列表 → 持久化后再读保持一致
+    #[tokio::test]
+    async fn mcp_config_round_trip_persists_changes() {
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db, PathBuf::from("/tmp"));
+        svc.bootstrap().await.unwrap();
+
+        let mut s = svc.get().await.unwrap();
+        s.mcp.enabled = true;
+        s.mcp.cors_enabled = true;
+        s.mcp.cors_origins = vec![
+            "http://192.168.1.10:1421".to_string(),
+            "http://10.0.0.5:3000".to_string(),
+        ];
+        svc.update(s).await.unwrap();
+
+        // 重新读，验证所有字段都持久化
+        let got = svc.get().await.unwrap();
+        assert!(got.mcp.enabled);
+        assert!(got.mcp.cors_enabled);
+        assert_eq!(got.mcp.cors_origins.len(), 2);
+        assert!(got.mcp.cors_origins.contains(&"http://192.168.1.10:1421".to_string()));
+        assert!(got.mcp.cors_origins.contains(&"http://10.0.0.5:3000".to_string()));
+    }
+
+    /// T-3033：旧版 JSON（无 mcp 字段）反序列化时使用默认值，向前兼容
+    ///
+    /// 模拟从 v2.12.2 升级到 v2.13.0：DB 里的 settings payload 没有 `mcp` 字段，
+    /// 期望 serde 用 `#[serde(default)]` 兜底为 McpConfig::default()（enabled=false）。
+    #[tokio::test]
+    async fn mcp_field_is_backward_compatible() {
+        use crate::db::entities::settings::{ActiveModel, Entity};
+        use sea_orm::Set;
+
+        let db = build_test_db().await;
+        let svc = SettingsService::new(db.clone(), PathBuf::from("/tmp"));
+        // 1. 先 bootstrap 建表 + 写默认 settings
+        svc.bootstrap().await.unwrap();
+        // 2. 清空默认的 settings row，准备插入 v2.12.2 旧版 payload
+        Entity::delete_many()
+            .exec(db.as_ref())
+            .await
+            .unwrap();
+        // 3. 构造 v2.12.2 旧版 JSON（无 mcp 字段）
+        let legacy_payload = serde_json::json!({
+            "data_dir": null,
+            "backup_dir": null,
+            "ai_providers": [],
+            "active_ai": null,
+            "ai_privacy_mode": false,
+            "report_schedule": {"weekly_cron":"0 8 * * 1","monthly_cron":"0 9 1 * *"},
+            "report_templates": {"weekly":"","monthly":"","yearly":""},
+            "theme": "dark",
+            "accent_color": "#5B5BD6",
+            "notification_enabled": true,
+            "auto_backup": {"enabled":true,"cron":"0 2 * * *","keep_count":7},
+            "pomodoro_default_minutes": 25,
+            "quick_add_hotkey": "Alt+F",
+            "api": {"enabled":false,"port":1421,"bind":"127.0.0.1","tokens":[]},
+            "close_action": "tray",
+            "last_backups": []
+        })
+        .to_string();
+        // 4. 用 ActiveModel 直接插入旧版 payload
+        let active = ActiveModel {
+            id: Set(1),
+            payload: Set(legacy_payload),
+            updated_at: Set("2026-07-23T00:00:00+08:00".to_string()),
+        };
+        active.insert(db.as_ref()).await.unwrap();
+
+        // 5. 读 settings：应能解析 + mcp 字段是默认值
+        let s = svc.get().await.unwrap();
+        assert!(
+            !s.mcp.enabled,
+            "旧版 payload 应使用 mcp.enabled 默认值 false"
+        );
+        // v2.13.1 / T-3033-fix：cors_enabled 默认 false（用户反馈默认开启不安全）
+        assert!(!s.mcp.cors_enabled, "cors_enabled 默认 false（v2.13.1）");
+        assert_eq!(s.mcp.cors_origins, vec!["*".to_string()]);
+    }
 }

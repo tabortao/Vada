@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.12.2"
+version = "2.13.1"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -74,9 +74,11 @@ dirs = "5"
 # v2.9.0：RESTful API（axum + tower）
 # - axum 0.7 与 tokio 1 完美匹配；关闭 http2 减小编译体积
 # - tower-http::trace 复用项目 tracing 体系
+# v2.13.0：MCP 服务（Streamable HTTP 跨域）
+# - tower-http::cors 提供跨域支持（手机远程 / 浏览器客户端）
 axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio", "query"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["trace"] }
+tower-http = { version = "0.6", features = ["trace", "cors"] }
 
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

@@ -375,15 +375,20 @@ pub fn run() {
 
                 // 6.6 RESTful API 服务启动决策（按 settings.api.enabled）
                 // 启动失败必须 fail-soft（warn），不影响主应用
-                let api_cfg = state.settings.get().await.ok().map(|s| s.api).unwrap_or_default();
+                let s = state.settings.get().await.ok();
+                let api_cfg = s.as_ref().map(|s| s.api.clone()).unwrap_or_default();
+                // T-3033 / v2.13.0：同时读取 mcp 配置，写入 ApiState.mcp_config
+                let mcp_cfg = s.as_ref().map(|s| s.mcp.clone()).unwrap_or_default();
                 if api_cfg.enabled {
-                    let api_state = crate::api::ApiState::from_app_state(
+                    let mut api_state = crate::api::ApiState::from_app_state(
                         state.db.clone(),
                         state.sea.clone(),
                         state.settings.clone(),
                         state.data_dir.clone(),
                         state.app.clone(),
                     );
+                    // 同步写入 mcp 配置
+                    api_state.mcp_config = std::sync::Arc::new(mcp_cfg);
                     match crate::api::ApiServer::start(api_state, api_cfg).await {
                         Ok(server) => {
                             let mut guard = state.api_server.lock().await;

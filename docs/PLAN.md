@@ -492,8 +492,30 @@ src-tauri/src/
   - 技能系统 Markdown + / 触发（T-3004）
   - 多对话历史 DB + 上下文压缩（T-3005）
   - 「前往配置」跳转修复（T-3006）
+- **M-CLI（命令行工具，W12）**：v2.10.1 完成
+  - vada-cli 独立 sidecar 二进制 + 14 个子命令
+  - 共享 SeaORM 业务 service 层（DB 直连，无 IPC 往返）
+  - 通过 `--db-path` / `VADA_DB_PATH` 覆盖 DB 路径
+- **M-UX（体验优化集，W13）**：v2.11.10 完成
+  - 退出登录无二次确认
+  - 数据目录统一到 `%AppData%\Vada`
+  - 4 个路由副标题移除
+- **M-Perf（启动 / 内存优化，W14）**：v2.11.12 完成
+  - 窗口 `visible: false` + 双 RAF 后 show（避免黑屏）
+  - 11 个路由 `React.lazy` + Suspense（首屏 274 KB / gzip 87 KB）
+  - Rust `setup()` 异步化（API / 技能 / 提醒 / 快捷键后台 spawn）
+  - TanStack Query `gcTime` 5min → 2min
+- **M-Backup（备份恢复重做，W15）**：v2.12.0 → v2.12.2 完成
+  - 3 Card 布局（数据目录 / 备份 / 恢复）
+  - 整盘备份（覆盖 data_dir 全部子目录）+ 最近 20 条路径历史
+  - 分阶段恢复（解压→标记→重启后替换，规避 SQLite 文件锁）
+- **M-MCP（Model Context Protocol 接入，W16）**：v2.13.0 完成
+  - Streamable HTTP + JSON-RPC 2.0 MCP 服务（共享 1421 端口 + Bearer Token）
+  - 17 个 AI 工具（与 AI 助理共享 `ToolRegistry`）
+  - 设置 → MCP 工具：启用 / 端点 URL / Claude Desktop 配置示例 / CORS / Origin 白名单
+  - 完整 `docs/MCP.md` 设计与使用手册（4 客户端配置 / 远程连接 / 安全 / FAQ）
 
 ---
 
-**计划版本**：v2.11.0（M-AI-Enhance：工具调用 + 灵魂 + 记忆 + 技能 + 多对话历史）
+**计划版本**：v2.13.0（M-MCP：MCP 服务 + 同端口 + CORS + 17 工具）
 **编制**：皮皮战士 协助 T 先生

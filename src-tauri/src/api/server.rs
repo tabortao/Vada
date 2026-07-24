@@ -66,7 +66,8 @@ impl ApiServer {
 
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
-        let router = build_router(state);
+        // T-3033 / v2.13.0：build_router 现在是 async（需读 mcp_config）
+        let router = build_router(state).await;
         let bind_addr = listener.local_addr().ok();
 
         let handle = tokio::spawn(async move {
