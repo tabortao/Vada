@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-24（v2.13.5 产品定位泛化：移除「绿色建筑 / 海绵城市」特定领域描述，改为面向所有独立工程师与知识工作者）
+> 上次更新：2026-07-24（v2.14.0 任务右键菜单 4 项增强：提醒 / 优先级 ▸ / 标签 ▸ / 开始专注 ▸，5 个视图全部对齐；详见 D-122）
 
 ---
 
@@ -36,8 +36,9 @@
 | M-Enhance | — | AI 上下文 / 任务详情面板 / 工作台去二级面板 / 窄导航主题  | 100% | ✅ 全部完成（v1.2.0 内吸收） |
 | T-1008 | —      | 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开 | 100% | ✅ 完成（v1.4.0） |
 | T-1009 | —      | 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复 | 100% | ✅ 完成（v1.5.0） |
+| **M-ContextMenu** | **—** | **任务右键菜单 4 项增强（学习滴答清单桌面端设计）** | **100%** | **✅ 全部完成（v2.14.0，T-3050~T-3056）** |
 
-**总体进度**：M0+M1+M1.5+M2+M3+M-Enhance+M4-B (T-1004)+T-1008+T-1009+M6 (RESTful API)+M-AI-Enhance+M-MCP 完成（**57/57 任务**），**项目完成度约 100%**。
+**总体进度**：M0+M1+M1.5+M2+M3+M-Enhance+M4-B (T-1004)+T-1008+T-1009+M6 (RESTful API)+M-AI-Enhance+M-MCP+M-ContextMenu 完成（**60/60 任务**），**项目完成度约 100%**。
 
 ---
 
@@ -391,12 +392,33 @@ src-tauri/src/
   - 后端启动时检查 `is_none()` → 不注册快捷键
 
 ### D-121：AI 解析失败回退到「原文作为标题」（v2.7.0 / T-1100）
+
 - **日期**：2026-07-17
 - **理由**：快捷录入的核心场景是「快速记录」，AI 不可用（provider 未配置 / 网络问题 / JSON 解析失败）不应阻塞主流程
 - **影响**：
   - `QuickAddWindow.tsx::parseWithAi` 异常分支 → `setTitle(text)` + toast 提示
   - `commands/ai_extract.rs` 失败时 `AppError::Ai` 携带原文，前端可决定降级
   - 用户体验：「快捷录入永远不会失败」—— 哪怕 AI 完全不可用，也能成功创建任务
+
+### D-122：任务右键菜单 4 项增强的 handler 下沉策略（v2.14.0 / T-3050）
+
+- **日期**：2026-07-24
+- **场景**：右键菜单新增「提醒 / 优先级 / 标签 / 开始专注」4 个子菜单（学习滴答清单桌面端任务右键菜单）
+- **策略**：4 个新 callback 全部下沉到叶子节点（TaskItem / KanbanCard），不放在 TaskContextMenu
+- **理由**：
+  1. TaskContextMenu 保持「纯 UI 组件」原则，便于单测（不依赖 useUpdateTask / useFocus / useTags）
+  2. 避免 prop drilling 父组件（Tasks.tsx / ProjectDetail.tsx 传 30+ 行 handler）
+  3. 叶子节点（TaskItem / KanbanCard）已经持有 task 引用，update 调用更直接
+  4. 关注点分离：UI 渲染 vs 业务逻辑解耦
+- **替代方案（否决）**：handler 在父组件统一管理 → prop 链路过长 + 单元测试复杂 + 父组件改动面扩大
+- **影响**：
+  - `TaskContextMenu.tsx` 新增 4 个可选 callback props（`onSetReminder` / `onSetPriority` / `onSetTags` / `onStartFocus`）
+  - `TaskItem.tsx` / `KanbanCard.tsx` 内部实现 handler + 调用 `useUpdateTask` / `useTaskActions`
+  - `KanbanCard` 从 `KanbanView.tsx` 拆出（617 行 → 575+263），符合 CLAUDE.md 原则 4「单文件 ≤ 500 行」
+  - 列表 / 看板 / 项目 Tab / 项目详情 / 日程视图 5 个视图的右键菜单完全一致
+- **未来扩展**：
+  - 若新增"任务级"操作（如"分享"、"导出"），沿用本策略：handler 下沉 + TaskContextMenu props 扩展
+  - `useTaskActions` hook 可继续抽取（本次只抽了 startFocus；后续可加 pin / archive / duplicate 等）
 
 ---
 
@@ -514,8 +536,15 @@ src-tauri/src/
   - 17 个 AI 工具（与 AI 助理共享 `ToolRegistry`）
   - 设置 → MCP 工具：启用 / 端点 URL / Claude Desktop 配置示例 / CORS / Origin 白名单
   - 完整 `docs/MCP.md` 设计与使用手册（4 客户端配置 / 远程连接 / 安全 / FAQ）
+- **M-ContextMenu（任务右键菜单 4 项增强，W17）**：v2.14.0 完成
+  - 任务右键菜单新增 4 个子菜单：提醒 / 优先级 ▸（4 色旗子 P0-P3） / 标签 ▸（树形分组 + 已选加勾 + 计数徽章） / 开始专注 ▸（番茄钟 / 自由计时）
+  - 抽 `useTaskActions` hook 封装专注启动流程，TaskItem / KanbanCard 复用
+  - `KanbanCard` 从 `KanbanView` 拆出（617 → 575+263），符合 CLAUDE.md「单文件 ≤ 500 行」
+  - handler **下沉到叶子节点**（TaskItem / KanbanCard 内部实现，TaskContextMenu 保持纯 UI 组件），详见 D-122
+  - 5 个视图（列表 / 看板 / 项目 Tab / 项目详情 / 日程）右键菜单完全一致
+  - 47 个新测试（1224/1224 通过），`pnpm tsc -b` 0 错误
 
 ---
 
-**计划版本**：v2.13.0（M-MCP：MCP 服务 + 同端口 + CORS + 17 工具）
+**计划版本**：v2.14.0（M-ContextMenu：任务右键菜单 4 项增强 + handler 下沉策略 D-122）
 **编制**：皮皮战士 协助 T 先生

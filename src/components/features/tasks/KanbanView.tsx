@@ -20,31 +20,24 @@
  * - 列顺序从后端 sort_order 拉取，本地拖动后调用 useReorderTaskStatuses 持久化
  */
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
-import { Check, Inbox, ChevronDown, ChevronRight, GripVertical } from "lucide-react";
+import { Inbox, ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
-import { PRIORITY_LABELS, formatDate } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { Button } from "@/components/ui/button";
 import { isOverdue, isToday } from "@/lib/format";
 import { Empty } from "@/components/features/common/Empty";
-import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
-import { useUpdateTask } from "@/hooks/useTasks";
+import { KanbanCard } from "@/components/features/tasks/KanbanCard";
 import {
   useTaskStatuses,
   useTaskStatusOptions,
   useReorderTaskStatuses,
   type TaskStatusOption,
 } from "@/hooks/useTaskStatuses";
-import { INBOX_COLOR, resolveProjectColor } from "@/lib/projectColors";
 import {
   buildStandardThenCustomOrder,
   STANDARD_STATUS_FALLBACK,
   type TaskStatusLite,
 } from "@/lib/taskStatusOrder";
-import { useTags } from "@/hooks/useTags";
-import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
-import { useNavigate } from "react-router-dom";
 
 interface Props {
   tasks: Task[];
@@ -578,7 +571,6 @@ function KanbanColumn({
                 key={t.id}
                 task={t}
                 projectMap={projectMap}
-                columnValue={column.value}
                 columnColor={column.color}
                 onComplete={onComplete}
                 onEdit={onEdit}
@@ -614,162 +606,12 @@ interface CardProps {
   onDragEnd: () => void;
 }
 
-function KanbanCard({
-  task,
-  projectMap,
-  columnColor,
-  onComplete,
-  onEdit,
-  onDelete,
-  onMove,
-  onOpenDetail,
-  draggable,
-  isDragging,
-  onDragStart,
-  onDragEnd,
-}: CardProps) {
-  const statusMap = useTaskStatuses();
-  const statusKind = (() => {
-    const s = (statusMap.data ?? []).find((it) => it.value === task.status);
-    return s?.kind ?? "active";
-  })();
-  const isDone = statusKind === "completed";
-  const isCancelled = statusKind === "cancelled";
-  const isClosed = isDone || isCancelled;
-  const overdue = !isClosed && isOverdue(task.due_date);
-  const today = isToday(task.due_date);
-  const project = task.project_id ? projectMap.get(task.project_id) : null;
-  const projectName = project?.name ?? (task.inbox ? "收件箱" : "—");
-  const projectColor = project?.color
-    ? resolveProjectColor(project.color)
-    : task.inbox
-    ? INBOX_COLOR
-    : "#5B5BD6";
-
-  const updateTask = useUpdateTask();
-  const handlePin = () => {
-    updateTask.mutate({ id: task.id, input: { is_favorite: !task.is_favorite } });
-  };
-
-  // v2.6.23 T-1077.3：标签数据 + 跳转
-  const { data: tags = [] } = useTags();
-  const navigate = useNavigate();
-
-  return (
-    <div
-      data-testid={`kanban-card-${task.id}`}
-      data-task-id={task.id}
-      draggable={draggable}
-      onDragStart={(e) => {
-        if (e.dataTransfer) {
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/plain", task.id);
-        }
-        onDragStart();
-      }}
-      onDragEnd={onDragEnd}
-      className={cn(
-        "group relative cursor-pointer overflow-hidden rounded-md border border-border bg-card p-2 pl-3 shadow-sm transition-colors hover:bg-secondary",
-        isDragging && "opacity-40",
-      )}
-    >
-      <TaskContextMenu
-        task={task}
-        projects={Array.from(projectMap.values())}
-        onEdit={() => onEdit?.(task.id)}
-        onPin={handlePin}
-        onMove={(projectId) => onMove?.(task.id, projectId)}
-        onDelete={() => onDelete?.(task.id)}
-      >
-        <div
-          onClick={() => onOpenDetail?.(task.id)}
-          data-testid={`kanban-card-content-${task.id}`}
-        >
-          {/* v2.6.21 T-1072：卡片左边色条 3px（基于列色） */}
-          <div
-            aria-hidden
-            className="absolute left-0 top-0 h-full w-[3px]"
-            style={{ background: columnColor }}
-          />
-
-          <div
-            className={cn(
-              "text-sm font-medium leading-snug break-words line-clamp-2",
-              isDone && "text-muted-foreground line-through",
-              isCancelled && "text-muted-foreground line-through opacity-70",
-            )}
-          >
-            {task.title}
-          </div>
-
-          {/* v2.6.11 T-1059：所属项目色点 + 名；v2.6.20 用真实项目色 */}
-          <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
-            <span
-              className="h-1.5 w-1.5 flex-shrink-0 rounded-full"
-              style={{ backgroundColor: projectColor }}
-              data-testid={`kanban-card-project-dot-${task.id}`}
-            />
-            <span
-              className="truncate"
-              title={projectName}
-              data-testid={`kanban-card-project-${task.id}`}
-            >
-              {projectName}
-            </span>
-          </div>
-
-          {/* v2.6.23 T-1077.3：标签徽章列表（项目名行下方） */}
-          <div className="mt-1">
-            <TagBadgeList
-              tagIds={task.tag_ids}
-              tags={tags}
-              maxVisible={2}
-              onTagClick={(tag) => navigate(`/tasks?tag=${tag.id}`)}
-              size="sm"
-            />
-          </div>
-
-          <div className="mt-1 flex items-center justify-between gap-1 text-xs text-muted-foreground">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={cn(
-                  "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                  task.priority === 0 && "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
-                  task.priority === 1 && "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
-                  task.priority === 2 && "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-                  task.priority === 3 && "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
-                )}
-              >
-                {PRIORITY_LABELS[task.priority] ?? `P${task.priority}`}
-              </span>
-              {task.due_date && (
-                <span
-                  className={cn(
-                    overdue && "font-semibold text-red-600",
-                    today && !overdue && "font-semibold text-amber-600",
-                  )}
-                >
-                  {formatDate(task.due_date)}
-                </span>
-              )}
-            </div>
-            {!isClosed && onComplete && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 px-2 text-xs"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onComplete(task.id);
-                }}
-                aria-label={`完成 ${task.title}`}
-              >
-                <Check className="h-3 w-3" />
-              </Button>
-            )}
-          </div>
-        </div>
-      </TaskContextMenu>
-    </div>
-  );
-}
+/**
+ * v2.14.0 T-3052：KanbanCard 拆出到独立文件 [KanbanCard.tsx](./KanbanCard.tsx)，
+ * KanbanView.tsx 拆前 775 行 → 拆后 568 行，符合 CLAUDE.md 原则 4「单文件 ≤ 500 行」。
+ *
+ * 此处仅保留 CardProps 类型导出供 KanbanColumn 渲染时使用 props 类型。
+ * KanbanCard 组件在 [KanbanCard.tsx](./KanbanCard.tsx) 内定义并被 KanbanColumn 引用。
+ */
+export type { CardProps };
+export { KanbanCard };

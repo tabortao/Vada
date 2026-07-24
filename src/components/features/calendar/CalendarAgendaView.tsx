@@ -1,5 +1,5 @@
 /**
- * CalendarAgendaView 组件（v2.6.12 / T-1061 / v2.6.13 增强）
+ * CalendarAgendaView 组件（v2.6.12 / T-1061 / v2.6.13 增强 / v2.14.0 右键菜单增强）
  *
  * 日历日程视图：按日期分组的时间线。
  *
@@ -11,13 +11,15 @@
  *     - 每条：圆点（项目色）+ 时间（如有） + 任务标题（彩色块背景）
  *     - 时间用 taskTimeKey 提取，无时间则不显示时间列
  * - 任务点击 → onOpenDetail（fallback onEdit）
- * - 任务右键 → TaskContextMenu（编辑 / 复制 / 置顶 / 移动 / 删除，复用任务台菜单）
+ * - 任务右键 → TaskContextMenu（编辑 / 复制 / 置顶 / 移动 / 删除 / 提醒 / 优先级 / 标签 / 开始专注）
+ *   v2.14.0（T-3050）新增 4 个子菜单，全部可选
  * - v2.6.13：按日期**倒序**（最新任务在前）+ 同日内任务按时间**倒序**（最晚在前）
  */
 import { useMemo } from "react";
 import { groupAgendaByDay, taskTimeKey } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
+import type { Tag } from "@/types/tag";
 import { cn } from "@/lib/cn";
 import { getProjectDisplayColor, getTaskDisplayColor } from "@/lib/projectColors";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
@@ -25,6 +27,8 @@ import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 interface Props {
   tasks: Task[];
   projects?: Project[];
+  /** 标签全量列表（v2.14.0 T-3050：用于右键菜单「标签」子菜单） */
+  tags?: Tag[];
   onEdit?: (taskId: string) => void;
   onOpenDetail?: (taskId: string) => void;
   /** v2.6.13：右键菜单 — 删除回调（与任务台一致） */
@@ -33,16 +37,26 @@ interface Props {
   onPin?: (taskId: string) => void;
   /** v2.6.13：右键菜单 — 移动到项目（projectId=null 表示收件箱） */
   onMove?: (taskId: string, projectId: string | null) => void;
+  // v2.14.0 T-3050：右键菜单 4 个新子菜单回调
+  onSetReminder?: (taskId: string) => void;
+  onSetPriority?: (taskId: string, priority: number) => void;
+  onSetTags?: (taskId: string, tagIds: string[]) => void;
+  onStartFocus?: (taskId: string, mode: "pomodoro" | "free") => void;
 }
 
 export function CalendarAgendaView({
   tasks,
   projects,
+  tags,
   onEdit,
   onOpenDetail,
   onDelete,
   onPin,
   onMove,
+  onSetReminder,
+  onSetPriority,
+  onSetTags,
+  onStartFocus,
 }: Props) {
   const days = useMemo(() => groupAgendaByDay(tasks), [tasks]);
 
@@ -138,10 +152,15 @@ export function CalendarAgendaView({
                     key={t.id}
                     task={t}
                     projects={projectsArr}
+                    tags={tags}
                     onEdit={() => onEdit?.(t.id)}
                     onPin={() => onPin?.(t.id)}
                     onMove={(projectId) => onMove?.(t.id, projectId)}
                     onDelete={() => onDelete?.(t.id)}
+                    onSetReminder={() => onSetReminder?.(t.id)}
+                    onSetPriority={(priority) => onSetPriority?.(t.id, priority)}
+                    onSetTags={(tagIds) => onSetTags?.(t.id, tagIds)}
+                    onStartFocus={(mode) => onStartFocus?.(t.id, mode)}
                   >
                     {taskButton}
                   </TaskContextMenu>

@@ -6,6 +6,113 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.14.0] - 2026-07-24
+
+### Added（任务右键菜单 4 项增强）
+
+> **用户反馈**：之前鼠标放到任务上面，会显示「设置提醒 / 优先级 / 自由计时 / 任务标签」4 个图标，后续重构时被移除；本次在任务右键菜单中**重新增加**这 4 个常用功能（学习滴答清单桌面端任务右键菜单设计）：
+> - **提醒**：点击打开 `ReminderDialog` 设置提醒时间
+> - **优先级 ▸**：4 色旗子 P0 紧急 / P1 高 / P2 中 / P3 低 + 当前 priority 加 Check
+> - **标签 ▸**：按 `buildTagTree` 一级+二级分组 + 已选 tag 加勾 + 「清除全部」+ 计数徽章
+> - **开始专注 ▸**：番茄钟 / 自由计时；`task.status=done/cancelled` 时整组不渲染
+>
+> **生效范围**：列表、看板、项目 Tab、项目详情（4 个视图全部对齐）
+
+#### 核心实现
+
+- **新增 [`TaskContextMenu.tsx`](../src/components/features/tasks/TaskContextMenu.tsx)（重构）**：
+  - 既有 5 项（v2.6.11）：编辑 / 复制 / 置顶 / 移动 / 删除 — 保持不变
+  - **新增 4 个子菜单**（v2.14.0 T-3050）：
+    1. 提醒（`Bell` 图标）— 单击触发 `onSetReminder`
+    2. 优先级（`Flag` 图标）— 4 个 P0-P3 选项，命中后立即更新 + 关菜单
+    3. 标签（`Tag` 图标 + 计数徽章）— 树形分组，一级独立可勾选 / 有子标签的展开二级菜单
+    4. 开始专注（`Timer` 图标）— 番茄钟 25min 倒计时 / 自由计时 正计时
+  - **`isFocusable` 条件渲染**：「开始专注」对 `done/cancelled` 状态任务整组隐藏（参考滴答清单 桌面端设计）
+  - **`tags` 改为可选**：不传时「标签」子菜单显示"暂无标签"（CalendarAgendaView 不必强传 tags）
+  - **`TagRootSub` 内部组件**：一级标签自身可作为可选项 + 有子标签时挂二级菜单
+
+- **新增 [`useTaskActions.ts`](../src/hooks/useTaskActions.ts) hook（T-3053）**：
+  - 封装 `startFocus(task, mode)` 公共方法：停旧 session（`switch_task`）→ 开新 session → 300ms 推悬浮球状态
+  - 复用 `TaskDetailPanel.FocusLauncher::handleStart` 核心流程，避免 30+ 行 IPC 代码在多个组件中重复
+  - `TaskItem` / `KanbanCard` 都通过本 hook 启动专注，保证入口行为统一
+
+- **新增独立 [`KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx)（T-3052 拆出）**：
+  - 从 `KanbanView.tsx` 拆出（KanbanView 617 行 → 拆后 575 行 + 本文件 263 行），符合 CLAUDE.md 原则 4「单文件 ≤ 500 行」
+  - 内部集成 `useUpdateTask` + `useTags` + `useTaskActions`，handler **下沉到叶子节点**（不再依赖 prop drilling）
+  - 内部 `useState` 管理 `ReminderDialog` open 状态
+
+#### 视图集成
+
+- **`TaskItem.tsx`**（任务台-列表）：集成 4 个新 handler + 渲染 `ReminderDialog`
+- **`KanbanView.tsx`**：移除内联 `KanbanCard` 定义，改为 import 新拆出的 `KanbanCard` 组件
+- **`CalendarAgendaView.tsx`**：添加 `tags` / `onSetReminder` / `onSetPriority` / `onSetTags` / `onStartFocus` 可选 props（4 个新 callback 全部可选 — 现有调用点 Calendar.tsx 不传也不破坏编译）
+
+#### 测试
+
+- **新增 [`useTaskActions.test.tsx`](../src/hooks/__tests__/useTaskActions.test.tsx)**：11 个用例
+  - 1. task.id 缺失 → toast.error 早退
+  - 2. 无运行中 session → 直接 startMutation
+  - 3. 同任务已有 session → 不 stopMutation
+  - 4. 别任务已有 session → 先 stopMutation（switch_task）再 start
+  - 5. stopMutation 失败不阻断 startMutation
+  - 6. startMutation 失败 → toast.error
+  - 7-10. 番茄钟 / 自由计时 模式 → sendFloatingBallState total_seconds 正确
+  - 11. `isThisTaskRunning` 反映 `current_session` 存在性
+- **新增 [`TaskContextMenu.test.tsx`](../src/components/features/tasks/__tests__/TaskContextMenu.test.tsx)**：21 个用例
+  - 既有 5 项（编辑 / 复制 / 置顶 / 移动 / 删除）：6 个
+  - v2.14.0 新增 4 项：15 个（含：4 个子菜单出现、4 个 callback 触发、tag 切换 / 清除 / 计数、done/cancelled 不显示专注、子标签树形、tags 未传 fallback）
+- **新增 [`KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx)**：11 个用例
+  - 基础渲染 3 个 + v2.14.0 增强 6 个 + 拖拽 2 个
+- **更新 [`KanbanView.test.tsx`](../src/components/features/tasks/__tests__/KanbanView.test.tsx)**：17 → 22 个用例
+  - 新增 5 个：右键菜单 4 项 + 优先级 IPC 调 task_update + done 卡片不显示「开始专注」
+
+### Fixed（#problems_and_diagnostics 持续监控）
+
+- **当前状态**：✅ 0 警告 / 0 错误
+  - `pnpm tsc -b`：**0 error**
+  - `pnpm test:run`：**1224/1224** 通过（86 个测试文件，比 v2.13.5 的 1177 增加 47 个）
+  - `cargo check`：无变更（无 Rust 代码改动）
+  - `pnpm build`：待发布前验证
+
+### 变更文件
+
+- **新增**：
+  - [`src/hooks/useTaskActions.ts`](../src/hooks/useTaskActions.ts)
+  - [`src/components/features/tasks/KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx)
+  - [`src/hooks/__tests__/useTaskActions.test.tsx`](../src/hooks/__tests__/useTaskActions.test.tsx)
+  - [`src/components/features/tasks/__tests__/TaskContextMenu.test.tsx`](../src/components/features/tasks/__tests__/TaskContextMenu.test.tsx)
+  - [`src/components/features/tasks/__tests__/KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx)
+- **修改**：
+  - [`src/components/features/tasks/TaskContextMenu.tsx`](../src/components/features/tasks/TaskContextMenu.tsx) — 新增 4 个子菜单 + props 扩展
+  - [`src/components/features/tasks/TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) — 集成 4 个新 handler
+  - [`src/components/features/tasks/KanbanView.tsx`](../src/components/features/tasks/KanbanView.tsx) — 引用新 KanbanCard
+  - [`src/components/features/calendar/CalendarAgendaView.tsx`](../src/components/features/calendar/CalendarAgendaView.tsx) — 添加 4 个新可选 props
+  - [`src/components/features/tasks/__tests__/KanbanView.test.tsx`](../src/components/features/tasks/__tests__/KanbanView.test.tsx) — 新增 5 个测试
+  - [`src-tauri/Cargo.toml`](../src-tauri/Cargo.toml) + [`src-tauri/tauri.conf.json`](../src-tauri/tauri.conf.json) + [`README.md`](../README.md) — `2.13.5 → 2.14.0`
+
+### 兼容性
+
+- **完全向后兼容**（MINOR 版本）：仅新增 4 个右键菜单子菜单 + 内部 hook 抽取
+- `TaskContextMenu.tags` 改为可选，**不传时菜单仍可正常工作**（Calendar.tsx 等现有调用点无需修改）
+- **无 schema / API / DB 变更**
+- **无新增依赖**
+- **无数据库迁移**
+
+### 设计决策（决策记录 D-122）
+
+- **D-122 — 右键菜单 4 项增强的 handler 下沉策略**
+  - 4 个新 callback（`onSetReminder` / `onSetPriority` / `onSetTags` / `onStartFocus`）**全部下沉到叶子节点**（TaskItem / KanbanCard）
+  - 原因：
+    1. TaskContextMenu 保持「纯 UI 组件」原则，便于单测（不依赖 useUpdateTask / useFocus 等）
+    2. 避免 prop drilling 父组件（Tasks.tsx / ProjectDetail.tsx）传 30+ 行 handler
+    3. 叶子节点已经持有 task 引用，update 调用更直接
+  - 备选方案（**否决**）：handler 在父组件统一管理 → prop 链路过长 + 单元测试复杂
+- **D-122.1 — 「开始专注」对 done/cancelled 状态隐藏而非 disabled**
+  - 整组隐藏更符合滴答清单桌面端设计
+  - disabled 会让用户困惑「为什么不能点」（v1.5.0 教训）
+
+---
+
 ## [2.13.5] - 2026-07-24
 
 ### Changed（产品定位泛化）

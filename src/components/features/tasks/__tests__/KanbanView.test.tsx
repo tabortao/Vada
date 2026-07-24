@@ -21,6 +21,12 @@ import { KanbanView } from "../KanbanView";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 
+// v2.14.0 T-3054d：mock tauri.call（用于验证右键菜单的 task_update IPC 调用）
+const mockCall = vi.fn();
+vi.mock("@/lib/tauri", () => ({
+  call: (...args: unknown[]) => mockCall(...args),
+}));
+
 // v2.6.23 T-1077.6：mock 标签 hooks（KanbanCard 内部用 useTags + useNavigate 渲染 TagBadgeList）
 vi.mock("@/hooks/useTags", () => ({
   useTags: () => ({ data: [] }),
@@ -359,6 +365,96 @@ describe("KanbanView", () => {
     const menu2 = await screen.findByTestId("task-context-menu");
     await user.click(within(menu2).getByText("删除"));
     expect(onDelete).toHaveBeenCalledWith("t1");
+  });
+
+  // ────────────── T-3050（v2.14.0）右键菜单 4 项增强 ──────────────
+
+  it("右键菜单包含 v2.14.0 新增的 4 个子菜单（提醒/优先级/标签/开始专注）", async () => {
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+
+    const cardContent = screen.getByTestId("kanban-card-content-t1");
+    fireEvent.contextMenu(cardContent, { clientX: 100, clientY: 200 });
+    const menu = await screen.findByTestId("task-context-menu");
+
+    expect(within(menu).getByTestId("task-context-reminder")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-priority")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-tags")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-focus")).toBeInTheDocument();
+  });
+
+  it("点击「提醒」→ 卡片内部打开 ReminderDialog", async () => {
+    const user = userEvent.setup();
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("kanban-card-content-t1"), {
+      clientX: 100,
+      clientY: 200,
+    });
+    const menu = await screen.findByTestId("task-context-menu");
+    await user.click(within(menu).getByTestId("task-context-reminder"));
+
+    // ReminderDialog 打开后应至少出现 1 个 datetime-local input 或 dialog
+    const inputs = screen.queryAllByDisplayValue("", { exact: false });
+    const dialogs = screen.queryAllByRole("dialog", { hidden: true });
+    expect(inputs.length + dialogs.length).toBeGreaterThan(0);
+  });
+
+  it("点击「优先级 ▸ P0」→ 调 task_update 传入 priority=0", async () => {
+    const user = userEvent.setup();
+    // 复用顶层 mockCall（通过 vi.mock @/lib/tauri 暴露的 mockCall 引用）
+    mockCall.mockResolvedValue({ id: "t1", priority: 0 });
+    mockCall.mockClear();
+
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("kanban-card-content-t1"), {
+      clientX: 100,
+      clientY: 200,
+    });
+    const menu = await screen.findByTestId("task-context-menu");
+    // 展开优先级子菜单
+    fireEvent.pointerEnter(within(menu).getByTestId("task-context-priority"), {
+      pointerType: "mouse",
+    });
+    fireEvent.mouseEnter(within(menu).getByTestId("task-context-priority"));
+    fireEvent.pointerMove(within(menu).getByTestId("task-context-priority"), {
+      pointerType: "mouse",
+    });
+
+    const p0 = await screen.findByTestId("task-context-priority-0");
+    await user.click(p0);
+
+    expect(mockCall).toHaveBeenCalledWith(
+      "task_update",
+      expect.objectContaining({
+        id: "t1",
+        input: expect.objectContaining({ priority: 0 }),
+      }),
+    );
+  });
+
+  it("done 卡片不显示「开始专注」子菜单", async () => {
+    render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+      wrapper: createWrapper(),
+    });
+
+    // t4 是 done 状态
+    fireEvent.contextMenu(screen.getByTestId("kanban-card-content-t4"), {
+      clientX: 100,
+      clientY: 200,
+    });
+    const menu = await screen.findByTestId("task-context-menu");
+    expect(within(menu).queryByTestId("task-context-focus")).not.toBeInTheDocument();
+    // 但其他 3 个仍然存在
+    expect(within(menu).getByTestId("task-context-reminder")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-priority")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-tags")).toBeInTheDocument();
   });
 
   // ────────────── T-1072（v2.6.21）新增断言 ──────────────

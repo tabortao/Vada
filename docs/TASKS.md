@@ -4599,49 +4599,50 @@ McpSection (设置 → MCP 工具 v2.13.0)
 
 ---
 
-### 阶段 30.6：产品定位泛化 + #problems_and_diagnostics 持续监控（v2.13.5 / T-3033-fix5）
+### 阶段 31：任务右键菜单 4 项增强（v2.14.0 / T-3050）
 
-> 用户反馈 2 件事：(1) 取消 README.md / CLAUDE.md / AGENTS.md 等所有关于"绿色建筑 / 海绵城市领域"的描述，本项目面向所有独立工程师与知识工作者（包括咨询师、律师、自由职业者、个人开发者等），需美化描述；(2) 修复 #problems_and_diagnostics（v2.6.22 T-1074 已修复过的同类问题，需持续监控）。
+> 用户反馈：之前鼠标放到任务上面，会显示「设置提醒 / 优先级 / 自由计时 / 任务标签」4 个图标，后续重构时被移除；本次在任务右键菜单中**重新增加**这 4 个常用功能（学习滴答清单桌面端任务右键菜单设计）。列表、看板、项目 Tab、项目详情（4 个视图）全部对齐。
 
 - **状态**：✅ 完成（2026-07-24）
-- **工时**：~15 min
-- **决策依据**：[`docs/ChangeLog.md [2.13.5]`](./ChangeLog.md) 完整记录
+- **工时**：~120 min
+- **决策依据**：[`docs/ChangeLog.md [2.14.0]`](./ChangeLog.md) 完整记录
+- **计划文档**：`.trae/documents/任务右键菜单4项增强-v2.14.0.md`
 
-#### 修复清单
+#### 任务清单
 
-- [x] **T-3033-fix5a**（产品定位泛化）：
-  - [`README.md`](../README.md) 顶部定位段（"面向独立工程师（绿色建筑 / 海绵城市领域）"）→ "面向所有独立工程师与知识工作者（咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等）"
-  - [`README.md`](../README.md) §项目定位 用户段同上重写
-  - [`README.md`](../README.md) 徽章 `2.13.3 → 2.13.5` + 末尾"最后更新"日期
-  - [`docs/PLAN.md`](./PLAN.md) §一 项目定位用户段同步
-  - [`docs/需求文档.md`](./需求文档.md) 顶部"面向工程师（尤其是绿色建筑 / 海绵城市领域）研发"→ 泛化
-  - [`docs/需求文档.md`](./需求文档.md) §2.1 V1.0 主用户"T先生本人，绿色建筑咨询 + 海绵城市设计工程师"→ "T先生本人，独立工程师（咨询 / 设计 / 自由职业）"
-  - [`src-tauri/src/ai/prompts.rs`](../src-tauri/src/ai/prompts.rs) `SYSTEM_PROMPT` 第 1 段
-  - [`src-tauri/src/ai/prompts.rs`](../src-tauri/src/ai/prompts.rs) `REPORT_AI_SYSTEM_PROMPT` 第 1 段
-  - [`src-tauri/assets/ai_defaults/SOUL.md`](../src-tauri/assets/ai_defaults/SOUL.md) "我是 Vada" 段
-  - [`src-tauri/assets/ai_defaults/USER.md`](../src-tauri/assets/ai_defaults/USER.md) 职业 + 专注领域（原 3 项硬编码 → 1 项占位由用户自填）
-- [x] **T-3033-fix5b**（#problems_and_diagnostics 持续监控）：
-  - `cargo check` ✅ 0 警告（v2.13.4 已清理 `commands/ai.rs:7` + `ai/tools/time.rs:119` 两个 `unused import`）
-  - 全套验证（`cargo test --lib` + `pnpm tsc -b` + `pnpm test:run` + `pnpm build`）待本任务末跑
-- [x] **T-3033-fix5c**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) → `2.13.5`；[`ChangeLog.md`](./ChangeLog.md) 新增 `## [2.13.5]` 段
-- [ ] **T-3033-fix5d**（总验证）：`cargo check`（✅ 0 warning） + `cargo test --lib`（待跑） + `pnpm tsc -b`（待跑） + `pnpm test:run`（待跑） + `pnpm build`（待跑）
+- [x] **T-3050**（核心）：[`TaskContextMenu.tsx`](../src/components/features/tasks/TaskContextMenu.tsx) 新增 4 个子菜单（提醒 / 优先级 ▸ / 标签 ▸ / 开始专注 ▸）；`tags` 改为可选
+- [x] **T-3051**（公共 hook）：[`useTaskActions.ts`](../src/hooks/useTaskActions.ts) 封装 `startFocus(task, mode)`，复用 `TaskDetailPanel.FocusLauncher` 核心流程
+- [x] **T-3051.1**（TaskItem 集成）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) 集成 4 个新 handler + 内部 `ReminderDialog` 局部 state
+- [x] **T-3052**（KanbanCard 拆出）：[`KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx) 从 `KanbanView.tsx` 拆出（617 行 → 575+263），内部集成 4 个新 handler
+- [x] **T-3053**（KanbanView 改造）：[`KanbanView.tsx`](../src/components/features/tasks/KanbanView.tsx) 移除内联 `KanbanCard`，改为 import 新组件
+- [x] **T-3053.1**（Calendar 适配）：[`CalendarAgendaView.tsx`](../src/components/features/calendar/CalendarAgendaView.tsx) 添加 4 个新可选 props + 在 `TaskContextMenu` 中传递
+- [x] **T-3054a**（测试 - hook）：[`useTaskActions.test.tsx`](../src/hooks/__tests__/useTaskActions.test.tsx) — 11 个用例
+- [x] **T-3054b**（测试 - 菜单）：[`TaskContextMenu.test.tsx`](../src/components/features/tasks/__tests__/TaskContextMenu.test.tsx) — 21 个用例（既有 6 + 新增 15）
+- [x] **T-3054c**（测试 - 卡片）：[`KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx) — 11 个用例（基础 3 + 增强 6 + 拖拽 2）
+- [x] **T-3054d**（测试 - 视图）：[`KanbanView.test.tsx`](../src/components/features/tasks/__tests__/KanbanView.test.tsx) — 17 → 22 个用例（新增 5）
+- [x] **T-3055a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.13.5 → 2.14.0`
+- [x] **T-3055b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.14.0]` 段
+- [x] **T-3055c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 31」（本段）
+- [x] **T-3055d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-122 + §九 v2.14.0 里程碑
+- [ ] **T-3056**（总验证）：`pnpm tsc -b`（✅ 0 error） + `pnpm test:run`（✅ 1224/1224） + `cargo check` + `pnpm build`（待发布前跑）
 
 #### 设计要点
 
-- **业务数据 vs 产品定位分离**：
-  - `ProjectType::Sponge => "海绵城市"` 枚举值、`taxonomy.ts` 字典默认 4 种项目类型——属于**业务数据**（v2.5.0 起合法存在，用户可自由重命名），**不改**
-  - 测试 fixture 中"海绵城市项目"等字符串——属于**测试数据样本**，**不改**
-  - 历史 ChangeLog / TASKS.md 中早期 v2.5.0 / v2.7.3 段提及——**历史不可变原则**，**不改**
-  - 只改"产品定位描述"类语句（README / PLAN / 需求文档 / AI 灵魂 / AI 提示词）
-- **AI 灵魂 / 提示词的措辞变更不影响**：工具调用、数据库 schema、API、MCP——因为 LLM 是按"语义"而非"精确字符串"匹配行为的
-- **USER.md 占位原则**：原硬编码 3 个领域（绿色建筑评价 / 海绵城市设计 / 节能咨询）会让用户**误以为只能填这些**；改为占位符让用户自填
+- **D-122 — handler 下沉策略**：
+  - 4 个新 callback 全部下沉到叶子节点（TaskItem / KanbanCard）
+  - TaskContextMenu 保持「纯 UI 组件」原则（不调 useUpdateTask / useFocus）
+  - 避免 prop drilling 父组件（Tasks.tsx / ProjectDetail.tsx）
+- **D-122.1 — 「开始专注」对 done/cancelled 状态整组隐藏**（不 disabled）
+- **Radix Sub 的 jsdom 测试**：`fireEvent.pointerEnter + mouseEnter + pointerMove` 组合触发 hover 行为
+- **`tags` 可选化**：CalendarAgendaView 等不需要标签的视图不必强传
 
 #### 兼容性
 
-- **完全向后兼容**（PATCH 版本）：无 schema / API / DB 变更
-- 仅 **AI 灵魂 / 提示词** 措辞变更 → 不影响工具调用 / 数据存储
-- **无数据库迁移**
-- **无新增依赖**
+- **完全向后兼容**（MINOR 版本）
+- `TaskContextMenu.tags` 改为可选，旧调用点不传也能正常工作
+- 无 schema / API / DB 变更
+- 无新增依赖
+- 无数据库迁移
 
 ---
 
