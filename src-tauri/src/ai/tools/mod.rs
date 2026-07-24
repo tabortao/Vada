@@ -1,20 +1,21 @@
 //! AI 工具调用 — 核心抽象 + 注册表
 //!
-//! v2.11.0：OpenAI Function Calling 支持。AI 可调用 17 个工具（项目 6 + 任务 6 + 备注 5）
+//! v2.11.0：OpenAI Function Calling 支持。AI 可调用 18 个工具（项目 6 + 任务 6 + 备注 5 + 时间 1）
 //! 直接读写 Vada 数据。
 //!
 //! ## 设计
 //! - `Tool` = name + description + parameters(JSON Schema) + handler
 //! - `ToolContext` 注入 db / data_dir / app handle
-//! - 17 个工具由 `project.rs` / `task.rs` / `project_note.rs` 子模块提供
+//! - 18 个工具由 `project.rs` / `task.rs` / `project_note.rs` / `time.rs` 子模块提供
 //! - `all_tools()` 聚合全部工具
 //!
 //! ## 调用方
 //! - [`crate::ai::tool_runner`]：循环执行（5 轮上限）
 //! - [`crate::commands::ai`]：ai_chat IPC 入口
+//! - [`crate::api::mcp::handlers`]：MCP tools/list 与 tools/call
 //!
 //! ## 测试
-//! - `tests::tool_schemas_valid` — 17 个工具 schema 必填字段验证
+//! - `tests::tool_schemas_valid` — 18 个工具 schema 必填字段验证
 //! - `tests::all_tools_have_unique_names` — 名称不重复
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ use crate::utils::error::CmdResult;
 pub mod project;
 pub mod project_note;
 pub mod task;
+pub mod time;
 
 /// 工具执行上下文（注入到所有 ToolHandler）
 ///
@@ -104,12 +106,13 @@ pub struct ToolRegistry {
 }
 
 impl ToolRegistry {
-    /// 构建默认工具集（17 个：6 项目 + 6 任务 + 5 备注）
+    /// 构建默认工具集（v2.13.3：18 个 = 6 项目 + 6 任务 + 5 备注 + 1 时间）
     pub fn default() -> Self {
         let tools = project::tools();
         let mut tools = tools;
         tools.extend(project_note::tools());
         tools.extend(task::tools());
+        tools.extend(time::tools());
 
         let mut by_name = HashMap::new();
         let mut ordered = Vec::new();
@@ -158,9 +161,11 @@ mod tests {
     }
 
     #[test]
-    fn expected_tool_count_is_17() {
+    fn expected_tool_count_is_18() {
+        // v2.13.3 / T-3033-fix3：新增 get_current_time 后总数 17 → 18
+        // （6 项目 + 6 任务 + 5 备注 + 1 时间）
         let reg = ToolRegistry::default();
-        assert_eq!(reg.all().len(), 17, "应有 17 个工具（6 项目 + 6 任务 + 5 备注）");
+        assert_eq!(reg.all().len(), 18, "应有 18 个工具");
     }
 
     #[test]
@@ -176,5 +181,7 @@ mod tests {
         for n in &["list_project_notes", "get_project_note", "create_project_note", "update_project_note", "delete_project_note"] {
             assert!(names.contains(n), "缺少备注工具: {n}");
         }
+        // v2.13.3 / T-3033-fix3
+        assert!(names.contains(&"get_current_time"), "缺时间工具: get_current_time");
     }
 }

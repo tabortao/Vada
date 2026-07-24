@@ -212,9 +212,9 @@ Cherry Studio 在「设置 → MCP 服务器 → 添加服务器」中：
 
 ---
 
-## 4. 工具列表（17 个）
+## 4. 工具列表（18 个）
 
-MCP 服务直接复用 Vada 内部的 17 个 AI 工具（与 Vada 自带的 AI 助理、AI 报告等功能
+MCP 服务直接复用 Vada 内部的 18 个 AI 工具（与 Vada 自带的 AI 助理、AI 报告等功能
 **共享同一份实现**），由 [`ToolRegistry::default`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/mod.rs) 暴露：
 
 | 分类 | 工具名 | 说明 |
@@ -229,8 +229,9 @@ MCP 服务直接复用 Vada 内部的 17 个 AI 工具（与 Vada 自带的 AI �
 | 备注 | `list_project_notes` / `get_project_note` | 列出 / 获取项目备注 |
 | 备注 | `create_project_note` / `update_project_note` | 创建 / 更新备注 |
 | 备注 | `delete_project_note` | 删除备注 |
+| 时间 | `get_current_time` | **v2.13.3 新增** — 获取服务端当前时间（反 LLM 时间幻觉） |
 
-> **数量说明**：工具数会随 Vada 版本演进。本表为 v2.13.0 快照。
+> **数量说明**：工具数会随 Vada 版本演进。本表为 v2.13.3 快照（17 → 18，新增 `get_current_time`）。
 > 实际数量可通过 `GET /mcp/health` 返回的 `tools_count` 字段查看，
 > 或调 `tools/list` 动态获取。
 
@@ -253,6 +254,61 @@ curl -X POST http://127.0.0.1:1421/mcp \
 ```
 
 工具的 `inputSchema`（OpenAI JSON Schema）可通过 `tools/list` 动态查询。
+
+### 4.2 反 LLM 时间幻觉：三层防御（v2.13.3）
+
+LLM 经常**用自身训练数据的时间**做"今天"判断，导致用户说"中午12点吃肯德基"时被错误解析为 `2023-10-01T12:00:00+08:00`（3 年前）。Vada 提供**三层防御**：
+
+| 层 | 工具 / 机制 | 适用 | 失效影响 |
+|---|---|---|---|
+| ① System Prompt 注入 | Vada 内部 `build_system_prompt_with_date` 每次请求拼当前日期 | Vada 自带 AI 助理 | 仅影响内部 AI 助理 |
+| ② **`get_current_time` 工具** | 时间作为工具暴露在 tools/list | 第三方 MCP 客户端（Cherry Studio / Claude Desktop / Cursor） | 客户端必须用现代 MCP 实现 |
+| ③ 服务端软自动修正 | `create_task` / `update_task` 收到异常时间会**自动修正**（保留时分秒+时区，替换日期） | 所有场景 | 任务永远不会按错误日期落库 |
+
+**`get_current_time` 调用示例**：
+
+```bash
+curl -X POST http://127.0.0.1:1421/mcp \
+  -H "Authorization: Bearer vada_xxx" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "get_current_time",
+      "arguments": {}
+    }
+  }'
+```
+
+**返回示例**：
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [{
+      "type": "text",
+      "text": "{\"server_now\":\"2026-07-24T01:05:00.000Z\",\"current_date\":\"2026-07-24\",\"current_time\":\"09:05:00\",\"timezone\":\"Asia/Shanghai\",\"timezone_offset\":\"+08:00\",\"weekday\":\"Friday\",\"weekday_zh\":\"星期五\",\"timestamp\":1753321500}"
+    }],
+    "isError": false
+  }
+}
+```
+
+**LLM 推荐使用流程**（v2.13.3 最佳实践）：
+
+```
+用户：「明天中午12点吃肯德基」
+1. LLM 调 get_current_time → current_date="2026-07-24"，weekday_zh="星期五"
+2. LLM 算明天 = "2026-07-25"（+1 天）
+3. LLM 拼 due_date = "2026-07-25T12:00:00+08:00"
+4. LLM 调 create_task({ title: "中午12点吃肯德基", due_date: "2026-07-25T12:00:00+08:00" })
+   → 任务按正确时间创建，无任何服务端修正
+```
+
+**即使 LLM 没用 `get_current_time`（仍用训练数据时间）**，第 ③ 层兜底：服务端收到 `due_date=2023-10-01T12:00:00+08:00` 会自动修正为 `2026-07-24T12:00:00+08:00`（保留时分秒+时区，替换日期），任务照常创建，响应里附 `_warning` 字段告知 AI 修正发生。
 
 ---
 
@@ -320,7 +376,7 @@ Header: Authorization: Bearer vada_xxx
 
 ```bash
 curl http://127.0.0.1:1421/mcp/health
-# {"service":"vada-mcp","status":"ok","tools_count":17,"version":"2.13.0"}
+# {"service":"vada-mcp","status":"ok","tools_count":18,"version":"2.13.3"}
 ```
 
 不需要鉴权，适合监控 / 探活。

@@ -145,60 +145,119 @@ pub struct CreateTask;
 #[async_trait]
 impl ToolHandler for CreateTask {
     async fn execute(&self, ctx: &ToolContext, args: Value) -> CmdResult<ToolResult> {
-        let input: TaskInput = serde_json::from_value(args.clone())
+        let mut input: TaskInput = serde_json::from_value(args.clone())
             .map_err(|e| AppError::Invalid(format!("create_task 参数错误: {e}")))?;
-        // v2.13.1 / T-3033-fix：服务端时间合理性校验
-        // - 用户的实际报告：AI 把"中午12点"理解为 2023/10/01 12:00（LLM 幻觉）
-        // - 这里仅打印 warn，让 AI/用户在响应里看到告警信息；不阻断创建
-        // - 简单规则：due_date 距 now 超过 7 天即视为"异常久远"，记录 warn
-        if let Some(due) = &input.due_date {
-            validate_due_date_plausible(due);
-        }
+
+        // v2.13.3 / T-3033-fix3：服务端时间合理性校验（**软自动修正**，替代 v2.13.2 硬拒绝）
+        // - v2.13.1：仅 warn，AI 不改 → 脏数据落库
+        // - v2.13.2：硬拒绝，体验差 → 任务直接创建失败
+        // - v2.13.3：自动修正 + warning，**任务照常创建**（保留 AI 推断的时分秒与时区，
+        //   替换为服务端当前日期），同时在响应里附 `warning` 字段让 AI 看到
+        //   → 任务创建成功（用户开心）+ AI 学习（下次会自己改对）
+        let correction_warning = if let Some(due) = &input.due_date {
+            match validate_due_date_plausible(due) {
+                Ok(Some(c)) => {
+                    tracing::warn!(
+                        "create_task due_date 自动修正: '{}' → '{}' (LLM 幻觉)",
+                        due, c.corrected
+                    );
+                    input.due_date = Some(c.corrected);
+                    Some(c.warning)
+                }
+                Ok(None) => None,
+                Err(e) => return Err(AppError::Invalid(format!("create_task due_date 无效: {e}"))),
+            }
+        } else {
+            None
+        };
+
         let svc = TaskService::new(ctx.db.clone());
         let task = svc.create(input).await?;
         let _ = ctx.app.emit("task:updated", &task);
-        serde_json::to_value(task).map_err(|e| AppError::Other(format!("序列化失败: {e}")))
+
+        // v2.13.3：响应里附 `warning` 字段（如有修正）
+        // - MCP / tool_runner 都能透传给 LLM，AI 看到后会学到正确行为
+        let mut result = serde_json::to_value(&task)
+            .map_err(|e| AppError::Other(format!("序列化失败: {e}")))?;
+        if let Some(warning) = correction_warning {
+            if let Some(obj) = result.as_object_mut() {
+                obj.insert("_warning".to_string(), serde_json::Value::String(warning));
+            }
+        }
+        Ok(result)
     }
 }
 
-/// v2.13.1 / T-3033-fix：due_date 服务端时间合理性检查
+/// v2.13.3 / T-3033-fix3：due_date 自动修正结果
 ///
-/// 规则（仅 warn，不阻断）：
-/// - 解析失败：warn（AI 传了非 ISO-8601，服务端仍按字符串原样落库）
-/// - 距离服务端 `now` 超过 7 天（远在过去 / 远在未来）：warn
+/// LLM 传了一个"明显异常"的日期（典型时间幻觉：过去 > 30 天 或 未来 > 365 天）
+/// 时，服务端不阻断，而是：
+/// 1. 保留 AI 推断的**时分秒**（往往是对的，例如"中午12点"的 12:00:00）
+/// 2. 保留 AI 提供的**时区**（用户本地时区）
+/// 3. 替换**日期部分**为服务端当前日期
+/// 4. 在响应里返回 `warning`，让 AI 知道发生了修正
+#[derive(Debug, Clone, PartialEq)]
+pub struct DueDateCorrection {
+    /// 修正后的完整 ISO-8601 字符串（保留时分秒 + 时区，使用服务端当前日期）
+    pub corrected: String,
+    /// 警告信息（中文 + server_now + 修正说明）
+    pub warning: String,
+}
+
+/// v2.13.3 / T-3033-fix3：due_date 服务端时间合理性检查（**软自动修正**）
 ///
-/// 设计原则：怀疑 LLM 时间幻觉，但不过度干预。
-fn validate_due_date_plausible(due: &str) {
+/// 规则：
+/// - 解析失败（不是合法 ISO-8601）→ 返回 `Err`（阻断，因为没法修正）
+/// - 距服务端 `now` 在过去 > 30 天 → 返回 `Ok(Some(correction))`（自动修正）
+/// - 距服务端 `now` 在未来 > 365 天 → 返回 `Ok(Some(correction))`（自动修正）
+/// - 其它情况 → 返回 `Ok(None)`（按原样使用）
+///
+/// 设计哲学（参考 Omi #4841 / Squad #960 / Ansvisor #136）：
+/// - **绝不硬拒绝**：用户最痛恨"任务创建失败"；服务端应尽力帮用户完成意图
+/// - **保留 AI 推断的时分秒**：LLM 经常把"中午12点"正确解析为 12:00:00，
+///   错的只是日期。这种情况下保留时分秒 + 替换日期 = 用户本意
+/// - **保留时区**：用户口语里的"中午"指的是本地时区，不应该被服务端强制改 UTC
+/// - **始终返回 warning**：让 LLM 看到，下次自己改对
+fn validate_due_date_plausible(due: &str) -> Result<Option<DueDateCorrection>, String> {
     // 1. 解析 ISO-8601
     let parsed = chrono::DateTime::parse_from_rfc3339(due)
-        .map_err(|e| {
-            tracing::warn!(
-                "create_task.due_date 解析失败: '{due}' 不是合法 ISO-8601（{e}）。AI 幻觉？"
-            );
-        });
-    let Ok(parsed) = parsed else { return };
+        .map_err(|e| format!("'{due}' 不是合法 ISO-8601（{e}）。请使用 'YYYY-MM-DDTHH:MM:SS+08:00' 格式"))?;
 
     // 2. 计算与 now 的差距
     let now = chrono::Utc::now();
-    let delta = parsed.with_timezone(&chrono::Utc) - now;
-    let abs_delta = if delta.num_seconds() < 0 { -delta } else { delta };
+    let server_now = now.to_rfc3339();
+    let parsed_utc = parsed.with_timezone(&chrono::Utc);
+    let delta_secs = (parsed_utc - now).num_seconds();
+    let abs_secs = delta_secs.unsigned_abs();
 
-    // 3. 远在过去 / 远在未来：> 7 天
-    if abs_delta > chrono::Duration::days(7) {
-        let direction = if delta.num_seconds() < 0 { "过去" } else { "未来" };
-        tracing::warn!(
-            "create_task.due_date 距 now {}（{}天）。AI 可能误判时间，请用户在 UI 中核对。due_date={}",
-            direction,
-            abs_delta.num_days(),
-            due
-        );
+    // 3. 异常检测：过去 > 30 天 或 未来 > 365 天
+    let too_far_past = delta_secs < 0 && abs_secs > 30 * 86_400;
+    let too_far_future = delta_secs > 0 && abs_secs > 365 * 86_400;
+    if !too_far_past && !too_far_future {
+        return Ok(None);
     }
+
+    // 4. 自动修正：保留时分秒 + 时区，替换日期为服务端当前
+    let time_of_day = parsed.format("%H:%M:%S").to_string();
+    let tz = parsed.format("%:z").to_string(); // "+08:00" 或 "Z"
+    let now_date = now.format("%Y-%m-%d").to_string();
+    let corrected = format!("{now_date}T{time_of_day}{tz}");
+
+    let days = abs_secs / 86_400;
+    let direction_zh = if too_far_past { "过去" } else { "未来" };
+    let warning = format!(
+        "⚠️ 时间自动修正：原始 due_date '{due}' 距服务端当前时间 {server_now} 已在{direction_zh} {days} 天（典型 LLM 训练数据时间幻觉）。\
+         已保留 AI 推断的时分秒 {time_of_day} 与时区 {tz}，仅将日期替换为服务端当前日期。\
+         修正后 = '{corrected}'。如需其他时间请用户用具体日期说明。",
+    );
+
+    Ok(Some(DueDateCorrection { corrected, warning }))
 }
 
 fn create_task_tool() -> Tool {
     Tool {
         name: "create_task",
-        description: "创建任务。必填：title。AI 应根据上下文自动推断 priority / project_id / due_date。\n\n**时间相关字段的约定**：\n- `started_at` 不传则默认为服务端当前时间（响应中会回传 `started_at`，请用此值确认）\n- `due_date` 必须是 ISO-8601（如 `2026-07-24T12:00:00+08:00`），AI 在生成时间前应**先调 `initialize` 拿到服务端当前时间 `server_now`**作为参考，不要自行假设今天的日期\n- 用户口语中的「今天/明天/中午/晚上」等表达，AI 应基于 `server_now` 换算为完整 ISO-8601 后再传\n- 如果用户没说截止时间，传 `null`（不要瞎猜一个 10 年后的日期）",
+        description: "创建任务。必填：title。AI 应根据上下文自动推断 priority / project_id / due_date。\n\n**时间相关字段的约定（v2.13.3 强化）**：\n- **第一步**：传 `due_date` 之前**必须先调 `get_current_time` 工具**拿到 `current_date` / `current_time` / `server_now`（这是反 LLM 时间幻觉的最稳路径）\n- `started_at` 不传则默认为服务端当前时间（响应中会回传 `started_at`，请用此值确认）\n- `due_date` 必须是 ISO-8601（如 `2026-07-24T12:00:00+08:00`）；用 `get_current_time` 返回的 `current_date` 拼日期 + 用户口语里的时间拼时分秒\n- 用户口语中的「今天/明天/中午/晚上」等表达，AI 应基于 `get_current_time.current_date` 换算为完整 ISO-8601 后再传\n- 如果用户没说截止时间，传 `null`（不要瞎猜一个 10 年后的日期）\n- **v2.13.3 服务端兜底**：即使你没用 `get_current_time`、仍传了异常时间，服务端会**软自动修正**（保留时分秒 + 时区，仅把日期替换为服务端当前日期），任务照常创建；响应里的 `_warning` 字段会告诉你发生了修正。下次记得先调 `get_current_time`",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -236,19 +295,48 @@ impl ToolHandler for UpdateTask {
         if let Some(obj) = input_obj.as_object_mut() {
             obj.remove("id");
         }
+        // v2.13.3 / T-3033-fix3：update_task 也走相同时间校验（软自动修正）
+        let correction_warning = if let Some(due) = input_obj.get("due_date").and_then(|v| v.as_str()).map(String::from) {
+            match validate_due_date_plausible(&due) {
+                Ok(Some(c)) => {
+                    tracing::warn!(
+                        "update_task due_date 自动修正: '{}' → '{}' (LLM 幻觉)",
+                        due, c.corrected
+                    );
+                    input_obj.as_object_mut().unwrap().insert(
+                        "due_date".to_string(),
+                        serde_json::Value::String(c.corrected.clone()),
+                    );
+                    Some(c.warning)
+                }
+                Ok(None) => None,
+                Err(e) => return Err(AppError::Invalid(format!("update_task due_date 无效: {e}"))),
+            }
+        } else {
+            None
+        };
         let input: TaskUpdate = serde_json::from_value(input_obj)
             .map_err(|e| AppError::Invalid(format!("update_task 参数错误: {e}")))?;
         let svc = TaskService::new(ctx.db.clone());
         let task = svc.update(&id, input).await?;
         let _ = ctx.app.emit("task:updated", &task);
-        serde_json::to_value(task).map_err(|e| AppError::Other(format!("序列化失败: {e}")))
+
+        // v2.13.3：响应里附 `warning` 字段
+        let mut result = serde_json::to_value(&task)
+            .map_err(|e| AppError::Other(format!("序列化失败: {e}")))?;
+        if let Some(warning) = correction_warning {
+            if let Some(obj) = result.as_object_mut() {
+                obj.insert("_warning".to_string(), serde_json::Value::String(warning));
+            }
+        }
+        Ok(result)
     }
 }
 
 fn update_task_tool() -> Tool {
     Tool {
         name: "update_task",
-        description: "更新任务（按 ID）。必填：id。其他字段至少传一个。",
+        description: "更新任务（按 ID）。必填：id。其他字段至少传一个。\n\n**v2.13.3 提示**：\n- `due_date` 同样建议先调 `get_current_time` 拿到 `current_date` 再拼，避免日期幻觉\n- 服务端也会做软自动修正（保留时分秒 + 时区，替换日期为服务端当前；过去 > 30 天 / 未来 > 365 天会触发），与 create_task 行为一致",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -366,6 +454,7 @@ pub fn tools() -> Vec<Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Duration;
 
     #[test]
     fn task_tools_count_is_6() {
@@ -387,5 +476,127 @@ mod tests {
         assert!(props.contains_key("project_id"));
         assert!(props.contains_key("status"));
         assert!(props.contains_key("search"));
+    }
+
+    // =================================================================
+    // v2.13.3 / T-3033-fix3：validate_due_date_plausible 自动修正测试
+    // （v2.13.2 硬拒绝已废弃，改为软自动修正）
+    // =================================================================
+
+    /// 用户报告场景：3 年前的 due_date → 软自动修正
+    /// 修正后 = 服务端当前日期 + 原时分秒 + 原时区
+    #[test]
+    fn validate_due_date_auto_corrects_three_years_ago() {
+        // 用户原话"中午12点吃肯德基"被 LLM 解析为 3 年前 12:00:00+08:00
+        let bad = "2023-10-01T12:00:00+08:00";
+        let r = validate_due_date_plausible(bad);
+        assert!(r.is_ok(), "v2.13.3 改为软修正，不应返回 Err");
+        let correction = r.unwrap();
+        assert!(correction.is_some(), "3 年前必须被识别为异常");
+        let c = correction.unwrap();
+
+        // 修正后 = 服务端当前日期 + 12:00:00 + +08:00
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        assert_eq!(c.corrected, format!("{today}T12:00:00+08:00"),
+                   "必须保留时分秒 12:00:00 和时区 +08:00，替换为服务端当前日期");
+
+        // 警告信息要点
+        assert!(c.warning.contains("自动修正"), "warning 必须说明是自动修正");
+        assert!(c.warning.contains("2023-10-01T12:00:00+08:00"), "warning 必须回带原始值");
+        assert!(c.warning.contains("12:00:00"), "warning 必须说明保留的时分秒");
+    }
+
+    /// 2 年后的 due_date → 软自动修正
+    #[test]
+    fn validate_due_date_auto_corrects_two_years_ahead() {
+        let bad = (chrono::Utc::now() + Duration::days(365 * 2)).to_rfc3339();
+        let r = validate_due_date_plausible(&bad);
+        let c = r.unwrap().expect("2 年后必须被识别为异常");
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        assert!(c.corrected.starts_with(&today), "修正后日期必须是服务端当前日期");
+        assert!(c.warning.contains("未来"), "警告信息要说明是未来方向");
+    }
+
+    /// 31 天前 → 自动修正
+    #[test]
+    fn validate_due_date_auto_corrects_31_days_ago() {
+        let bad = (chrono::Utc::now() - Duration::days(31)).to_rfc3339();
+        assert!(validate_due_date_plausible(&bad).unwrap().is_some());
+    }
+
+    /// 366 天后 → 自动修正
+    #[test]
+    fn validate_due_date_auto_corrects_366_days_ahead() {
+        let bad = (chrono::Utc::now() + Duration::days(366)).to_rfc3339();
+        assert!(validate_due_date_plausible(&bad).unwrap().is_some());
+    }
+
+    /// 30 天前（临界）→ 不修正（按原样使用）
+    #[test]
+    fn validate_due_date_passes_30_days_ago_boundary() {
+        // 30 天刚好不触发"过去 > 30 天"分支
+        let ok = (chrono::Utc::now() - Duration::days(30)).to_rfc3339();
+        let r = validate_due_date_plausible(&ok);
+        assert!(matches!(r, Ok(None)), "30 天前应在临界内，不应修正");
+    }
+
+    /// 365 天后（临界）→ 不修正
+    #[test]
+    fn validate_due_date_passes_365_days_ahead_boundary() {
+        let ok = (chrono::Utc::now() + Duration::days(365)).to_rfc3339();
+        let r = validate_due_date_plausible(&ok);
+        assert!(matches!(r, Ok(None)), "365 天后应在临界内，不应修正");
+    }
+
+    /// 非法 ISO-8601 字符串 → 仍然阻断（没法修正）
+    #[test]
+    fn validate_due_date_rejects_invalid_format() {
+        let r = validate_due_date_plausible("2023-10-01 12:00:00");
+        assert!(r.is_err(), "非 ISO-8601 必须被阻断（无法自动修正）");
+        let msg = r.unwrap_err();
+        assert!(msg.contains("ISO-8601"), "错误信息必须明确要求 ISO-8601");
+    }
+
+    /// 1 小时后的 due_date → 通过
+    #[test]
+    fn validate_due_date_passes_one_hour_ahead() {
+        let ok = (chrono::Utc::now() + Duration::hours(1)).to_rfc3339();
+        assert!(matches!(validate_due_date_plausible(&ok), Ok(None)));
+    }
+
+    /// 1 天前的 due_date → 通过（用户可能补录）
+    #[test]
+    fn validate_due_date_passes_one_day_ago() {
+        let ok = (chrono::Utc::now() - Duration::days(1)).to_rfc3339();
+        assert!(matches!(validate_due_date_plausible(&ok), Ok(None)));
+    }
+
+    /// 1 年后的 due_date → 通过
+    #[test]
+    fn validate_due_date_passes_one_year_ahead() {
+        let ok = (chrono::Utc::now() + Duration::days(365)).to_rfc3339();
+        assert!(matches!(validate_due_date_plausible(&ok), Ok(None)));
+    }
+
+    /// 自动修正必须保留 UTC 时区（不是 +08:00）
+    #[test]
+    fn validate_due_date_auto_correction_preserves_utc() {
+        // 5 年前 + UTC 时区
+        let bad = (chrono::Utc::now() - Duration::days(365 * 5))
+            .to_rfc3339();
+        let c = validate_due_date_plausible(&bad).unwrap().unwrap();
+        assert!(c.corrected.ends_with("+00:00") || c.corrected.ends_with("Z"),
+                "修正后必须保留 UTC 时区标记，实际 = {}", c.corrected);
+    }
+
+    /// 警告信息要包含 server_now 字段
+    #[test]
+    fn validate_due_date_correction_warning_contains_server_now() {
+        let bad = "2023-10-01T12:00:00+08:00";
+        let c = validate_due_date_plausible(bad).unwrap().unwrap();
+        // 警告里要带服务端当前时间的痕迹（ISO-8601 时间戳）
+        assert!(c.warning.contains("T"), "警告必须含 ISO-8601 时间戳");
+        assert!(c.warning.contains("Z") || c.warning.contains("+") || c.warning.contains("-"),
+                "警告必须含时区标记");
     }
 }

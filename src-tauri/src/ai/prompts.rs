@@ -1,6 +1,9 @@
 //! 提示词模板与系统提示
 
-/// 系统提示
+/// 系统提示（v2.13.3 之前为静态；v2.13.3 起推荐用 `build_system_prompt_with_date`）
+///
+/// v2.13.3 / T-3033-fix3：建议改用 [`build_system_prompt_with_date`] 动态注入当前日期，
+/// 避免 LLM 用训练数据时间造成幻觉（参考 Omi #4841 / Squad #960 / Ansvisor #136）。
 pub const SYSTEM_PROMPT: &str = r#"
 你是 Vada —— 一位面向独立工程师（尤其是绿色建筑 / 海绵城市领域）的本地优先 AI 助理。
 
@@ -16,6 +19,55 @@ pub const SYSTEM_PROMPT: &str = r#"
 - 涉及金额、合同敏感信息时，明确标注"敏感"。
 - 报告生成时使用 Markdown 格式。
 "#;
+
+/// v2.13.3 / T-3033-fix3：动态构建带当前日期上下文的系统提示
+///
+/// ## 背景
+/// 业界主流（MCP 客户端 + AI 助理）都把"当前日期"作为**基础设施**注入到 system prompt，
+/// 防止 LLM 用训练数据时间造成幻觉：
+/// - [Omi #4841](https://github.com/BasedHardware/omi/issues/4841) — 同类问题，反幻觉必修
+/// - [Squad #960](https://github.com/bradygaster/squad/issues/960) — `CURRENT_DATE` 注入所有 spawn 模板
+/// - [Ansvisor #136](https://github.com/ansvisor/ansvisor/issues/136) — `buildAgentSystemPrompt(now: Date)`
+/// - [Hermes #49407](https://github.com/NousResearch/hermes-agent/issues/49407) — "时间当基础设施"
+///
+/// ## 实现
+/// - `now`：服务端当前时间（`chrono::Utc::now()`，调用方传入以保证可测）
+/// - 优先以**本地时区**呈现（`Asia/Shanghai` by default，符合用户使用习惯）
+/// - 同时给 ISO-8601（UTC）便于 LLM 拼参数
+///
+/// ## 调用
+/// 仅在 Vada 内部 AI 助理（[`crate::commands::ai`]）拼装 system prompt 时调用；
+/// MCP 客户端由 [`crate::api::mcp::handlers::initialize`] 返回 `server_now` 自取。
+pub fn build_system_prompt_with_date(now: chrono::DateTime<chrono::Utc>) -> String {
+    // 优先按用户本地时区呈现（中国用户 99% 在 +08:00；如未来支持多用户再加配置）
+    let local = now.with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).unwrap());
+    let date_str = local.format("%Y-%m-%d (%A)").to_string();
+    let time_str = local.format("%H:%M:%S").to_string();
+    let iso_str = now.to_rfc3339();
+
+    format!(
+        r#"{base}
+
+## 📅 当前时间上下文（关键 — 用于相对时间换算）
+
+- **服务端日期**：{date_str}
+- **服务端时间**：{time_str}（24h，UTC+8 / Asia/Shanghai）
+- **ISO-8601 (UTC)**：`{iso_str}`
+
+**当用户提到「今天 / 明天 / 中午 / 晚上 / 下周一 / X 月 X 日」等相对或口语时间时，必须基于以上 `服务端日期` + `服务端时间` 换算为完整 ISO-8601（带时区）后再传入工具参数。切勿使用你训练数据中的日期！**
+
+**常见错误模式**（v2.13.3 之前用户反馈）：
+- ❌ 用户说"中午12点吃肯德基"，AI 把 `due_date` 算成 `2023-10-01T12:00:00+08:00`（3 年前的幻觉）
+- ✅ 正确做法：先看 `服务端日期`（如 `2026-07-24`），再拼出 `2026-07-24T12:00:00+08:00`
+
+**v2.13.3 服务端兜底**：即使你传了异常时间，服务端会软自动修正（保留时分秒 + 时区，替换日期）并在响应里返回 `_warning`。但你仍应尽量一次传对，减少 round-trip 浪费。
+"#,
+        base = SYSTEM_PROMPT,
+        date_str = date_str,
+        time_str = time_str,
+        iso_str = iso_str,
+    )
+}
 
 /// 占位符说明（用于 UI 提示，M3-C 报告生成时使用）
 #[allow(dead_code)]
@@ -393,6 +445,53 @@ mod tests {
         // 防止新增 prompt 时把原 SYSTEM_PROMPT 弄坏
         assert!(SYSTEM_PROMPT.contains("Vada"));
         assert!(SYSTEM_PROMPT.contains("你是"));
+    }
+
+    // =============================================================================
+    // v2.13.3 / T-3033-fix3：build_system_prompt_with_date 注入测试
+    // =============================================================================
+
+    /// 注入必须包含当前日期 + 星期 + 时间 + ISO-8601 + 反幻觉提示
+    #[test]
+    fn build_system_prompt_with_date_includes_context() {
+        // 2026-07-24 是星期五（手算；只用作锚定测试）
+        let now = chrono::DateTime::parse_from_rfc3339("2026-07-24T01:05:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let prompt = build_system_prompt_with_date(now);
+
+        // 必须保留原 SYSTEM_PROMPT 主体
+        assert!(prompt.contains("Vada"), "必须保留 SYSTEM_PROMPT 主体");
+        assert!(prompt.contains("你是"), "必须保留 SYSTEM_PROMPT 主体");
+
+        // 必须注入日期上下文
+        assert!(prompt.contains("📅 当前时间上下文"), "必须有醒目的日期块标题");
+        assert!(prompt.contains("2026-07-24"), "必须含服务端当前日期");
+        assert!(prompt.contains("01:05:00"), "必须含服务端当前时间（按 +08:00 即 09:05:00）");
+        // +08:00 时区换算：01:05 UTC = 09:05 +08:00
+        assert!(prompt.contains("09:05:00"), "必须含本地时区时间（+08:00 换算）");
+        assert!(prompt.contains("ISO-8601"), "必须引导 LLM 用 ISO-8601");
+
+        // 必须有反幻觉提示
+        assert!(prompt.contains("切勿使用你训练数据中的日期"),
+                "必须有醒目的反幻觉警告");
+        assert!(prompt.contains("2023-10-01"), "必须举用户报告的反面例子");
+    }
+
+    /// 不同日期注入的内容应该不同
+    #[test]
+    fn build_system_prompt_with_date_responds_to_input() {
+        let day1 = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let day2 = chrono::DateTime::parse_from_rfc3339("2026-12-31T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let p1 = build_system_prompt_with_date(day1);
+        let p2 = build_system_prompt_with_date(day2);
+        assert_ne!(p1, p2, "不同日期应产生不同 prompt");
+        assert!(p1.contains("2026-01-01"));
+        assert!(p2.contains("2026-12-31"));
     }
 
     #[test]

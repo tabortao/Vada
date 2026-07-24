@@ -24,7 +24,6 @@ use crate::api::mcp::protocol::{
     JsonRpcError, JsonRpcRequest, JsonRpcResponse, INVALID_REQUEST, PARSE_ERROR,
 };
 use crate::api::state::ApiState;
-use crate::utils::id::now_iso;
 
 // ====================================================================
 // Streamable HTTP 入口
@@ -178,9 +177,17 @@ async fn dispatch(state: &ApiState, req: &JsonRpcRequest) -> Result<Value, McpEr
 /// `initialize` — 握手
 ///
 /// 返回 serverInfo + 能力清单 + 服务端当前时间。
-/// `server_now` 字段供 LLM 用于时间相关任务（如 create_task 的 due_date），
-/// 避免 LLM 用自身训练数据时间造成幻觉（用户报告：传"中午12点"被错误解析为 2023/10/01）。
+/// 多个时间字段供 LLM 用：
+/// - `server_now`：ISO-8601 UTC（v2.13.1 起，机器友好）
+/// - `current_date` / `current_time` / `timezone`：本地时区分项（v2.13.3 起，LLM 友好）
+///
+/// 业界主流反幻觉方案（Omi #4841 / Squad #960 / Ansvisor #136 / Hermes #49407）
+/// 共识：把"当前日期"作为基础设施注入到 LLM 上下文。MCP 标准协议中
+/// initialize 是最标准的位置，LLM 工具调用前必然先调。
 fn initialize(_params: Value) -> Result<Value, McpError> {
+    let now_utc = chrono::Utc::now();
+    // v2.13.3 暂硬编码 +08:00（Vada 99% 中国用户）；未来支持多用户时改为 settings
+    let local = now_utc.with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).unwrap());
     Ok(json!({
         "protocolVersion": "2025-03-26",
         "serverInfo": {
@@ -190,9 +197,12 @@ fn initialize(_params: Value) -> Result<Value, McpError> {
         "capabilities": {
             "tools": { "listChanged": false }
         },
-        // v2.13.1 / T-3033-fix：服务端当前时间（ISO-8601，UTC）
-        // AI 在生成 due_date / started_at 前应先调 initialize 拿到此值作为参考
-        "server_now": now_iso(),
+        // v2.13.1 / T-3033-fix：服务端当前时间（ISO-8601 UTC）
+        // v2.13.3 / T-3033-fix3：补全本地时区分项，便于 LLM 处理"中午/晚上"等口语
+        "server_now": now_utc.to_rfc3339(),
+        "current_date": local.format("%Y-%m-%d").to_string(),
+        "current_time": local.format("%H:%M:%S").to_string(),
+        "timezone": "Asia/Shanghai",
     }))
 }
 
@@ -329,6 +339,31 @@ mod tests {
         assert!(v["capabilities"]["tools"].is_object());
     }
 
+    /// v2.13.3 / T-3033-fix3：initialize 必须含本地时区时间字段
+    /// （业界共识：把当前日期作为基础设施注入 LLM 上下文，参考 Omi #4841 / Squad #960）
+    #[test]
+    fn initialize_returns_local_timezone_fields() {
+        let v = initialize(json!({})).expect("ok");
+        // server_now（机器友好，ISO-8601 UTC）— v2.13.1 已有
+        assert!(v["server_now"].is_string());
+        let server_now = v["server_now"].as_str().unwrap();
+        assert!(server_now.contains("T"), "server_now 必须是 ISO-8601 格式");
+        assert!(server_now.contains("Z") || server_now.contains("+") || server_now.contains("-"),
+                "server_now 必须带时区标记");
+        // current_date / current_time / timezone — v2.13.3 新增
+        assert!(v["current_date"].is_string(), "必须有 current_date 字段");
+        assert!(v["current_time"].is_string(), "必须有 current_time 字段");
+        assert!(v["timezone"].is_string(), "必须有 timezone 字段");
+        assert_eq!(v["timezone"], "Asia/Shanghai");
+        // current_date 形如 "2026-07-24"
+        let cd = v["current_date"].as_str().unwrap();
+        assert_eq!(cd.len(), 10, "current_date 必须是 YYYY-MM-DD");
+        assert!(cd.chars().nth(4) == Some('-') && cd.chars().nth(7) == Some('-'));
+        // current_time 形如 "09:05:00"
+        let ct = v["current_time"].as_str().unwrap();
+        assert_eq!(ct.len(), 8, "current_time 必须是 HH:MM:SS");
+    }
+
     #[test]
     fn ping_returns_empty_object() {
         let v = ping().expect("ok");
@@ -336,11 +371,13 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_returns_17_tools() {
+    fn tools_list_returns_18_tools() {
+        // v2.13.3 / T-3033-fix3：新增 get_current_time 后总数 17 → 18
+        // （6 项目 + 6 任务 + 5 备注 + 1 时间）
         let v = tools_list().expect("ok");
         let arr = v["tools"].as_array().expect("array");
         assert_eq!(arr.len(), ToolRegistry::default().all().len());
-        assert_eq!(arr.len(), 17, "应有 17 个工具（6 项目 + 6 任务 + 5 备注）");
+        assert_eq!(arr.len(), 18, "应有 18 个工具（6 项目 + 6 任务 + 5 备注 + 1 时间）");
 
         // 第一个工具字段完整性
         let first = &arr[0];
@@ -348,6 +385,13 @@ mod tests {
         assert!(first["description"].is_string());
         assert!(first["inputSchema"].is_object());
         assert_eq!(first["inputSchema"]["type"], "object");
+
+        // v2.13.3 / T-3033-fix3：get_current_time 必须在 tools 列表中
+        let names: Vec<&str> = arr.iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(names.contains(&"get_current_time"),
+                "MCP tools/list 必须包含 get_current_time");
     }
 
     #[test]

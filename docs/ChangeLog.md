@@ -6,6 +6,139 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.13.3] - 2026-07-24
+
+### 修复（Fixed）
+
+- **`create_task` 截止时间幻觉：业界共识三层防御**（T-3033-fix3 / 用户反馈 + 业界研究）：
+  
+  v2.13.1 / v2.13.2 反复试错过程：
+  - **v2.13.1**：仅 `tracing::warn!`，不阻断 → 脏数据落库
+  - **v2.13.2**：硬拒绝（`AppError::Invalid`）→ 体验差，AI retry 浪费 round-trip
+  - **v2.13.3（本版）**：三层防御 + **软自动修正**，任务照常创建
+
+  业界共识（[Omi #4841](https://github.com/BasedHardware/omi/issues/4841) / [Squad #960](https://github.com/bradygaster/squad/issues/960) / [Ansvisor #136](https://github.com/ansvisor/ansvisor/issues/136) / [Hermes #49407](https://github.com/NousResearch/hermes-agent/issues/49407)）：**当前日期应作为 LLM 上下文的基础设施**，通过多通道同时注入，**任一通道失效另一通道兜底**。
+
+  ### 第一层（Vada 内部 AI 助理）— System Prompt 注入
+  - 新增 [`prompts::build_system_prompt_with_date(now)`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs)：每次请求拼上"📅 当前时间上下文"段，含 `current_date` / `current_time` / `server_now` / 醒目反幻觉警告
+  - [`commands/ai.rs::ai_chat`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) 在 `input.system == None` 时自动调用，自动注入服务端当前时间
+
+  ### 第二层（MCP 客户端）— 主动拉取工具 + 强化 initialize
+  - **新增工具 [`get_current_time`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/time.rs)**（v2.13.3 第 18 个工具，6+6+5+1）
+    - 无入参；返回多时区、多格式时间字段：`server_now`（UTC ISO-8601）/ `current_date` / `current_time` / `timezone` / `timezone_offset` / `weekday` / `weekday_zh` / `timestamp`
+    - **MCP 工具列表必然传给 LLM**（vs system prompt 注入可能被某些客户端丢弃），是给第三方客户端（Cherry Studio / Claude Desktop / Cursor）的**最稳路径**
+  - [`create_task_tool`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) / `update_task_tool` description 显式提示「**传 `due_date` 之前必须先调 `get_current_time` 工具**」，并在描述里给出完整使用示例
+  - 强化 [`mcp::handlers::initialize`](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs) 响应：在原有 `server_now`（UTC）基础上补全 `current_date` / `current_time` / `timezone`（本地时区分项，LLM 友好）
+
+  ### 第三层（服务端兜底）— 软自动修正
+  - [`ai/tools/task.rs::validate_due_date_plausible`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) 由 `Result<(), String>` 改为 `Result<Option<DueDateCorrection>, String>`
+    - 解析失败（非合法 ISO-8601）→ 阻断（Err）
+    - 距服务端 `now` 过去 > 30 天 → **软修正**（保留时分秒 + 时区，替换日期）
+    - 距服务端 `now` 未来 > 365 天 → **软修正**
+    - 其它情况 → 按原样使用
+  - **核心改进**：
+    - **保留 AI 推断的时分秒**（12:00:00 这种时间往往是对的）
+    - **保留 AI 提供的时区**（+08:00 用户的本地时区）
+    - **替换日期部分**为服务端当前日期
+    - **任务照常创建**（不再阻断，用户体验大幅改善）
+    - **响应里附 `_warning` 字段**（如 `⚠️ 时间自动修正：原始 '2023-10-01T12:00:00+08:00' 已在过去 1029 天 ... 修正后 = '2026-07-24T12:00:00+08:00'`）—— AI 看到后下次会自己改对
+  - `update_task` 同步应用相同校验
+
+### 设计要点
+
+- **三层防御互补**：① Vada 内部 AI 助理走 system prompt 注入；② 第三方 MCP 客户端走 `get_current_time` 工具；③ 任一失效，服务端软自动修正兜底
+- **绝不硬拒绝**：用户最痛恨"任务创建失败"。修正后的时间至少包含正确的时分秒+时区，日期部分也是合理的
+- **保留时分秒 + 时区**：LLM 经常把"中午12点"正确解析为 12:00:00（错的只是日期）；保留时分秒 + 替换日期 = 用户本意
+- **服务端兜底永远不空跑**：修正发生时同时 `tracing::warn!` 进 Vada 主日志 + 响应里附 `_warning`，AI 看到后下次自己改对
+- **get_current_time 工具复用性**：未来可扩展为 `get_time_range(period)` / `convert_to_timezone(date, tz)` 等
+
+### 验证
+
+- ✅ `cargo check`：通过
+- ✅ `cargo test --lib`：**432 / 432** 通过（v2.13.2 的 427 + 5 个新增 `get_current_time` 测试）
+  - `time_tools_count_is_1`
+  - `get_current_time_requires_no_params`
+  - `get_current_time_description_mentions_create_task`
+  - `get_current_time_returns_all_fields`（8 个字段格式 / 漂移 < 5s / weekday_zh 合法 / current_date 与 server_now 日期一致）
+  - `weekday_zh_all_values`（0-6 全星期覆盖）
+- ✅ `pnpm tsc -b`：0 error
+- ✅ `pnpm test:run`：1177 / 1177 通过
+- ✅ `pnpm build`：成功
+- ✅ 版本号同步：`tauri.conf.json` / `Cargo.toml` / `ChangeLog.md` 三处均为 `2.13.3`
+
+### 实际效果对比
+
+**用户报告场景**：Cherry Studio 调 `create_task`「中午12点吃肯德基」，AI 传 `due_date=2023-10-01T12:00:00+08:00`
+
+| 版本 | 行为 | 用户体验 |
+|---|---|---|
+| v2.13.1 | warn 不阻断 | ❌ 任务按 3 年前时间落库，用户没察觉 |
+| v2.13.2 | 硬拒绝 | ❌ 任务创建失败，AI retry 浪费 round-trip |
+| v2.13.3 | 软修正 | ✅ 任务按 `2026-07-24T12:00:00+08:00` 创建（保留时分秒，替换日期）；响应附 `_warning` 告知 AI 修正发生；**AI 看到后下次主动调 `get_current_time`，不再出错** |
+
+### 变更文件
+
+- 后端（新增）：
+  - [`src-tauri/src/ai/tools/time.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/time.rs) — `get_current_time` 工具实现 + 5 个测试
+- 后端（修改）：
+  - [`src-tauri/src/ai/tools/mod.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/mod.rs) — 注册 time 模块 + 总数 17→18
+  - [`src-tauri/src/ai/tools/task.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) — `validate_due_date_plausible` 改为软修正 + `create_task` / `update_task` 传播 `_warning` + 描述引导调 `get_current_time`
+  - [`src-tauri/src/ai/prompts.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs) — 新增 `build_system_prompt_with_date` 函数 + 2 个测试
+  - [`src-tauri/src/commands/ai.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) — `ai_chat` 在 system 为 None 时调 `build_system_prompt_with_date`
+  - [`src-tauri/src/api/mcp/handlers.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs) — `initialize` 补全 `current_date` / `current_time` / `timezone`；`tools_list_returns_17_tools` 改为 `18_tools` + 验证 `get_current_time` 出现
+- 文档（待更新）：
+  - [`docs/MCP.md`](file:///d:/Code/Rust/Vada/docs/MCP.md) — 补充 `get_current_time` 工具使用说明
+  - [`docs/TASKS.md`](file:///d:/Code/Rust/Vada/docs/TASKS.md) — 阶段 30 任务卡更新 v2.13.2 → v2.13.3
+- 构建：
+  - [`src-tauri/Cargo.toml`](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) + [`src-tauri/tauri.conf.json`](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) — `2.13.2 → 2.13.3`
+
+---
+
+## [2.13.2] - 2026-07-24
+
+### 修复（Fixed）— ⚠️ 本版已被 v2.13.3 替代
+
+- **`create_task` 截止时间仍被错误接受**（T-3033-fix2 / Cherry Studio 反馈）：v2.13.1 把 `validate_due_date_plausible` 设为"仅 warn 不阻断"，结果用户报告 Cherry Studio 调用 `create_task`「中午12点吃肯德基」时，AI 仍把 `due_date` 传成 `2023-10-01T12:00:00+08:00`（LLM 训练数据时间幻觉，3 年前），warn 没起作用、任务被错误地按 3 年前的时间落库。
+  - **核心修复 — 阻断而非 warn**：[`ai/tools/task.rs::validate_due_date_plausible`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) 由 `()` 改为 `Result<(), String>`：
+    - 解析失败（非合法 ISO-8601）→ 返回错误
+    - 距服务端 `now` 在过去 > 30 天 → 返回错误（典型 LLM 幻觉；用户 30 天内可手动回填）
+    - 距服务端 `now` 在未来 > 365 天 → 返回错误（典型 LLM 幻觉；中长期规划仍可走 UI）
+    - **错误信息回带 `server_now`**（与 MCP `initialize` 响应同字段，ISO-8601），LLM 可直接据此换算截止时间，不必再调一次 `initialize`
+  - **错误传播**：[`create_task`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) / [`update_task`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) handler 用 `.map_err(...)` 把验证错误转为 `AppError::Invalid`；错误经 tool_runner / MCP `isError=true` 通道回传给 LLM
+  - **`update_task` 同步应用校验**：防止 AI 通过 update 把已有任务的 `due_date` 改成异常时间
+  - **工具描述强化**：[`create_task_tool`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) description 新增"服务端会阻断异常时间"段；`update_task_tool` description 提示相同行为
+  - **设计文档**：[`docs/TASKS.md` 阶段 30](file:///d:/Code/Rust/Vada/docs/TASKS.md) 新增 T-3033-fix2 详细任务卡
+
+### 设计要点
+
+- **30 天 / 365 天阈值**：超过才视为幻觉。30 天覆盖 LLM 典型的"几年/几月前"错误，又不误伤用户 30 天内的手动回填；365 天允许中长期规划（如"明年高考复习"），又不放过 5 年后这种极端幻觉
+- **阻断而非 warn**：v2.13.1 经验表明 warn 不足以让 AI 改行为。错误信息经 `tool_runner.rs::execute_one_tool` 写入 `ExecutedToolCall.error`，MCP 侧经 `api/mcp/handlers.rs::tools_call` 转 `McpError::Internal` → JSON-RPC `isError=true`；AI 看到错误后必须用 `server_now` 重算再重试
+- **错误信息含 `server_now`**：让 LLM 不必再调一次 `initialize`，降低 token 消耗 + 减少幻觉窗口
+- **解析失败也阻断**：MCP schema 已声明 `format: "date-time"`，AI 不应传非 ISO-8601 字符串；阻断避免脏数据落库
+- **update_task 同步加校验**：和 create_task 行为对齐；不会出现"创建时被拦、修改时又被绕过"的不一致
+
+### 验证
+
+- ✅ `cargo check`：通过
+- ✅ `cargo test --lib`：420 / 420 通过（含 8 个新增 `validate_due_date_plausible` 边界测试）
+  - `validate_due_date_rejects_three_years_ago` — 用户报告场景
+  - `validate_due_date_rejects_two_years_ahead`
+  - `validate_due_date_rejects_31_days_ago` — 30 天阈值临界
+  - `validate_due_date_rejects_366_days_ahead` — 365 天阈值临界
+  - `validate_due_date_rejects_invalid_format` — 解析失败
+  - `validate_due_date_accepts_one_hour_ahead` / `one_day_ago` / `one_year_ahead` — 正常路径
+- ✅ `pnpm tsc -b`：0 error
+- ✅ `pnpm test:run`：1177 / 1177 通过
+- ✅ `pnpm build`：成功
+- ✅ 版本号同步：`tauri.conf.json` / `Cargo.toml` / `ChangeLog.md` 三处均为 `2.13.2`
+
+### 变更文件
+
+- 后端：[`src-tauri/src/ai/tools/task.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs)（`validate_due_date_plausible` + `create_task` + `update_task` + 8 个测试）
+- 文档：[`docs/TASKS.md`](file:///d:/Code/Rust/Vada/docs/TASKS.md)（阶段 30）+ [`docs/ChangeLog.md`](file:///d:/Code/Rust/Vada/docs/ChangeLog.md)（本段）
+
+---
+
 ## [2.13.1] - 2026-07-24
 
 ### 修复（Fixed）

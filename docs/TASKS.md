@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-24（v2.13.1 MCP 反馈修复：list_tasks 聚合状态 + create_task 时间校准 + MCP 自动启用 API + CORS 默认关闭）
+> 上次更新：2026-07-24（v2.13.3 MCP 时间幻觉三层防御：get_current_time 工具 + system prompt 注入 + 服务端软自动修正）
 
 ---
 
@@ -4492,6 +4492,57 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - **MCP 启用时自动开 API 的对称性**：仅处理「开 MCP → 自动开 API」单向；反向（关 MCP / 关 API）不动 MCP 配置（用户可能只用 RESTful）
 - **时间校验仅 warn 不阻断**：怀疑 LLM 幻觉但尊重 AI 自主权；tracing 日志进 Vada 主日志供用户回溯
 - **CORS origins 兜底 `["*"]`**：用户开启 CORS 开关时不需要再手动加；与 v2.13.0 行为对齐，仅 `cors_enabled` 标志变化
+
+---
+
+### 阶段 30：MCP 时间幻觉三层防御（v2.13.3 / T-3033-fix3）
+
+> 用户反馈 v2.13.1 `validate_due_date_plausible` 只 warn 不阻断 → 任务被错误按 3 年前时间落库。v2.13.2 改为硬拒绝 → 用户反馈体验差（"上了就拒绝"）。v2.13.3 调研业界 4 个项目（Omi #4841 / Squad #960 / Ansvisor #136 / Hermes #49407）后改为**三层防御 + 软自动修正**：任务照常创建、保留 AI 推断的时分秒+时区、只替换日期部分，并在响应里附 `_warning` 让 AI 下次自己改对。
+
+- **状态**：🚧 进行中（2026-07-24）
+- **工时**：~60 min
+
+#### 修复清单
+
+- [x] **T-3033-fix3a**（Rust 工具 — 第三层兜底）：[`validate_due_date_plausible`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) 由 `Result<(), String>` 改为 `Result<Option<DueDateCorrection>, String>`：
+  - 过去 > 30 天 → 返回 `Some(correction)`（保留时分秒 + 时区，替换日期）
+  - 未来 > 365 天 → 返回 `Some(correction)`
+  - 解析失败 → 返回 `Err`（无法自动修正）
+  - 错误信息回带 `server_now` + 修正说明
+- [x] **T-3033-fix3b**（Rust 工具）：`create_task` / `update_task` handler 应用 `DueDateCorrection`，把 `_warning` 字段注入响应
+- [x] **T-3033-fix3c**（Rust 工具 — 新增）：[`get_current_time`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/time.rs) 工具（v2.13.3 第 18 个工具）：
+  - 无入参；返回 8 个字段：`server_now` / `current_date` / `current_time` / `timezone` / `timezone_offset` / `weekday` / `weekday_zh` / `timestamp`
+  - 本地时区 = `Asia/Shanghai`（Vada 99% 中国用户）
+  - 描述里含完整「明天中午 12 点吃肯德基」使用示例
+- [x] **T-3033-fix3d**（Rust 工具）：`create_task_tool` / `update_task_tool` 描述显式提示「**传 `due_date` 之前必须先调 `get_current_time` 工具**」
+- [x] **T-3033-fix3e**（Rust registry）：[`mod.rs::ToolRegistry::default`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/mod.rs) 注册 time 模块；总数 17 → 18
+- [x] **T-3033-fix3f**（Rust prompt — 第一层防御 Vada 内部 AI 助理）：[`prompts::build_system_prompt_with_date`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs) 函数化 system prompt，每次请求拼上"📅 当前时间上下文"段（本地时区分项 + 反幻觉警告 + 用户报告反面案例）
+- [x] **T-3033-fix3g**（Rust 入口）：[`commands/ai.rs::ai_chat`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) 在 `input.system == None` 时自动调 `build_system_prompt_with_date(chrono::Utc::now())`
+- [x] **T-3033-fix3h**（Rust MCP — 第二层防御第三方客户端）：[`mcp::handlers::initialize`](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs) 补全 `current_date` / `current_time` / `timezone`（在 v2.13.1 原有 `server_now` 基础上）
+- [x] **T-3033-fix3i**（Rust 测试）：
+  - [`ai/tools/time.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/time.rs) 新增 5 个测试（tool count / no-params / description / all-fields / weekday_zh）
+  - [`ai/tools/task.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) 改 8 个 v2.13.2 拒绝测试为软修正测试（auto_corrects_* / passes_*_boundary / preserves_utc / warning_contains_server_now）
+  - [`ai/tools/mod.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/mod.rs) 总数 17 → 18
+  - [`api/mcp/handlers.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs) `tools_list_returns_17_tools` → `18_tools` + 验证 `get_current_time` 出现
+  - [`ai/prompts.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs) `build_system_prompt_with_date` 2 个新测试
+- [x] **T-3033-fix3j**（版本号）：[tauri.conf.json](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) + [Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) → `2.13.3`；[ChangeLog.md](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 新增 `## [2.13.3]` 段（v2.13.2 段标记为"⚠️ 已被 v2.13.3 替代"）
+- [x] **T-3033-fix3k**（总验证）：`cargo check` + `cargo test --lib` (432/432) + `pnpm tsc -b` + `pnpm test:run` (1177/1177) + `pnpm build` 全部通过
+- [ ] **T-3033-fix3l**（文档）：[docs/MCP.md](file:///d:/Code/Rust/Vada/docs/MCP.md) 补充 `get_current_time` 工具使用说明
+
+#### 设计要点（业界共识三层防御）
+
+| 层 | 适用场景 | 实现 | 失效影响 |
+|---|---|---|---|
+| ① System Prompt 注入 | Vada 内部 AI 助理 | `build_system_prompt_with_date` 每次请求拼当前日期 | 仅影响内部 AI 助理，第三方客户端无效 |
+| ② `get_current_time` 工具 + MCP `initialize` 强化 | 第三方 MCP 客户端 | 时间作为工具暴露在 tools 列表（必然传给 LLM） | 客户端必须用现代 MCP 实现（Cherry Studio / Claude Desktop 都支持） |
+| ③ 服务端软自动修正 | 所有场景 | `validate_due_date_plausible` 软修正 + 响应 `_warning` | 完全兜底，任务永远不会按错误日期落库 |
+
+#### 设计权衡
+
+- **三层互补**：① 解决"AI 不知道现在几点"（信息缺失）；② 解决"AI 即使知道也可能搞错"（行为纠正）；③ 解决"万一还是错"（数据兜底）
+- **绝不再硬拒绝**：用户最痛恨"任务创建失败"。v2.13.2 教训：阻断会让 AI retry 浪费 round-trip
+- **保留时分秒 + 时区**：LLM 经常把"中午12点"正确解析为 12:00:00（错的只是日期）；保留时分秒 + 替换日期 = 用户本意
+- **`_warning` 字段传递**：AI 看到响应后会学到正确行为；下次主动调 `get_current_time`，形成正反馈
 
 ---
 

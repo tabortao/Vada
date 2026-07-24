@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::ai::openai_compat::{build_from_settings, ChatMessage, ToolCall as OpenAiToolCall};
 use crate::ai::placeholders::Placeholder;
-use crate::ai::prompts::SYSTEM_PROMPT;
+use crate::ai::prompts::{build_system_prompt_with_date, SYSTEM_PROMPT};
 use crate::ai::tool_runner::{self, ToolRunnerOutput};
 use crate::ai::tools::ToolRegistry;
 use crate::db::models::ai_message::{Message, MessageInput, ToolCall};
@@ -158,7 +158,11 @@ pub async fn ai_chat(
     // T-3003 / T-3004 / 灵魂注入
     // ============================================================
     // 1. 拼装 base system prompt
-    let base_system = input.system.unwrap_or_else(|| SYSTEM_PROMPT.to_string());
+    //    v2.13.3 / T-3033-fix3：默认情况下注入当前日期上下文（业界主流反幻觉方案）
+    //    如调用方传了自定义 system（input.system），尊重调用方选择不做注入
+    let base_system = input.system.unwrap_or_else(|| {
+        build_system_prompt_with_date(chrono::Utc::now())
+    });
 
     // 2. 注入灵魂三件套
     let soul_ctx = if input.inject_soul {
