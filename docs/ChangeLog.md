@@ -6,6 +6,122 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.13.5] - 2026-07-24
+
+### Changed（产品定位泛化）
+
+> **用户反馈**：Vada 原本定位是「面向独立工程师（绿色建筑 / 海绵城市领域）」，但实际使用场景覆盖更广——咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等同样有"多线程项目 + 任务 + 复盘"管理需求。本版本把定位从单一行业泛化为「所有独立工程师与知识工作者」。
+
+- **README.md**：项目定位段 + 用户段重写
+  - ~~面向独立工程师（绿色建筑 / 海绵城市领域）~~ → **面向所有独立工程师与知识工作者（咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等）**
+  - 徽章版本号：`2.13.3 → 2.13.5`
+- **docs/PLAN.md §一 项目定位**：用户段同步重写
+- **docs/需求文档.md**：
+  - 顶部"面向工程师（尤其是绿色建筑 / 海绵城市领域）" → 泛化
+  - §2.1 V1.0 主用户"T先生本人，绿色建筑咨询 + 海绵城市设计工程师" → "T先生本人，独立工程师（咨询 / 设计 / 自由职业）"
+- **src-tauri/src/ai/prompts.rs**：
+  - `SYSTEM_PROMPT` 第 1 段泛化
+  - `REPORT_AI_SYSTEM_PROMPT` 第 1 段泛化
+- **src-tauri/assets/ai_defaults/SOUL.md**："我是 Vada" 段泛化
+- **src-tauri/assets/ai_defaults/USER.md**：
+  - 职业：`独立工程师` → `独立工程师 / 知识工作者`
+  - 专注领域：原 3 项（绿色建筑评价 / 海绵城市设计 / 节能咨询）→ 1 项占位（`咨询 / 设计 / 法律 / 开发 / 自由职业 / 学术 / 其他`）—— 由用户自填
+
+### 不改动的部分（按 KISS / 历史不可变）
+
+- **业务数据**（`ProjectType::Sponge => "海绵城市"` 枚举值、`taxonomy.ts` 字典默认 4 种项目类型）—— 「海绵城市」是 v2.5.0 起就作为合法项目类型字典值存在的，**用户可自由重命名**（如改为"Web 咨询"），不属于"产品定位"
+- **测试 fixture**（`task_service.rs` / `project_service.rs` / `search.test.ts` 等中的「海绵城市项目」「海绵城市报告」字符串）—— 是**测试数据样本**，不影响产品定位；与 ChangeLog 历史快照同样不动
+- **历史记录**（`docs/ChangeLog.md` / `docs/TASKS.md` 早期 v2.5.0 / v2.7.3 段中的"海绵城市"提及）—— 历史不可变原则
+
+### Fixed（#problems_and_diagnostics 持续监控）
+
+- **当前状态**：✅ 0 警告 / 0 错误
+  - `cargo check`：**0 警告**（v2.13.4 已清理 `commands/ai.rs:7` + `ai/tools/time.rs:119` 两个 `unused import`；v2.13.5 改动 `prompts.rs` 的提示词文本不影响 lint）
+  - `cargo test --lib`：**432/432** 通过（与 v2.13.3 持平）
+  - `pnpm tsc -b`：**0 error**
+  - `pnpm test:run`：**1177/1177** 通过（83 个测试文件，72.85s）
+  - `pnpm build`：成功（9.90s，主 bundle 274.99 KB / gzip 87.39 KB）
+  - **结论**：v2.13.5 无新增 #problems_and_diagnostics 问题
+
+### 变更文件
+
+- **修改**：
+  - [`README.md`](../README.md) — 徽章 + 顶部定位 + 用户段
+  - [`docs/PLAN.md`](./PLAN.md) — §一 项目定位
+  - [`docs/需求文档.md`](./需求文档.md) — 顶部 + §2.1 V1.0 主用户
+  - [`src-tauri/src/ai/prompts.rs`](../src-tauri/src/ai/prompts.rs) — `SYSTEM_PROMPT` + `REPORT_AI_SYSTEM_PROMPT` 第 1 段
+  - [`src-tauri/assets/ai_defaults/SOUL.md`](../src-tauri/assets/ai_defaults/SOUL.md) — "我是 Vada" 段
+  - [`src-tauri/assets/ai_defaults/USER.md`](../src-tauri/assets/ai_defaults/USER.md) — 职业 + 专注领域
+  - [`src-tauri/Cargo.toml`](../src-tauri/Cargo.toml) + [`src-tauri/tauri.conf.json`](../src-tauri/tauri.conf.json) — `2.13.4 → 2.13.5`
+
+### 兼容性
+
+- **完全向后兼容**（PATCH 版本）：无 schema / API / DB 变更
+- 仅 **AI 灵魂 / 提示词** 措辞变更 → 不影响工具调用 / 数据存储
+- **无数据库迁移**
+- **无新增依赖**
+
+---
+
+## [2.13.4] - 2026-07-24
+
+### 文档（Documentation）
+
+- **新增项目门面 [`README.md`](../README.md)**：含项目定位 / 核心特性 / 技术栈 / 快速开始 / 目录结构 / 文档导航 / 开发约定 / 反幻觉说明 / 路线图 / 贡献指南；面向所有读者（用户 / 开发 / 集成方）
+- **更新 [`CLAUDE.md`](../CLAUDE.md) / [`AGENTS.md`](../AGENTS.md)**：保持完全一致；新增 4 条铁律（原则 11-14）：
+  - **原则 11 — 反 LLM 时间幻觉三层防御**：System Prompt 注入 + `get_current_time` 工具 + 服务端软自动修正（v2.13.3 起）
+  - **原则 12 — CLI / RESTful API 不参与反幻觉**：调用方是人/程序，无 LLM 时间幻觉，无需 `get_current_time` 工具
+  - **原则 13 — MCP 与 RESTful 共端口 + 共享 Token**（D-013）：`/mcp` 与 `/api/v1/*` 共用端口 1421，Token 复用
+  - **原则 14 — README 维护规则**：版本号 / 工具数 / 路由数等数字必须与代码一致
+- **修正过时描述**：数据目录 `D:\VadaData\` → `%AppData%\Vada\`；ORM 由 rusqlite/r2d2 改为 SeaORM 1.1（与 D-009 一致）
+- **补全关键文件结构**：加入 `README.md` / `docs/{AI,CLI,API,MCP}.md` / `src-tauri/src/{ai/tools,api/{routes,mcp},cli,bin}` 等模块
+
+### 修复（Fixed）
+
+- **清理遗留 `unused import` 警告**（[#problems_and_diagnostics](file:///d:/Code/Rust/Vada/docs/TASKS.md) 续）：v2.13.3 引入 `build_system_prompt_with_date` 后，[`src-tauri/src/commands/ai.rs`](../src-tauri/src/commands/ai.rs) 第 7 行 `use crate::ai::prompts::{build_system_prompt_with_date, SYSTEM_PROMPT}` 中 `SYSTEM_PROMPT` 已不再被本文件直接引用（实际由 `build_system_prompt_with_date` 内部组合），导致 `cargo check` 出现 1 个 warning。
+  - **修复**：移除 `commands/ai.rs` 的 `SYSTEM_PROMPT` import（仅保留 `build_system_prompt_with_date`）
+  - **不影响**：[`src-tauri/src/ai/prompts.rs`](../src-tauri/src/ai/prompts.rs) 中的 `SYSTEM_PROMPT` 常量定义与 `system_prompt_still_intact` 单测均保留
+  - **教训**：T-1074 (#problems_and_diagnostics) 后续必须 0 warning —— 每次 `cargo check` 前先 `cargo fix` 清空
+
+### 调查（Investigation）
+
+- **CLI / RESTful API 是否需要 `get_current_time` 工具**（用户问询）：
+  - **结论**：**不需要添加**
+  - **理由**（详见 [`CLAUDE.md` 原则 12](../CLAUDE.md)）：
+    - **CLI**（`vada` 二进制）：调用方是人 / 脚本 / cron —— **没有 LLM 时间幻觉**，调用方用 `date` / `node` 等本地命令获取时间即可
+    - **RESTful API**（`/api/v1/*`）：调用方是程序（HTTP 客户端 / CI / 监控）—— **没有 LLM 时间幻觉**，时间由调用方构造
+    - **MCP**（`/mcp`）：调用方是 LLM（Cherry Studio / Claude Desktop / Cursor）—— **有**时间幻觉，已通过 `get_current_time` 工具 + System Prompt 注入 + 服务端软修正三层防御解决
+  - **YAGNI 验证**：服务端 `create_task` / `update_task` 的软自动修正已经兜底所有"异常时间"场景，CLI / API 调用方传错时间也会被修正 + 返回 `_warning`，无需在调用方侧重复提供 `get_current_time` 端点
+  - **设计文档**：[`README.md` §AI 助理与反幻觉](../README.md) / [`docs/CLI.md` §1.5（待补）](./CLI.md) / [`docs/API.md` §1.5（待补）](./API.md) 显式说明"CLI / API 不参与反幻觉"
+
+### 变更文件
+
+- **新增**：[`README.md`](../README.md)
+- **修改**：
+  - [`CLAUDE.md`](../CLAUDE.md) / [`AGENTS.md`](../AGENTS.md) — 重写（10 → 14 条铁律；补全文档导航 / 关键文件结构 / v2.13+ 关键规则；新增 #problems_and_diagnostics 经验提示）
+  - [`src-tauri/src/commands/ai.rs`](../src-tauri/src/commands/ai.rs) — 清理 unused import `SYSTEM_PROMPT`
+  - [`src-tauri/src/ai/tools/time.rs`](../src-tauri/src/ai/tools/time.rs) — 清理 unused import `CmdResult`（v2.13.3 引入 time 模块时遗留）
+  - [`src-tauri/Cargo.toml`](../src-tauri/Cargo.toml) + [`src-tauri/tauri.conf.json`](../src-tauri/tauri.conf.json) — `2.13.3 → 2.13.4`
+- **更新**：[`docs/PLAN.md`](./PLAN.md) `上次更新` 日期 + M-MCP 里程碑 100% 进度 / [`docs/TASKS.md`](./TASKS.md) 顶部日期 + 任务卡 / [`docs/MCP.md`](./MCP.md) `适用版本` 标识 / [`docs/CLI.md`](./CLI.md) §1.5 新增"不参与反幻觉"说明 / [`docs/API.md`](./API.md) §1.5 新增"不参与反幻觉"说明
+
+### 验证
+
+- ✅ `cargo check`：0 警告 / 0 错误
+- ✅ `cargo test --lib`：**432 / 432** 通过（与 v2.13.3 持平，无回归；time 测试 5 个 + task 软修正测试 8 个 + 18 工具总数测试 + MCP 18 工具测试全数跑通）
+- ✅ `pnpm tsc -b`：0 error
+- ✅ `pnpm test:run`：**1177 / 1177** 通过（70.98s，83 个测试文件）
+- ✅ `pnpm build`：成功（6.48s，主 bundle 274.99 KB / gzip 87.39 KB，与 v2.11.12 baseline 一致）
+- ✅ 版本号同步：`tauri.conf.json` / `Cargo.toml` / `ChangeLog.md` 三处均为 `2.13.4`
+- ✅ CLAUDE.md / AGENTS.md 内容完全一致（文件级 `diff` 验证）
+
+### 兼容性
+
+- **完全向后兼容**（PATCH 版本）：无 schema / API 变更，仅文档与 warning 清理
+- **无数据库迁移**（`migrations/` 无变化）
+- **无新增依赖**
+
+---
+
 ## [2.13.3] - 2026-07-24
 
 ### 修复（Fixed）

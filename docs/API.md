@@ -32,6 +32,14 @@ http://127.0.0.1:1421/api/v1
 - **RESTful API（本手册）**：供任何 HTTP 客户端调用，复用相同的业务 service 层
 - 二者返回的 DTO 结构**完全一致**
 
+### 1.4 RESTful API 不参与反 LLM 时间幻觉（v2.13.4 原则 12）
+
+> **RESTful API 调用方是程序（HTTP 客户端 / CI / 监控），**没有 LLM 时间幻觉**，因此 API 不需要 `get_current_time` 类端点。**
+>
+> - **典型场景**：`POST /api/v1/tasks` 的 `due_date` 字段由调用方构造（按本地时区 ISO-8601），Vada 不帮你算时间
+> - **服务端兜底**：即使调用方传错时间（如 `2023-10-01T12:00:00+08:00` 误传），`POST /tasks` / `PATCH /tasks/{id}` 也会**软自动修正**（保留时分秒+时区，替换日期），响应附 `_warning` 字段
+> - **与 MCP 的区别**：MCP 调用方是 LLM（有训练数据时间幻觉），MCP 路径才需要 `get_current_time` 工具。详细设计见 [`docs/MCP.md` §4.2](./MCP.md)
+
 ---
 
 ## 2. 鉴权

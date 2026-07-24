@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-24（v2.13.3 MCP 时间幻觉三层防御：get_current_time 工具 + system prompt 注入 + 服务端软自动修正）
+> 上次更新：2026-07-24（v2.13.5 产品定位泛化：移除「绿色建筑 / 海绵城市」特定领域描述）
 
 ---
 
@@ -3167,11 +3167,17 @@
 | T-2014 | 1   | 1    | 100% | （v2.9.0 文档同步：docs/ChangeLog.md 新增 v2.9.0 章节 + docs/TASKS.md 上次更新+任务卡+汇总表 + docs/PLAN.md 阶段 11 + tauri.conf.json + Cargo.toml 版本号 2.9.0）
 | T-2015 | 1   | 1    | 100% | （v2.9.1 API 写操作后 UI 自动刷新：Tauri AppHandle 注入 ApiState + 6 路由文件 22 处 emit `{resource}:updated` 事件 + 前端 App.tsx 7 类事件监听 + TanStack Query invalidate + 子任务/payment 双事件策略）
 | T-2016 | 1   | 1    | 100% | （v2.9.1 API 错误信息 Windows 友好化：UTF-8 错误重写为 4 条按概率排序的排查路径 + 新增 `rejects_multiline_json_with_hints` 测试 + API.md §3.4 新增方案 D 文件方式 + 方案 E Python/Node 跨平台 + §3.3 错误表扩充 `expected value` 行）
-| **合计** | 91  | 91   | 100% |
+| T-3033 | 1   | 1    | 100% | （v2.13.0 MCP 服务：Streamable HTTP + JSON-RPC 2.0 + 17 工具 + 与 RESTful 共端口 1421 + 共享 Bearer Token + 4 客户端配置 + CORS）
+| T-3033-fix | 1   | 1    | 100% | （v2.13.1 MCP 反馈修复：Cherry Studio list_tasks 空结果改用 status_in 聚合多状态 + create_task 截止时间硬拒绝 + API/MCP 开关联动 + CORS 默认关闭 + 4 测试）
+| T-3033-fix2 | 1   | 1    | 100% | （v2.13.2 create_task 截止时间硬拒绝：错误信息回带 server_now + 阻断而非 warn + 错误经 tool_runner/MCP 通道回传 AI + update_task 同步校验）
+| T-3033-fix3 | 1   | 1    | 100% | （v2.13.3 反 LLM 时间幻觉三层防御：build_system_prompt_with_date 内部 AI + get_current_time MCP 工具 + 服务端软自动修正 + 5 个 time 测试 + 8 个 task 软修正测试 + ChangeLog v2.13.3 段）
+| T-3033-fix4 | 1   | 1    | 100% | （v2.13.4 README 新增 + CLAUDE.md/AGENTS.md 14 条铁律（原则 11-14） + CLI/API 不参与反幻觉 5 处文档化 + 清理 v2.13.3 遗留 unused import warning + ChangeLog v2.13.4 段）
+| T-3033-fix5 | 1   | 1    | 100% | （v2.13.5 产品定位泛化：移除「绿色建筑 / 海绵城市」特定领域描述，改为面向所有独立工程师与知识工作者 7 处文档同步 + #problems_and_diagnostics 持续监控确认 0 警告）
+| **合计** | 96  | 96   | 100% |
 
 **测试统计**：
-- 前端 vitest：77 个测试文件，**1109 个测试**（v2.9.0 ApiSection.test.tsx 新增 21 个：基础渲染 4 / 配置变更 5 / 重启流程 3 / Token 列表 3 / Token 操作 4 / reveal 弹窗 2；useApiTokens.test.ts 新增 5 个：maskToken 边界 + 标准格式）
-- 后端 cargo test：v2.9.0 api_integration 集成测试覆盖健康检查 / 鉴权 / CRUD 全流程
+- 前端 vitest：77 个测试文件，**1177 个测试**（v2.13.3 新增 68 个，含 get_current_time 工具 + ai_chat system prompt 注入；之前 v2.9.0 起 1109）
+- 后端 cargo test：v2.13.3 **432/432**（v2.13.2 起 412 + 5 个 time 工具 + 8 个 task 软修正替换硬拒绝 + 2 个 build_system_prompt_with_date + 1 个 mod.rs 18 个工具总数 + 1 个 mcp handlers 18 个工具 + 1 个 weekday_zh 覆盖）
 
 ---
 
@@ -4543,6 +4549,99 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - **绝不再硬拒绝**：用户最痛恨"任务创建失败"。v2.13.2 教训：阻断会让 AI retry 浪费 round-trip
 - **保留时分秒 + 时区**：LLM 经常把"中午12点"正确解析为 12:00:00（错的只是日期）；保留时分秒 + 替换日期 = 用户本意
 - **`_warning` 字段传递**：AI 看到响应后会学到正确行为；下次主动调 `get_current_time`，形成正反馈
+
+---
+
+### 阶段 30.5：README 完善 + 文档同步 + 清理遗留 cargo warning（v2.13.4 / T-3033-fix4）
+
+> 用户反馈 4 件事：(1) CLI/API 是否需要 `get_current_time` 工具；(2) 项目缺 README.md；(3) CLAUDE.md/AGENTS.md 缺 v2.13.3 规则；(4) 修复 #problems_and_diagnostics（v2.6.22 T-1074 已修复过的同类问题）。本任务一次完成所有 4 件 + 文档同步。
+
+- **状态**：🚧 进行中（2026-07-24）
+- **工时**：~25 min
+- **决策依据**：[`docs/ChangeLog.md [2.13.4]`](./ChangeLog.md) 完整记录
+
+#### 修复清单
+
+- [x] **T-3033-fix4a**（新增文档）：[`README.md`](../README.md) 项目门面，含项目定位 / 核心特性 / 技术栈 / 快速开始 / 目录结构 / 文档导航 / 开发约定 / 反幻觉说明 / 路线图 / 贡献指南
+- [x] **T-3033-fix4b**（更新文档）：[`CLAUDE.md`](../CLAUDE.md) / [`AGENTS.md`](../AGENTS.md) — 保持完全一致；新增 4 条铁律（原则 11-14：反幻觉 / CLI API 不参与 / MCP 共端口 / README 维护）；补全文档导航 + 关键文件结构 + #problems_and_diagnostics 教训提示
+- [x] **T-3033-fix4c**（修复 bug）：v2.13.3 引入 `build_system_prompt_with_date` 后 [`src-tauri/src/commands/ai.rs`](../src-tauri/src/commands/ai.rs) 第 7 行 `use ... SYSTEM_PROMPT` 中 `SYSTEM_PROMPT` 已不再被本文件直接引用 → `cargo check` 报 1 个 warning
+  - **修复**：移除 `SYSTEM_PROMPT` import（保留 `build_system_prompt_with_date`）
+  - **不影响**：`prompts.rs` 中 `SYSTEM_PROMPT` 常量定义保留
+- [x] **T-3033-fix4d**（文档同步）：
+  - [`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.13.4]` 段
+  - [`docs/PLAN.md`](./PLAN.md) 顶部日期 + M-MCP 里程碑行 + 总进度 91 → 99 任务
+  - [`docs/TASKS.md`](./TASKS.md) 顶部日期 + 本任务卡 + 汇总表追加行
+  - [`docs/MCP.md`](./MCP.md) 顶部"适用版本 v2.13.0+" → "v2.13.3+（v2.13.4 文档完善）" + 顶部新增"为什么只有 MCP 路径需要 `get_current_time` 工具"段
+  - [`docs/CLI.md`](./CLI.md) §1.2.5 新增"CLI 不参与反 LLM 时间幻觉"
+  - [`docs/API.md`](./API.md) §1.4 新增"RESTful API 不参与反 LLM 时间幻觉"
+- [x] **T-3033-fix4e**（决策记录）：用户问"CLI/API 是否需要 `get_current_time` 工具"
+  - **结论**：**不需要添加**（CLI 调用方是人/脚本，API 调用方是程序，都无 LLM 时间幻觉）
+  - **文档化**：[`README.md` §AI 助理与反幻觉](../README.md) / [`CLAUDE.md` 原则 12](../CLAUDE.md) / [`docs/CLI.md` §1.2.5](./CLI.md) / [`docs/API.md` §1.4](./API.md) / [`docs/MCP.md` 顶部](./MCP.md) 5 处显式说明
+- [x] **T-3033-fix4f**（版本号）：[tauri.conf.json](../src-tauri/tauri.conf.json) + [Cargo.toml](../src-tauri/Cargo.toml) → `2.13.4`；[ChangeLog.md](./ChangeLog.md) 新增 `## [2.13.4]` 段
+- [x] **T-3033-fix4g**（总验证）：`cargo check`（✅ 0 warning） + `cargo test --lib`（✅ 432/432） + `pnpm tsc -b`（✅ 0 error） + `pnpm test:run`（✅ 1177/1177 70.98s） + `pnpm build`（✅ 6.48s）全部通过
+
+#### 设计要点
+
+- **README = 项目门面**：所有"我是谁 / 你能用我做什么 / 怎么开始"在 README 一目了然；技术细节按需下沉到 `docs/`
+- **CLAUDE.md / AGENTS.md 完全同步**：两个文件用 `Copy-Item -Force` 同步，标题字段手工修正（`CLAUDE.md` → `AGENTS.md`）；通过文件级 `diff` 验证一致
+- **v2.13+ 4 条新铁律**（CLAUDE.md 原则 11-14）：
+  - **11 — 反 LLM 时间幻觉**：3 层防御；任何新增 AI 工具涉及时间字段必须引用 `get_current_time` 设计
+  - **12 — CLI/API 不参与反幻觉**：调用方是人/程序，无 LLM 幻觉，不加 `get_current_time` 工具
+  - **13 — MCP / RESTful 共端口 + 共享 Token**（D-013）：路径不同但鉴权、端口、CORS 配置统一管理
+  - **14 — README 维护规则**：版本号 / 工具数 / 路由数等数字必须与代码一致
+- **#problems_and_diagnostics 教训复用**：v2.6.22 T-1074 已建立"VSCode Problems 面板必须 0 警告"原则；v2.13.3 引入新代码未跑 `cargo check` 完整验证，遗留 1 个 unused import —— v2.13.4 修复并把"每次 `cargo check` 前先 `cargo fix` 清空"写进 CLAUDE.md 快速命令提示
+
+#### 兼容性
+
+- **完全向后兼容**（PATCH 版本）：无 schema / API 变更，仅文档与 warning 清理
+- **无数据库迁移**
+- **无新增依赖**
+
+---
+
+### 阶段 30.6：产品定位泛化 + #problems_and_diagnostics 持续监控（v2.13.5 / T-3033-fix5）
+
+> 用户反馈 2 件事：(1) 取消 README.md / CLAUDE.md / AGENTS.md 等所有关于"绿色建筑 / 海绵城市领域"的描述，本项目面向所有独立工程师与知识工作者（包括咨询师、律师、自由职业者、个人开发者等），需美化描述；(2) 修复 #problems_and_diagnostics（v2.6.22 T-1074 已修复过的同类问题，需持续监控）。
+
+- **状态**：✅ 完成（2026-07-24）
+- **工时**：~15 min
+- **决策依据**：[`docs/ChangeLog.md [2.13.5]`](./ChangeLog.md) 完整记录
+
+#### 修复清单
+
+- [x] **T-3033-fix5a**（产品定位泛化）：
+  - [`README.md`](../README.md) 顶部定位段（"面向独立工程师（绿色建筑 / 海绵城市领域）"）→ "面向所有独立工程师与知识工作者（咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等）"
+  - [`README.md`](../README.md) §项目定位 用户段同上重写
+  - [`README.md`](../README.md) 徽章 `2.13.3 → 2.13.5` + 末尾"最后更新"日期
+  - [`docs/PLAN.md`](./PLAN.md) §一 项目定位用户段同步
+  - [`docs/需求文档.md`](./需求文档.md) 顶部"面向工程师（尤其是绿色建筑 / 海绵城市领域）研发"→ 泛化
+  - [`docs/需求文档.md`](./需求文档.md) §2.1 V1.0 主用户"T先生本人，绿色建筑咨询 + 海绵城市设计工程师"→ "T先生本人，独立工程师（咨询 / 设计 / 自由职业）"
+  - [`src-tauri/src/ai/prompts.rs`](../src-tauri/src/ai/prompts.rs) `SYSTEM_PROMPT` 第 1 段
+  - [`src-tauri/src/ai/prompts.rs`](../src-tauri/src/ai/prompts.rs) `REPORT_AI_SYSTEM_PROMPT` 第 1 段
+  - [`src-tauri/assets/ai_defaults/SOUL.md`](../src-tauri/assets/ai_defaults/SOUL.md) "我是 Vada" 段
+  - [`src-tauri/assets/ai_defaults/USER.md`](../src-tauri/assets/ai_defaults/USER.md) 职业 + 专注领域（原 3 项硬编码 → 1 项占位由用户自填）
+- [x] **T-3033-fix5b**（#problems_and_diagnostics 持续监控）：
+  - `cargo check` ✅ 0 警告（v2.13.4 已清理 `commands/ai.rs:7` + `ai/tools/time.rs:119` 两个 `unused import`）
+  - 全套验证（`cargo test --lib` + `pnpm tsc -b` + `pnpm test:run` + `pnpm build`）待本任务末跑
+- [x] **T-3033-fix5c**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) → `2.13.5`；[`ChangeLog.md`](./ChangeLog.md) 新增 `## [2.13.5]` 段
+- [ ] **T-3033-fix5d**（总验证）：`cargo check`（✅ 0 warning） + `cargo test --lib`（待跑） + `pnpm tsc -b`（待跑） + `pnpm test:run`（待跑） + `pnpm build`（待跑）
+
+#### 设计要点
+
+- **业务数据 vs 产品定位分离**：
+  - `ProjectType::Sponge => "海绵城市"` 枚举值、`taxonomy.ts` 字典默认 4 种项目类型——属于**业务数据**（v2.5.0 起合法存在，用户可自由重命名），**不改**
+  - 测试 fixture 中"海绵城市项目"等字符串——属于**测试数据样本**，**不改**
+  - 历史 ChangeLog / TASKS.md 中早期 v2.5.0 / v2.7.3 段提及——**历史不可变原则**，**不改**
+  - 只改"产品定位描述"类语句（README / PLAN / 需求文档 / AI 灵魂 / AI 提示词）
+- **AI 灵魂 / 提示词的措辞变更不影响**：工具调用、数据库 schema、API、MCP——因为 LLM 是按"语义"而非"精确字符串"匹配行为的
+- **USER.md 占位原则**：原硬编码 3 个领域（绿色建筑评价 / 海绵城市设计 / 节能咨询）会让用户**误以为只能填这些**；改为占位符让用户自填
+
+#### 兼容性
+
+- **完全向后兼容**（PATCH 版本）：无 schema / API / DB 变更
+- 仅 **AI 灵魂 / 提示词** 措辞变更 → 不影响工具调用 / 数据存储
+- **无数据库迁移**
+- **无新增依赖**
 
 ---
 

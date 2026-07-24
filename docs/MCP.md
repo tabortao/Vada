@@ -1,9 +1,14 @@
 # Vada MCP 工具手册
 
-> 适用版本：**Vada v2.13.0+**
+> 适用版本：**Vada v2.13.3+**（v2.13.4 文档完善）
 > 适用范围：Windows / macOS / Linux 桌面端
 > 协议：[Model Context Protocol (MCP) 2025-03-26](https://modelcontextprotocol.io/) over **Streamable HTTP**
 > 传输层：HTTP/1.1，JSON-RPC 2.0
+>
+> **为什么只有 MCP 路径需要 `get_current_time` 工具**（v2.13.4 原则 12）：
+> - **CLI / RESTful API** 调用方是人/程序，**没有 LLM 时间幻觉**，时间由调用方构造，**不需要**此工具
+> - **MCP** 调用方是 LLM，**有**时间幻觉，必须通过工具主动拉取服务端时间
+> - 详细设计见 [`README.md` §AI 助理与反幻觉](../README.md) / [`CLAUDE.md` 原则 11-12](../CLAUDE.md)
 
 ---
 

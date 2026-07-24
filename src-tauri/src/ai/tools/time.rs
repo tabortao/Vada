@@ -116,7 +116,6 @@ pub fn tools() -> Vec<Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::error::CmdResult;
 
     #[test]
     fn time_tools_count_is_1() {

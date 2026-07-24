@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::ai::openai_compat::{build_from_settings, ChatMessage, ToolCall as OpenAiToolCall};
 use crate::ai::placeholders::Placeholder;
-use crate::ai::prompts::{build_system_prompt_with_date, SYSTEM_PROMPT};
+use crate::ai::prompts::build_system_prompt_with_date;
 use crate::ai::tool_runner::{self, ToolRunnerOutput};
 use crate::ai::tools::ToolRegistry;
 use crate::db::models::ai_message::{Message, MessageInput, ToolCall};
