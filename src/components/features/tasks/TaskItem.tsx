@@ -24,6 +24,7 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import {
+  Bell,
   Calendar,
   Flag,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useUpdateTask } from "@/hooks/useTasks";
 import { useTags } from "@/hooks/useTags";
+import { useReminder } from "@/hooks/useReminder";
 import { useTaskActions } from "@/hooks/useTaskActions";
 import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
@@ -97,6 +99,9 @@ export function TaskItem({
 
   // v2.14.0 T-3051：ReminderDialog 状态（局部 useState，0 prop drilling）
   const [reminderOpen, setReminderOpen] = useState(false);
+
+  // v2.15.0 T-3062：查询任务提醒（用于显示闹钟图标）
+  const { data: reminder } = useReminder(task.id);
 
   /** 置顶回调：切换 is_favorite（T-1058 — 后端排序保证真生效） */
   const handlePin = useCallback(() => {
@@ -215,6 +220,25 @@ export function TaskItem({
                   <Calendar className="h-3 w-3" />
                   {formatDate(task.due_date)}
                 </span>
+              )}
+              {/* v2.15.0 T-3062：闹钟图标（任务有提醒时显示；点击打开 ReminderDialog 查看/修改） */}
+              {reminder && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setReminderOpen(true);
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 text-amber-600 transition-colors hover:bg-amber-50 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-950/30"
+                  title={`提醒：${formatDate(reminder.remind_at)}`}
+                  data-testid="task-reminder-icon"
+                  aria-label="查看/修改提醒"
+                >
+                  <Bell className="h-3 w-3 fill-current" />
+                  <span className="text-[10px] font-medium">
+                    {formatDate(reminder.remind_at)}
+                  </span>
+                </button>
               )}
               {task.priority <= 1 && (
                 <Badge variant={task.priority === 0 ? "destructive" : "warning"} className="text-[10px]">

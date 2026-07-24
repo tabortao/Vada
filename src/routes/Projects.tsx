@@ -253,7 +253,16 @@ export function Projects() {
                               </span>
                             </div>
                             <Progress value={progress.progress.completion_rate} />
-                            <div className="mt-2 flex gap-3 text-[11px] text-muted-foreground">
+                            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                              {/* v2.15.0 T-3063：未完成任务数（高亮显示） */}
+                              {p.task_count != null && p.task_count > 0 && (
+                                <span
+                                  className="font-medium text-primary"
+                                  data-testid="project-card-task-count"
+                                >
+                                  {p.task_count} 个未完成
+                                </span>
+                              )}
                               <span>待办 {progress.todo_count}</span>
                               {progress.overdue_count > 0 && (
                                 <span className="text-destructive">逾期 {progress.overdue_count}</span>
@@ -261,6 +270,15 @@ export function Projects() {
                               {p.end_date && <span>预计 {formatDate(p.end_date)}</span>}
                             </div>
                           </>
+                        )}
+                        {/* v2.15.0 T-3063：dashboard 未加载时单独显示未完成任务数 */}
+                        {!progress && p.task_count != null && p.task_count > 0 && (
+                          <div
+                            className="text-[11px] font-medium text-primary"
+                            data-testid="project-card-task-count"
+                          >
+                            {p.task_count} 个未完成任务
+                          </div>
                         )}
                       </CardContent>
                     </Card>

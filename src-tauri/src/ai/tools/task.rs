@@ -257,7 +257,7 @@ fn validate_due_date_plausible(due: &str) -> Result<Option<DueDateCorrection>, S
 fn create_task_tool() -> Tool {
     Tool {
         name: "create_task",
-        description: "创建任务。必填：title。AI 应根据上下文自动推断 priority / project_id / due_date。\n\n**时间相关字段的约定（v2.13.3 强化）**：\n- **第一步**：传 `due_date` 之前**必须先调 `get_current_time` 工具**拿到 `current_date` / `current_time` / `server_now`（这是反 LLM 时间幻觉的最稳路径）\n- `started_at` 不传则默认为服务端当前时间（响应中会回传 `started_at`，请用此值确认）\n- `due_date` 必须是 ISO-8601（如 `2026-07-24T12:00:00+08:00`）；用 `get_current_time` 返回的 `current_date` 拼日期 + 用户口语里的时间拼时分秒\n- 用户口语中的「今天/明天/中午/晚上」等表达，AI 应基于 `get_current_time.current_date` 换算为完整 ISO-8601 后再传\n- 如果用户没说截止时间，传 `null`（不要瞎猜一个 10 年后的日期）\n- **v2.13.3 服务端兜底**：即使你没用 `get_current_time`、仍传了异常时间，服务端会**软自动修正**（保留时分秒 + 时区，仅把日期替换为服务端当前日期），任务照常创建；响应里的 `_warning` 字段会告诉你发生了修正。下次记得先调 `get_current_time`",
+        description: "创建任务。必填：title。AI 应根据上下文自动推断 priority / project_id / due_date。\n\n**时间相关字段的约定（v2.13.3 强化）**：\n- **第一步**：传 `due_date` 之前**必须先调 `get_current_time` 工具**拿到 `current_date` / `current_time` / `server_now`（这是反 LLM 时间幻觉的最稳路径）\n- `started_at` 不传则默认为服务端当前时间（响应中会回传 `started_at`，请用此值确认）\n- `due_date` 必须是 ISO-8601（如 `2026-07-24T12:00:00+08:00`）；用 `get_current_time` 返回的 `current_date` 拼日期 + 用户口语里的时间拼时分秒\n- 用户口语中的「今天/明天/中午/晚上」等表达，AI 应基于 `get_current_time.current_date` 换算为完整 ISO-8601 后再传\n- 如果用户没说截止时间，传 `null`（不要瞎猜一个 10 年后的日期）\n- **v2.13.3 服务端兜底**：即使你没用 `get_current_time`、仍传了异常时间，服务端会**软自动修正**（保留时分秒 + 时区，仅把日期替换为服务端当前日期），任务照常创建；响应里的 `_warning` 字段会告诉你发生了修正。下次记得先调 `get_current_time`\n\n**v2.15.0 T-3061 准点提醒联动**：\n- 当 `due_date` 存在时，服务端**自动**以 `due_date` 作为 `remind_at` 创建准点提醒（除非任务已有提醒）\n- 例：用户说「明天早上 8 点去跑步」→ AI 算出 due_date=2026-07-25T08:00:00+08:00 → 创建后自动在 2026-07-25 08:00 提醒\n- 已有提醒时**不覆盖**（用户显式管理优先）",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -265,7 +265,7 @@ fn create_task_tool() -> Tool {
                 "description": {"type": "string", "description": "任务详细描述（可选）"},
                 "project_id": {"type": "string", "description": "所属项目 ID（可选，null=收件箱）"},
                 "priority": {"type": "integer", "minimum": 0, "maximum": 3, "description": "优先级 0=低 1=中 2=高 3=紧急（默认 2）"},
-                "due_date": {"type": "string", "format": "date-time", "description": "截止时间 ISO-8601（可选）。AI 必须基于 `server_now` 换算；不传=不设截止时间。"},
+                "due_date": {"type": "string", "format": "date-time", "description": "截止时间 ISO-8601（可选）。AI 必须基于 `server_now` 换算；不传=不设截止时间。**v2.15.0**：传了 due_date 时会自动建准点提醒。"},
                 "started_at": {"type": "string", "format": "date-time", "description": "开始时间 ISO-8601（可选，不传=服务端当前时间）"},
                 "estimated_minutes": {"type": "integer", "description": "预估耗时（分钟）"},
                 "inbox": {"type": "boolean", "description": "true=收件箱（无项目）", "default": false},

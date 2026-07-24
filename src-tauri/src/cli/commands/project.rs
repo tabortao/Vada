@@ -320,7 +320,7 @@ fn print_project_object(_output: &Output, p: &Project) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::project;
+    use crate::db::entities::{project, task};
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
     use tempfile::tempdir;
 
@@ -329,6 +329,9 @@ mod tests {
         let backend = DbBackend::Sqlite;
         let schema = Schema::new(backend);
         let stmt = schema.create_table_from_entity(project::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        // v2.15.0 T-3063：list 会查询 tasks 表统计未完成任务数，测试库必须建表
+        let stmt = schema.create_table_from_entity(task::Entity);
         db.execute(backend.build(&stmt)).await.unwrap();
         Arc::new(db)
     }

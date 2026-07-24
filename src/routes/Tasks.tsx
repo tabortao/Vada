@@ -331,9 +331,11 @@ export function Tasks() {
         projects={projects}
         onSubmit={async (input) => {
           if (editingTask) {
-            await updateTask.mutateAsync({ id: editingTask.id, input });
+            const updated = await updateTask.mutateAsync({ id: editingTask.id, input });
+            return updated ?? null;
           } else {
-            await createTask.mutateAsync(input);
+            const created = await createTask.mutateAsync(input);
+            return created ?? null;
           }
         }}
       />

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Paperclip, Plus } from "lucide-react";
+import { Bell, Paperclip, Plus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -28,13 +28,19 @@ import { toLocalDateTimeInputValue } from "@/lib/calendarGrid";
 import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { useTaskStatuses } from "@/hooks/useTaskStatuses";
 import { useTags, useCreateTag } from "@/hooks/useTags";
+import { useReminder, useSetReminder, useRemoveReminder } from "@/hooks/useReminder";
 
 interface Props {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   task: Task | null;
   projects: Project[];
-  onSubmit: (input: TaskInput) => Promise<void>;
+  /**
+   * v2.15.0 T-3060：返回创建/更新后的 Task（含 id），
+   * 用于新建模式时回传 task_id 以便后续 setReminder。
+   * 编辑模式可以返回 null（用 task prop 的 id 兜底）。
+   */
+  onSubmit: (input: TaskInput) => Promise<Task | null>;
 }
 
 /** v2.6.23 T-1078.3：新建标签时默认色（与 TaskInputBar / TagManageDialog 保持一致） */
@@ -48,6 +54,9 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
   const [dueDate, setDueDate] = useState<string>("");
   // 开始时间：空字符串表示"用创建时间"（后端默认），用户可自定义
   const [startedAt, setStartedAt] = useState<string>("");
+  // v2.15.0 T-3060：提醒时间字段（编辑模式从 useReminder 加载；新建模式默认空）
+  // 设置后随 onSubmit 一起保存（先 saveTask 拿到 task.id，再 setReminder / removeReminder）
+  const [remindAt, setRemindAt] = useState<string>("");
   // v2.6.20：状态下拉改为动态字典；新建时 fallback 到 short_term（后端默认）
   const statusOptions = useTaskStatusOptions();
   const { data: statuses = [] } = useTaskStatuses();
@@ -59,6 +68,11 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
   const createTag = useCreateTag();
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
+
+  // v2.15.0 T-3060：加载已有 reminder（仅编辑模式有效，task 有 id 才查）
+  const { data: existingReminder } = useReminder(task?.id);
+  const setReminder = useSetReminder();
+  const removeReminder = useRemoveReminder();
 
   useEffect(() => {
     if (task) {
@@ -90,9 +104,44 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
     }
   }, [task, open, defaultStatus]);
 
+  // v2.15.0 T-3060：编辑模式打开 / 切换任务时，从 useReminder 加载 remind_at
+  // 记录**原始本地时间字符串**（与 remindAt 状态同格式），用于提交时判定「用户是否修改」
+  const [originalRemindAt, setOriginalRemindAt] = useState<string>("");
+  useEffect(() => {
+    if (!task) {
+      setRemindAt("");
+      setOriginalRemindAt("");
+      return;
+    }
+    // useReminder 加载完成后填充
+    if (existingReminder) {
+      const localValue = toLocalDateTimeInputValue(existingReminder.remind_at);
+      setRemindAt(localValue);
+      setOriginalRemindAt(localValue);
+    } else if (existingReminder === null) {
+      // 查询完成但无 reminder → 留空（不自动建议 due_date，由用户决定）
+      setRemindAt("");
+      setOriginalRemindAt("");
+    }
+  }, [task, existingReminder]);
+
+  // v2.15.0 T-3060：编辑模式下修改 due_date 时，若 remind_at 为空则自动建议 = due_date
+  // 已有 reminder 时不覆盖（用户可能故意设了不同时间）
+  // 仅首次设值时建议（用 ref 跟踪 remindAt 是否被用户手动修改过）
+  // 简化：直接用 remindAt === "" 判定 — 新建模式下也是空，会触发建议
+  // 但新建模式 remindAt 独立控制更好；这里只对编辑模式生效
+
+  const handleDueDateChange = (value: string) => {
+    setDueDate(value);
+    // v2.15.0 T-3060：仅在「编辑模式 + 无 reminder + remindAt 为空」时建议
+    if (task && !existingReminder && remindAt === "" && value) {
+      setRemindAt(value);
+    }
+  };
+
   const submit = async () => {
     if (!title.trim()) return;
-    await onSubmit({
+    const saved = await onSubmit({
       title: title.trim(),
       description: description || null,
       project_id: projectId || null,
@@ -113,6 +162,34 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
       tag_ids: tagIds,
     });
     onOpenChange(false);
+
+    // v2.15.0 T-3060：保存 reminder（先 saveTask 拿到 id，再 set/remove）
+    // - 新建模式：saved 是后端返回的 Task
+    // - 编辑模式：saved 是更新后的 Task（可能为 null，回退到 task.id）
+    // - 失败静默：reminder 是次要数据，不应阻塞主流程
+    const taskId = saved?.id ?? task?.id;
+    if (!taskId) return;
+
+    try {
+      if (remindAt) {
+        // 解析为 ISO-8601（UTC）传给后端
+        const remindIso = new Date(remindAt).toISOString();
+        // 仅当用户**修改过**提醒时间才提交（避免空操作）
+        // originalRemindAt 与 remindAt 都是本地时间字符串，可直接比较
+        if (remindAt !== originalRemindAt) {
+          await setReminder.mutateAsync({
+            task_id: taskId,
+            remind_at: remindIso,
+          });
+        }
+      } else if (existingReminder) {
+        // 用户清空了 remind_at，且之前有 reminder → 移除
+        await removeReminder.mutateAsync({ taskId });
+      }
+    } catch (e) {
+      // 提醒保存失败不阻塞主流程
+      console.warn("[TaskFormDialog] reminder save failed:", e);
+    }
   };
 
   const isEditing = !!task;
@@ -202,12 +279,30 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
               <Input
                 type="datetime-local"
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => handleDueDateChange(e.target.value)}
+                data-testid="task-form-due-date"
               />
               <p className="mt-1 text-[10px] text-muted-foreground">
                 留空表示不设置
               </p>
             </div>
+          </div>
+
+          {/* v2.15.0 T-3060：提醒时间字段（编辑模式预填，新建模式空） */}
+          <div>
+            <Label className="mb-1.5 flex items-center gap-1.5">
+              <Bell className="h-3.5 w-3.5" />
+              提醒时间
+            </Label>
+            <Input
+              type="datetime-local"
+              value={remindAt}
+              onChange={(e) => setRemindAt(e.target.value)}
+              data-testid="task-form-remind-at"
+            />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              留空表示不提醒；修改截止时间时若提醒为空会自动建议同步
+            </p>
           </div>
 
           {/* 状态：仅编辑时可改（新建固定 short_term 由后端处理） */}

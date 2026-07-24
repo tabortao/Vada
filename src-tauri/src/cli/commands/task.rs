@@ -10,6 +10,13 @@
 //! - `vada task delete <id> [--yes]`
 //! - `vada task set-status <id> <status>`
 //! - `vada task move <id> --project <new_id>` / `vada task move <id> --inbox`（移除项目）
+//!
+//! ## v2.15.0 T-3061 准点提醒联动
+//! - `task create --due <iso>` 时，服务端**自动**以 `<iso>` 作为 `remind_at` 创建准点提醒
+//!   - 例：`vada task create --title "明天 8 点去跑步" --due 2026-07-25T08:00:00+08:00`
+//!     → 创建任务 + 自动在 2026-07-25 08:00 提醒
+//! - 任务已有提醒时**不覆盖**（用户显式管理优先）
+//! - `task update --due` 同样支持（仅"首次设置"时自动建，已有的不动）
 
 use std::sync::Arc;
 

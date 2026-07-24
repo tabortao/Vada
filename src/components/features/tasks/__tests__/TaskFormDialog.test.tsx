@@ -9,11 +9,17 @@
  * - 移除 tag → tagIds 列表减少
  * - 提交时 onSubmit 接收 tag_ids
  *
+ * v2.15.0 T-3060 覆盖：
+ * - 编辑模式预填 remind_at（从 useReminder 加载）
+ * - 新建模式 remind_at 默认空
+ * - 改变 due_date 自动建议 remind_at
+ * - 提交时设置/移除 reminder（after onSubmit 顺序：先 saveTask 再 saveReminder）
+ *
  * 注意：TagSuggestPopover 内部用 useNavigate，因此 wrapper 必须包 BrowserRouter。
  */
 
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
@@ -23,6 +29,21 @@ import { TaskFormDialog } from "../TaskFormDialog";
 import type { Project } from "@/types/project";
 import type { Task } from "@/types/task";
 import type { Tag } from "@/types/tag";
+import type { TaskReminder } from "@/types/reminder";
+
+// v2.15.0 T-3060：mock useReminder 整个模块
+const mockUseReminder = vi.fn<() => { data: TaskReminder | null | undefined }>(
+  () => ({ data: undefined }),
+);
+const mockSetReminder = { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false };
+const mockRemoveReminder = { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false };
+
+vi.mock("@/hooks/useReminder", () => ({
+  useReminder: (...args: unknown[]) => mockUseReminder(),
+  useSetReminder: () => mockSetReminder,
+  useRemoveReminder: () => mockRemoveReminder,
+  useSnoozeReminder: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+}));
 
 /** mock 标签列表 */
 const sampleTags: Tag[] = [
@@ -262,5 +283,284 @@ describe("TaskFormDialog（v2.6.23 T-1078.3 标签编辑）", () => {
     const submitArg = onSubmit.mock.calls[0][0];
     expect(submitArg.tag_ids).toEqual([]);
     expect(submitArg.title).toBe("新任务");
+  });
+});
+
+// =============================================================================
+// v2.15.0 T-3060：编辑任务中可设置提醒时间
+// =============================================================================
+
+describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
+  beforeEach(() => {
+    mockUseReminder.mockReturnValue({ data: undefined });
+    mockSetReminder.mutateAsync.mockReset();
+    mockRemoveReminder.mutateAsync.mockReset();
+    mockSetReminder.mutateAsync.mockResolvedValue({
+      id: "rem-1",
+      task_id: "t1",
+      remind_at: "2026-07-25T08:00:00.000Z",
+      created_at: "2026-07-24T00:00:00.000Z",
+      updated_at: "2026-07-24T00:00:00.000Z",
+    });
+    mockRemoveReminder.mutateAsync.mockResolvedValue(undefined);
+  });
+
+  it("编辑模式 + 已有 reminder → remind_at 字段预填", async () => {
+    mockUseReminder.mockReturnValue({
+      data: {
+        id: "rem-1",
+        task_id: "t1",
+        remind_at: "2026-07-25T08:00:00.000Z",
+        created_at: "2026-07-24T00:00:00.000Z",
+        updated_at: "2026-07-24T00:00:00.000Z",
+      },
+    });
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const remindInput = await screen.findByTestId("task-form-remind-at");
+    // 2026-07-25T08:00 本地（toLocalDateTimeInputValue 转换后）非空
+    expect((remindInput as HTMLInputElement).value).not.toBe("");
+  });
+
+  it("编辑模式 + 无 reminder → remind_at 字段为空", () => {
+    mockUseReminder.mockReturnValue({ data: null });
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
+    expect(remindInput.value).toBe("");
+  });
+
+  it("新建模式：remind_at 字段默认空", () => {
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={null}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
+    expect(remindInput.value).toBe("");
+  });
+
+  it("编辑模式修改 due_date → 自动建议 remind_at = due_date（仅当 remind_at 为空）", async () => {
+    const user = userEvent.setup();
+    mockUseReminder.mockReturnValue({ data: null }); // 无 reminder
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const dueInput = screen.getByTestId("task-form-due-date") as HTMLInputElement;
+    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
+
+    // 初始 remind_at 为空
+    expect(remindInput.value).toBe("");
+
+    // 设置 due_date
+    await user.type(dueInput, "2026-07-25T08:00");
+    // 触发 blur 让 onChange 完成
+    fireEvent.blur(dueInput);
+
+    // remind_at 自动填充为 due_date
+    await waitFor(() => {
+      expect(remindInput.value).toBe("2026-07-25T08:00");
+    });
+  });
+
+  it("编辑模式用户先设 remind_at，再设 due_date → remind_at 不被覆盖", async () => {
+    const user = userEvent.setup();
+    mockUseReminder.mockReturnValue({ data: null });
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const dueInput = screen.getByTestId("task-form-due-date") as HTMLInputElement;
+    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
+
+    // 用户先设 remind_at
+    fireEvent.change(remindInput, { target: { value: "2026-07-24T07:30" } });
+    expect(remindInput.value).toBe("2026-07-24T07:30");
+
+    // 再设 due_date
+    fireEvent.change(dueInput, { target: { value: "2026-07-25T08:00" } });
+
+    // remind_at 保持不变
+    expect(remindInput.value).toBe("2026-07-24T07:30");
+  });
+
+  it("提交时：remind_at 有值 + 任务保存成功 → setReminder 被调用", async () => {
+    const onSubmit = vi.fn().mockResolvedValue({ id: "t1", title: "x" });
+    const user = userEvent.setup();
+    mockUseReminder.mockReturnValue({ data: null });
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={null}
+        projects={sampleProjects}
+        onSubmit={onSubmit}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    // 填标题
+    const titleInput = screen.getByPlaceholderText("任务标题");
+    await user.type(titleInput, "明天跑步");
+
+    // 设 due_date 和 remind_at
+    const dueInput = screen.getByTestId("task-form-due-date") as HTMLInputElement;
+    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
+    fireEvent.change(dueInput, { target: { value: "2026-07-25T08:00" } });
+    fireEvent.change(remindInput, { target: { value: "2026-07-25T08:00" } });
+
+    // 提交
+    const submitBtn = screen.getByRole("button", { name: "创建" });
+    await user.click(submitBtn);
+
+    // 等待 onSubmit 完成后 setReminder 被调用
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalled();
+    });
+    // onSubmit mock 返回 { id: "t1" }，setReminder 会拿到 task_id="t1"
+    await waitFor(() => {
+      expect(mockSetReminder.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          task_id: "t1",
+          remind_at: expect.stringContaining("2026-07-25"),
+        }),
+      );
+    });
+  });
+
+  it("提交时：remind_at 为空 + 之前有 reminder → removeReminder 被调用", async () => {
+    const onSubmit = vi.fn().mockResolvedValue({ id: "t1", title: "x" });
+    const user = userEvent.setup();
+    mockUseReminder.mockReturnValue({
+      data: {
+        id: "rem-1",
+        task_id: "t1",
+        remind_at: "2026-07-25T08:00:00.000Z",
+        created_at: "2026-07-24T00:00:00.000Z",
+        updated_at: "2026-07-24T00:00:00.000Z",
+      },
+    });
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={onSubmit}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    // 等待 useReminder 预填 remind_at
+    const remindInput = await screen.findByTestId("task-form-remind-at") as HTMLInputElement;
+    await waitFor(() => {
+      expect(remindInput.value).not.toBe("");
+    });
+
+    // 用户清空 remind_at 字段
+    fireEvent.change(remindInput, { target: { value: "" } });
+    expect(remindInput.value).toBe("");
+
+    // 提交
+    const submitBtn = screen.getByRole("button", { name: "保存" });
+    await user.click(submitBtn);
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(mockRemoveReminder.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: "t1" }),
+      );
+    });
+  });
+
+  it("提交时：remind_at 未变（且之前有 reminder）→ 不调 set/remove", async () => {
+    const onSubmit = vi.fn().mockResolvedValue({ id: "t1", title: "x" });
+    const user = userEvent.setup();
+    // 已有 reminder，本地时区显示格式
+    mockUseReminder.mockReturnValue({
+      data: {
+        id: "rem-1",
+        task_id: "t1",
+        remind_at: "2026-07-25T08:00:00.000Z",
+        created_at: "2026-07-24T00:00:00.000Z",
+        updated_at: "2026-07-24T00:00:00.000Z",
+      },
+    });
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={onSubmit}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    // 等到 remind_at 预填完成
+    const remindInput = await screen.findByTestId("task-form-remind-at") as HTMLInputElement;
+    await waitFor(() => {
+      expect(remindInput.value).not.toBe("");
+    });
+
+    // 提交（不修改任何字段）
+    const submitBtn = screen.getByRole("button", { name: "保存" });
+    await user.click(submitBtn);
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalled();
+    });
+    // 由于预填的 remind_at 与原 reminder 一致，不应调 set/remove
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockSetReminder.mutateAsync).not.toHaveBeenCalled();
+    expect(mockRemoveReminder.mutateAsync).not.toHaveBeenCalled();
   });
 });

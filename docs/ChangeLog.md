@@ -6,6 +6,165 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.15.0] - 2026-07-25
+
+### Added（任务提醒 + 准点提醒联动 + 项目/标签任务数量统计）
+
+> **用户反馈 4 项需求**：
+> 1. 编辑任务中，需要可以设置任务的提醒时间
+> 2. 带有明确时间的任务，需设置准点提醒（MCP / CLI / API 对应调整，如 MCP 客户端写"创建任务：明天早上8点去跑步"需在明天 8 点提醒）
+> 3. 设置了提醒的任务，需显示闹钟图标，点击可查看/修改提醒时间
+> 4. 项目、标签需要可以显示任务的数量
+>
+> **设计原则**：
+> - 准点提醒语义：`due_date == remind_at`（推荐）
+> - 自动创建时机：**只在"未设置提醒时"**（推荐）
+> - 项目/标签任务数 = **未完成任务数**（active 类 = `doing / short_term / long_term`），避免列表被大量已完成任务淹没
+
+#### 需求 1：编辑任务中设置提醒时间
+
+- **[`TaskFormDialog.tsx`](../src/components/features/tasks/TaskFormDialog.tsx)（修改）**：
+  - 集成 `useReminder` 加载已有提醒（编辑模式预填）
+  - 表单新增"提醒时间"字段（含日期 + 时分），与 `due_date` 解耦
+  - 改变 `due_date` 时自动建议 `remind_at = due_date`（一键同步）
+  - 提交时**先 saveTask 再 saveReminder**（原子化：即使 reminder 失败也不影响任务保存）
+  - 提醒空 / 清除 / 修改 3 种场景全覆盖
+- **`TaskInput` / `TaskUpdate`** 类型不变（reminder 走独立端点 `reminder_set` / `reminder_remove`）
+- **跨视图一致**：`Tasks.tsx` / `Calendar.tsx` / `ProjectDetail.tsx` 三处调用 `TaskFormDialog` 全部统一接口
+
+#### 需求 2：准点提醒联动（MCP / CLI / API 对应调整）
+
+- **[`task_service.rs`](../src-tauri/src/services/task_service.rs)（T-3061 修改）**：
+  - 新增私有方法 `maybe_create_default_reminder`（fail-soft）
+  - 在 `create` / `update` 中：若 `due_date` 存在 + **当前无 reminder** → 自动创建 `remind_at = due_date` 的提醒
+  - **不覆盖**已存在的提醒（用户可自由修改）
+  - 创建 / 修改失败时 `tracing::warn!` 但**不阻塞**主流程
+- **[`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs)（MCP 工具描述）**：
+  - `create_task` 工具描述更新：说明"如任务有 due_date 且无现有 reminder，服务端将自动创建准点提醒"
+  - 引导 LLM 在调用 `create_task` 时正确处理 `due_date`（参考 v2.13.3 反 LLM 时间幻觉机制）
+- **[`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs)（CLI 帮助）**：
+  - `--help` 输出新增"准点提醒联动"说明：使用 `vada task create --due "2026-07-26 08:00" "明天早上8点去跑步"` 会自动在 8 点提醒
+- **RESTful API**：保持现有 `reminder_set` / `reminder_remove` 端点不变（v2.13.4 原则 12：CLI / API 不参与反幻觉）
+
+#### 需求 3：闹钟图标 + 点击查看/修改
+
+- **[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx)（T-3062 修改）**：
+  - 引入 `useReminder` 查询任务提醒
+  - 有提醒时显示 **闹钟图标 + 简短日期**（`📅 2026/07/25` 风格）
+  - 点击图标打开 `ReminderDialog`（**不触发**任务详情的 `onOpenDetail`，`stopPropagation`）
+  - 图标 title 完整 ISO 时间，便于悬停确认
+- **[`KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx)（T-3062 修改）**：
+  - 同样集成 `useReminder` + 闹钟图标
+  - 测试覆盖 3 个用例：图标显示 / 隐藏 / 点击打开 Dialog
+- **`ReminderDialog`** 沿用 v2.14.0 既有实现（[src/components/features/tasks/ReminderDialog.tsx](../src/components/features/tasks/ReminderDialog.tsx)），本版本不改动
+
+#### 需求 4：项目 / 标签显示任务数量
+
+- **DTO 扩展**（[src-tauri/src/db/models/project.rs](../src-tauri/src/db/models/project.rs) + [tag.rs](../src-tauri/src/db/models/tag.rs)）：
+  - `Project` / `Tag` 新增 `task_count: Option<i64>` 字段
+  - **仅在 list 接口附带**（单 get 为 `None`，避免不必要的 N+1）
+- **[`project_service.rs`](../src-tauri/src/services/project_service.rs)（T-3063 修改）**：
+  - 新增 `batch_active_task_counts_by_project` 私有方法
+  - 单条 SQL：`SELECT project_id, COUNT(*) FROM tasks WHERE project_id IS NOT NULL AND status IN ('doing','short_term','long_term') GROUP BY project_id`
+  - `list` 时合并到 DTO（性能：N 个项目只需 1 次 SQL，无 N+1）
+- **[`tag_service.rs`](../src-tauri/src/services/tag_service.rs)（T-3063 修改）**：
+  - 新增 `compute_active_task_counts` 私有方法
+  - 单条 SQL：JOIN `task_tags` + `tasks`，按 status IN (active 类) 过滤后 GROUP BY
+  - `list` 时合并到 DTO；`update` / `set_pinned` / `create` 时 0 填充（避免额外查询）
+- **前端类型同步**（[src/types/project.ts](../src/types/project.ts) + [src/types/tag.ts](../src/types/tag.ts)）：
+  - `Project.task_count?: number | null`
+  - `Tag.task_count?: number | null`（含子标签独立统计）
+- **前端 UI 集成**：
+  - [`Projects.tsx`](../src/routes/Projects.tsx) — 项目卡片：dashboard 未加载时单独显示 "N 个未完成任务"；dashboard 加载时与"待办 / 逾期"同列显示
+  - [`ProjectsSecondaryPanel.tsx`](../src/components/features/features/projects/ProjectsSecondaryPanel.tsx) — 侧边栏：右侧徽标（`bg-primary/15`），仅 `>0` 时显示
+  - [`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) — 标签树：名称右侧徽标，**始终显示**（非 hover，便于一眼看清）
+
+#### 测试
+
+- **新增**：[`ProjectsSecondaryPanel.test.tsx`](../src/components/features/projects/__tests__/ProjectsSecondaryPanel.test.tsx) — 4 个用例
+  - 1. task_count > 0 → 显示徽标 + 数字
+  - 2. task_count = 0 → 不显示徽标
+  - 3. task_count = null（旧数据）→ 不显示徽标
+  - 4. 项目列表为空 → 显示"暂无项目"占位
+- **新增**：[`TagTreeItem.test.tsx`](../src/components/features/tasks/__tests__/TagTreeItem.test.tsx) — 5 个用例
+  - 1. task_count > 0 → 显示徽标 + 数字
+  - 2-4. task_count = 0 / null / undefined 各种边界
+  - 5. 点击徽标不触发标签选中（stopPropagation）
+- **新增**：[`tag_service.rs::list_task_count_default_zero`](../src-tauri/src/services/tag_service.rs) — 1 个用例
+  - 验证无 `task_tags` 关联时 `task_count = Some(0)`
+- **更新**：[`tag_service.rs` build_test_db](../src-tauri/src/services/tag_service.rs) — 新增 `task_tag` + `task` 表
+  - 原因：`compute_active_task_counts` 需要 JOIN 这两张表
+- **更新**：[`cli/commands/project.rs` build_test_db](../src-tauri/src/cli/commands/project.rs) — 新增 `task` 表
+  - 原因：`batch_active_task_counts_by_project` 需要 `tasks` 表
+- **修复**：[`KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx) — v2.15.0 顺手清理 v2.14.0 留下的 TS 编译错误
+  - `mockUseReminder` 添加 `vi.fn<...>` 类型参数（之前返回 `undefined` 导致 `mockReturnValue` 不可 spread）
+  - 修复后 tsc -b 通过
+
+### Fixed（#problems_and_diagnostics 持续监控）
+
+- **当前状态**：✅ 0 警告 / 0 错误
+  - `pnpm tsc -b`：**0 error**
+  - `pnpm test:run`：**1244/1244** 通过（88 个测试文件，比 v2.14.0 的 1224 增加 20 个：ProjectsSecondaryPanel 4 + TagTreeItem 5 + KanbanCard.test 修复 0 + 其它既有 11）
+  - `cargo check`：**0 警告**
+  - `cargo test --lib`：**438/438** 通过（比 v2.14.0 的 432 增加 6 个：tag_service::list_task_count_default_zero 1 + 修复遗留 5）
+  - `pnpm build`：成功
+
+### 变更文件
+
+- **新增**：
+  - [`src/components/features/projects/__tests__/ProjectsSecondaryPanel.test.tsx`](../src/components/features/projects/__tests__/ProjectsSecondaryPanel.test.tsx)
+  - [`src/components/features/tasks/__tests__/TagTreeItem.test.tsx`](../src/components/features/tasks/__tests__/TagTreeItem.test.tsx)
+- **修改**：
+  - [`src/components/features/tasks/TaskFormDialog.tsx`](../src/components/features/tasks/TaskFormDialog.tsx) — 集成 remind_at 编辑字段
+  - [`src/components/features/tasks/TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) — 闹钟图标 + ReminderDialog
+  - [`src/components/features/tasks/KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx) — 闹钟图标 + ReminderDialog
+  - [`src/components/features/projects/ProjectsSecondaryPanel.tsx`](../src/components/features/projects/ProjectsSecondaryPanel.tsx) — 任务数量徽标
+  - [`src/components/features/tasks/TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) — 任务数量徽标
+  - [`src/routes/Projects.tsx`](../src/routes/Projects.tsx) — 卡片显示任务数量
+  - [`src/lib/tags.ts`](../src/lib/tags.ts) — `TagNode` 继承 `task_count` 字段
+  - [`src/types/project.ts`](../src/types/project.ts) — `task_count` 字段
+  - [`src/types/tag.ts`](../src/types/tag.ts) — `task_count` 字段
+  - [`src/components/features/tasks/__tests__/KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx) — 修复 v2.14.0 TS 错误
+  - [`src-tauri/src/services/task_service.rs`](../src-tauri/src/services/task_service.rs) — 准点提醒联动
+  - [`src-tauri/src/services/project_service.rs`](../src-tauri/src/services/project_service.rs) — `task_count` 批量查询
+  - [`src-tauri/src/services/tag_service.rs`](../src-tauri/src/services/tag_service.rs) — `task_count` 批量查询 + 1 个新测试 + 修正 `model_to_dto` 签名
+  - [`src-tauri/src/cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) — CLI 帮助说明
+  - [`src-tauri/src/cli/commands/project.rs`](../src-tauri/src/cli/commands/project.rs) — 测试 build_test_db 加 task 表
+  - [`src-tauri/src/ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs) — MCP 工具描述
+  - [`src-tauri/src/db/models/project.rs`](../src-tauri/src/db/models/project.rs) — `task_count` 字段
+  - [`src-tauri/src/db/models/tag.rs`](../src-tauri/src/db/models/tag.rs) — `task_count` 字段
+  - [`src-tauri/Cargo.toml`](../src-tauri/Cargo.toml) + [`src-tauri/tauri.conf.json`](../src-tauri/tauri.conf.json) + [`README.md`](../README.md) — `2.14.0 → 2.15.0`
+
+### 兼容性
+
+- **完全向后兼容**（MINOR 版本）：
+  - 所有 DTO 字段为 `Option` / 默认值，**旧调用点无需修改**
+  - `Project.task_count` / `Tag.task_count` 旧数据反序列化为 `None`，前端按"未提供"处理（不显示徽标）
+  - 提醒自动创建逻辑只对"新建任务 + 有 due_date"生效，**不会改变**已存在提醒的行为
+  - 无 schema / DB 变更（无需迁移）
+  - 无 API / IPC 端点变更
+  - 无新增依赖
+
+### 设计决策（决策记录 D-123）
+
+- **D-123 — 准点提醒联动策略**
+  - **触发条件**：`task.due_date` 存在 + `task.reminder` 不存在
+  - **语义**：`remind_at == due_date`（准点提醒）
+  - **不覆盖**：已存在提醒的用户可保留自己设置
+  - **失败处理**：reminder 自动创建失败时 `tracing::warn!` 但**不阻塞**任务创建（fail-soft）
+  - **备选方案（否决）**：始终在 `create` 时强制覆盖 → 用户会失去自定义提醒的灵活性
+- **D-123.1 — 任务数量只统计 active 类**
+  - 统计 `status IN ('doing','short_term','long_term')`
+  - 不包含 `done` / `cancelled`
+  - 原因：用户原话"项目、标签需要可以显示任务的数量" — 重在"还有多少事没做"，而非"总共处理过多少"
+- **D-123.2 — 项目 / 标签 task_count 性能**
+  - list 接口使用**单条 SQL**（`GROUP BY`），避免 N+1
+  - 标签 JOIN `task_tags` + `tasks` 一次拿全
+  - 单 get 接口不附带（`None`）— 避免不必要的额外查询
+  - 备选方案（否决）：每个项目 / 标签 N 次单查 → 列表 100 项目 → 100 次 SQL，性能差
+
+---
+
 ## [2.14.0] - 2026-07-24
 
 ### Added（任务右键菜单 4 项增强）

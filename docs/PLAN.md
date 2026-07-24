@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-24（v2.14.0 任务右键菜单 4 项增强：提醒 / 优先级 ▸ / 标签 ▸ / 开始专注 ▸，5 个视图全部对齐；详见 D-122）
+> 上次更新：2026-07-25（v2.15.0 任务提醒 + 准点提醒联动 + 项目/标签任务数量；详见 D-123）
 
 ---
 
@@ -420,6 +420,39 @@ src-tauri/src/
   - 若新增"任务级"操作（如"分享"、"导出"），沿用本策略：handler 下沉 + TaskContextMenu props 扩展
   - `useTaskActions` hook 可继续抽取（本次只抽了 startFocus；后续可加 pin / archive / duplicate 等）
 
+### D-123：任务提醒 + 准点提醒联动 + 项目/标签任务数量（v2.15.0 / T-3060~T-3063）
+
+- **日期**：2026-07-25
+- **场景**：用户提出 4 项新需求：
+  1. 编辑任务中设置提醒时间
+  2. 带有明确时间的任务 → 准点提醒（MCP / CLI / API 同步支持）
+  3. 设置了提醒的任务显示闹钟图标，点击查看/修改
+  4. 项目 / 标签显示任务数量
+- **策略**：
+  - **D-123.1 — 准点提醒联动**：`task.due_date` 存在 + 无现有 reminder → 自动创建 `remind_at = due_date` 的提醒（fail-soft）
+  - **D-123.2 — 任务数量只统计 active 类**：避免被大量已完成任务淹没
+  - **D-123.3 — list 接口单条 SQL**：批量查询避免 N+1
+- **理由**：
+  1. 准点提醒语义直观："下午 3 点的会" → "3 点提醒我"
+  2. 不覆盖已有提醒：保留用户自定义灵活性
+  3. fail-soft：reminder 失败不阻塞任务创建（解耦关注点）
+  4. active 类任务数对用户更有意义（"还有多少事没做"）
+  5. 单条 SQL 性能：100 个项目 → 1 次 GROUP BY（不是 100 次单查）
+- **替代方案（否决）**：
+  - 始终在 create 时强制覆盖 reminder → 用户失去自定义灵活性
+  - 任务数统计包含 done → 列表被大量已完成任务淹没
+  - 每个项目 / 标签 N 次单查 → 性能差
+- **影响**：
+  - [`task_service.rs`](../src-tauri/src/services/task_service.rs) 新增 `maybe_create_default_reminder` 私有方法
+  - [`project_service.rs`](../src-tauri/src/services/project_service.rs) + [`tag_service.rs`](../src-tauri/src/services/tag_service.rs) 新增 `task_count` 批量查询
+  - DTO `Project` / `Tag` 扩展 `task_count: Option<i64>` 字段
+  - 前端 [`Projects.tsx`](../src/routes/Projects.tsx) / [`ProjectsSecondaryPanel.tsx`](../src/components/features/projects/ProjectsSecondaryPanel.tsx) / [`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 显示徽标
+  - [`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) / [`KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx) 集成 `useReminder` + 显示闹钟图标
+- **MCP / CLI / API 同步**：
+  - MCP [`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs) `create_task` 工具描述更新
+  - CLI [`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) `--help` 文档更新
+  - RESTful API：保持现有 `reminder_set` / `reminder_remove` 端点不变（v2.13.4 原则 12：CLI / API 不参与反幻觉）
+
 ---
 
 ## 八、风险与缓解
@@ -543,8 +576,16 @@ src-tauri/src/
   - handler **下沉到叶子节点**（TaskItem / KanbanCard 内部实现，TaskContextMenu 保持纯 UI 组件），详见 D-122
   - 5 个视图（列表 / 看板 / 项目 Tab / 项目详情 / 日程）右键菜单完全一致
   - 47 个新测试（1224/1224 通过），`pnpm tsc -b` 0 错误
+- **M-Reminder（任务提醒 + 准点提醒联动 + 项目/标签任务数量，W18）**：v2.15.0 完成
+  - 需求 1：编辑任务中可设置提醒时间（`TaskFormDialog` 集成 `useReminder`，3 个视图 Tasks / Calendar / ProjectDetail 统一接口）
+  - 需求 2：带 due_date 的任务自动创建准点提醒（`task_service::maybe_create_default_reminder`，fail-soft，不覆盖已有）
+  - 需求 3：闹钟图标（`TaskItem` / `KanbanCard` 集成 `useReminder`，点击打开 `ReminderDialog`，`stopPropagation` 不触发 `onOpenDetail`）
+  - 需求 4：项目 / 标签显示任务数量（`task_count` 字段，DTO 扩展 + 单条 SQL GROUP BY 避免 N+1）
+  - MCP 工具描述 + CLI `--help` 同步更新
+  - **D-123**：准点提醒联动策略 + active 类任务数 + list 单条 SQL
+  - 20 个新测试（1244/1244 通过），`cargo test --lib` 438/438，`pnpm tsc -b` 0 错误
 
 ---
 
-**计划版本**：v2.14.0（M-ContextMenu：任务右键菜单 4 项增强 + handler 下沉策略 D-122）
+**计划版本**：v2.15.0（M-Reminder：任务提醒 + 准点提醒联动 + 项目/标签任务数量 + 准点提醒联动策略 D-123）
 **编制**：皮皮战士 协助 T 先生

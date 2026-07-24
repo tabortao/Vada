@@ -303,9 +303,11 @@ export function CalendarPage() {
             ? { ...input, due_date: presetDueDate }
             : input;
           if (editingTask) {
-            await updateTask.mutateAsync({ id: editingTask.id, input: finalInput });
+            const updated = await updateTask.mutateAsync({ id: editingTask.id, input: finalInput });
+            return updated ?? null;
           } else {
-            await createTask.mutateAsync(finalInput);
+            const created = await createTask.mutateAsync(finalInput);
+            return created ?? null;
           }
         }}
       />

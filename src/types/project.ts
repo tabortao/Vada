@@ -16,6 +16,13 @@ export interface Project {
   color: string | null;
   /** 项目缩略图绝对路径（v2.2.8，可选） */
   thumbnail_path?: string | null;
+  /**
+   * 项目下未完成任务数（v2.15.0 T-3063）
+   * - 仅在 list 接口附带（单 get 为 null）
+   * - 统计 active 类任务（doing / short_term / long_term）
+   * - 前端用于卡片 / 侧边栏显示任务数量
+   */
+  task_count?: number | null;
 }
 
 export interface ProjectInput {

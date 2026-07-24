@@ -10,6 +10,7 @@
  * - `sort_order`：同父下的拖拽顺序
  * - `pinned`：置顶标记
  * - `child_count`：一级标签的子标签数（仅 list 时计算）
+ * - `task_count`：标签下未完成任务数（v2.15.0 T-3063，list 时计算，子标签独立统计）
  */
 
 /** 标签名禁用字符（与后端 tag_service::TAG_NAME_FORBIDDEN_CHARS 对齐） */
@@ -27,6 +28,13 @@ export interface Tag {
   sort_order: number;
   pinned: number;
   child_count?: number;
+  /**
+   * 标签下未完成任务数（v2.15.0 T-3063）
+   * - 仅在 list 接口附带
+   * - 统计 active 类任务（doing / short_term / long_term）
+   * - 子标签独立统计自身任务数（不聚合到一级）
+   */
+  task_count?: number | null;
 }
 
 export interface TagInput {

@@ -29,6 +29,11 @@ pub struct Tag {
     /// 一级标签的子标签数（仅 list 时计算；二级标签为 0）
     #[serde(default)]
     pub child_count: i64,
+    /// v2.15.0 T-3063：标签下任务数（**未完成数** = active 类任务数）
+    /// - 仅在 list 时计算
+    /// - 子标签也会单独计算（与 child_count 类似）
+    #[serde(default)]
+    pub task_count: Option<i64>,
 }
 
 /// 标签创建入参

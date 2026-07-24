@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useProjects } from "@/hooks/useProjects";
 import { useProjectsUIStore } from "@/stores/feature";
 import { Plus, Folder } from "lucide-react";
@@ -42,6 +41,7 @@ export function ProjectsSecondaryPanel() {
               id={p.id}
               name={p.name}
               type={p.type}
+              taskCount={p.task_count ?? null}
               active={id === p.id || selectedId === p.id}
               onClick={() => {
                 setSelectedId(p.id);
@@ -72,12 +72,20 @@ function ProjectItem({
   id,
   name,
   type,
+  taskCount,
   active,
   onClick,
 }: {
   id: string;
   name: string;
   type: string;
+  /**
+   * v2.15.0 T-3063：项目下未完成任务数
+   * - null：未提供（单 get / 旧数据）
+   * - 0：明确为 0
+   * - >0：有未完成任务
+   */
+  taskCount?: number | null;
   active: boolean;
   onClick: () => void;
 }) {
@@ -92,6 +100,16 @@ function ProjectItem({
     >
       <Folder className="h-3.5 w-3.5 flex-shrink-0" />
       <span className="flex-1 truncate">{name}</span>
+      {/* v2.15.0 T-3063：未完成任务数徽标（仅 >0 时显示） */}
+      {taskCount != null && taskCount > 0 && (
+        <span
+          className="ml-auto flex-shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-medium text-primary"
+          data-testid={`project-sidebar-task-count-${id}`}
+          title={`${taskCount} 个未完成任务`}
+        >
+          {taskCount}
+        </span>
+      )}
       <Badge variant="outline" className="text-[9px] opacity-60">
         {typeLabel(type)}
       </Badge>

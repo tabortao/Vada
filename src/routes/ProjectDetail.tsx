@@ -463,8 +463,9 @@ export function ProjectDetail() {
         projects={[project]}
         onSubmit={async (input) => {
           // editingTask 已经在 TaskItem 触发，这里仅刷新
-          if (!editingTask) return;
-          await updateTask.mutateAsync({ id: editingTask.id, input });
+          if (!editingTask) return null;
+          const updated = await updateTask.mutateAsync({ id: editingTask.id, input });
+          return updated ?? null;
         }}
       />
 

@@ -4646,5 +4646,65 @@ McpSection (设置 → MCP 工具 v2.13.0)
 
 ---
 
+### 阶段 32：任务提醒 + 准点提醒联动 + 项目/标签任务数量（v2.15.0 / T-3060~T-3063）
+
+> **用户反馈 4 项需求**：
+> 1. 编辑任务中设置提醒时间
+> 2. 带有明确时间的任务 → 准点提醒（MCP / CLI / API 同步支持）
+> 3. 设置了提醒的任务显示闹钟图标，点击查看/修改
+> 4. 项目 / 标签显示任务数量
+>
+> **设计原则**：
+> - 准点提醒语义：`due_date == remind_at`
+> - 自动创建时机：**只在"未设置提醒时"**（不覆盖已有）
+> - 任务数量 = **未完成数**（active 类），单条 SQL 避免 N+1
+
+- **状态**：✅ 完成（2026-07-25）
+- **工时**：~150 min
+- **决策依据**：[`docs/ChangeLog.md [2.15.0]`](./ChangeLog.md) 完整记录
+- **计划文档**：`.trae/documents/任务提醒+任务数量-v2.15.0.md`（同 v2.14.0 合并文档）
+
+#### 任务清单
+
+- [x] **T-3060**（需求 1：编辑任务提醒）：[`TaskFormDialog.tsx`](../src/components/features/tasks/TaskFormDialog.tsx) 集成 `useReminder` + 新增提醒时间字段
+- [x] **T-3060.1**（跨视图一致）：`Tasks.tsx` / `Calendar.tsx` / `ProjectDetail.tsx` 统一 `TaskFormDialog` 调用接口
+- [x] **T-3061**（需求 2：准点提醒联动）：[`task_service.rs`](../src-tauri/src/services/task_service.rs) `maybe_create_default_reminder` 私有方法（fail-soft）
+- [x] **T-3061.1**（MCP 工具描述）：[`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs) `create_task` 描述更新
+- [x] **T-3061.2**（CLI 帮助）：[`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) `--help` 文档更新
+- [x] **T-3062**（需求 3：闹钟图标）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) + [`KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx) 集成 `useReminder` + 显示图标
+- [x] **T-3063**（需求 4：项目/标签任务数量）：DTO + service + UI 集成
+  - 后端：[`project_service.rs`](../src-tauri/src/services/project_service.rs) + [`tag_service.rs`](../src-tauri/src/services/tag_service.rs) 批量查询
+  - 前端：[`Projects.tsx`](../src/routes/Projects.tsx) + [`ProjectsSecondaryPanel.tsx`](../src/components/features/projects/ProjectsSecondaryPanel.tsx) + [`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 显示徽标
+  - 类型：[`project.ts`](../src/types/project.ts) + [`tag.ts`](../src/types/tag.ts) + [`lib/tags.ts`](../src/lib/tags.ts) 扩展
+- [x] **T-3063.1**（测试）：新增 9 个用例
+  - [`ProjectsSecondaryPanel.test.tsx`](../src/components/features/projects/__tests__/ProjectsSecondaryPanel.test.tsx) — 4 个
+  - [`TagTreeItem.test.tsx`](../src/components/features/tasks/__tests__/TagTreeItem.test.tsx) — 5 个
+  - [`tag_service::list_task_count_default_zero`](../src-tauri/src/services/tag_service.rs) — 1 个（后端）
+- [x] **T-3063.2**（修复）：[`KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx) 顺手修复 v2.14.0 遗留 TS 错误
+  - `mockUseReminder` 添加 `vi.fn<...>` 类型参数
+- [x] **T-3064**（总验证）：`pnpm tsc -b`（✅ 0 error） + `pnpm test:run`（✅ 1244/1244） + `cargo check`（✅ 0 警告） + `cargo test --lib`（✅ 438/438） + `pnpm build`（✅）
+- [x] **T-3065a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.14.0 → 2.15.0`
+- [x] **T-3065b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.15.0]` 段
+- [x] **T-3065c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 32」（本段）
+- [x] **T-3065d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-123 + §九 v2.15.0 里程碑
+
+#### 设计要点
+
+- **D-123 — 准点提醒联动策略**：fail-soft，reminder 失败不阻塞任务创建
+- **D-123.1 — 任务数量只统计 active 类**：避免被大量已完成任务淹没
+- **D-123.2 — list 接口单条 SQL**：避免 N+1，性能优化
+- **跨视图一致**：`TaskFormDialog` 在 3 个视图（Tasks / Calendar / ProjectDetail）行为统一
+- **闹钟图标最小化 UI**：仅显示 `🔔 2026/07/25`（图标 + 简短日期），不显示冗余文字
+
+#### 兼容性
+
+- **完全向后兼容**（MINOR 版本）
+- 所有 DTO 字段为 `Option` / 默认值，旧调用点无需修改
+- 无 schema / API / DB 变更
+- 无新增依赖
+- 无数据库迁移
+
+---
+
 **文件位置**：`docs/TASKS.md`
 **同步规则**：每完成 1 个任务 → 更新本文件 + `docs/ChangeLog.md`

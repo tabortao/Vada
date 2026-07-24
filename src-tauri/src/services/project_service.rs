@@ -35,6 +35,7 @@ impl ProjectService {
     ///
     /// - `include_archived = false` 时仅返回 `status = 'active'` 的项目；
     /// - `search` 若提供，则按 name / code / notes / client / project_type 模糊匹配（v2.8.0）
+    /// - **v2.15.0 T-3063**：附带每个项目的 `task_count`（**未完成任务数**，active 类）
     pub async fn list(
         &self,
         include_archived: bool,
@@ -60,7 +61,55 @@ impl ProjectService {
             .order_by_desc(Column::UpdatedAt)
             .all(self.db.as_ref())
             .await?;
-        Ok(rows.into_iter().map(model_to_dto).collect())
+
+        // v2.15.0 T-3063：批量计算每个项目的未完成任务数（一次 SQL）
+        // - 仅统计 status 在 active 类（doing/short_term/long_term）
+        // - 性能：N 个项目只需 1 次 SQL（GROUP BY），不必 N 次
+        let task_counts = self.batch_active_task_counts_by_project().await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|m| {
+                let count = task_counts.get(&m.id).copied().unwrap_or(0);
+                let mut dto = model_to_dto(m);
+                dto.task_count = Some(count);
+                dto
+            })
+            .collect())
+    }
+
+    /// v2.15.0 T-3063：批量查询所有项目的未完成任务数（active 类）
+    ///
+    /// 返回 `HashMap<project_id, count>`，缺省视为 0。
+    /// 性能：单次 SQL，避免 N+1。
+    async fn batch_active_task_counts_by_project(
+        &self,
+    ) -> CmdResult<std::collections::HashMap<String, i64>> {
+        use sea_orm::{ConnectionTrait, Statement, DbBackend};
+        use std::collections::HashMap;
+        // status IN 子查询：active 类 = doing / short_term / long_term（与 task_statuses.kind=active 一致）
+        // 为简化直接列举，与 task_service::list 的 status_in 映射一致
+        let sql = "SELECT project_id, COUNT(*) AS cnt \
+                   FROM tasks \
+                   WHERE project_id IS NOT NULL \
+                     AND status IN ('doing','short_term','long_term') \
+                   GROUP BY project_id";
+        let stmt = Statement {
+            sql: sql.to_string(),
+            values: None,
+            db_backend: DbBackend::Sqlite,
+        };
+        let rows = self.db.as_ref().query_all(stmt).await?;
+        let mut out: HashMap<String, i64> = HashMap::new();
+        for row in rows {
+            // SeaORM 1.1: row.try_get_by::<String, _>("project_id")? 与 row.try_get_by::<i64, _>("cnt")?
+            let pid: String = row.try_get_by("project_id").unwrap_or_default();
+            let cnt: i64 = row.try_get_by("cnt").unwrap_or(0);
+            if !pid.is_empty() {
+                out.insert(pid, cnt);
+            }
+        }
+        Ok(out)
     }
 
     /// 按 ID 查询
@@ -253,6 +302,8 @@ fn model_to_dto(m: Model) -> Project {
         color: m.color,
         // v2.2.8：项目缩略图
         thumbnail_path: m.thumbnail_path,
+        // v2.15.0 T-3063：list 时由 service 填充，单 get 为 None
+        task_count: None,
     }
 }
 

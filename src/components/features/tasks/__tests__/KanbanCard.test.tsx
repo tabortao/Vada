@@ -30,6 +30,7 @@ import { KanbanCard } from "../KanbanCard";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import type { Tag } from "@/types/tag";
+import type { TaskReminder } from "@/types/reminder";
 
 // === Mock hooks ===
 
@@ -46,6 +47,17 @@ vi.mock("@/hooks/useTags", () => ({
   useDeleteTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
   useReorderTags: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
   useSetTagPinned: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
+}));
+
+// v2.15.0 T-3062：mock useReminder — 任务有/无提醒两态
+const mockUseReminder = vi.fn<(..._args: unknown[]) => { data: TaskReminder | null | undefined }>(
+  () => ({ data: undefined }),
+);
+vi.mock("@/hooks/useReminder", () => ({
+  useReminder: (...args: unknown[]) => mockUseReminder(...args),
+  useSetReminder: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
+  useRemoveReminder: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
+  useSnoozeReminder: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
 }));
 
 vi.mock("@/hooks/useTaskStatuses", () => {
@@ -471,5 +483,94 @@ describe("KanbanCard - 拖拽", () => {
 
     const card = screen.getByTestId("kanban-card-t1");
     expect(card).not.toHaveAttribute("draggable", "true");
+  });
+});
+
+// ============================================================
+// v2.15.0 T-3062：闹钟图标（任务有 reminder 时显示 + 点击打开 ReminderDialog）
+// ============================================================
+
+describe("KanbanCard - v2.15.0 T-3062 闹钟图标", () => {
+  beforeEach(() => {
+    mockUseReminder.mockReturnValue({ data: undefined });
+  });
+
+  it("12. 任务无 reminder → 不显示闹钟图标", () => {
+    mockUseReminder.mockReturnValue({ data: undefined });
+    render(
+      <KanbanCard
+        task={baseTask}
+        projectMap={projectMap}
+        columnColor="#5B5BD6"
+        draggable={false}
+        isDragging={false}
+        onDragStart={vi.fn()}
+        onDragEnd={vi.fn()}
+      />,
+      { wrapper: wrap() },
+    );
+    expect(screen.queryByTestId("kanban-card-reminder-t1")).not.toBeInTheDocument();
+  });
+
+  it("13. 任务有 reminder → 显示闹钟图标（含 remind_at 日期）", () => {
+    mockUseReminder.mockReturnValue({
+      data: {
+        id: "rem-1",
+        task_id: "t1",
+        remind_at: "2026-07-25T08:00:00.000Z",
+        sub_task_id: null,
+        created_at: "2026-07-24T00:00:00.000Z",
+        updated_at: "2026-07-24T00:00:00.000Z",
+      },
+    });
+    render(
+      <KanbanCard
+        task={baseTask}
+        projectMap={projectMap}
+        columnColor="#5B5BD6"
+        draggable={false}
+        isDragging={false}
+        onDragStart={vi.fn()}
+        onDragEnd={vi.fn()}
+      />,
+      { wrapper: wrap() },
+    );
+    const bell = screen.getByTestId("kanban-card-reminder-t1");
+    expect(bell).toBeInTheDocument();
+    // formatDate("2026-07-25T08:00:00.000Z") = "2026/07/25"（具体取决于本地时区）
+    expect(bell.getAttribute("title")).toMatch(/^提醒：\d{4}[\/\-]\d{2}[\/\-]\d{2}/);
+    expect(bell).toHaveAttribute("aria-label", "查看/修改提醒");
+  });
+
+  it("14. 点击闹钟图标 → 打开 ReminderDialog（不会触发 onOpenDetail）", async () => {
+    mockUseReminder.mockReturnValue({
+      data: {
+        id: "rem-1",
+        task_id: "t1",
+        remind_at: "2026-07-25T08:00:00.000Z",
+        sub_task_id: null,
+        created_at: "2026-07-24T00:00:00.000Z",
+        updated_at: "2026-07-24T00:00:00.000Z",
+      },
+    });
+    const onOpenDetail = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <KanbanCard
+        task={baseTask}
+        projectMap={projectMap}
+        columnColor="#5B5BD6"
+        onOpenDetail={onOpenDetail}
+        draggable={false}
+        isDragging={false}
+        onDragStart={vi.fn()}
+        onDragEnd={vi.fn()}
+      />,
+      { wrapper: wrap() },
+    );
+    const bell = screen.getByTestId("kanban-card-reminder-t1");
+    await user.click(bell);
+    // 闹钟按钮的 stopPropagation 阻止了 onOpenDetail
+    expect(onOpenDetail).not.toHaveBeenCalled();
   });
 });

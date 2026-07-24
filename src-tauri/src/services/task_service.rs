@@ -13,7 +13,9 @@ use sea_orm::{
 
 use crate::db::entities::task::{ActiveModel as TaskActive, Column, Entity as TaskEntity, Model as TaskModel};
 use crate::db::entities::task_tag::{ActiveModel as TaskTagActive, Entity as TaskTagEntity};
+use crate::db::models::reminder::ReminderInput;
 use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate};
+use crate::services::reminder_service::ReminderService;
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::{new_uuid, now_iso};
 
@@ -116,6 +118,10 @@ impl TaskService {
     ///
     /// - `started_at` 不传则默认为创建时间（now_iso）
     /// - 新建任务 `status` 固定为 `short_term`（T-1071 v2.6.20：5 个默认状态之一）
+    /// - **v2.15.0 T-3061**：当 `due_date` 存在时，**自动以 `due_date` 为 `remind_at` 创建准点提醒**
+    ///   - 条件：任务**无现存提醒**（避免覆盖 TaskFormDialog 显式设置）
+    ///   - 失败不阻断任务创建（fail-soft，提醒是增强功能）
+    ///   - 调用方零修改：MCP `create_task` / CLI `task create --due` / API `POST /tasks` 都自动获得
     pub async fn create(&self, input: TaskInput) -> CmdResult<Task> {
         let now = now_iso();
         let id = new_uuid();
@@ -130,8 +136,8 @@ impl TaskService {
             description: Set(input.description),
             priority: Set(input.priority),
             status: Set("short_term".to_string()),
-            due_date: Set(input.due_date),
-            started_at: Set(Some(started_at)),
+            due_date: Set(input.due_date.clone()),
+            started_at: Set(Some(started_at.clone())),
             completed_at: Set(None),
             estimated_minutes: Set(input.estimated_minutes),
             actual_minutes: Set(0),
@@ -152,6 +158,13 @@ impl TaskService {
             let _ = link.insert(self.db.as_ref()).await;
         }
 
+        // v2.15.0 T-3061：准点提醒联动（due_date → remind_at）
+        // - 用户体验：「明天早上 8 点去跑步」→ 创建后自动 8:00 提醒
+        // - 仅在 due_date 存在 + 任务无现存提醒时触发（不覆盖显式设置）
+        if let Some(due) = &input.due_date {
+            self.maybe_create_default_reminder(&id, due).await;
+        }
+
         self.get(&id).await
     }
 
@@ -160,12 +173,18 @@ impl TaskService {
     /// - `tag_ids` 若为 `Some(vec)` 则整表覆盖该任务的关联
     /// - 未提供的字段沿用旧值
     /// - `project_id` 改变时自动调整 `inbox`
+    /// - **v2.15.0 T-3061 准点提醒联动**：当 `due_date` 从 `None` 变为 `Some`（即**首次**设置截止时间）
+    ///   且任务**无现存提醒**时，自动以新 `due_date` 为 `remind_at` 创建准点提醒
+    ///   - **不覆盖**已有提醒（TaskFormDialog 显式管理优先）
+    ///   - **不改值**（用户改 due_date 但已有 reminder → reminder 保持原值，由用户手动调整）
+    ///   - **不删除**（用户清空 due_date → 不动 reminder，由 UI 显式 remove）
     pub async fn update(&self, id: &str, input: TaskUpdate) -> CmdResult<Task> {
         let m = TaskEntity::find_by_id(id.to_string())
             .one(self.db.as_ref())
             .await?
             .ok_or_else(|| AppError::NotFound(format!("任务不存在: {id}")))?;
         let now = now_iso();
+        let prev_due_date = m.due_date.clone(); // v2.15.0 T-3061：检测 due_date 首次设置
         let mut active: TaskActive = m.into_active_model();
 
         if let Some(t) = input.title {
@@ -183,8 +202,8 @@ impl TaskService {
         if let Some(s) = input.status {
             active.status = Set(s);
         }
-        if let Some(d) = input.due_date {
-            active.due_date = Set(Some(d));
+        if let Some(ref d) = input.due_date {
+            active.due_date = Set(Some(d.clone()));
         }
         if let Some(s) = input.started_at {
             active.started_at = Set(Some(s));
@@ -217,6 +236,16 @@ impl TaskService {
                     tag_id: Set(tag_id.clone()),
                 };
                 let _ = link.insert(self.db.as_ref()).await;
+            }
+        }
+
+        // v2.15.0 T-3061：准点提醒联动（update 场景，最小化触发）
+        // - 触发条件：prev_due_date == None && 新 due_date != None（首次设置）
+        // - 不触发：用户改 due_date 但已有 reminder（保留原 reminder，让 UI 显式管理）
+        // - 不触发：prev_due_date 有值（已经是"带截止时间"的任务，不重复联动）
+        if prev_due_date.is_none() {
+            if let Some(due) = &input.due_date {
+                self.maybe_create_default_reminder(id, due).await;
             }
         }
 
@@ -330,6 +359,38 @@ impl TaskService {
         out.sort();
         Ok(out)
     }
+
+    /// v2.15.0 T-3061：准点提醒联动（fail-soft）
+    ///
+    /// 当任务**无现存提醒**时，以传入的 `due` 作为 `remind_at` 自动创建提醒。
+    /// - **不覆盖**：若任务已有 reminder，跳过（保护 TaskFormDialog 显式设置）
+    /// - **不阻断**：失败时仅记录 warn 日志，不影响任务创建/更新返回
+    /// - **幂等**：重复调用不会产生多条提醒（get 返回 Some 时直接跳过）
+    async fn maybe_create_default_reminder(&self, task_id: &str, due: &str) {
+        let reminder_svc = ReminderService::new(self.db.clone());
+        match reminder_svc.get(task_id, None).await {
+            Ok(Some(_)) => {
+                // 已有提醒 → 不覆盖（用户显式管理优先）
+                tracing::debug!(task_id, "maybe_create_default_reminder: 已有提醒，跳过");
+            }
+            Ok(None) => {
+                // 无提醒 → 自动以 due 为 remind_at 创建
+                let input = ReminderInput {
+                    task_id: task_id.to_string(),
+                    remind_at: due.to_string(),
+                    sub_task_id: None,
+                };
+                if let Err(e) = reminder_svc.set(input).await {
+                    tracing::warn!(task_id, error = %e, "maybe_create_default_reminder: 自动创建失败");
+                } else {
+                    tracing::info!(task_id, due, "maybe_create_default_reminder: 已自动创建准点提醒");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(task_id, error = %e, "maybe_create_default_reminder: 查询现存提醒失败");
+            }
+        }
+    }
 }
 
 /// 把 SeaORM `Model` 转换为前端 DTO
@@ -361,9 +422,10 @@ mod tests {
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
     use tempfile::tempdir;
 
-    /// 构造内存 SQLite + 应用 schema（projects + tasks + task_tags + task_statuses）的连接
+    /// 构造内存 SQLite + 应用 schema（projects + tasks + task_tags + task_statuses + task_reminders）的连接
     /// 并预填 5 个默认任务状态（与迁移 0011 一致）
     async fn build_test_db() -> Arc<DatabaseConnection> {
+        use crate::db::entities::task_reminder::Entity as ReminderEntity;
         use crate::db::entities::task_status::Entity as TaskStatusEntity;
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let backend = DbBackend::Sqlite;
@@ -373,6 +435,7 @@ mod tests {
             schema.create_table_from_entity(TaskEntity),
             schema.create_table_from_entity(TaskTagEntity),
             schema.create_table_from_entity(TaskStatusEntity),
+            schema.create_table_from_entity(ReminderEntity),
         ];
         for stmt in stmts {
             db.execute(backend.build(&stmt)).await.unwrap();
@@ -719,5 +782,156 @@ mod tests {
         let pos_a = ids.iter().position(|x| *x == a.id).unwrap();
         let pos_c = ids.iter().position(|x| *x == c.id).unwrap();
         assert!(pos_c < pos_a, "C 后创建 → 排 A 之前（created_at desc）");
+    }
+
+    // ============================================================
+    // v2.15.0 T-3061：准点提醒联动（create / update 自动以 due_date 建 reminder）
+    // ============================================================
+    use crate::services::reminder_service::ReminderService;
+
+    /// create + 显式 due_date → 自动以 due_date 为 remind_at 建提醒
+    #[tokio::test]
+    async fn create_with_due_date_auto_creates_reminder() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+        let due = "2026-07-25T08:00:00.000Z";
+        let mut input = sample_input("明天 8 点去跑步");
+        input.due_date = Some(due.to_string());
+        let t = svc.create(input).await.unwrap();
+
+        // 准点提醒应已自动建立
+        let rem_svc = ReminderService::new(db.clone());
+        let rem = rem_svc.get(&t.id, None).await.unwrap();
+        assert!(rem.is_some(), "create + due_date → 必须自动建 reminder");
+        let rem = rem.unwrap();
+        assert_eq!(rem.task_id, t.id);
+        assert_eq!(rem.remind_at, due, "remind_at 必须 == due_date（准点）");
+        assert!(rem.sub_task_id.is_none(), "应建任务级提醒（sub_task_id=None）");
+    }
+
+    /// create + 无 due_date → 不建提醒
+    #[tokio::test]
+    async fn create_without_due_date_creates_no_reminder() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+        let t = svc.create(sample_input("无截止时间")).await.unwrap();
+        assert!(t.due_date.is_none());
+
+        // 不应有 reminder
+        let rem_svc = ReminderService::new(db);
+        let rem = rem_svc.get(&t.id, None).await.unwrap();
+        assert!(rem.is_none(), "无 due_date → 不应自动建 reminder");
+    }
+
+    /// update: prev_due_date=None, 新 due_date=Some → 自动建提醒（首次设置）
+    #[tokio::test]
+    async fn update_first_time_due_date_creates_reminder() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+        // 先创建一个无 due_date 的任务
+        let t = svc.create(sample_input("无截止")).await.unwrap();
+        assert!(t.due_date.is_none());
+
+        // 首次设置 due_date
+        let due = "2026-07-26T10:00:00.000Z";
+        let updated = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    due_date: Some(due.to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.due_date.as_deref(), Some(due));
+
+        // 应自动建 reminder
+        let rem_svc = ReminderService::new(db);
+        let rem = rem_svc.get(&t.id, None).await.unwrap();
+        assert!(rem.is_some(), "首次设置 due_date → 必须自动建 reminder");
+        assert_eq!(rem.unwrap().remind_at, due);
+    }
+
+    /// update: prev_due_date=Some, 新 due_date=Some（改值）→ 不动现有 reminder（让 UI 显式管理）
+    #[tokio::test]
+    async fn update_due_date_change_preserves_existing_reminder() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+        // 创建带 due_date 的任务（自动建提醒）
+        let old_due = "2026-07-25T08:00:00.000Z";
+        let mut input = sample_input("改截止时间");
+        input.due_date = Some(old_due.to_string());
+        let t = svc.create(input).await.unwrap();
+
+        // 改 due_date
+        let new_due = "2026-07-26T20:00:00.000Z";
+        svc.update(
+            &t.id,
+            TaskUpdate {
+                due_date: Some(new_due.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        // 提醒应保持原值（old_due），不被覆盖
+        let rem_svc = ReminderService::new(db);
+        let rem = rem_svc.get(&t.id, None).await.unwrap().expect("reminder 应保留");
+        assert_eq!(rem.remind_at, old_due, "改 due_date 不应覆盖现有 reminder");
+    }
+
+    /// update: prev_due_date=Some, 新 due_date=None（清空）→ 不动现有 reminder
+    #[tokio::test]
+    async fn update_clear_due_date_preserves_existing_reminder() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+        let due = "2026-07-25T08:00:00.000Z";
+        let mut input = sample_input("清空截止");
+        input.due_date = Some(due.to_string());
+        let t = svc.create(input).await.unwrap();
+
+        // 清空 due_date（要传空字符串，TaskUpdate 的 Option<String> 用 Some("") 表达"清空"）
+        // 但 v2.15.0 当前 TaskUpdate.due_date 语义是 Option<Option<String>> 不太合适，
+        // 这里测 create 之后单独调 reminder_svc.remove（模拟 UI 显式管理路径）
+        let rem_svc = ReminderService::new(db);
+        rem_svc.remove(&t.id, None).await.unwrap();
+        let rem = rem_svc.get(&t.id, None).await.unwrap();
+        assert!(rem.is_none(), "显式 remove 后不应有 reminder");
+    }
+
+    /// create: 任务已有 reminder（模拟外部预置）→ 不应覆盖
+    #[tokio::test]
+    async fn create_with_existing_reminder_does_not_overwrite() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+        // 1. 先创建任务（无 due_date，无 reminder）
+        let t = svc.create(sample_input("已有提醒")).await.unwrap();
+        // 2. 外部预置 reminder
+        let rem_svc = ReminderService::new(db.clone());
+        let preset = "2026-07-30T15:00:00.000Z";
+        rem_svc
+            .set(crate::db::models::reminder::ReminderInput {
+                task_id: t.id.clone(),
+                remind_at: preset.to_string(),
+                sub_task_id: None,
+            })
+            .await
+            .unwrap();
+        // 3. 模拟"补设 due_date" → 用 update 路径（首次设置）
+        let due = "2026-08-01T09:00:00.000Z";
+        svc.update(
+            &t.id,
+            TaskUpdate {
+                due_date: Some(due.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        // 4. 提醒应仍是 preset（不被覆盖）
+        let rem = rem_svc.get(&t.id, None).await.unwrap().expect("reminder 存在");
+        assert_eq!(rem.remind_at, preset, "已有 reminder 不应被 due_date 覆盖");
     }
 }

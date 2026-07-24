@@ -106,6 +106,11 @@ pub struct Project {
     /// 项目缩略图绝对路径（v2.2.8，可选）
     #[serde(default)]
     pub thumbnail_path: Option<String>,
+    /// v2.15.0 T-3063：项目下任务数（**未完成数** = active 类任务数）
+    /// - 仅在 list 时计算，单个 get 不附带
+    /// - 设计上仅显示"未完成"数，避免列表被大量已完成任务淹没
+    #[serde(default)]
+    pub task_count: Option<i64>,
 }
 
 /// 创建/更新项目输入

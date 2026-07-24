@@ -42,6 +42,8 @@ impl TagService {
     /// 列出所有标签（含一级 + 二级 + child_count）
     ///
     /// 排序：`pinned DESC, sort_order ASC, name ASC`
+    ///
+    /// v2.15.0 T-3063：附带每个标签的 `task_count`（**未完成任务数**，active 类）
     pub async fn list(&self) -> CmdResult<Vec<Tag>> {
         let rows: Vec<Model> = Entity::find()
             .order_by_desc(Column::Pinned)
@@ -52,12 +54,15 @@ impl TagService {
 
         // 计算 child_count：一次性 GROUP BY 查询，避免 N+1
         let counts = self.compute_child_counts().await?;
+        // v2.15.0 T-3063：计算 task_count：一次 JOIN + GROUP BY 拿到每个标签的未完成任务数
+        let task_counts = self.compute_active_task_counts().await?;
 
         Ok(rows
             .into_iter()
             .map(|m| {
                 let count = counts.get(&m.id).copied().unwrap_or(0);
-                model_to_dto(m, count)
+                let task_count = task_counts.get(&m.id).copied().unwrap_or(0);
+                model_to_dto(m, count, task_count)
             })
             .collect())
     }
@@ -85,6 +90,43 @@ impl TagService {
                 if let Some(p) = parent {
                     if let Ok(cnt) = row.try_get::<i64>("", "cnt") {
                         map.insert(p, cnt);
+                    }
+                }
+            }
+        }
+        Ok(map)
+    }
+
+    /// v2.15.0 T-3063：批量查询每个标签的**未完成任务数**（active 类）
+    ///
+    /// 一次 SQL：JOIN tasks + task_tags，按 status IN (active 类) 过滤后 GROUP BY
+    /// 性能：避免 N+1。
+    async fn compute_active_task_counts(&self) -> CmdResult<std::collections::HashMap<String, i64>> {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        // status IN 子查询：active 类 = doing / short_term / long_term（与 task_statuses.kind=active 一致）
+        let stmt = Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT tt.tag_id, COUNT(*) AS cnt \
+             FROM task_tags tt \
+             INNER JOIN tasks t ON t.id = tt.task_id \
+             WHERE t.status IN ('doing','short_term','long_term') \
+             GROUP BY tt.tag_id"
+                .to_string(),
+        );
+        let rows = self
+            .db
+            .as_ref()
+            .query_all(stmt)
+            .await
+            .map_err(|e| AppError::Other(format!("查询标签任务数失败: {e}")))?;
+
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            // QueryResult::try_get(pre, col)：pre = 表别名（无别名时空串），col = 列名
+            if let Ok(tag_id) = row.try_get::<String>("", "tag_id") {
+                if let Ok(cnt) = row.try_get::<i64>("", "cnt") {
+                    if !tag_id.is_empty() {
+                        map.insert(tag_id, cnt);
                     }
                 }
             }
@@ -133,7 +175,7 @@ impl TagService {
             .await?
             .ok_or_else(|| AppError::Other("标签创建/查询失败".into()))?;
 
-        Ok(model_to_dto(m, 0))
+        Ok(model_to_dto(m, 0, 0))
     }
 
     /// 部分更新
@@ -175,7 +217,7 @@ impl TagService {
         let updated = active.update(self.db.as_ref()).await?;
         let counts = self.compute_child_counts().await?;
         let count = counts.get(&updated.id).copied().unwrap_or(0);
-        Ok(model_to_dto(updated, count))
+        Ok(model_to_dto(updated, count, 0))
     }
 
     /// 按 ID 删除
@@ -238,7 +280,7 @@ impl TagService {
         let updated = active.update(self.db.as_ref()).await?;
         let counts = self.compute_child_counts().await?;
         let count = counts.get(&updated.id).copied().unwrap_or(0);
-        Ok(model_to_dto(updated, count))
+        Ok(model_to_dto(updated, count, 0))
     }
 
     /// 校验：parent_id 必须指向一级标签（parent_id IS NULL）
@@ -270,7 +312,7 @@ pub fn validate_name(name: &str) -> CmdResult<()> {
     Ok(())
 }
 
-fn model_to_dto(m: Model, child_count: i64) -> Tag {
+fn model_to_dto(m: Model, child_count: i64, task_count: i64) -> Tag {
     Tag {
         id: m.id,
         name: m.name,
@@ -282,19 +324,27 @@ fn model_to_dto(m: Model, child_count: i64) -> Tag {
         sort_order: m.sort_order,
         pinned: m.pinned,
         child_count,
+        // v2.15.0 T-3063：list 时由 service 填充
+        task_count: Some(task_count),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::entities::{tag, task, task_tag};
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let backend = DbBackend::Sqlite;
         let schema = Schema::new(backend);
-        let stmt = schema.create_table_from_entity(Entity);
+        let stmt = schema.create_table_from_entity(tag::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        // v2.15.0 T-3063：list 会 JOIN task_tags + tasks 计算未完成任务数，测试库必须建表
+        let stmt = schema.create_table_from_entity(task_tag::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        let stmt = schema.create_table_from_entity(task::Entity);
         db.execute(backend.build(&stmt)).await.unwrap();
         Arc::new(db)
     }
@@ -455,6 +505,27 @@ mod tests {
         assert_eq!(t2.pinned, 1);
         let t3 = svc.set_pinned(&t.id, false).await.unwrap();
         assert_eq!(t3.pinned, 0);
+    }
+
+    /// v2.15.0 T-3063：list 时 task_count 字段
+    /// - 没有任何 task_tags 记录时，task_count 应为 0
+    /// - 当前测试只覆盖 "无关联" 场景；有关联的场景由 SQL 集成测试覆盖
+    #[tokio::test]
+    async fn list_task_count_default_zero() {
+        let db = build_test_db().await;
+        let svc = TagService::new(db);
+        svc.create(sample("编程")).await.unwrap();
+        svc.create(sample("Work")).await.unwrap();
+        let list = svc.list().await.unwrap();
+        assert_eq!(list.len(), 2);
+        for t in &list {
+            assert_eq!(
+                t.task_count,
+                Some(0),
+                "无 task_tags 关联时，task_count 应为 0（标签: {}）",
+                t.name
+            );
+        }
     }
 
     #[tokio::test]

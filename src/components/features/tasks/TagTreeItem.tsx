@@ -159,6 +159,19 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
           <Pin className="h-3 w-3 flex-shrink-0 text-amber-500" aria-label="置顶" />
         )}
 
+        {/* v2.15.0 T-3063：标签下未完成任务数徽标（仅 >0 时显示，避免冗余）
+            始终显示（非 hover），便于一眼看清各标签任务量 */}
+        {node.task_count != null && node.task_count > 0 && (
+          <span
+            className="flex-shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-medium text-primary"
+            data-testid={`tag-tree-task-count-${node.id}`}
+            title={`${node.task_count} 个未完成任务`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {node.task_count}
+          </span>
+        )}
+
         {/* 右侧操作区（hover 显示） */}
         <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
           {/* + 添加子标签（仅一级） */}

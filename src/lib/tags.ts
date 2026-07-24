@@ -12,7 +12,10 @@
 import type { Tag } from "@/types/tag";
 import { TAG_NAME_FORBIDDEN_CHARS } from "@/types/tag";
 
-/** 树形标签节点：一级 + 子标签 */
+/** 树形标签节点：一级 + 子标签
+ *
+ * v2.15.0 T-3063：保留 `task_count`（继承自 `Tag`），树形视图也展示任务数
+ */
 export interface TagNode extends Tag {
   children: TagNode[];
 }
