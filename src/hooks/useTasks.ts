@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
-import type { Task, TaskFilter, TaskInput, TaskUpdate } from "@/types/task";
+import type { Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts } from "@/types/task";
 
 /** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
 type ExtraOptions = { enabled?: boolean };
@@ -36,6 +36,8 @@ export function useCreateTask() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.16.0 T-3064：失效侧边栏 5 视图数量
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
     },
   });
 }
@@ -48,6 +50,8 @@ export function useUpdateTask() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.16.0 T-3064：失效侧边栏 5 视图数量
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
     },
   });
 }
@@ -62,6 +66,8 @@ export function useCompleteTask() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.16.0 T-3064：失效侧边栏 5 视图数量
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
     },
   });
 }
@@ -73,6 +79,8 @@ export function useDeleteTask() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.16.0 T-3064：失效侧边栏 5 视图数量
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
     },
   });
 }
@@ -85,7 +93,27 @@ export function useMoveTask() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.16.0 T-3064：失效侧边栏 5 视图数量
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
     },
+  });
+}
+
+/**
+ * v2.16.0 T-3064：侧边栏 5 视图任务数量
+ *
+ * - 调用后端 `task_count_by_view`（IPC）/ `GET /api/v1/tasks/counts`（RESTful）
+ * - 5 个视图数量一次返回，避免 5 次 N+1 轮询
+ * - 与 useTasks 共享相同的 5s 轮询策略（创建/更新任务后立即失效）
+ */
+export function useTaskCounts(extra: ExtraOptions = {}) {
+  return useQuery({
+    queryKey: ["task", "counts"],
+    queryFn: () => call<TaskViewCounts>("task_count_by_view", {}),
+    refetchInterval: 5_000,
+    refetchOnWindowFocus: true,
+    refetchIntervalInBackground: false,
+    ...extra,
   });
 }
 
@@ -100,6 +128,8 @@ export function useSetTaskStatus() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.16.0 T-3064：失效侧边栏 5 视图数量
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
     },
   });
 }

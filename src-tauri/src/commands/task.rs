@@ -8,7 +8,7 @@
 
 use tauri::{Emitter, State};
 
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate};
+use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
 use crate::services::task_service::TaskService;
 use crate::utils::error::CmdResult;
 use crate::AppState;
@@ -101,4 +101,15 @@ pub async fn task_move(
     project_id: Option<String>,
 ) -> CmdResult<Task> {
     service(&state).move_to_project(&id, project_id).await
+}
+
+/// v2.16.0 T-3064：侧边栏 5 视图任务数量
+///
+/// 返回 `{all, today, week, inbox, doing}` 5 个数字，
+/// 供 TasksSecondaryPanel 显示数量徽章。
+///
+/// 5 个查询合并在 service 层一次完成（避免 5 次 IPC 往返）。
+#[tauri::command]
+pub async fn task_count_by_view(state: State<'_, AppState>) -> CmdResult<TaskViewCounts> {
+    service(&state).count_by_view().await
 }

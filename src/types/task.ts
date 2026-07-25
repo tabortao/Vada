@@ -63,3 +63,23 @@ export interface TaskFilter {
   due_before?: string;
   due_after?: string;
 }
+
+/**
+ * v2.16.0 T-3064：侧边栏 5 视图任务数量
+ *
+ * 对应后端 [TaskViewCounts](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/task.rs) 与
+ * IPC `task_count_by_view` / RESTful `GET /api/v1/tasks/counts` / MCP `count_tasks`。
+ *
+ * - `all`    全部未完成任务数（active 类：doing/short_term/long_term）
+ * - `today`  今天到期的未完成任务数（本地时区）
+ * - `week`   本周（周一到周日）到期的未完成任务数（本地时区）
+ * - `inbox`  收件箱中未完成任务数
+ * - `doing`  状态为「进行中」的任务数
+ */
+export interface TaskViewCounts {
+  all: number;
+  today: number;
+  week: number;
+  inbox: number;
+  doing: number;
+}

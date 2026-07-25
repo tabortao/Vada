@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import {
   formatDate,
+  formatReminderTime,
   isOverdue,
   PRIORITY_LABELS,
 } from "@/lib/format";
@@ -221,7 +222,8 @@ export function TaskItem({
                   {formatDate(task.due_date)}
                 </span>
               )}
-              {/* v2.15.0 T-3062：闹钟图标（任务有提醒时显示；点击打开 ReminderDialog 查看/修改） */}
+              {/* v2.15.0 T-3062：闹钟图标（任务有提醒时显示；点击打开 ReminderDialog 查看/修改）
+                  v2.16.0 T-3063：当天提醒仅显示 HH:mm，非当天显示 MM-DD HH:mm */}
               {reminder && (
                 <button
                   type="button"
@@ -236,7 +238,7 @@ export function TaskItem({
                 >
                   <Bell className="h-3 w-3 fill-current" />
                   <span className="text-[10px] font-medium">
-                    {formatDate(reminder.remind_at)}
+                    {formatReminderTime(reminder.remind_at)}
                   </span>
                 </button>
               )}

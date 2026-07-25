@@ -71,6 +71,8 @@ pub async fn build_router(state: ApiState) -> Router {
         .route("/api/v1/tasks/:id/status", patch(tasks::set_status))
         .route("/api/v1/tasks/:id/complete", post(tasks::complete))
         .route("/api/v1/tasks/:id/reopen", post(tasks::reopen))
+        // v2.16.0 T-3064：侧边栏 5 视图任务数量（TasksSecondaryPanel 数量徽章）
+        .route("/api/v1/tasks/counts", get(tasks::counts))
         // 标签
         .route("/api/v1/tags", get(tags::list).post(tags::create))
         .route(

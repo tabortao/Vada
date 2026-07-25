@@ -133,3 +133,30 @@ pub struct TaskFilter {
     #[serde(default)]
     pub due_after: Option<String>,
 }
+
+/// v2.16.0 T-3064：侧边栏 5 视图任务数量统计
+///
+/// 用途：TasksSecondaryPanel 显示 5 个视图（全部任务 / 今天 / 本周 / 收件箱 / 进行中）的
+/// 任务数量徽章。一次查询返回所有数量，避免前端 5 次 N+1 轮询。
+///
+/// 状态过滤策略：
+/// - **all / today / week / inbox**：仅统计**未完成**任务（active 类：doing / short_term / long_term）
+/// - **doing**：仅统计 `status = "doing"`（不分是否完成，与"进行中"语义对齐）
+///
+/// 日期过滤策略（v2.16.0 T-3064）：
+/// - **今天 / 本周**：按**本地时区**计算（`chrono::Local`），与 UI 顶部日期一致
+/// - due_date 提取用 `substr(due_date, 1, 10)`：兼容 `2026-07-25T14:44`（本地）
+///   与 `2026-07-25T06:44:00Z`（UTC）两种格式的字符串头 10 位
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskViewCounts {
+    /// 全部未完成任务数
+    pub all: i64,
+    /// 今天到期的未完成任务数（本地时区）
+    pub today: i64,
+    /// 本周（周一到周日）到期的未完成任务数（本地时区）
+    pub week: i64,
+    /// 收件箱中未完成任务数
+    pub inbox: i64,
+    /// 状态为「进行中」的任务数（doing）
+    pub doing: i64,
+}

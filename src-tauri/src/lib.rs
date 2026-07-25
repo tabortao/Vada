@@ -426,6 +426,8 @@ pub fn run() {
             commands::task::task_set_status,
             commands::task::task_delete,
             commands::task::task_move,
+            // v2.16.0 T-3064：侧边栏 5 视图任务数量
+            commands::task::task_count_by_view,
             commands::tag::tag_list,
             commands::tag::tag_create,
             commands::tag::tag_update,

@@ -4706,5 +4706,92 @@ McpSection (设置 → MCP 工具 v2.13.0)
 
 ---
 
+### 阶段 33：任务时间字段全面升级 + 准点提醒语义重定义 + 侧边栏任务数量（v2.16.0 / T-3066~T-3069）
+
+> **用户反馈 4 项核心需求**（v2.15.0 准点提醒联动的延续与完善）：
+> 1. **任务开始时间 = 任务中的时间**；截止时间未说明就是空；准点提醒 = 开始时间
+> 2. 编辑任务中的开始/截止/提醒时间可点击**日历图标**从日历中选择（替代 datetime-local）
+> 3. **当天提醒**不显示日期，仅显示"几点几分"（如 `08:00`）；非当天显示 `MM-DD HH:mm`
+> 4. 侧边栏**全部任务 / 今天 / 本周 / 收件箱 / 进行中** 5 个视图都显示任务数量
+>
+> **MCP / CLI / API 对应调整**（MCP 客户端写"创建任务：明天早上8点去跑步" → 任务开始时间 = 明天 08:00 → 自动在明天 08:00 提醒）
+
+- **状态**：✅ 完成（2026-07-25）
+- **工时**：~180 min
+- **决策依据**：[`docs/ChangeLog.md [2.16.0]`](./ChangeLog.md) 完整记录
+- **设计文档**：本段 + D-124 决策记录
+
+#### 任务清单
+
+- [x] **T-3066**（需求 1：开始时间作为准点提醒的基准）
+  - [task_service.rs](../src-tauri/src/services/task_service.rs) `maybe_create_default_reminder(due)` → `maybe_create_default_reminder(start)`
+  - 触发条件：`started_at` 存在 + 当前无 reminder
+  - `create` / `update` 方法用 `input.started_at.clone()` 避免所有权冲突
+  - [ai/tools/task.rs](../src-tauri/src/ai/tools/task.rs) `create_task` 工具描述更新
+  - [cli/commands/task.rs](../src-tauri/src/cli/commands/task.rs) `task create --help` 强调 `--start`
+- [x] **T-3067**（需求 2：DateTimePicker 组件）
+  - **新增** [DateTimePicker.tsx](../src/components/ui/DateTimePicker.tsx) — 320+ 行
+  - 触发器：日历图标 + 当前值 + X 清除
+  - Popover：日历网格 + 时分下拉 + 快捷按钮
+  - 跨时区安全：输出 `YYYY-MM-DDTHH:mm` 字符串
+  - [TaskFormDialog.tsx](../src/components/features/tasks/TaskFormDialog.tsx) 集成：3 个时间字段全部从 datetime-local 升级
+  - `handleStartedAtChange` 自动建议 `remind_at = started_at`（编辑模式 + 无 reminder + remindAt 为空时）
+- [x] **T-3068**（需求 3：当天提醒仅显示时分）
+  - [format.ts](../src/lib/format.ts) `formatReminderTime` 函数
+  - 当天 → `HH:mm`；同年非今天 → `MM-DD HH:mm`；跨年 → `YYYY-MM-DD HH:mm`
+  - 应用：[TaskItem.tsx](../src/components/features/tasks/TaskItem.tsx) + [KanbanCard.tsx](../src/components/features/tasks/KanbanCard.tsx)
+- [x] **T-3069**（需求 4：侧边栏 5 视图任务数量）
+  - 后端：[task_service.rs](../src-tauri/src/services/task_service.rs) `count_by_view` 方法（5 条独立 SQL）
+  - DTO `TaskViewCounts { all, today, week, inbox, doing }`
+  - IPC `task_count_by_view` + REST `GET /tasks/counts` + CLI `task counts` + MCP `count_tasks`（任务工具 6→7）
+  - 前端：新增 [useTasks.ts](../src/hooks/useTasks.ts) `useTaskCounts` hook
+  - [TasksSecondaryPanel.tsx](../src/components/features/tasks/TasksSecondaryPanel.tsx) 改造 + 5 视图徽标
+
+#### 测试
+
+- [x] **T-3069.1**（TaskFormDialog 测试重写）：v2.15.0 的 4 个旧用例替换为 v2.16.0 的 4 个新用例
+  - 1. 编辑模式 started_at → 自动建议 remind_at
+  - 2. 用户先设 remind_at，再设 started_at → remind_at 不被覆盖
+  - 3. due_date 改动不触发 remind_at 自动建议（新增）
+  - 4. 提交时 setReminder / removeReminder 3 个场景
+  - **关键测试基础设施**：`pickDateTime` 工具函数（`fireEvent.change` 在 hidden input 上不工作 → 改用 `userEvent` + 真实 UI 交互）
+- [x] **T-3069.2**（后端测试）：`count_by_view` 单元测试 5 个场景（`task_service.rs`）
+
+#### 总验证
+
+- [x] **T-3069.x**（全量验证）：`pnpm tsc -b`（✅ 0 error） + `pnpm test:run`（✅ **1245/1245**） + `cargo check`（✅ 0 警告） + `cargo test --lib`（✅ **439/439**） + `pnpm build`（✅）
+
+#### 文档同步
+
+- [x] **T-3069.a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.15.0 → 2.16.0`
+- [x] **T-3069.b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.16.0]` 段
+- [x] **T-3069.c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 33」（本段）
+- [x] **T-3069.d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-124 + §九 v2.16.0 里程碑
+
+#### 设计要点
+
+- **D-124 — 准点提醒联动从 due_date 改为 started_at**
+  - 语义：`remind_at == started_at`（准点提醒）
+  - 理由：用户原话"带有明确时间的任务，任务开始时间为任务中的时间"
+  - fail-soft：reminder 失败不阻塞主流程
+- **D-124.1 — DateTimePicker 取代 datetime-local**
+  - 跨浏览器一致性 + 可扩展（如未来加时区选择）
+  - 测试需走真实 UI 交互（hidden input 限制）
+- **D-124.2 — 侧边栏 5 条独立 SQL**
+  - 可读性 + 易于单独优化
+  - 复用 v2.15.0 的 active 类过滤
+  - 前端 5s 轮询（与项目/任务数据同频）
+
+#### 兼容性
+
+- **完全向后兼容**（MINOR 版本）
+- `started_at` 字段在 v2.6.x 已存在；本版本仅调整其与 reminder 的联动语义
+- `count_by_view` 是新方法，不影响既有 API
+- `count_tasks` 是新 MCP 工具，不影响既有工具
+- 无 schema / DB 变更
+- 无破坏性 API / IPC / CLI 变更
+
+---
+
 **文件位置**：`docs/TASKS.md`
 **同步规则**：每完成 1 个任务 → 更新本文件 + `docs/ChangeLog.md`

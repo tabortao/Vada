@@ -4,6 +4,10 @@
  * - 5 个视图项：全部任务 / 今天 / 收件箱 / 本周 / 进行中
  * - 标签分组：一级 + 二级（树形）；右侧 + 全局新建一级
  * - 选中态：?view=xxx 或 ?tag=<id>
+ *
+ * v2.16.0 T-3064：5 个视图均显示任务数量徽章（来自后端 task_count_by_view）
+ * - 5 个数量一次查询，避免 N+1
+ * - 5s 轮询 + invalidate on task mutation
  */
 
 import { useState } from "react";
@@ -13,16 +17,17 @@ import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
 import { INBOX_COLOR } from "@/lib/projectColors";
 import { useTagTree } from "@/hooks/useTags";
+import { useTaskCounts } from "@/hooks/useTasks";
 import { TagTreeItem } from "@/components/features/tasks/TagTreeItem";
 import { TagManageDialog } from "@/components/features/tags/TagManageDialog";
 import type { TagNode } from "@/lib/tags";
 
-const items: { key: TaskViewKey; label: string; icon: typeof ListTodo }[] = [
-  { key: "all", label: "全部任务", icon: ListTodo },
-  { key: "today", label: "今天", icon: CalendarIcon },
-  { key: "inbox", label: "收件箱", icon: Inbox },
-  { key: "week", label: "本周", icon: CalendarDays },
-  { key: "doing", label: "进行中", icon: PlayCircle },
+const items: { key: TaskViewKey; label: string; icon: typeof ListTodo; countKey: "all" | "today" | "inbox" | "week" | "doing" }[] = [
+  { key: "all", label: "全部任务", icon: ListTodo, countKey: "all" },
+  { key: "today", label: "今天", icon: CalendarIcon, countKey: "today" },
+  { key: "inbox", label: "收件箱", icon: Inbox, countKey: "inbox" },
+  { key: "week", label: "本周", icon: CalendarDays, countKey: "week" },
+  { key: "doing", label: "进行中", icon: PlayCircle, countKey: "doing" },
 ];
 
 export function TasksSecondaryPanel() {
@@ -39,6 +44,9 @@ export function TasksSecondaryPanel() {
   // 标签数据
   const { data: tree = [] } = useTagTree();
 
+  // v2.16.0 T-3064：5 视图任务数量（IPC task_count_by_view）
+  const { data: counts } = useTaskCounts();
+
   // 对话框状态
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTag, setEditingTag] = useState<TagNode | null>(null);
@@ -53,6 +61,8 @@ export function TasksSecondaryPanel() {
         {/* ===== 视图项 ===== */}
         {items.map((it) => {
           const Icon = it.icon;
+          // v2.16.0 T-3064：从 counts 取该视图数量
+          const count = counts?.[it.countKey] ?? 0;
           return (
             <button
               key={it.key}
@@ -63,10 +73,24 @@ export function TasksSecondaryPanel() {
               )}
             >
               <Icon className="h-4 w-4" />
-              {it.label}
+              <span className="flex-1 text-left">{it.label}</span>
+              {/* v2.16.0 T-3064：数量徽章（0 时隐藏，避免噪音） */}
+              {count > 0 && (
+                <span
+                  className={cn(
+                    "ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-medium tabular-nums",
+                    view === it.key
+                      ? "bg-primary/20 text-primary"
+                      : "bg-secondary text-muted-foreground",
+                  )}
+                  data-testid={`view-count-${it.key}`}
+                >
+                  {count}
+                </span>
+              )}
               {it.key === "inbox" && (
                 <span
-                  className="ml-auto h-2 w-2 flex-shrink-0 rounded-full"
+                  className="h-2 w-2 flex-shrink-0 rounded-full"
                   style={{ backgroundColor: INBOX_COLOR, border: "1px solid rgba(0,0,0,0.08)" }}
                   aria-label="收件箱颜色"
                 />

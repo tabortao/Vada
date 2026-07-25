@@ -20,7 +20,7 @@ use tauri::Emitter;
 use crate::api::error::ApiError;
 use crate::api::extractor::ApiJson;
 use crate::api::state::ApiState;
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate};
+use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
 use crate::services::task_service::TaskService;
 
 #[derive(Debug, Deserialize, Default)]
@@ -144,4 +144,15 @@ pub async fn reopen(
     let t = svc.complete(&id, false).await?;
     let _ = state.app.emit("task:updated", &t);
     Ok(Json(t))
+}
+
+/// v2.16.0 T-3064：侧边栏 5 视图任务数量
+///
+/// `GET /api/v1/tasks/counts` → `{all, today, week, inbox, doing}`
+///
+/// 与 IPC `task_count_by_view` 复用 service::count_by_view。
+pub async fn counts(State(state): State<ApiState>) -> Result<Json<TaskViewCounts>, ApiError> {
+    let svc = TaskService::new(state.sea.clone());
+    let c = svc.count_by_view().await?;
+    Ok(Json(c))
 }

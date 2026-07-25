@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
@@ -287,10 +287,70 @@ describe("TaskFormDialog（v2.6.23 T-1078.3 标签编辑）", () => {
 });
 
 // =============================================================================
-// v2.15.0 T-3060：编辑任务中可设置提醒时间
+// v2.15.0 T-3060 / v2.16.0 T-3064：编辑任务中可设置提醒时间
 // =============================================================================
+//
+// v2.16.0 T-3064 行为变更（用户要求）：
+// - 自动建议源头从 due_date 改为 started_at（任务开始时间为准点提醒时间）
+// - DateTimePicker 是 Popover + 隐藏 input 组合；fireEvent.change 在 hidden input 上
+//   不会触发 React onChange（React value tracker 不识别），需走真实 UI 交互
+//
+// 测试策略：
+// - 设置时间：点击 trigger → 点击日期 → 设置时分 → 点击「确定」
+// - 清除时间：点击 trigger 上的 X 按钮（-clear testid）
 
-describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
+/**
+ * 工具：通过 DateTimePicker 真实 UI 设置时间
+ * - 自动定位日历月份（向前/向后翻页直到包含目标月）
+ * - 默认视图月=今天；2026-07 需向后翻一页（6月→7月）
+ */
+async function pickDateTime(
+  user: ReturnType<typeof userEvent.setup>,
+  testId: string,
+  opts: { year: number; month: number; day: number; hour: number; minute: number },
+) {
+  // 1. 打开 popover
+  await user.click(screen.getByTestId(`${testId}-trigger`));
+  // 2. 定位月份：默认显示「今天」所在月，必要时翻页
+  const expectedLabel = `${opts.year} 年 ${MONTH_LABELS[opts.month - 1]}`;
+  // 最多翻 12 次（一年）
+  for (let i = 0; i < 13; i++) {
+    const popover = screen.queryByTestId(`${testId}-popover`);
+    if (!popover) break;
+    const labelEl = Array.from(popover.querySelectorAll("span")).find(
+      (s) => s.textContent?.includes("年") && s.textContent?.includes("月"),
+    );
+    if (labelEl?.textContent === expectedLabel) break;
+    const now = new Date();
+    const isFuture =
+      opts.year > now.getFullYear() ||
+      (opts.year === now.getFullYear() && opts.month - 1 > now.getMonth());
+    await user.click(
+      screen.getByLabelText(isFuture ? "下个月" : "上个月"),
+    );
+  }
+  // 3. 选日期
+  await user.click(screen.getByTestId(`${testId}-day-${opts.day}`));
+  // 4. 设时分
+  await user.selectOptions(
+    screen.getByTestId(`${testId}-hour`),
+    String(opts.hour),
+  );
+  await user.selectOptions(
+    screen.getByTestId(`${testId}-minute`),
+    String(opts.minute),
+  );
+  // 5. 确定
+  await user.click(screen.getByTestId(`${testId}-confirm`));
+}
+
+/** 月份中文标签（与 DateTimePicker 一致） */
+const MONTH_LABELS = [
+  "一月", "二月", "三月", "四月", "五月", "六月",
+  "七月", "八月", "九月", "十月", "十一月", "十二月",
+];
+
+describe("TaskFormDialog（v2.15.0 T-3060 / v2.16.0 T-3064 提醒时间字段）", () => {
   beforeEach(() => {
     mockUseReminder.mockReturnValue({ data: undefined });
     mockSetReminder.mutateAsync.mockReset();
@@ -327,9 +387,11 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
       { wrapper: createWrapper() },
     );
 
-    const remindInput = await screen.findByTestId("task-form-remind-at");
-    // 2026-07-25T08:00 本地（toLocalDateTimeInputValue 转换后）非空
-    expect((remindInput as HTMLInputElement).value).not.toBe("");
+    // 等到预填完成
+    await waitFor(() => {
+      const trigger = screen.getByTestId("task-form-remind-at-trigger");
+      expect(trigger.getAttribute("data-value")).not.toBe("");
+    });
   });
 
   it("编辑模式 + 无 reminder → remind_at 字段为空", () => {
@@ -346,8 +408,8 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
       { wrapper: createWrapper() },
     );
 
-    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
-    expect(remindInput.value).toBe("");
+    const trigger = screen.getByTestId("task-form-remind-at-trigger");
+    expect(trigger.getAttribute("data-value")).toBe("");
   });
 
   it("新建模式：remind_at 字段默认空", () => {
@@ -362,11 +424,11 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
       { wrapper: createWrapper() },
     );
 
-    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
-    expect(remindInput.value).toBe("");
+    const trigger = screen.getByTestId("task-form-remind-at-trigger");
+    expect(trigger.getAttribute("data-value")).toBe("");
   });
 
-  it("编辑模式修改 due_date → 自动建议 remind_at = due_date（仅当 remind_at 为空）", async () => {
+  it("v2.16.0 T-3064：编辑模式修改 started_at → 自动建议 remind_at = started_at（仅当 remind_at 为空）", async () => {
     const user = userEvent.setup();
     mockUseReminder.mockReturnValue({ data: null }); // 无 reminder
 
@@ -381,24 +443,26 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
       { wrapper: createWrapper() },
     );
 
-    const dueInput = screen.getByTestId("task-form-due-date") as HTMLInputElement;
-    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
-
+    const remindTrigger = screen.getByTestId("task-form-remind-at-trigger");
     // 初始 remind_at 为空
-    expect(remindInput.value).toBe("");
+    expect(remindTrigger.getAttribute("data-value")).toBe("");
 
-    // 设置 due_date
-    await user.type(dueInput, "2026-07-25T08:00");
-    // 触发 blur 让 onChange 完成
-    fireEvent.blur(dueInput);
+    // 通过 UI 设置 started_at = 2026-07-25 08:00
+    await pickDateTime(user, "task-form-started-at", {
+      year: 2026,
+      month: 7,
+      day: 25,
+      hour: 8,
+      minute: 0,
+    });
 
-    // remind_at 自动填充为 due_date
+    // remind_at 自动填充为 started_at
     await waitFor(() => {
-      expect(remindInput.value).toBe("2026-07-25T08:00");
+      expect(remindTrigger.getAttribute("data-value")).toBe("2026-07-25T08:00");
     });
   });
 
-  it("编辑模式用户先设 remind_at，再设 due_date → remind_at 不被覆盖", async () => {
+  it("v2.16.0 T-3064：编辑模式用户先设 remind_at，再设 started_at → remind_at 不被覆盖", async () => {
     const user = userEvent.setup();
     mockUseReminder.mockReturnValue({ data: null });
 
@@ -413,18 +477,60 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
       { wrapper: createWrapper() },
     );
 
-    const dueInput = screen.getByTestId("task-form-due-date") as HTMLInputElement;
-    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
+    const remindTrigger = screen.getByTestId("task-form-remind-at-trigger");
 
-    // 用户先设 remind_at
-    fireEvent.change(remindInput, { target: { value: "2026-07-24T07:30" } });
-    expect(remindInput.value).toBe("2026-07-24T07:30");
+    // 用户先设 remind_at = 2026-07-24 07:30
+    await pickDateTime(user, "task-form-remind-at", {
+      year: 2026,
+      month: 7,
+      day: 24,
+      hour: 7,
+      minute: 30,
+    });
+    expect(remindTrigger.getAttribute("data-value")).toBe("2026-07-24T07:30");
 
-    // 再设 due_date
-    fireEvent.change(dueInput, { target: { value: "2026-07-25T08:00" } });
+    // 再设 started_at = 2026-07-25 08:00
+    await pickDateTime(user, "task-form-started-at", {
+      year: 2026,
+      month: 7,
+      day: 25,
+      hour: 8,
+      minute: 0,
+    });
 
     // remind_at 保持不变
-    expect(remindInput.value).toBe("2026-07-24T07:30");
+    expect(remindTrigger.getAttribute("data-value")).toBe("2026-07-24T07:30");
+  });
+
+  it("v2.16.0 T-3064：编辑模式修改 due_date 不会触发 remind_at 自动建议", async () => {
+    const user = userEvent.setup();
+    mockUseReminder.mockReturnValue({ data: null });
+
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const remindTrigger = screen.getByTestId("task-form-remind-at-trigger");
+    expect(remindTrigger.getAttribute("data-value")).toBe("");
+
+    // 设 due_date（不应该联动 remind_at）
+    await pickDateTime(user, "task-form-due-date", {
+      year: 2026,
+      month: 7,
+      day: 25,
+      hour: 8,
+      minute: 0,
+    });
+
+    // remind_at 仍然为空（due_date 改动不触发）
+    expect(remindTrigger.getAttribute("data-value")).toBe("");
   });
 
   it("提交时：remind_at 有值 + 任务保存成功 → setReminder 被调用", async () => {
@@ -447,11 +553,22 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
     const titleInput = screen.getByPlaceholderText("任务标题");
     await user.type(titleInput, "明天跑步");
 
-    // 设 due_date 和 remind_at
-    const dueInput = screen.getByTestId("task-form-due-date") as HTMLInputElement;
-    const remindInput = screen.getByTestId("task-form-remind-at") as HTMLInputElement;
-    fireEvent.change(dueInput, { target: { value: "2026-07-25T08:00" } });
-    fireEvent.change(remindInput, { target: { value: "2026-07-25T08:00" } });
+    // 设置 started_at（也会自动建议 remind_at，但这是新建模式，不触发）
+    await pickDateTime(user, "task-form-started-at", {
+      year: 2026,
+      month: 7,
+      day: 25,
+      hour: 8,
+      minute: 0,
+    });
+    // 显式设置 remind_at（覆盖自动建议或留空）
+    await pickDateTime(user, "task-form-remind-at", {
+      year: 2026,
+      month: 7,
+      day: 25,
+      hour: 8,
+      minute: 0,
+    });
 
     // 提交
     const submitBtn = screen.getByRole("button", { name: "创建" });
@@ -497,14 +614,14 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
     );
 
     // 等待 useReminder 预填 remind_at
-    const remindInput = await screen.findByTestId("task-form-remind-at") as HTMLInputElement;
+    const remindTrigger = await screen.findByTestId("task-form-remind-at-trigger");
     await waitFor(() => {
-      expect(remindInput.value).not.toBe("");
+      expect(remindTrigger.getAttribute("data-value")).not.toBe("");
     });
 
-    // 用户清空 remind_at 字段
-    fireEvent.change(remindInput, { target: { value: "" } });
-    expect(remindInput.value).toBe("");
+    // 用户点击 trigger 上的清除按钮
+    await user.click(screen.getByTestId("task-form-remind-at-clear"));
+    expect(remindTrigger.getAttribute("data-value")).toBe("");
 
     // 提交
     const submitBtn = screen.getByRole("button", { name: "保存" });
@@ -546,9 +663,9 @@ describe("TaskFormDialog（v2.15.0 T-3060 提醒时间字段）", () => {
     );
 
     // 等到 remind_at 预填完成
-    const remindInput = await screen.findByTestId("task-form-remind-at") as HTMLInputElement;
+    const remindTrigger = await screen.findByTestId("task-form-remind-at-trigger");
     await waitFor(() => {
-      expect(remindInput.value).not.toBe("");
+      expect(remindTrigger.getAttribute("data-value")).not.toBe("");
     });
 
     // 提交（不修改任何字段）

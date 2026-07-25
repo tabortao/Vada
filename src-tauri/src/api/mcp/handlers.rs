@@ -373,11 +373,11 @@ mod tests {
     #[test]
     fn tools_list_returns_18_tools() {
         // v2.13.3 / T-3033-fix3：新增 get_current_time 后总数 17 → 18
-        // （6 项目 + 6 任务 + 5 备注 + 1 时间）
+        // （6 项目 + 7 任务 + 5 备注 + 1 时间）
         let v = tools_list().expect("ok");
         let arr = v["tools"].as_array().expect("array");
         assert_eq!(arr.len(), ToolRegistry::default().all().len());
-        assert_eq!(arr.len(), 18, "应有 18 个工具（6 项目 + 6 任务 + 5 备注 + 1 时间）");
+        assert_eq!(arr.len(), 19, "应有 19 个工具（6 项目 + 7 任务 + 5 备注 + 1 时间）");
 
         // 第一个工具字段完整性
         let first = &arr[0];

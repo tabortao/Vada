@@ -161,11 +161,12 @@ mod tests {
     }
 
     #[test]
-    fn expected_tool_count_is_18() {
+    fn expected_tool_count_is_19() {
         // v2.13.3 / T-3033-fix3：新增 get_current_time 后总数 17 → 18
-        // （6 项目 + 6 任务 + 5 备注 + 1 时间）
+        // v2.16.0 / T-3064：新增 count_tasks 后总数 18 → 19
+        // （6 项目 + 7 任务 + 5 备注 + 1 时间）
         let reg = ToolRegistry::default();
-        assert_eq!(reg.all().len(), 18, "应有 18 个工具");
+        assert_eq!(reg.all().len(), 19, "应有 19 个工具");
     }
 
     #[test]

@@ -3,20 +3,25 @@
 //! ## 命令
 //! - `vada task list [--project <id>] [--status <s>] [--priority <0-3>] [--tag <id>] [--inbox] [--search <text>]`
 //! - `vada task get <id>`
-//! - `vada task create --title <t> [--project <id>] [--priority <0-3>] [--due <iso>] [--description <d>] [--tag <id,id,...>] [--inbox] [--started-at <iso>] [--estimate <min>]`
-//! - `vada task update <id> [--title] [--project] [--priority] [--due] [--description] [--estimate] [--started-at] [--tag]`
+//! - `vada task create --title <t> [--project <id>] [--priority <0-3>] [--started-at <iso>] [--due <iso>] [--description <d>] [--tag <id,id,...>] [--inbox] [--estimate <min>]`
+//! - `vada task update <id> [--title] [--project] [--priority] [--started-at] [--due] [--description] [--estimate] [--tag]`
 //! - `vada task complete <id>`
 //! - `vada task reopen <id>`
 //! - `vada task delete <id> [--yes]`
 //! - `vada task set-status <id> <status>`
 //! - `vada task move <id> --project <new_id>` / `vada task move <id> --inbox`（移除项目）
 //!
-//! ## v2.15.0 T-3061 准点提醒联动
-//! - `task create --due <iso>` 时，服务端**自动**以 `<iso>` 作为 `remind_at` 创建准点提醒
-//!   - 例：`vada task create --title "明天 8 点去跑步" --due 2026-07-25T08:00:00+08:00`
+//! ## v2.16.0 T-3061-fix 准点提醒联动（联动字段变更）
+//! - `task create --started-at <iso>` 时，服务端**自动**以 `<iso>` 作为 `remind_at` 创建准点提醒
+//!   - 例：`vada task create --title "明天 8 点去跑步" --started-at 2026-07-25T08:00:00+08:00`
 //!     → 创建任务 + 自动在 2026-07-25 08:00 提醒
 //! - 任务已有提醒时**不覆盖**（用户显式管理优先）
-//! - `task update --due` 同样支持（仅"首次设置"时自动建，已有的不动）
+//! - `task update --started-at` 同样支持（仅"首次设置"时自动建，已有的不动）
+//!
+//! ## v2.16.0 时间字段语义（关键变更）
+//! - **`started_at`**：任务的**开始时间**。用户说「明天早上 8 点」应填这里
+//! - **`due_date`**：任务的**截止时间**。用户**未说明时不要瞎猜**，传 null 即可
+//! - v2.15.0 之前准点提醒联动 `due_date`；v2.16.0 改为联动 `started_at`（用户语义：「明确时间」= 开始时间）
 
 use std::sync::Arc;
 
@@ -26,7 +31,7 @@ use sea_orm::DatabaseConnection;
 
 use crate::cli::error::CliError;
 use crate::cli::output::Output;
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate};
+use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
 use crate::services::task_service::TaskService;
 
 /// task 子命令动作
@@ -66,6 +71,8 @@ pub enum TaskAction {
         #[arg(long, conflicts_with = "project")]
         inbox: bool,
     },
+    /// v2.16.0 T-3064：侧边栏 5 视图任务数量（all/today/week/inbox/doing）
+    Counts,
 }
 
 /// task list 参数
@@ -151,6 +158,7 @@ pub async fn execute(
         TaskAction::Move { id, project, inbox } => {
             cmd_move(&svc, output, &id, project, inbox).await
         }
+        TaskAction::Counts => cmd_counts(&svc, output).await,
     }
 }
 
@@ -319,6 +327,31 @@ async fn cmd_move(
         ));
     }
     Ok(())
+}
+
+/// v2.16.0 T-3064：5 视图任务数量
+async fn cmd_counts(svc: &TaskService, output: &Output) -> Result<()> {
+    let c = svc.count_by_view().await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&c);
+    } else {
+        print_counts_table(output, &c);
+    }
+    Ok(())
+}
+
+/// 打印 5 视图数量（人类可读 key-value）
+#[allow(dead_code, unused_variables)] // output 仅为了与其它 print_*_table 函数签名对齐（保持一致扩展性）
+fn print_counts_table(output: &Output, c: &TaskViewCounts) {
+    use comfy_table::{Row, Table};
+    let mut table = Table::new();
+    table.set_header(vec!["视图", "数量"]);
+    table.add_row(Row::from(vec!["全部任务", c.all.to_string().as_str()]));
+    table.add_row(Row::from(vec!["今天", c.today.to_string().as_str()]));
+    table.add_row(Row::from(vec!["本周", c.week.to_string().as_str()]));
+    table.add_row(Row::from(vec!["收件箱", c.inbox.to_string().as_str()]));
+    table.add_row(Row::from(vec!["进行中", c.doing.to_string().as_str()]));
+    println!("{table}");
 }
 
 /// 打印任务列表（表格）

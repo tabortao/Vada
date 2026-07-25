@@ -65,6 +65,38 @@ export function isToday(due: string | null | undefined): boolean {
   );
 }
 
+/**
+ * v2.16.0 T-3063：reminder 时间显示
+ *
+ * 规则（用户语义）：
+ * - **当天**的提醒：只显示 `HH:mm`（如 `08:00`）—— 列表 / 看板一眼能看清单
+ * - **非当天**：显示 `MM-DD HH:mm`（如 `07-26 08:00`）—— 区分哪天
+ * - **今年** vs **跨年**：`MM-DD` 仍可读，跨年自动补上年份（防御性，正常不会跨年）
+ *
+ * @param iso ISO-8601 字符串（任意时区）；null/无效返回 "—"
+ */
+export function formatReminderTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+
+  const now = new Date();
+  const sameYear = d.getFullYear() === now.getFullYear();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+  if (sameDay) return hhmm;
+  if (sameYear) {
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
+  }
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
+}
+
 export function todayLocalDate(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

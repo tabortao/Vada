@@ -22,7 +22,7 @@ import { useState, useCallback } from "react";
 import { Bell, Check, Tag as TagIcon } from "lucide-react";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
-import { PRIORITY_LABELS, formatDate } from "@/lib/format";
+import { PRIORITY_LABELS, formatDate, formatReminderTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
 import { isOverdue, isToday } from "@/lib/format";
@@ -213,7 +213,8 @@ export function KanbanCard({
             />
           </div>
 
-          {/* v2.15.0 T-3062：闹钟图标（任务有提醒时显示；点击打开 ReminderDialog） */}
+          {/* v2.15.0 T-3062：闹钟图标（任务有提醒时显示；点击打开 ReminderDialog）
+              v2.16.0 T-3063：当天提醒仅显示 HH:mm，非当天显示 MM-DD HH:mm */}
           {reminder && (
             <button
               type="button"
@@ -228,7 +229,7 @@ export function KanbanCard({
             >
               <Bell className="h-3 w-3 fill-current" />
               <span className="text-[10px] font-medium">
-                {formatDate(reminder.remind_at)}
+                {formatReminderTime(reminder.remind_at)}
               </span>
             </button>
           )}

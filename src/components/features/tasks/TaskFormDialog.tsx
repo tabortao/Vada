@@ -19,6 +19,7 @@ import {
   SelectItem,
 } from "@/components/ui/select";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
 import { TagSuggestPopover } from "@/components/features/tasks/TagSuggestPopover";
@@ -51,12 +52,13 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
   const [description, setDescription] = useState("");
   const [projectId, setProjectId] = useState<string>("");
   const [priority, setPriority] = useState<number>(2);
-  const [dueDate, setDueDate] = useState<string>("");
-  // 开始时间：空字符串表示"用创建时间"（后端默认），用户可自定义
-  const [startedAt, setStartedAt] = useState<string>("");
+  // v2.16.0 T-3062：3 个时间字段改为 string | null（DateTimePicker 清空时传 null）
+  const [dueDate, setDueDate] = useState<string | null>("");
+  // 开始时间：null 表示"用创建时间"（后端默认），用户可自定义
+  const [startedAt, setStartedAt] = useState<string | null>("");
   // v2.15.0 T-3060：提醒时间字段（编辑模式从 useReminder 加载；新建模式默认空）
   // 设置后随 onSubmit 一起保存（先 saveTask 拿到 task.id，再 setReminder / removeReminder）
-  const [remindAt, setRemindAt] = useState<string>("");
+  const [remindAt, setRemindAt] = useState<string | null>("");
   // v2.6.20：状态下拉改为动态字典；新建时 fallback 到 short_term（后端默认）
   const statusOptions = useTaskStatusOptions();
   const { data: statuses = [] } = useTaskStatuses();
@@ -106,7 +108,7 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
 
   // v2.15.0 T-3060：编辑模式打开 / 切换任务时，从 useReminder 加载 remind_at
   // 记录**原始本地时间字符串**（与 remindAt 状态同格式），用于提交时判定「用户是否修改」
-  const [originalRemindAt, setOriginalRemindAt] = useState<string>("");
+  const [originalRemindAt, setOriginalRemindAt] = useState<string | null>("");
   useEffect(() => {
     if (!task) {
       setRemindAt("");
@@ -125,18 +127,19 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
     }
   }, [task, existingReminder]);
 
-  // v2.15.0 T-3060：编辑模式下修改 due_date 时，若 remind_at 为空则自动建议 = due_date
+  // v2.16.0 T-3064：编辑模式下修改 started_at 时，若 remind_at 为空则自动建议 = started_at
   // 已有 reminder 时不覆盖（用户可能故意设了不同时间）
-  // 仅首次设值时建议（用 ref 跟踪 remindAt 是否被用户手动修改过）
-  // 简化：直接用 remindAt === "" 判定 — 新建模式下也是空，会触发建议
-  // 但新建模式 remindAt 独立控制更好；这里只对编辑模式生效
+  // 仅对编辑模式生效（新建模式 remindAt 独立控制，不在 started_at 联动）
 
-  const handleDueDateChange = (value: string) => {
-    setDueDate(value);
-    // v2.15.0 T-3060：仅在「编辑模式 + 无 reminder + remindAt 为空」时建议
-    if (task && !existingReminder && remindAt === "" && value) {
+  const handleStartedAtChange = (value: string | null) => {
+    setStartedAt(value);
+    if (task && !existingReminder && !remindAt && value) {
       setRemindAt(value);
     }
+  };
+
+  const handleDueDateChange = (value: string | null) => {
+    setDueDate(value);
   };
 
   const submit = async () => {
@@ -265,22 +268,26 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label className="mb-1.5 block">开始时间</Label>
-              <Input
-                type="datetime-local"
+              {/* v2.16.0 T-3062：点击日历图标弹窗选择（替代 datetime-local） */}
+              {/* v2.16.0 T-3064：编辑模式下，开始时间变动会自动建议提醒时间 */}
+              <DateTimePicker
                 value={startedAt}
-                onChange={(e) => setStartedAt(e.target.value)}
+                onChange={handleStartedAtChange}
+                placeholder="留空则用创建时间"
+                testId="task-form-started-at"
               />
               <p className="mt-1 text-[10px] text-muted-foreground">
-                留空则用创建时间
+                留空则用创建时间；修改开始时间时若提醒为空会自动建议同步
               </p>
             </div>
             <div>
               <Label className="mb-1.5 block">截止时间</Label>
-              <Input
-                type="datetime-local"
+              {/* v2.16.0 T-3062：同上 */}
+              <DateTimePicker
                 value={dueDate}
-                onChange={(e) => handleDueDateChange(e.target.value)}
-                data-testid="task-form-due-date"
+                onChange={handleDueDateChange}
+                placeholder="留空表示不设置"
+                testId="task-form-due-date"
               />
               <p className="mt-1 text-[10px] text-muted-foreground">
                 留空表示不设置
@@ -294,11 +301,12 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
               <Bell className="h-3.5 w-3.5" />
               提醒时间
             </Label>
-            <Input
-              type="datetime-local"
+            {/* v2.16.0 T-3062：DateTimePicker 替换 datetime-local */}
+            <DateTimePicker
               value={remindAt}
-              onChange={(e) => setRemindAt(e.target.value)}
-              data-testid="task-form-remind-at"
+              onChange={setRemindAt}
+              placeholder="留空表示不提醒"
+              testId="task-form-remind-at"
             />
             <p className="mt-1 text-[10px] text-muted-foreground">
               留空表示不提醒；修改截止时间时若提醒为空会自动建议同步

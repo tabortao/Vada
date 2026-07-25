@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-25（v2.15.0 任务提醒 + 准点提醒联动 + 项目/标签任务数量；详见 D-123）
+> 上次更新：2026-07-25（v2.16.0 时间字段升级 + 准点提醒语义重定义 + 侧边栏任务数量；详见 D-124）
 
 ---
 
@@ -453,6 +453,52 @@ src-tauri/src/
   - CLI [`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) `--help` 文档更新
   - RESTful API：保持现有 `reminder_set` / `reminder_remove` 端点不变（v2.13.4 原则 12：CLI / API 不参与反幻觉）
 
+### D-124：任务时间字段全面升级 + 准点提醒语义重定义 + 侧边栏任务数量（v2.16.0 / T-3066~T-3069）
+
+- **日期**：2026-07-25
+- **场景**：v2.15.0 完成 4 项需求后，用户对部分行为做了**调整与补充**：
+  1. **准点提醒语义重定义**：从 `due_date` 联动改为 `started_at` 联动（"任务开始时间 = 任务中的时间"）
+  2. **时间字段统一交互**：3 个时间字段（开始 / 截止 / 提醒）全部支持点击日历图标弹窗选择
+  3. **提醒时间显示优化**：当天提醒仅显示时分，非当天显示日期
+  4. **侧边栏任务数量**：全部任务 / 今天 / 本周 / 收件箱 / 进行中 5 个视图都显示数量
+- **策略**：
+  - **D-124.1 — 准点提醒源头从 due_date 改为 started_at**
+    - 触发条件：`task.started_at` 存在 + 当前无 reminder → 自动创建 `remind_at = started_at`
+    - 理由：用户原话"带有明确时间的任务，任务开始时间为任务中的时间"
+  - **D-124.2 — DateTimePicker 组件替代 datetime-local**
+    - 触发器：日历图标 + 当前值 + X 清除
+    - Popover：日历网格 + 时分下拉 + 快捷按钮（现在 / 今天 9:00 / 明天 9:00）
+    - 输出格式：`YYYY-MM-DDTHH:mm`（与 v2.6.13 datetime-local 行为一致）
+  - **D-124.3 — 提醒时间显示**
+    - 当天 → `HH:mm`（如 `08:00`）
+    - 同年非今天 → `MM-DD HH:mm`（如 `07-25 08:00`）
+    - 跨年 → `YYYY-MM-DD HH:mm`
+  - **D-124.4 — 侧边栏 5 视图任务数量**
+    - 后端 `count_by_view` 方法：5 条独立 SQL（`all` / `today` / `week` / `inbox` / `doing`）
+    - 复用 v2.15.0 的 `status IN ('doing','short_term','long_term')` active 类过滤
+    - 前端 5s 轮询（与项目/任务数据同频）
+- **理由**：
+  1. 准点提醒源头调整符合用户"任务有具体时间 = 何时开始"的心智模型
+  2. 自定义 DateTimePicker 跨浏览器一致性 + 未来可扩展（时区选择）
+  3. 提醒时间显示优化减少视觉噪音（当天无日期冗余）
+  4. 侧边栏数量让用户对工作负载有更直观的全局感知
+- **替代方案（否决）**：
+  - 保持 due_date 联动 → 与用户新需求不符
+  - 继续用 datetime-local → 浏览器差异大，UX 不一致
+  - 1 条复杂 SQL 查 5 个视图 → 可读性差，难以单独优化
+- **影响**：
+  - **新增** [`src/components/ui/DateTimePicker.tsx`](../src/components/ui/DateTimePicker.tsx)（320+ 行）
+  - [`TaskFormDialog.tsx`](../src/components/features/tasks/TaskFormDialog.tsx) 集成 DateTimePicker + `handleStartedAtChange` 联动逻辑
+  - [`task_service.rs`](../src-tauri/src/services/task_service.rs) `maybe_create_default_reminder(due)` → `maybe_create_default_reminder(start)` + `count_by_view` 方法
+  - [`lib/format.ts`](../src/lib/format.ts) `formatReminderTime` 函数
+  - [`TasksSecondaryPanel.tsx`](../src/components/features/tasks/TasksSecondaryPanel.tsx) 5 视图徽标
+  - [`useTasks.ts`](../src/hooks/useTasks.ts) `useTaskCounts` hook
+  - 4 端同步：IPC `task_count_by_view` + REST `GET /tasks/counts` + CLI `task counts` + MCP `count_tasks`（任务工具 6→7）
+- **MCP / CLI / API 同步**：
+  - MCP [`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs) `create_task` 描述：`started_at` 是准点提醒基准；新增 `count_tasks` 工具
+  - CLI [`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) `--help`：`task create --start` 触发提醒；新增 `task counts` 子命令
+  - RESTful API：新增 `GET /api/v1/tasks/counts` 端点
+
 ---
 
 ## 八、风险与缓解
@@ -584,8 +630,16 @@ src-tauri/src/
   - MCP 工具描述 + CLI `--help` 同步更新
   - **D-123**：准点提醒联动策略 + active 类任务数 + list 单条 SQL
   - 20 个新测试（1244/1244 通过），`cargo test --lib` 438/438，`pnpm tsc -b` 0 错误
+- **M-Reminder-v2（时间字段升级 + 准点提醒语义重定义 + 侧边栏任务数量，W18）**：v2.16.0 完成
+  - 需求 1：**准点提醒源头从 due_date 改为 started_at**（`maybe_create_default_reminder(due)` → `maybe_create_default_reminder(start)`）
+  - 需求 2：**DateTimePicker 组件**（`src/components/ui/DateTimePicker.tsx`，320+ 行，替代 `<input type="datetime-local">`，3 个时间字段统一交互）
+  - 需求 3：**当天提醒仅显示时分**（`formatReminderTime` 函数，当天 → `HH:mm`，非当天 → `MM-DD HH:mm`）
+  - 需求 4：**侧边栏 5 视图任务数量**（`count_by_view` 方法 + `TaskViewCounts` DTO，IPC/API/CLI/MCP 4 端同步；`TasksSecondaryPanel` 徽标）
+  - **D-124**：准点提醒源头改为 started_at + DateTimePicker 替代 + 提醒显示优化 + 侧边栏 5 视图
+  - TaskFormDialog 测试从 4 个旧用例（due_date 联动）重写为 4 个新用例（started_at 联动 + UI 交互）
+  - 1 个新测试（1245/1245 通过），`cargo test --lib` 439/439，`pnpm tsc -b` 0 错误
 
 ---
 
-**计划版本**：v2.15.0（M-Reminder：任务提醒 + 准点提醒联动 + 项目/标签任务数量 + 准点提醒联动策略 D-123）
+**计划版本**：v2.16.0（M-Reminder-v2：时间字段升级 + 准点提醒语义重定义 + 侧边栏任务数量 + 决策 D-124）
 **编制**：皮皮战士 协助 T 先生
