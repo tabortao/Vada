@@ -649,6 +649,33 @@ src-tauri/src/
 
 ---
 
+### D-131：一级标签 task_count 后端聚合 + 任务 mutation 失效 `["tags"]`（v2.18.2 / T-3076）
+
+- **日期**：2026-07-26
+- **场景**：
+  1. 用户原话"一级标签显示的任务数，需要包含该一级标签下所有二级标签的任务数和该一级标签的任务数总和"。当前 [`tag_service.rs::compute_active_task_counts`](../src-tauri/src/services/tag_service.rs) 注释明确"子标签独立统计自身任务数（不聚合到一级）"，与用户期望不符。
+  2. 用户原话"任务设置好标签后，侧边栏分类及标签对应的任务数需要立即刷新修改"。根因：[`useTasks.ts::useUpdateTask`](../src/hooks/useTasks.ts) 的 `onSuccess` 未失效 `["tags"]` queryKey，而侧边栏标签树走的就是 `["tags"]`。
+- **决策**：
+  - **聚合实现位置选后端**（[`tag_service.rs`](../src-tauri/src/services/tag_service.rs)）：
+    - 新增 `aggregate_root_task_counts` 方法：一级标签 `task_count` = 自身 + 所有子标签总和；二级标签保持独立值
+    - 保证 IPC / RESTful API / CLI / MCP 所有调用方一致受益，避免前端单独聚合导致数据不一致
+    - 性能 O(N) 一次遍历，无额外 SQL
+  - **聚合范围保持 active 类语义**（doing / short_term / long_term）：
+    - 不改 `compute_active_task_counts` 的 SQL，仅在其返回的 map 基础上聚合
+    - 已完成/已取消任务不计入（与 v2.15.0 T-3063 语义一致）
+  - **立即刷新策略**：在 8 个 task mutation 的 `onSuccess` 追加 `qc.invalidateQueries({ queryKey: ["tags"] })`
+    - 涉及：`useCreateTask` / `useUpdateTask` / `useCompleteTask` / `useDeleteTask` / `useSetTaskStatus` / `useRestoreTask` / `usePurgeTask` / `usePurgeAll`
+    - `useMoveTask` 不涉及标签/状态，不修改
+- **备选方案（未选）**：
+  - 前端聚合（在 `buildTagTree` 中累加）— 缺点：CLI/API/MCP 仍是独立计数，数据不一致
+  - 改 SQL 一次 JOIN 出聚合 — 缺点：SQL 复杂度上升，调试困难
+- **影响**：
+  - 后端 `tag_service::list` 行为变更：一级标签 `task_count` 数字会变大（含子标签）
+  - 前端无需改动逻辑，自动随 `["tags"]` 失效刷新
+  - 测试库 `build_test_db` 补建 `projects` 表（解决 `tasks` 外键约束）
+
+---
+
 ## 八、风险与缓解
 
 | 风险              | 影响  | 缓解                       |

@@ -32,7 +32,7 @@ export interface Tag {
    * 标签下未完成任务数（v2.15.0 T-3063）
    * - 仅在 list 接口附带
    * - 统计 active 类任务（doing / short_term / long_term）
-   * - 子标签独立统计自身任务数（不聚合到一级）
+   * - v2.18.2：一级标签为**聚合值**（自身 + 所有子标签总和）；二级标签为自身独立值
    */
   task_count?: number | null;
 }

@@ -38,6 +38,8 @@ export function useCreateTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.16.0 T-3064：失效侧边栏 5 视图数量
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（task_count 含标签聚合，新建任务可能带 tag_ids）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -52,6 +54,8 @@ export function useUpdateTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.16.0 T-3064：失效侧边栏 5 视图数量
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（编辑任务标签 / 状态变化都会影响 task_count）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -68,6 +72,8 @@ export function useCompleteTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.16.0 T-3064：失效侧边栏 5 视图数量
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（完成/重开影响 active 类，进而影响 task_count）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -81,6 +87,8 @@ export function useDeleteTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.16.0 T-3064：失效侧边栏 5 视图数量
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（软删除影响 active 计数）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -101,6 +109,8 @@ export function usePurgeTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.18.0：失效侧边栏视图数量（trashed 计数会减少）
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（永久删除影响 active 计数）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -120,6 +130,8 @@ export function useRestoreTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.18.0：失效侧边栏视图数量（trashed -1，原视图 +1）
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（恢复任务影响 active 计数）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -140,6 +152,8 @@ export function usePurgeAll() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.18.0：失效侧边栏视图数量（trashed 归零）
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（清空垃圾桶影响 active 计数）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -189,6 +203,8 @@ export function useSetTaskStatus() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       // v2.16.0 T-3064：失效侧边栏 5 视图数量
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
+      // v2.18.2：失效标签树（状态切换影响 active 类，进而影响 task_count）
+      qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }

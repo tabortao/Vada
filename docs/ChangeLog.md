@@ -6,6 +6,74 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.18.2] - 2026-07-26
+
+### Changed（侧边栏标签顺序 + 一级聚合 + 立即刷新）
+
+> **用户需求**：
+> 1. 任务台侧边栏标签顺序修改，依次显示：标签图标、标签名、标签颜色（靠右侧显示）、标签内任务数（靠右侧显示）。
+> 2. 任务台侧边栏一级标签显示的任务数，需要包含该一级标签下所有二级标签的任务数和该一级标签的任务数总和。
+> 3. 任务设置好标签后，侧边栏分类及标签对应的任务数需要立即刷新修改。
+
+#### 1. 侧边栏标签项 DOM 顺序重排（[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx)）
+
+- **移除**左侧 3px 色条（v2.6.23 起的视觉标识）
+- 新增右侧颜色圆点（`h-2.5 w-2.5 rounded-full`），紧贴任务数左侧
+- 最终 DOM 顺序：折叠 chevron → emoji 图标 → 标签名 → 置顶标记 → 颜色圆点 → 任务数 → hover 操作区
+- 颜色与任务数一起靠右集中显示，符合用户「颜色靠右、任务数靠右」的视觉要求
+
+#### 2. 一级标签 task_count 聚合（[`tag_service.rs`](../src-tauri/src/services/tag_service.rs)）
+
+- 新增 `aggregate_root_task_counts` 方法：在 `list` 返回前对一级标签聚合子标签 task_count
+- 一级标签 `task_count` = 自身 active 任务数 + 所有子标签 active 任务数总和
+- 二级标签 `task_count` 保持自身独立值（不重复计算）
+- 保持 active 类语义（doing / short_term / long_term），已完成/已取消任务不计入
+- 性能：O(N) 一次遍历，无额外 SQL
+- 后端实现保证 IPC / RESTful API / CLI / MCP 所有调用方一致受益
+- 新增 3 个单测：`list_aggregates_child_task_count_into_root` / `list_child_task_count_aggregates_when_root_has_no_task` / `list_aggregate_excludes_done_cancelled_deleted_tasks`
+- 测试库 `build_test_db` 补建 `projects` 表（解决 `tasks` 外键约束）
+
+#### 3. 任务标签变化后立即刷新（[`useTasks.ts`](../src/hooks/useTasks.ts)）
+
+- **根因**：`useUpdateTask` 的 `onSuccess` 只失效 `["tasks"]` / `["dashboard"]` / `["task", "counts"]`，未失效 `["tags"]`，而侧边栏标签树走的是 `["tags"]` queryKey
+- **修复**：在 8 个 task mutation 的 `onSuccess` 中追加 `qc.invalidateQueries({ queryKey: ["tags"] })`：
+  - `useCreateTask` / `useUpdateTask` / `useCompleteTask` / `useDeleteTask`
+  - `useSetTaskStatus` / `useRestoreTask` / `usePurgeTask` / `usePurgeAll`
+- `useMoveTask` 不涉及标签/状态，不修改
+
+#### 4. 注释同步
+
+- [`db/models/tag.rs`](../src-tauri/src/db/models/tag.rs)：`task_count` 注释更新为「一级标签为聚合值；二级标签为自身独立值」
+- [`types/tag.ts`](../src/types/tag.ts)：同步前端类型注释
+
+### Test
+
+- 后端：`cargo test --lib services::tag_service` 14/14 通过（含 3 个新增聚合测试）
+- 后端：`cargo test --lib services::task_service` 26/26 通过
+- 后端：`cargo test --lib ai::tools::task` 17/17 通过
+- 前端：`pnpm test:run` 1268/1268 通过（91 个测试文件）
+- `cargo check` 0 警告 0 错误；`pnpm tsc -b` 通过；`pnpm build` 成功
+
+---
+
+## [2.18.1] - 2026-07-26
+
+### Changed（侧边栏已完成/垃圾桶去计数 + 已完成页面按日期分组 + 筛选器）
+
+> **用户需求**：
+> 1. 侧边栏已完成和垃圾桶不显示数量。
+> 2. 已完成页面按「M月D日 星期X」分类（如「7月25日 星期六」）。
+> 3. 已完成页面项目名显示在标签右侧（如「标签A 标签B 收件箱」）。
+> 4. 已完成页面支持按日期（所有日期/本周/上周/本月/自定义）、项目、标签筛选。
+
+- 侧边栏底部「已完成」「垃圾桶」去除计数徽章（学习滴答清单）
+- 已完成页面分组改为「M月D日 星期X」格式，替代旧的 today/yesterday/thisWeek/earlier
+- 已完成页面任务行：标签在前、项目名在后（DOM 顺序调整）
+- 已完成页面新增筛选器：日期范围 + 项目 + 标签 + 重置按钮
+- 安装包：`Vada_2.18.1_x64-setup.exe`（5.23 MB）
+
+---
+
 ## [2.18.0] - 2026-07-26
 
 ### Added（任务台「已完成 + 垃圾桶」视图 + 悬浮球 hover 显示当前任务）

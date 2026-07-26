@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-26（v2.18.0 任务台「已完成 + 垃圾桶」视图 + 悬浮球 hover 显示当前任务）
+> 上次更新：2026-07-26（v2.18.2 侧边栏标签顺序 + 一级聚合 + 立即刷新）
 
 ---
 
@@ -5082,6 +5082,72 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - 旧调用方代码无需修改：`task_delete` 仍返回成功语义（任务从所有正常视图中消失）
 - `TaskViewCounts` 新增 2 个字段，原有 5 个字段保持不变
 - `Task` / `TaskFilter` 新增字段为 `Optional` / `serde(default)`
+
+---
+
+### 阶段 37：侧边栏标签顺序 + 一级聚合 + 立即刷新（v2.18.2 / T-3076）
+
+> **用户需求**：
+> 1. 任务台侧边栏标签顺序修改，依次显示：标签图标、标签名、标签颜色（靠右侧显示）、标签内任务数（靠右侧显示）。
+> 2. 任务台侧边栏一级标签显示的任务数，需要包含该一级标签下所有二级标签的任务数和该一级标签的任务数总和。
+> 3. 任务设置好标签后，侧边栏分类及标签对应的任务数需要立即刷新修改。
+
+#### T-3076.1：后端一级标签 task_count 聚合
+
+- [x] **T-3076.1a**（聚合方法）：[`tag_service.rs`](../src-tauri/src/services/tag_service.rs) 新增 `aggregate_root_task_counts`，在 `list` 返回前对一级标签聚合子标签 task_count
+- [x] **T-3076.1b**（聚合语义）：一级 = 自身 + 所有子标签总和；二级 = 自身独立值；保持 active 类语义
+- [x] **T-3076.1c**（性能）：O(N) 一次遍历，无额外 SQL
+- [x] **T-3076.1d**（测试库）：`build_test_db` 补建 `projects` 表（解决 `tasks` 外键约束）
+
+#### T-3076.2：前端 DOM 顺序重排
+
+- [x] **T-3076.2a**（移除色条）：[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 删除左侧 3px 色条
+- [x] **T-3076.2b**（新增颜色圆点）：右侧新增 `h-2.5 w-2.5 rounded-full` 颜色圆点
+- [x] **T-3076.2c**（最终顺序）：折叠 chevron → emoji → 名称 → 置顶 → 颜色圆点 → 任务数 → hover 操作区
+
+#### T-3076.3：任务 mutation 失效 `["tags"]`
+
+- [x] **T-3076.3a**（根因定位）：`useUpdateTask` 的 `onSuccess` 未失效 `["tags"]`，导致侧边栏标签树不立即刷新
+- [x] **T-3076.3b**（8 处失效）：在 `useCreateTask` / `useUpdateTask` / `useCompleteTask` / `useDeleteTask` / `useSetTaskStatus` / `useRestoreTask` / `usePurgeTask` / `usePurgeAll` 追加 `qc.invalidateQueries({ queryKey: ["tags"] })`
+- [x] **T-3076.3c**（不修改 `useMoveTask`）：移动项目不涉及标签/状态
+
+#### T-3076.4：注释同步
+
+- [x] **T-3076.4a**（后端 DTO）：[`db/models/tag.rs`](../src-tauri/src/db/models/tag.rs) `task_count` 注释更新
+- [x] **T-3076.4b**（前端类型）：[`types/tag.ts`](../src/types/tag.ts) 同步注释
+
+#### T-3076.5：测试
+
+- [x] **T-3076.5a**（后端单测）：新增 3 个聚合测试
+  - `list_aggregates_child_task_count_into_root`：root + 2 child，root.task_count = 1+2+1 = 4
+  - `list_child_task_count_aggregates_when_root_has_no_task`：root 无直接任务，root.task_count = 0+2+1 = 3
+  - `list_aggregate_excludes_done_cancelled_deleted_tasks`：保持 active 语义，done/cancelled 不计入
+- [x] **T-3076.5b**（不回归）：`cargo test services::task_service` 26/26；`cargo test ai::tools::task` 17/17；`pnpm test:run` 1268/1268
+
+#### T-3076.6：文档同步
+
+- [x] **T-3076.6a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.18.1 → 2.18.2`
+- [x] **T-3076.6b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.18.2]` 段（同时补上 2.18.1 段）
+- [x] **T-3076.6c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 37」（本段）
+- [x] **T-3076.6d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-131
+
+#### 总验证
+
+- [x] **T-3076.x**：
+  - `cargo check`：✅ 0 warning 0 error
+  - `cargo test services::tag_service`：✅ 14/14 通过（含 3 个新增聚合测试）
+  - `cargo test services::task_service`：✅ 26/26 通过
+  - `cargo test ai::tools::task`：✅ 17/17 通过
+  - `pnpm tsc -b`：✅ 0 error
+  - `pnpm test:run`：✅ 1268/1268 通过（91 个测试文件）
+  - `pnpm build`：✅ 8.16s
+  - `pnpm tauri build`：待执行
+
+#### 兼容性
+
+- **完全向后兼容**（PATCH 版本）
+- `Tag.task_count` 字段类型不变（`Option<i64>`），仅一级标签的数值语义变更（聚合）
+- 前端无需改动逻辑，自动随 `["tags"]` 失效刷新
 
 ---
 

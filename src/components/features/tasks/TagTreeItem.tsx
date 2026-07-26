@@ -1,7 +1,8 @@
 /**
  * 标签树单项（v2.6.23 T-1076）
  *
- * 单行渲染：缩进 + emoji + 名称（左侧 3px 色条）+ 子标签折叠 chevron（仅一级）+ +按钮（仅一级）+ ⋯菜单
+ * v2.18.2 DOM 顺序：折叠 chevron（仅一级）+ emoji + 名称 + 置顶标记 + 颜色圆点（靠右）+
+ * 任务数（靠右）+ hover 操作区。左侧 3px 色条已移除，颜色改以右侧圆点形式显示。
  *
  * 菜单项：
  * - 一级：编辑 / 置顶 / 添加子标签 / 删除
@@ -135,14 +136,7 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
           <span className="h-4 w-4" />
         )}
 
-        {/* 3px 左侧色条 */}
-        <span
-          className="h-3.5 w-[3px] flex-shrink-0 rounded-full"
-          style={{ backgroundColor: node.color }}
-          aria-hidden
-        />
-
-        {/* emoji */}
+        {/* emoji 图标 */}
         {node.icon && (
           <span className="text-sm leading-none" aria-hidden>
             {node.icon}
@@ -154,12 +148,23 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
           {node.name}
         </span>
 
-        {/* 置顶标记 */}
+        {/* 置顶标记（名称后、颜色前） */}
         {node.pinned > 0 && (
           <Pin className="h-3 w-3 flex-shrink-0 text-amber-500" aria-label="置顶" />
         )}
 
+        {/* v2.18.2：标签颜色圆点（靠右显示）
+            原 v2.6.23 的左侧 3px 色条已移除，颜色改以右侧圆点形式显示，
+            与任务数一起紧贴操作区左侧，符合用户「颜色靠右、任务数靠右」的视觉要求 */}
+        <span
+          className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
+          style={{ backgroundColor: node.color }}
+          aria-hidden
+          data-testid={`tag-tree-color-${node.id}`}
+        />
+
         {/* v2.15.0 T-3063：标签下未完成任务数徽标（仅 >0 时显示，避免冗余）
+            v2.18.2：一级标签显示的是聚合值（自身 + 所有子标签总和）
             始终显示（非 hover），便于一眼看清各标签任务量 */}
         {node.task_count != null && node.task_count > 0 && (
           <span

@@ -31,7 +31,7 @@ pub struct Tag {
     pub child_count: i64,
     /// v2.15.0 T-3063：标签下任务数（**未完成数** = active 类任务数）
     /// - 仅在 list 时计算
-    /// - 子标签也会单独计算（与 child_count 类似）
+    /// - v2.18.2：一级标签为**聚合值**（自身 + 所有子标签总和）；二级标签为自身独立值
     #[serde(default)]
     pub task_count: Option<i64>,
 }
