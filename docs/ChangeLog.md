@@ -6,6 +6,62 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.19.0] - 2026-07-26
+
+### Added（标签层级筛选 + 默认书签图标 + 右键状态 + 详情面板可编辑）
+
+> **用户需求**：
+> 1. 点击一级标签，右侧任务需要筛选出一级标签和二级标签所有的任务。侧边栏标签的颜色和任务数，需要显示标签所在行的最右侧。
+> 2. 如用户未指定标签的图标，则默认使用一个书签的图标。
+> 3. 右键任务，右键菜单可以设置任务的状态。
+> 4. 点击任务，任务详情面板-详情页面中，优先级需要可以点击下拉切换、开始时间、截止时间需要可以点击修改，状态的下拉框中文字看不清楚，标签需要可以点击设置。
+
+#### 1. 标签层级筛选（一级标签展开为多标签过滤）
+
+- **后端** [`db/models/task.rs`](../src-tauri/src/db/models/task.rs)：`TaskFilter` 新增 `tag_ids: Option<Vec<String>>` 字段，优先于 `tag_id`（向后兼容 CLI / MCP 单值路径）
+- **后端** [`services/task_service.rs`](../src-tauri/src/services/task_service.rs)：SQL 过滤扩展为 `id IN (SELECT task_id FROM task_tags WHERE tag_id IN (...))`
+- **后端** [`api/routes/tasks.rs`](../src-tauri/src/api/routes/tasks.rs)：RESTful API 支持 `tag_ids` 逗号分隔查询参数
+- **后端** [`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs)：CLI 初始化 `tag_ids: None`（CLI 仍走单值 `--tag-id`）
+- **前端** [`types/task.ts`](../src/types/task.ts)：`TaskFilter` 同步新增 `tag_ids?: string[]`
+- **前端** [`routes/Tasks.tsx`](../src/routes/Tasks.tsx)：`buildFilter` 点击一级标签时展开为 `[primary_id, ...child_ids]` 走 `tag_ids`；引入 `useTagTree` 获取层级结构
+- 一级标签点击 → 自动包含所有二级标签的任务；二级标签点击 → 仅该二级标签
+
+#### 2. 标签默认书签图标（[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx)）
+
+- `node.icon` 为空时渲染 `Bookmark` 图标（lucide）替代之前的留空
+- `node.icon` 设置 emoji 时仍走原 emoji 分支（向后兼容）
+- 新增 `data-testid="tag-tree-default-icon-${id}"` 便于单测定位
+- 新增 4 个测试覆盖默认图标 / emoji / 颜色数量布局 / 一级带子标签
+
+#### 3. 任务右键菜单「状态 ▸」子菜单（[`TaskContextMenu.tsx`](../src/components/features/tasks/TaskContextMenu.tsx)）
+
+- 在「优先级 ▸」与「标签 ▸」之间新增「状态 ▸」子菜单（位置参考滴答清单桌面端）
+- 列出 `task_statuses` 字典所有状态，当前状态加 ✓
+- 调用方下沉 `statusOptions` + `onSetStatus` props（保持 TaskContextMenu 纯 UI 原则）
+- [`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) 接通 `useTaskStatusOptions` + `useSetTaskStatus`
+- 已完成 / 已取消任务同样可切换状态（与"开始专注"的 `isFocusable` 不同，状态切换不限）
+
+#### 4. 任务详情面板字段可编辑（[`TaskDetailPanel.tsx`](../src/components/features/tasks/TaskDetailPanel.tsx)）
+
+- **优先级**：`FieldRow` 内嵌 `PrioritySelect`（Radix Select），4 色色点 + text-foreground 文字，切换即调 `updateTask.mutate({id, input:{priority}})`
+- **开始时间**：`DateTimePicker`（compact + h-7 w-[180px]）替代静态 `<span>`，onChange 联动 `updateTask.mutate({id, input:{started_at}})`
+- **截止日期**：同上，联动 `updateTask.mutate({id, input:{due_date}})`
+- **状态下拉文字色修复**：`StatusSelect` 移除 `style.color = currentColor`（浅色在白底看不清），文字改用 `text-foreground`；色点保留 `style.background = currentColor`
+- **标签可点击设置**：新增 `TagField` + `TagRootItem` 组件，复用 `buildTagTree` 渲染一级 + 二级子菜单；点击选项 toggle 选中并调 `updateTask.mutate({id, input:{tag_ids}})`；无标签时显示「添加标签」按钮
+- **FieldRow 重构**：右侧由 `<span>` 改为 `<div>`，允许内嵌 `TagField` 等 flex 容器
+
+### Test
+
+- 前端：`pnpm test:run` 1281/1281 通过（91 个测试文件，含 21 个 TaskDetailPanel 测试 + 9 个 TagTreeItem 测试 + 21 个 TaskContextMenu 测试 + 9 个 Tasks 路由测试）
+- 后端：`cargo test --lib` 458/458 通过（修复 `tools_list_returns_18_tools` → `tools_list_returns_21_tools` 过期断言）
+- `cargo check` 0 警告 0 错误；`pnpm tsc -b` 通过；`pnpm build` 成功
+
+### Fixed
+
+- **过期测试修复** [`api/mcp/handlers.rs`](../src-tauri/src/api/mcp/handlers.rs)：`tools_list_returns_18_tools` 期望 19 个工具但实际 21 个（v2.18.0 新增 restore_task / purge_task 等未同步断言），重命名为 `tools_list_returns_21_tools` 并更新断言与注释
+
+---
+
 ## [2.18.2] - 2026-07-26
 
 ### Changed（侧边栏标签顺序 + 一级聚合 + 立即刷新）

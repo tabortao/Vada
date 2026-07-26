@@ -35,14 +35,14 @@ import {
   PRIORITY_LABELS,
 } from "@/lib/format";
 import { resolveStatusDisplay } from "@/lib/statusDisplay";
-import { useTaskStatusMap } from "@/hooks/useTaskStatuses";
+import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { resolveProjectColor, INBOX_COLOR } from "@/lib/projectColors";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import { cn } from "@/lib/cn";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useUpdateTask } from "@/hooks/useTasks";
+import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { useTags } from "@/hooks/useTags";
 import { useReminder } from "@/hooks/useReminder";
 import { useTaskActions } from "@/hooks/useTaskActions";
@@ -81,6 +81,9 @@ export function TaskItem({
 
   // 更新（用于「置顶」/is_favorite 与 v2.14.0 新增的「改优先级/改标签」）
   const updateTask = useUpdateTask();
+  // v2.19.0：状态下拉（右键菜单「状态 ▸」子菜单使用）
+  const setStatusMutation = useSetTaskStatus();
+  const statusOptions = useTaskStatusOptions();
 
   // v2.6.20 修复：项目色点 = 真实项目色（project.color），不再硬编码 bg-primary
   const project = task.project_id ? projects.find((p) => p.id === task.project_id) : null;
@@ -138,6 +141,14 @@ export function TaskItem({
     [task, startFocus],
   );
 
+  /** v2.19.0：切换任务状态（右键菜单「状态 ▸」子菜单触发） */
+  const handleSetStatus = useCallback(
+    (status: string) => {
+      setStatusMutation.mutate({ id: task.id, status });
+    },
+    [task.id, setStatusMutation],
+  );
+
   return (
     <>
       <TaskContextMenu
@@ -152,6 +163,8 @@ export function TaskItem({
         onSetPriority={handleSetPriority}
         onSetTags={handleSetTags}
         onStartFocus={handleStartFocus}
+        statusOptions={statusOptions}
+        onSetStatus={handleSetStatus}
       >
         <div
           className={cn(

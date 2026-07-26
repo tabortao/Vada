@@ -90,7 +90,22 @@ impl TaskService {
             q = q.filter(Column::DueDate.is_not_null());
             q = q.filter(Column::DueDate.gte(d.clone()));
         }
-        if let Some(tid) = &filter.tag_id {
+        // v2.19.0：tag_ids（多标签，优先）+ tag_id（单标签，向后兼容 CLI/MCP）
+        // - 侧边栏点击一级标签 → 前端展开为 [primary, ...child_ids] 走 tag_ids
+        // - CLI --tag-id / MCP list_tasks.tag_id 仍走单值 tag_id
+        // - 空数组 Some(vec![]) 视为不应用过滤
+        if let Some(ids) = &filter.tag_ids {
+            if !ids.is_empty() {
+                let escaped: Vec<String> = ids
+                    .iter()
+                    .map(|t| format!("'{}'", t.replace('\'', "''")))
+                    .collect();
+                q = q.filter(Expr::cust(format!(
+                    "id IN (SELECT task_id FROM task_tags WHERE tag_id IN ({}))",
+                    escaped.join(",")
+                )));
+            }
+        } else if let Some(tid) = &filter.tag_id {
             // 命中 task_tags 的子查询
             q = q.filter(Expr::cust(format!(
                 "id IN (SELECT task_id FROM task_tags WHERE tag_id = '{}')",
@@ -1267,5 +1282,131 @@ mod tests {
         // 4. 提醒应仍是 preset（不被覆盖）
         let rem = rem_svc.get(&t.id, None).await.unwrap().expect("reminder 存在");
         assert_eq!(rem.remind_at, preset, "已有 reminder 不应被 started_at 覆盖");
+    }
+
+    /// v2.19.0：tag_ids 多标签筛选 — 命中任一标签即返回
+    ///
+    /// 场景：3 个任务分别带 tag-1 / tag-2 / tag-3，filter.tag_ids=[tag-1, tag-2]
+    /// 期望：返回前 2 个任务（命中任一即纳入）
+    #[tokio::test]
+    async fn list_by_tag_ids_includes_tasks_with_any_matching_tag() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+
+        let mut i1 = sample_input("T1");
+        i1.tag_ids = vec!["tag-1".to_string()];
+        let mut i2 = sample_input("T2");
+        i2.tag_ids = vec!["tag-2".to_string()];
+        let mut i3 = sample_input("T3");
+        i3.tag_ids = vec!["tag-3".to_string()];
+        svc.create(i1).await.unwrap();
+        svc.create(i2).await.unwrap();
+        svc.create(i3).await.unwrap();
+
+        let found = svc
+            .list(TaskFilter {
+                tag_ids: Some(vec!["tag-1".to_string(), "tag-2".to_string()]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let titles: Vec<String> = found.iter().map(|t| t.title.clone()).collect();
+        assert_eq!(found.len(), 2, "应返回 tag-1 或 tag-2 的任务");
+        assert!(titles.contains(&"T1".to_string()));
+        assert!(titles.contains(&"T2".to_string()));
+        assert!(!titles.contains(&"T3".to_string()));
+    }
+
+    /// v2.19.0：tag_ids 优先于 tag_id（同时设置时按 tag_ids 过滤）
+    #[tokio::test]
+    async fn list_by_tag_ids_takes_precedence_over_tag_id() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+
+        let mut i1 = sample_input("T1");
+        i1.tag_ids = vec!["tag-1".to_string()];
+        let mut i2 = sample_input("T2");
+        i2.tag_ids = vec!["tag-2".to_string()];
+        svc.create(i1).await.unwrap();
+        svc.create(i2).await.unwrap();
+
+        // 同时设置 tag_id=tag-1（单）和 tag_ids=tag-2（多）→ 应按 tag_ids 过滤
+        let found = svc
+            .list(TaskFilter {
+                tag_id: Some("tag-1".to_string()),
+                tag_ids: Some(vec!["tag-2".to_string()]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1, "tag_ids 优先于 tag_id");
+        assert_eq!(found[0].title, "T2");
+    }
+
+    /// v2.19.0：tag_ids=Some(vec![])（空数组）→ 不应用过滤，返回所有任务
+    #[tokio::test]
+    async fn list_by_tag_ids_empty_vec_applies_no_filter() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+
+        let mut i1 = sample_input("T1");
+        i1.tag_ids = vec!["tag-1".to_string()];
+        let i2 = sample_input("T2");
+        svc.create(i1).await.unwrap();
+        svc.create(i2).await.unwrap();
+
+        // 空数组 → 不应用过滤 → 返回所有任务（含无标签的 T2）
+        let found = svc
+            .list(TaskFilter {
+                tag_ids: Some(vec![]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2, "空 tag_ids 数组应视为不过滤");
+    }
+
+    /// v2.19.0：tag_ids 中的单引号被转义（防 SQL 注入）
+    #[tokio::test]
+    async fn list_by_tag_ids_escapes_single_quote() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+
+        let mut i1 = sample_input("T1");
+        i1.tag_ids = vec!["tag-with-'quote".to_string()];
+        svc.create(i1).await.unwrap();
+
+        // 含单引号的 tag_id 不应导致 SQL 错误
+        let r = svc
+            .list(TaskFilter {
+                tag_ids: Some(vec!["tag-with-'quote".to_string()]),
+                ..Default::default()
+            })
+            .await;
+        assert!(r.is_ok(), "单引号应被正确转义");
+        assert_eq!(r.unwrap().len(), 1);
+    }
+
+    /// v2.19.0：tag_id 单标签筛选（向后兼容路径）依然工作
+    #[tokio::test]
+    async fn list_by_tag_id_single_still_works() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+
+        let mut i1 = sample_input("T1");
+        i1.tag_ids = vec!["tag-1".to_string()];
+        let i2 = sample_input("T2");
+        svc.create(i1).await.unwrap();
+        svc.create(i2).await.unwrap();
+
+        let found = svc
+            .list(TaskFilter {
+                tag_id: Some("tag-1".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "T1");
     }
 }

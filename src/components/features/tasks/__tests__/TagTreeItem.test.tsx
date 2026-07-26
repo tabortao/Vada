@@ -98,3 +98,61 @@ describe("TagTreeItem (v2.15.0 T-3063 标签未完成任务数)", () => {
     expect(screen.getByTestId("tag-tree-name-t1")).toBeInTheDocument();
   });
 });
+
+describe("TagTreeItem (v2.19.0 默认书签图标 + 颜色/数量靠右布局)", () => {
+  beforeEach(() => {
+    mockSetPinned.mutateAsync.mockClear();
+    mockDeleteTag.mutateAsync.mockClear();
+    mockConfirm.mockClear();
+  });
+
+  it("6. node.icon 为空 → 渲染默认 Bookmark 书签图标", () => {
+    const node: TagNode = { ...baseNode, icon: null } as TagNode;
+    render(<TagTreeItem node={node} />, { wrapper: wrap() });
+    // 默认图标 testid 存在
+    expect(screen.getByTestId("tag-tree-default-icon-t1")).toBeInTheDocument();
+    // emoji span 不应渲染（icon 为空时走 Bookmark 分支）
+    // 通过查询 DOM：默认图标是 svg（Bookmark），不是文本 span
+    const defaultIcon = screen.getByTestId("tag-tree-default-icon-t1");
+    expect(defaultIcon.tagName.toLowerCase()).toBe("svg");
+  });
+
+  it("7. node.icon 设置 emoji → 渲染 emoji（不走 Bookmark fallback）", () => {
+    render(<TagTreeItem node={{ ...baseNode, icon: "🎯" }} />, { wrapper: wrap() });
+    // 不应有默认 Bookmark 图标
+    expect(screen.queryByTestId("tag-tree-default-icon-t1")).not.toBeInTheDocument();
+    // emoji 文本存在
+    expect(screen.getByText("🎯")).toBeInTheDocument();
+  });
+
+  it("8. 颜色圆点和任务数都在 hover 操作区之前（DOM 顺序 = 颜色/数量靠右）", () => {
+    render(<TagTreeItem node={{ ...baseNode, task_count: 5 }} />, { wrapper: wrap() });
+    const colorDot = screen.getByTestId("tag-tree-color-t1");
+    const count = screen.getByTestId("tag-tree-task-count-t1");
+    const menu = screen.getByTestId("tag-tree-menu-t1");
+    // color-dot 在 count 之前
+    expect(colorDot.compareDocumentPosition(count)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // count 在 menu（hover 操作区）之前 → 即颜色/数量位于操作区左侧
+    // 实际：DOM 顺序 [color-dot][count] ... [hover-actions]
+    // 所以 count 在 menu 之前
+    expect(count.compareDocumentPosition(menu)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("9. 一级标签带子标签时，颜色/数量布局依然正确", () => {
+    const root: TagNode = {
+      ...baseNode,
+      id: "root1",
+      task_count: 10,
+      children: [
+        { ...baseNode, id: "child1", parent_id: "root1", task_count: 3, name: "子标签" },
+      ],
+    };
+    render(<TagTreeItem node={root} depth={0} />, { wrapper: wrap() });
+    // 一级颜色/数量 testid 存在
+    expect(screen.getByTestId("tag-tree-color-root1")).toBeInTheDocument();
+    expect(screen.getByTestId("tag-tree-task-count-root1")).toHaveTextContent("10");
+    // 子标签也渲染
+    expect(screen.getByTestId("tag-tree-color-child1")).toBeInTheDocument();
+    expect(screen.getByTestId("tag-tree-task-count-child1")).toHaveTextContent("3");
+  });
+});

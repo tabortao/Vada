@@ -9,8 +9,8 @@
  * - 编辑按钮触发 onEdit
  * - 工作区 Tab：附件 + 专注启动器（两图标）
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
@@ -40,8 +40,13 @@ function createWrapper() {
 }
 
 // v2.6.23 T-1077.6：mock 标签 hooks
+// v2.19.0：useTags data 改为可变（标签选择器测试需要注入标签数据）
+const mockTagsData: Array<{
+  id: string; name: string; color: string; scope: string; created_at: string;
+  icon: string | null; parent_id: string | null; sort_order: number; pinned: number;
+}> = [];
 vi.mock("@/hooks/useTags", () => ({
-  useTags: () => ({ data: [] }),
+  useTags: () => ({ data: mockTagsData }),
   useTagTree: () => ({ data: [] }),
   useCreateTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
   useUpdateTag: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
@@ -85,9 +90,17 @@ vi.mock("@/hooks/useSettings", () => ({
   useSettings: () => ({ data: { pomodoro_default_minutes: 25 } }),
 }));
 
+// v2.19.0：useUpdateTask mock 共享，便于断言被调用参数
+const mockUpdateTask = vi.fn();
+const mockSetTaskStatus = vi.fn();
+
 vi.mock("@/hooks/useTasks", () => ({
-  useSetTaskStatus: () => ({ mutate: vi.fn(), isPending: false }),
-  useUpdateTask: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
+  useSetTaskStatus: () => ({ mutate: mockSetTaskStatus, isPending: false }),
+  useUpdateTask: () => ({
+    mutate: mockUpdateTask,
+    mutateAsync: vi.fn().mockResolvedValue({}),
+    isPending: false,
+  }),
 }));
 
 vi.mock("@/hooks/useSubTasks", () => ({
@@ -267,3 +280,231 @@ describe("TaskDetailPanel", () => {
     expect(mockStartFocus).toHaveBeenCalledWith({ task_id: "t1", mode: "free" });
   });
 });
+
+/**
+ * v2.19.0 T-3065：详情面板可编辑字段（优先级 / 开始时间 / 截止时间 / 状态文字 / 标签）
+ *
+ * 用户原话："点击任务，任务详情面板-详情页面中，优先级需要可以点击下拉切换、
+ * 开始时间、截止时间需要可以点击修改，状态的下拉框中文字看不清楚，标签需要可以点击设置。"
+ *
+ * 覆盖：
+ * 1. 优先级：Select 下拉存在，点击切换 → 调用 useUpdateTask.mutate({id, input:{priority}})
+ * 2. 开始时间：DateTimePicker 触发器存在（testid 命名）
+ * 3. 截止时间：DateTimePicker 触发器存在
+ * 4. 状态下拉：文字使用 text-foreground（不再被 inline color 覆盖），可读
+ * 5. 标签：无标签时显示「添加标签」按钮；点击打开下拉菜单
+ * 6. 标签：有标签时显示标签徽章 + "+" 添加按钮
+ * 7. 标签：下拉中点击标签 → 调用 useUpdateTask.mutate({id, input:{tag_ids}})
+ */
+describe("TaskDetailPanel - v2.19.0 详情字段可编辑", () => {
+  beforeEach(() => {
+    mockUpdateTask.mockClear();
+    mockSetTaskStatus.mockClear();
+    mockTagsData.length = 0;
+  });
+
+  it("1. 详情 Tab 渲染优先级下拉，切换时调用 updateTask", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    // 优先级下拉触发器存在
+    const prioritySelect = screen.getByTestId("task-detail-priority-select");
+    expect(prioritySelect).toBeInTheDocument();
+    // 初始显示 P1 高（sampleTask.priority = 1）
+    expect(within(prioritySelect).getByText("P1 高")).toBeInTheDocument();
+
+    // 点击打开下拉
+    await user.click(prioritySelect);
+    // 选择 P2 中
+    await user.click(screen.getByRole("option", { name: /P2 中/ }));
+    expect(mockUpdateTask).toHaveBeenCalledWith({
+      id: "t1",
+      input: { priority: 2 },
+    });
+  });
+
+  it("2. 详情 Tab 渲染开始时间 DateTimePicker 触发器", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    expect(screen.getByTestId("task-detail-started-at-trigger")).toBeInTheDocument();
+  });
+
+  it("3. 详情 Tab 渲染截止时间 DateTimePicker 触发器", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    expect(screen.getByTestId("task-detail-due-date-trigger")).toBeInTheDocument();
+  });
+
+  it("4. 状态下拉触发器中文字不被 inline color 覆盖（text-foreground 可读）", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    const trigger = screen.getByTestId("task-status-select");
+    // 触发器内部含状态文字 "进行中"
+    const label = within(trigger).getByText("进行中");
+    // 关键：标签 span 不应设置 inline color style（之前会 setStyle color = currentColor 导致看不清）
+    expect(label.style.color).toBe("");
+    // 文字 span 有 text-foreground class（确保可读）
+    expect(label.className).toContain("text-foreground");
+  });
+
+  it("5. 无标签时显示「添加标签」按钮，点击打开下拉", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    const addBtn = screen.getByTestId("task-detail-tag-add");
+    expect(addBtn).toBeInTheDocument();
+    await user.click(addBtn);
+    // 下拉菜单出现（无标签时显示「暂无标签」提示）
+    expect(screen.getByTestId("task-detail-tag-menu")).toBeInTheDocument();
+  });
+
+  it("6. 有标签时显示标签徽章 + 「+」添加按钮，点击打开下拉可选标签", async () => {
+    // 注入标签数据
+    mockTagsData.push({
+      id: "tag1", name: "编程", color: "#5B5BD6", scope: "task",
+      created_at: "2026-07-01T00:00:00.000Z", icon: "💻",
+      parent_id: null, sort_order: 0, pinned: 0,
+    });
+    const taggedTask: Task = { ...sampleTask, tag_ids: ["tag1"] };
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={taggedTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    // 标签徽章显示
+    expect(screen.getByText("编程")).toBeInTheDocument();
+    // + 添加按钮也存在
+    expect(screen.getByTestId("task-detail-tag-add")).toBeInTheDocument();
+
+    // 点击 + 打开下拉
+    await user.click(screen.getByTestId("task-detail-tag-add"));
+    expect(screen.getByTestId("task-detail-tag-menu")).toBeInTheDocument();
+  });
+
+  it("7. 下拉中点击未选标签 → 调用 updateTask 添加该标签", async () => {
+    // 注入两个标签
+    mockTagsData.push(
+      {
+        id: "tag1", name: "编程", color: "#5B5BD6", scope: "task",
+        created_at: "2026-07-01T00:00:00.000Z", icon: "💻",
+        parent_id: null, sort_order: 0, pinned: 0,
+      },
+      {
+        id: "tag2", name: "阅读", color: "#F59E0B", scope: "task",
+        created_at: "2026-07-01T00:00:00.000Z", icon: "📚",
+        parent_id: null, sort_order: 1, pinned: 0,
+      },
+    );
+    // 任务当前有 tag1
+    const taggedTask: Task = { ...sampleTask, tag_ids: ["tag1"] };
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={taggedTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    await user.click(screen.getByTestId("task-detail-tag-add"));
+    // 点击「阅读」选项
+    await user.click(screen.getByTestId("task-detail-tag-option-tag2"));
+    expect(mockUpdateTask).toHaveBeenCalledWith({
+      id: "t1",
+      input: { tag_ids: ["tag1", "tag2"] },
+    });
+  });
+
+  it("8. 修改开始时间 → 调用 updateTask 更新 started_at", async () => {
+    // v2.19.0：fireEvent.change 在 hidden input 上不触发 React onChange
+    // （React value tracker 限制），改用真实 UI 流程：trigger → day → hour/minute → confirm
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    await pickDateTime(user, "task-detail-started-at", {
+      year: 2026,
+      month: 8,
+      day: 1,
+      hour: 9,
+      minute: 0,
+    });
+    expect(mockUpdateTask).toHaveBeenCalledWith({
+      id: "t1",
+      input: { started_at: "2026-08-01T09:00" },
+    });
+  });
+
+  it("9. 修改截止时间 → 调用 updateTask 更新 due_date", async () => {
+    const user = userEvent.setup();
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    await user.click(screen.getByTestId("tab-details"));
+    await pickDateTime(user, "task-detail-due-date", {
+      year: 2026,
+      month: 9,
+      day: 1,
+      hour: 17,
+      minute: 0,
+    });
+    expect(mockUpdateTask).toHaveBeenCalledWith({
+      id: "t1",
+      input: { due_date: "2026-09-01T17:00" },
+    });
+  });
+});
+
+/**
+ * v2.19.0：DateTimePicker 真实 UI 交互辅助函数
+ *
+ * 复用 TaskFormDialog.test.tsx 的 pickDateTime 实现：
+ * 1. 点击 trigger 打开 popover
+ * 2. 翻页到目标月份
+ * 3. 点击日期格子
+ * 4. 选择时分
+ * 5. 点击「确定」按钮
+ *
+ * 注：fireEvent.change 在 hidden input 上不触发 React onChange
+ * （React value tracker 限制），必须走真实 UI 交互。
+ */
+const MONTH_LABELS_TEST = [
+  "一月", "二月", "三月", "四月", "五月", "六月",
+  "七月", "八月", "九月", "十月", "十一月", "十二月",
+];
+
+async function pickDateTime(
+  user: ReturnType<typeof userEvent.setup>,
+  testId: string,
+  opts: { year: number; month: number; day: number; hour: number; minute: number },
+) {
+  await user.click(screen.getByTestId(`${testId}-trigger`));
+  const expectedLabel = `${opts.year} 年 ${MONTH_LABELS_TEST[opts.month - 1]}`;
+  for (let i = 0; i < 13; i++) {
+    const popover = screen.queryByTestId(`${testId}-popover`);
+    if (!popover) break;
+    const labelEl = Array.from(popover.querySelectorAll("span")).find(
+      (s) => s.textContent?.includes("年") && s.textContent?.includes("月"),
+    );
+    if (labelEl?.textContent === expectedLabel) break;
+    const now = new Date();
+    const isFuture =
+      opts.year > now.getFullYear() ||
+      (opts.year === now.getFullYear() && opts.month - 1 > now.getMonth());
+    await user.click(screen.getByLabelText(isFuture ? "下个月" : "上个月"));
+  }
+  await user.click(screen.getByTestId(`${testId}-day-${opts.day}`));
+  await user.selectOptions(screen.getByTestId(`${testId}-hour`), String(opts.hour));
+  await user.selectOptions(screen.getByTestId(`${testId}-minute`), String(opts.minute));
+  await user.click(screen.getByTestId(`${testId}-confirm`));
+}

@@ -202,6 +202,8 @@ async fn cmd_list(svc: &TaskService, output: &Output, args: ListArgs) -> Result<
         priority: args.priority,
         inbox: if args.inbox { Some(true) } else { None },
         tag_id: args.tag,
+        // v2.19.0：CLI 不支持多标签筛选（原则 12：CLI 调用方是人/脚本，无层级展开需求）
+        tag_ids: None,
         search: args.search,
         due_before: args.due_before,
         due_after: args.due_after,

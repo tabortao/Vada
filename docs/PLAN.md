@@ -676,6 +676,77 @@ src-tauri/src/
 
 ---
 
+### D-132：标签层级筛选 — `TaskFilter.tag_ids` 多值字段 + 前端展开（v2.19.0 / T-3077）
+
+- **日期**：2026-07-26
+- **场景**：用户原话"点击一级标签，右侧任务需要筛选出一级标签和二级标签所有的任务"。当前 [`TaskFilter`](../src-tauri/src/db/models/task.rs) 仅支持单值 `tag_id`，无法表达"一级 + 所有二级"的 OR 关系。
+- **决策**：
+  - **后端新增 `tag_ids: Option<Vec<String>>`** 字段（优先于 `tag_id`）：
+    - SQL：`id IN (SELECT task_id FROM task_tags WHERE tag_id IN (...))`
+    - 空数组 `Some(vec![])` 视为不应用过滤（避免误伤）
+    - 向后兼容：CLI `--tag-id` 与 MCP `list_tasks.tag_id` 仍走单值字段
+  - **前端展开**（[`Tasks.tsx::buildFilter`](../src/routes/Tasks.tsx)）：
+    - 引入 `useTagTree` 获取层级结构
+    - 点击一级标签 → 展开为 `[primary_id, ...child_ids]` 一次性传 `tag_ids`
+    - 点击二级标签 → 仍走单值 `[tagId]`
+- **备选方案（未选）**：
+  - 后端递归查询子标签 — 缺点：增加 SQL 复杂度，与"前端已知层级"重复
+  - 前端发多次请求取并集 — 缺点：网络往返多，去重复杂
+- **影响**：
+  - RESTful API `GET /api/v1/tasks?tag_ids=t1,t2,t3` 支持逗号分隔
+  - CLI / MCP 不变（继续走 `--tag-id` / `tag_id`）
+  - 前端 Tasks 路由 `buildFilter` 签名新增 `tagTree: TagNode[]` 参数
+
+### D-133：标签默认书签图标 — `node.icon` 为空时 fallback Bookmark（v2.19.0 / T-3077）
+
+- **日期**：2026-07-26
+- **场景**：用户原话"如用户未指定标签的图标，则默认使用一个书签的图标"。当前 [`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 在 `node.icon` 为空时留空，视觉上标签项缺少左侧图标，与有 emoji 的标签视觉不统一。
+- **决策**：
+  - **`node.icon` 为空 → 渲染 `Bookmark` 图标**（lucide，`h-3 w-3 text-muted-foreground`）
+  - **`node.icon` 设置 emoji → 仍走原 emoji 分支**（向后兼容）
+  - 新增 `data-testid="tag-tree-default-icon-${id}"` 便于单测定位
+- **备选方案（未选）**：
+  - 默认色点替代图标 — 缺点：与右侧颜色圆点重复
+  - 默认文件夹图标 — 缺点：与"项目"语义混淆
+- **影响**：纯前端视觉变更，无后端 / API / 数据库改动
+
+### D-134：任务右键菜单「状态 ▸」子菜单（v2.19.0 / T-3077）
+
+- **日期**：2026-07-26
+- **场景**：用户原话"右键任务，右键菜单可以设置任务的状态"。当前 [`TaskContextMenu.tsx`](../src/components/features/tasks/TaskContextMenu.tsx) 已有「优先级 ▸」「标签 ▸」「开始专注 ▸」子菜单，但缺「状态 ▸」。
+- **决策**：
+  - **位置**：在「优先级 ▸」与「标签 ▸」之间（参考滴答清单桌面端）
+  - **选项**：来自 `useTaskStatusOptions()`（动态拉取 `task_statuses` 字典）
+  - **纯 UI 原则**：`statusOptions` + `onSetStatus` props 由调用方下沉（与 v2.14.0 D-122 一致）
+  - **TaskItem 接通**：引入 `useTaskStatusOptions` + `useSetTaskStatus` hooks
+  - **已完成 / 已取消任务也可切换状态**（与"开始专注"的 `isFocusable` 不同，状态切换不限）
+- **备选方案（未选）**：
+  - 用 Radix Select 替代 DropdownMenu 子菜单 — 缺点：与现有 4 个子菜单视觉不一致
+  - 顶层菜单项直接切换到下一个状态 — 缺点：不直观，用户看不到所有状态选项
+- **影响**：
+  - TaskContextMenu 新增可选 props `statusOptions` / `onSetStatus`，旧调用方不受影响
+  - TaskItem 新增 `useTaskStatusOptions` / `useSetTaskStatus` 调用
+
+### D-135：任务详情面板字段可编辑 — PrioritySelect / DateTimePicker / TagField（v2.19.0 / T-3077）
+
+- **日期**：2026-07-26
+- **场景**：用户原话"详情页面中，优先级需要可以点击下拉切换、开始时间、截止时间需要可以点击修改，状态的下拉框中文字看不清楚，标签需要可以点击设置"。当前 [`TaskDetailPanel.tsx`](../src/components/features/tasks/TaskDetailPanel.tsx) 详情 Tab 的 4 个字段均为静态展示，仅状态有下拉但文字被 inline color 染色导致看不清。
+- **决策**：
+  - **优先级**：新增 `PrioritySelect` 组件（Radix Select），4 色色点 + text-foreground 文字，切换即调 `updateTask.mutate({id, input:{priority}})`
+  - **开始时间 / 截止时间**：`FieldRow` 内嵌 `DateTimePicker`（compact + h-7 w-[180px]），onChange 联动 `updateTask.mutate({id, input:{started_at / due_date}})`
+  - **状态文字色修复**：`StatusSelect` 移除 `style.color = currentColor`（浅色在白底看不清），文字改用 `text-foreground`；色点保留 `style.background`
+  - **标签可点击设置**：新增 `TagField` + `TagRootItem` 组件，复用 `buildTagTree` 渲染一级 + 二级子菜单；点击选项 toggle 选中并调 `updateTask.mutate({id, input:{tag_ids}})`；无标签时显示「添加标签」按钮
+  - **FieldRow 重构**：右侧由 `<span>` 改为 `<div>`，允许内嵌 `TagField` 等 flex 容器
+- **备选方案（未选）**：
+  - 优先级 / 状态用 DropdownMenu 子菜单（与右键菜单一致） — 缺点：详情面板内联编辑更适合 Select
+  - 标签用模态对话框 — 缺点：交互重，与右键菜单的轻量 Popover 体验不一致
+- **影响**：
+  - TaskDetailPanel 内部新增 3 个组件（PrioritySelect / TagField / TagRootItem），无 props 变化
+  - FieldRow 右侧元素类型从 `<span>` 改为 `<div>`（DOM 结构变更，但不影响测试）
+  - 状态下拉文字色修复对所有用户可见
+
+---
+
 ## 八、风险与缓解
 
 | 风险              | 影响  | 缓解                       |

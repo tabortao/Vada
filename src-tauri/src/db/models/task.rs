@@ -128,6 +128,14 @@ pub struct TaskFilter {
     pub inbox: Option<bool>,
     #[serde(default)]
     pub tag_id: Option<String>,
+    /// v2.19.0：多标签筛选（层级展开后传入）。
+    ///
+    /// - `tag_ids` 优先于 `tag_id`（同时设置时按 `tag_ids` 过滤）
+    /// - 空数组 `Some(vec![])` 视为不应用过滤
+    /// - 用途：侧边栏点击一级标签 → 展开为 `[primary_id, ...child_ids]` 一次性过滤
+    /// - 向后兼容：CLI `--tag-id` 与 MCP `list_tasks.tag_id` 仍走单值字段
+    #[serde(default)]
+    pub tag_ids: Option<Vec<String>>,
     #[serde(default)]
     pub search: Option<String>,
     #[serde(default)]

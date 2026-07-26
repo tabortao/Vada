@@ -33,6 +33,12 @@ pub struct ListQuery {
     pub priority: Option<i32>,
     #[serde(default)]
     pub tag_id: Option<String>,
+    /// v2.19.0：多标签筛选，逗号分隔（如 `?tag_ids=id1,id2`）。
+    ///
+    /// 优先于 `tag_id`。空字符串 / 解析后为空数组 → 视为不应用过滤。
+    /// 用途：侧边栏点击一级标签 → 展开为 `[primary, ...child_ids]` 一次性过滤。
+    #[serde(default)]
+    pub tag_ids: Option<String>,
     #[serde(default)]
     pub search: Option<String>,
     #[serde(default)]
@@ -48,6 +54,13 @@ pub struct ListQuery {
 
 impl ListQuery {
     fn into_filter(self) -> TaskFilter {
+        // v2.19.0：解析逗号分隔的 tag_ids 字符串 → Vec<String>；空数组视为 None
+        let tag_ids = self.tag_ids.map(|s| {
+            s.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect::<Vec<String>>()
+        }).filter(|v| !v.is_empty());
         TaskFilter {
             project_id: self.project_id,
             status: self.status,
@@ -55,6 +68,7 @@ impl ListQuery {
             priority: self.priority,
             inbox: self.inbox,
             tag_id: self.tag_id,
+            tag_ids,
             search: self.search,
             due_before: self.due_before,
             due_after: self.due_after,

@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useTasks, useTask, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus, usePurgeTask, useRestoreTask, usePurgeAll } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
-import { useTags } from "@/hooks/useTags";
+import { useTags, useTagTree } from "@/hooks/useTags";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
@@ -22,6 +22,8 @@ import { ListChecks, Timer } from "lucide-react";
 import type { Task, TaskFilter } from "@/types/task";
 import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
 import { filterByExtra, filterByView, type TaskExtraFilter } from "@/lib/filter";
+// v2.19.0：buildFilter 需要 TagNode 层级结构以展开一级标签 → [primary, ...child_ids]
+import type { TagNode } from "@/lib/tags";
 import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
@@ -39,6 +41,9 @@ export function Tasks() {
   const view: TaskViewKey = VALID_VIEWS.includes(viewParam as TaskViewKey) ? (viewParam as TaskViewKey) : "all";
   // v2.6.23 T-1076：标签过滤（与 view 正交）
   const tagParam = searchParams.get("tag");
+  // v2.19.0：标签树（一级 + 二级）— 用于点击一级标签时展开为 [primary, ...child_ids]
+  // 调用 useTagTree 而非 useTags，因为 buildFilter 需要 children 层级结构
+  const { data: tagTree = [] } = useTagTree();
   const setView = (v: TaskViewKey) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -82,7 +87,7 @@ export function Tasks() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  const filter = buildFilter(view, extra.status ?? null, tagParam);
+  const filter = buildFilter(view, extra.status ?? null, tagParam, tagTree);
   const { data: tasks = [], isLoading } = useTasks(filter);
   // v2.8.1：搜索跳转时按 ID 单独加载目标任务，避免任务不在当前视图筛选范围内时取不到
   const { data: jumpedTask } = useTask(detailTaskId ?? undefined);
@@ -496,6 +501,7 @@ function buildFilter(
   view: TaskViewKey,
   status: string | null,
   tagId: string | null,
+  tagTree: TagNode[],
 ): TaskFilter {
   const f: TaskFilter = {};
   if (status) f.status = status;
@@ -505,8 +511,19 @@ function buildFilter(
   else if (view === "completed") f.status = "done";
   // v2.18.0：垃圾桶视图（deleted_at IS NOT NULL）
   else if (view === "trash") f.deleted = true;
-  // v2.6.23 T-1076：标签过滤（与 view / status 正交）
-  if (tagId) f.tag_id = tagId;
+  // v2.19.0：标签层级筛选
+  // - 点击一级标签 → 展开为 [primary_id, ...child_ids] 一次性过滤
+  // - 点击二级标签 / 一级无子 → 单值数组 [tagId]
+  // - 后端 SQL：tag_id IN (...)，命中任一即纳入
+  // - 不再设置 f.tag_id（保留字段供 CLI/MCP 向后兼容）
+  if (tagId) {
+    const node = tagTree.find((t) => t.id === tagId);
+    if (node && node.children.length > 0) {
+      f.tag_ids = [node.id, ...node.children.map((c) => c.id)];
+    } else {
+      f.tag_ids = [tagId];
+    }
+  }
   // today / week / all：不传后端 filter，前端 filterByView 处理
   return f;
 }

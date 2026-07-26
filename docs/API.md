@@ -398,7 +398,8 @@ curl http://127.0.0.1:1421/api/v1/health
 | `project_id` | UUID | 限定到指定项目 |
 | `status` | string | `short_term` / `long_term` / `in_progress` / `done` / `cancelled` 等 |
 | `priority` | int | 0-3（0=紧急, 1=高, 2=中, 3=低） |
-| `tag_id` | UUID | 限定到指定标签 |
+| `tag_id` | UUID | 限定到指定标签（单值，向后兼容 CLI / MCP） |
+| `tag_ids` | UUID[]（逗号分隔） | v2.19.0：多标签筛选，**优先于 `tag_id`**。例：`?tag_ids=t1,t2,t3` 匹配任一标签的任务。空数组视为不应用过滤。用途：前端点击一级标签时展开为 `[primary_id, ...child_ids]` 一次性过滤 |
 | `search` | string | 模糊搜索（命中 title / description） |
 | `inbox` | bool | 是否仅查收件箱 |
 | `due_before` | ISO-8601 | 截止日期早于该时间 |

@@ -65,6 +65,12 @@ export interface TaskFilter {
   priority?: number;
   inbox?: boolean;
   tag_id?: string;
+  /** v2.19.0：多标签筛选（一级 + 二级展开后传入）。优先于 tag_id。
+   *
+   * 用途：侧边栏点击一级标签 → 前端展开为 `[primary_id, ...child_ids]` 一次性过滤。
+   * 后端 SQL：`id IN (SELECT task_id FROM task_tags WHERE tag_id IN (...))`。
+   * 兼容性：CLI / MCP 仍走单值 `tag_id`（原则 12）。 */
+  tag_ids?: string[];
   search?: string;
   due_before?: string;
   due_after?: string;

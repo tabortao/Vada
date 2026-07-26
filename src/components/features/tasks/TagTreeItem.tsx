@@ -1,8 +1,12 @@
 /**
  * 标签树单项（v2.6.23 T-1076）
  *
- * v2.18.2 DOM 顺序：折叠 chevron（仅一级）+ emoji + 名称 + 置顶标记 + 颜色圆点（靠右）+
- * 任务数（靠右）+ hover 操作区。左侧 3px 色条已移除，颜色改以右侧圆点形式显示。
+ * v2.19.0 DOM 顺序：折叠 chevron（仅一级）+ 图标（emoji 或默认 Bookmark）+ 名称 + 置顶标记 +
+ * `<div ml-auto>` 包裹的颜色圆点 + 任务数（始终在最右） + hover 操作区（位于颜色/数量右侧）。
+ * 左侧 3px 色条已移除（v2.18.2），颜色改以右侧圆点形式显示；本次 v2.19.0 进一步把圆点+数量
+ * 用 `ml-auto` 推到行尾，hover 操作出现在它们右侧，避免 hover 时把颜色/数量挤到中间。
+ *
+ * v2.19.0 默认图标：node.icon 为空时渲染 `<Bookmark />`（书签），不再留空。
  *
  * 菜单项：
  * - 一级：编辑 / 置顶 / 添加子标签 / 删除
@@ -12,7 +16,7 @@
  */
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Pin, Trash2, Pencil } from "lucide-react";
+import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Pin, Trash2, Pencil, Bookmark } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import {
   DropdownMenu,
@@ -136,11 +140,17 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
           <span className="h-4 w-4" />
         )}
 
-        {/* emoji 图标 */}
-        {node.icon && (
+        {/* v2.19.0：emoji 图标（无图标时默认 Bookmark 书签，不再留空） */}
+        {node.icon ? (
           <span className="text-sm leading-none" aria-hidden>
             {node.icon}
           </span>
+        ) : (
+          <Bookmark
+            className="h-3 w-3 flex-shrink-0 text-muted-foreground"
+            aria-hidden
+            data-testid={`tag-tree-default-icon-${node.id}`}
+          />
         )}
 
         {/* 名称 */}
@@ -153,32 +163,35 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
           <Pin className="h-3 w-3 flex-shrink-0 text-amber-500" aria-label="置顶" />
         )}
 
-        {/* v2.18.2：标签颜色圆点（靠右显示）
-            原 v2.6.23 的左侧 3px 色条已移除，颜色改以右侧圆点形式显示，
-            与任务数一起紧贴操作区左侧，符合用户「颜色靠右、任务数靠右」的视觉要求 */}
-        <span
-          className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
-          style={{ backgroundColor: node.color }}
-          aria-hidden
-          data-testid={`tag-tree-color-${node.id}`}
-        />
-
-        {/* v2.15.0 T-3063：标签下未完成任务数徽标（仅 >0 时显示，避免冗余）
-            v2.18.2：一级标签显示的是聚合值（自身 + 所有子标签总和）
-            始终显示（非 hover），便于一眼看清各标签任务量 */}
-        {node.task_count != null && node.task_count > 0 && (
+        {/* v2.19.0：颜色圆点 + 任务数组合，ml-auto 推到行尾
+            - 未 hover：[chevron][emoji][name][pin] ............ [color-dot][count]
+            - hover：[chevron][emoji][name][pin] ............ [color-dot][count] [+][⋯]
+            操作区在颜色/数量右侧，避免 hover 时把颜色/数量挤到中间 */}
+        <div className="ml-auto flex items-center gap-1">
+          {/* 标签颜色圆点 */}
           <span
-            className="flex-shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-medium text-primary"
-            data-testid={`tag-tree-task-count-${node.id}`}
-            title={`${node.task_count} 个未完成任务`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {node.task_count}
-          </span>
-        )}
+            className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
+            style={{ backgroundColor: node.color }}
+            aria-hidden
+            data-testid={`tag-tree-color-${node.id}`}
+          />
+          {/* 任务数徽标（仅 >0 时显示，避免冗余）
+              v2.18.2：一级标签显示的是聚合值（自身 + 所有子标签总和）
+              始终显示（非 hover），便于一眼看清各标签任务量 */}
+          {node.task_count != null && node.task_count > 0 && (
+            <span
+              className="flex-shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-medium text-primary"
+              data-testid={`tag-tree-task-count-${node.id}`}
+              title={`${node.task_count} 个未完成任务`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {node.task_count}
+            </span>
+          )}
+        </div>
 
-        {/* 右侧操作区（hover 显示） */}
-        <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+        {/* 右侧操作区（hover 显示；位于颜色/数量右侧，无 ml-auto） */}
+        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
           {/* + 添加子标签（仅一级） */}
           {isRoot && onAddChild && (
             <Button

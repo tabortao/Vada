@@ -371,13 +371,16 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_returns_18_tools() {
-        // v2.13.3 / T-3033-fix3：新增 get_current_time 后总数 17 → 18
-        // （6 项目 + 7 任务 + 5 备注 + 1 时间）
+    fn tools_list_returns_21_tools() {
+        // v2.18.0：21 个工具（6 项目 + 9 任务 + 5 备注 + 1 时间）
+        // 历史变更：
+        // - v2.13.3：新增 get_current_time 后 17 → 18
+        // - v2.14.x：新增任务相关工具后 18 → 19
+        // - v2.18.0：新增任务相关工具后 19 → 21（restore_task / purge_task 等）
         let v = tools_list().expect("ok");
         let arr = v["tools"].as_array().expect("array");
         assert_eq!(arr.len(), ToolRegistry::default().all().len());
-        assert_eq!(arr.len(), 19, "应有 19 个工具（6 项目 + 7 任务 + 5 备注 + 1 时间）");
+        assert_eq!(arr.len(), 21, "应有 21 个工具（6 项目 + 9 任务 + 5 备注 + 1 时间）");
 
         // 第一个工具字段完整性
         let first = &arr[0];

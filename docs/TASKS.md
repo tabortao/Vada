@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-26（v2.18.2 侧边栏标签顺序 + 一级聚合 + 立即刷新）
+> 上次更新：2026-07-26（v2.19.0 标签层级筛选 + 默认书签图标 + 右键状态 + 详情面板可编辑）
 
 ---
 
@@ -5148,6 +5148,80 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - **完全向后兼容**（PATCH 版本）
 - `Tag.task_count` 字段类型不变（`Option<i64>`），仅一级标签的数值语义变更（聚合）
 - 前端无需改动逻辑，自动随 `["tags"]` 失效刷新
+
+---
+
+### 阶段 38：标签层级筛选 + 默认书签图标 + 右键状态 + 详情面板可编辑（v2.19.0 / T-3077）
+
+> **用户需求**：
+> 1. 点击一级标签，右侧任务需要筛选出一级标签和二级标签所有的任务。侧边栏标签的颜色和任务数，需要显示标签所在行的最右侧。
+> 2. 如用户未指定标签的图标，则默认使用一个书签的图标。
+> 3. 右键任务，右键菜单可以设置任务的状态。
+> 4. 点击任务，任务详情面板-详情页面中，优先级需要可以点击下拉切换、开始时间、截止时间需要可以点击修改，状态的下拉框中文字看不清楚，标签需要可以点击设置。
+
+#### T-3077.1：标签层级筛选（一级标签展开为多标签过滤）
+
+- [x] **T-3077.1a**（后端模型）：[`db/models/task.rs`](../src-tauri/src/db/models/task.rs) `TaskFilter` 新增 `tag_ids: Option<Vec<String>>`，优先于 `tag_id`（向后兼容 CLI / MCP 单值路径）
+- [x] **T-3077.1b**（后端 service）：[`services/task_service.rs`](../src-tauri/src/services/task_service.rs) SQL 过滤扩展为 `id IN (SELECT task_id FROM task_tags WHERE tag_id IN (...))`
+- [x] **T-3077.1c**（RESTful API）：[`api/routes/tasks.rs`](../src-tauri/src/api/routes/tasks.rs) 支持 `tag_ids` 逗号分隔查询参数
+- [x] **T-3077.1d**（CLI 兼容）：[`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) 初始化 `tag_ids: None`（CLI 仍走单值 `--tag-id`）
+- [x] **T-3077.1e**（前端类型）：[`types/task.ts`](../src/types/task.ts) `TaskFilter` 新增 `tag_ids?: string[]`
+- [x] **T-3077.1f**（前端路由）：[`routes/Tasks.tsx`](../src/routes/Tasks.tsx) `buildFilter` 引入 `useTagTree`，点击一级标签时展开为 `[primary_id, ...child_ids]` 走 `tag_ids`
+
+#### T-3077.2：标签默认书签图标
+
+- [x] **T-3077.2a**（默认图标）：[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) `node.icon` 为空时渲染 `Bookmark`（lucide）替代留空
+- [x] **T-3077.2b**（emoji 兼容）：`node.icon` 设置 emoji 时仍走原 emoji 分支
+- [x] **T-3077.2c**（testid）：新增 `data-testid="tag-tree-default-icon-${id}"` 便于单测定位
+- [x] **T-3077.2d**（测试）：4 个新测试覆盖默认图标 / emoji / 颜色数量布局 / 一级带子标签
+
+#### T-3077.3：任务右键菜单「状态 ▸」子菜单
+
+- [x] **T-3077.3a**（子菜单）：[`TaskContextMenu.tsx`](../src/components/features/tasks/TaskContextMenu.tsx) 在「优先级 ▸」与「标签 ▸」之间新增「状态 ▸」子菜单
+- [x] **T-3077.3b**（视觉）：当前状态加 ✓，色点 + emoji 图标 + 中文 label
+- [x] **T-3077.3c**（纯 UI 原则）：`statusOptions` + `onSetStatus` props 由调用方下沉
+- [x] **T-3077.3d**（TaskItem 接通）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) 引入 `useTaskStatusOptions` + `useSetTaskStatus`
+- [x] **T-3077.3e**（测试）：TaskContextMenu 新增状态子菜单测试
+
+#### T-3077.4：任务详情面板字段可编辑
+
+- [x] **T-3077.4a**（优先级下拉）：[`TaskDetailPanel.tsx`](../src/components/features/tasks/TaskDetailPanel.tsx) 新增 `PrioritySelect` 组件，4 色色点 + text-foreground 文字
+- [x] **T-3077.4b**（开始时间）：`FieldRow` 内嵌 `DateTimePicker`（compact + h-7 w-[180px]），onChange 联动 `updateTask.mutate({id, input:{started_at}})`
+- [x] **T-3077.4c**（截止时间）：同上，联动 `updateTask.mutate({id, input:{due_date}})`
+- [x] **T-3077.4d**（状态文字色修复）：`StatusSelect` 移除 `style.color = currentColor`，文字改用 `text-foreground`；色点保留 `style.background`
+- [x] **T-3077.4e**（标签可点击）：新增 `TagField` + `TagRootItem` 组件，复用 `buildTagTree` 渲染一级 + 二级子菜单
+- [x] **T-3077.4f**（FieldRow 重构）：右侧由 `<span>` 改为 `<div>`，允许内嵌 `TagField` 等 flex 容器
+- [x] **T-3077.4g**（测试）：TaskDetailPanel 新增 9 个测试覆盖优先级 / 时间 / 状态 / 标签
+
+#### T-3077.5：过期测试修复
+
+- [x] **T-3077.5a**（MCP 工具数）：[`api/mcp/handlers.rs`](../src-tauri/src/api/mcp/handlers.rs) `tools_list_returns_18_tools` 期望 19 但实际 21（v2.18.0 新增 restore_task / purge_task 等未同步），重命名为 `tools_list_returns_21_tools` 并更新断言
+
+#### T-3077.6：文档同步
+
+- [x] **T-3077.6a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.18.2 → 2.19.0`
+- [x] **T-3077.6b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.19.0]` 段
+- [x] **T-3077.6c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 38」（本段）
+- [x] **T-3077.6d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-132 / D-133 / D-134 / D-135
+- [x] **T-3077.6e**（API）：[`docs/API.md`](./API.md) `tag_ids` 查询参数文档
+
+#### 总验证
+
+- [x] **T-3077.x**：
+  - `cargo check`：✅ 0 warning 0 error
+  - `cargo test --lib`：✅ 458/458 通过
+  - `pnpm tsc -b`：✅ 0 error
+  - `pnpm test:run`：✅ 1281/1281 通过（91 个测试文件）
+  - `pnpm build`：✅ 6.72s
+  - `pnpm tauri build`：待执行
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本）
+- 后端 `TaskFilter.tag_ids` 是新字段，旧调用方（CLI / MCP）继续走单值 `tag_id` 不受影响
+- 前端 `TaskFilter.tag_ids` 是可选字段，旧调用路径无影响
+- `TaskContextMenu` 新增 props `statusOptions` / `onSetStatus` 为可选，旧调用方不受影响
+- `TaskDetailPanel` 内部重构（FieldRow / StatusSelect / 新增 PrioritySelect / TagField），无 props 变化
 
 ---
 

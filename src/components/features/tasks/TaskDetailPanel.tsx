@@ -1,5 +1,5 @@
-import { useState, useCallback } from "react";
-import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Calendar, Flag, Clock, History, FileText, Hash } from "lucide-react";
+import { useState, useCallback, useMemo } from "react";
+import { X, Timer, Paperclip, Info, Edit, Hourglass, Folder, Flag, Clock, History, FileText, Check, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -10,9 +10,19 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { SubTaskList } from "@/components/features/tasks/SubTaskList";
-import { Empty } from "@/components/features/common/Empty";
 import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/hooks/useFocus";
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
@@ -25,13 +35,14 @@ import { sendFloatingBallState } from "@/lib/floatingBall";
 import {
   PRIORITY_LABELS,
   PRIORITY_COLORS,
-  formatDate,
   formatDateTime,
   isOverdue,
 } from "@/lib/format";
+import { buildTagTree, type TagNode } from "@/lib/tags";
 import { POMODORO_MINUTES } from "@/types/focus";
 import { cn } from "@/lib/cn";
 import type { Task } from "@/types/task";
+import type { Tag } from "@/types/tag";
 import type { FocusSession } from "@/types/focus";
 
 interface Props {
@@ -333,52 +344,54 @@ function TaskDetailPanelInner({
                   任务信息
                 </p>
                 <div className="space-y-1 text-xs">
+                  {/* v2.19.0：优先级改为可点击下拉切换（原为静态色点+文字） */}
                   <FieldRow label="优先级">
-                    <span className="flex items-center gap-1.5">
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ background: PRIORITY_COLORS[task.priority] }}
-                      />
-                      {PRIORITY_LABELS[task.priority]}
-                    </span>
+                    <PrioritySelect taskId={task.id} priority={task.priority} />
                   </FieldRow>
+                  {/* v2.19.0：开始时间改为可点击修改（DateTimePicker 弹窗） */}
                   <FieldRow label="开始时间">
-                    {task.started_at ? (
-                      <span>
-                        <Clock className="mr-1 inline h-3 w-3" />
-                        {formatDateTime(task.started_at)}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">未设置</span>
-                    )}
+                    <DateTimePicker
+                      value={task.started_at ?? null}
+                      onChange={(v) =>
+                        updateTask.mutate({
+                          id: task.id,
+                          input: { started_at: v },
+                        })
+                      }
+                      placeholder="未设置"
+                      testId="task-detail-started-at"
+                      compact
+                      triggerClassName="h-7 w-[180px]"
+                    />
                   </FieldRow>
+                  {/* v2.19.0：截止时间改为可点击修改（DateTimePicker 弹窗） */}
                   <FieldRow label="截止日期">
-                    {task.due_date ? (
-                      <span className={isOverdue(task.due_date) && !isDone ? "text-destructive" : ""}>
-                        <Calendar className="mr-1 inline h-3 w-3" />
-                        {formatDate(task.due_date)}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">未设置</span>
-                    )}
+                    <DateTimePicker
+                      value={task.due_date ?? null}
+                      onChange={(v) =>
+                        updateTask.mutate({
+                          id: task.id,
+                          input: { due_date: v },
+                        })
+                      }
+                      placeholder="未设置"
+                      testId="task-detail-due-date"
+                      compact
+                      triggerClassName="h-7 w-[180px]"
+                    />
                   </FieldRow>
-                  {/* 状态：下拉选择（todo / doing / done / cancelled） */}
+                  {/* 状态：下拉选择（v2.19.0 修复文字色 = text-foreground，仅色点彩色） */}
                   <FieldRow label="状态">
                     <StatusSelect taskId={task.id} status={task.status} />
                   </FieldRow>
-                  {/* v2.6.23 T-1077.4：标签行（可移除） */}
+                  {/* v2.19.0：标签可点击设置（TagBadgeList + 「添加」按钮 + 下拉勾选） */}
                   <FieldRow label="标签">
-                    {task.tag_ids && task.tag_ids.length > 0 ? (
-                      <TagBadgeList
-                        tagIds={task.tag_ids}
-                        tags={tags}
-                        maxVisible={99}
-                        onTagRemove={handleRemoveTag}
-                        size="sm"
-                      />
-                    ) : (
-                      <span className="text-muted-foreground">未设置</span>
-                    )}
+                    <TagField
+                      taskId={task.id}
+                      tagIds={task.tag_ids ?? []}
+                      tags={tags}
+                      onRemoveTag={handleRemoveTag}
+                    />
                   </FieldRow>
                   <FieldRow label="预估时长">
                     {task.estimated_minutes ? (
@@ -418,10 +431,13 @@ function TaskDetailPanelInner({
 }
 
 function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
+  // v2.19.0：右侧改为 div（而非 span），允许内嵌 TagField 等 block/flex 容器
   return (
     <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-secondary/30">
       <span className="text-muted-foreground">{label}</span>
-      <span className="text-foreground">{children}</span>
+      <div className="flex items-center gap-1 text-foreground text-right">
+        {children}
+      </div>
     </div>
   );
 }
@@ -432,6 +448,10 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
  * - 选项：useTaskStatusOptions() 动态拉取（5 个默认 + 用户自定义）
  * - 选中即调用 `task_set_status` IPC，状态变更后由 React Query 刷新
  * - 触发器展示当前状态彩色图标 + 中文 label
+ *
+ * v2.19.0 修复：文字使用 `text-foreground`（深色 / 浅色主题下都可读），
+ * 仅色点保留 `style.background = currentColor`。之前 `style.color = currentColor`
+ * 会把文字染成状态色（如浅蓝 #3B82F6 在白底上对比度低）→ "看不清楚"。
  */
 function StatusSelect({ taskId, status }: { taskId: string; status: string }) {
   const mutation = useSetTaskStatus();
@@ -453,16 +473,20 @@ function StatusSelect({ taskId, status }: { taskId: string; status: string }) {
         data-testid="task-status-select"
       >
         <SelectValue>
-          <span className="flex items-center gap-1" style={{ color: currentColor }}>
+          {/* v2.19.0：包裹 span 不再设 inline color，文字走 text-foreground */}
+          <span className="flex items-center gap-1">
             {currentIcon && !currentIcon.startsWith("lucide:") ? (
-              <span className="text-sm leading-none">{currentIcon}</span>
+              <span className="text-sm leading-none" aria-hidden>
+                {currentIcon}
+              </span>
             ) : (
               <span
                 className="h-2 w-2 rounded-full"
                 style={{ background: currentColor }}
+                aria-hidden
               />
             )}
-            {currentLabel}
+            <span className="text-foreground">{currentLabel}</span>
           </span>
         </SelectValue>
       </SelectTrigger>
@@ -474,22 +498,278 @@ function StatusSelect({ taskId, status }: { taskId: string; status: string }) {
         ) : (
           statusOptions.map((s) => (
             <SelectItem key={s.value} value={s.value}>
-              <span className="flex items-center gap-1" style={{ color: s.color }}>
+              <span className="flex items-center gap-1">
                 {s.icon && !s.icon.startsWith("lucide:") ? (
-                  <span className="text-sm leading-none">{s.icon}</span>
+                  <span className="text-sm leading-none" aria-hidden>
+                    {s.icon}
+                  </span>
                 ) : (
                   <span
                     className="h-2 w-2 rounded-full"
                     style={{ background: s.color }}
+                    aria-hidden
                   />
                 )}
-                {s.label}
+                <span className="text-foreground">{s.label}</span>
               </span>
             </SelectItem>
           ))
         )}
       </SelectContent>
     </Select>
+  );
+}
+
+/**
+ * 优先级下拉选择器（v2.19.0 / T-3065）
+ *
+ * 用户原话："详情页面中，优先级需要可以点击下拉切换"
+ *
+ * - 4 个固定选项：P0 紧急 / P1 高 / P2 中 / P3 低
+ * - 触发器与选项：色点 + 文字（文字走 text-foreground，可读）
+ * - 选中即调用 `updateTask.mutate({id, input:{priority}})`
+ *
+ * 设计：与 TaskContextMenu「优先级 ▸」子菜单视觉一致（色点 + label + Check），
+ * 但用 Radix Select 替代 DropdownMenu（更适合详情面板内联编辑场景）。
+ */
+function PrioritySelect({ taskId, priority }: { taskId: string; priority: number }) {
+  const updateTask = useUpdateTask();
+  const priorityOptions = [0, 1, 2, 3] as const;
+
+  return (
+    <Select
+      value={String(priority)}
+      onValueChange={(v) => {
+        updateTask.mutate({ id: taskId, input: { priority: parseInt(v, 10) } });
+      }}
+    >
+      <SelectTrigger
+        className="h-7 w-[140px] text-xs"
+        data-testid="task-detail-priority-select"
+      >
+        <SelectValue>
+          <span className="flex items-center gap-1.5">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ background: PRIORITY_COLORS[priority] }}
+              aria-hidden
+            />
+            <span className="text-foreground">{PRIORITY_LABELS[priority]}</span>
+          </span>
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {priorityOptions.map((p) => (
+          <SelectItem key={p} value={String(p)}>
+            <span className="flex items-center gap-1.5">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ background: PRIORITY_COLORS[p] }}
+                aria-hidden
+              />
+              <span className="text-foreground">{PRIORITY_LABELS[p]}</span>
+              {priority === p && <Check className="ml-auto h-3 w-3 text-primary" />}
+            </span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/**
+ * 标签字段（v2.19.0 / T-3065）
+ *
+ * 用户原话："标签需要可以点击设置"
+ *
+ * - 已选标签：TagBadgeList（每个 badge 可点 × 删除）
+ * - 「+」按钮：DropdownMenu 打开标签树（一级 + 二级子菜单），勾选切换
+ * - 无标签时：仅显示「添加标签」按钮（无 badge 列表）
+ * - 调用 `updateTask.mutate({id, input:{tag_ids}})` 覆盖式更新
+ *
+ * 设计：复用 buildTagTree 与 TaskContextMenu「标签 ▸」子菜单的视觉风格，
+ * 但用 Popover-like DropdownMenu（侧向展开）适配详情面板的紧凑空间。
+ */
+function TagField({
+  taskId,
+  tagIds,
+  tags,
+  onRemoveTag,
+}: {
+  taskId: string;
+  tagIds: string[];
+  tags: Tag[];
+  onRemoveTag: (tag: { id: string }) => void;
+}) {
+  const updateTask = useUpdateTask();
+  const tagTree = useMemo(() => buildTagTree(tags), [tags]);
+  const selectedSet = useMemo(() => new Set(tagIds), [tagIds]);
+
+  /** 切换标签：已选则移除，未选则追加 */
+  const handleToggle = useCallback(
+    (tagId: string) => {
+      const next = selectedSet.has(tagId)
+        ? tagIds.filter((id) => id !== tagId)
+        : [...tagIds, tagId];
+      updateTask.mutate({ id: taskId, input: { tag_ids: next } });
+    },
+    [taskId, tagIds, selectedSet, updateTask],
+  );
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-1"
+      data-testid="task-detail-tag-field"
+    >
+      {tagIds.length > 0 && (
+        <TagBadgeList
+          tagIds={tagIds}
+          tags={tags}
+          maxVisible={99}
+          onTagRemove={onRemoveTag}
+          size="sm"
+        />
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+            data-testid="task-detail-tag-add"
+            title={tagIds.length === 0 ? "添加标签" : "添加 / 移除标签"}
+          >
+            {tagIds.length === 0 ? (
+              <>
+                <Plus className="h-3 w-3" />
+                添加标签
+              </>
+            ) : (
+              <Plus className="h-3 w-3" />
+            )}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="min-w-[200px]"
+          data-testid="task-detail-tag-menu"
+        >
+          {tagTree.length === 0 ? (
+            <div
+              className="px-2 py-1.5 text-xs text-muted-foreground"
+              data-testid="task-detail-tag-empty"
+            >
+              暂无标签
+            </div>
+          ) : (
+            tagTree.map((root) => (
+              <TagRootItem
+                key={root.id}
+                root={root}
+                selectedSet={selectedSet}
+                onToggle={handleToggle}
+              />
+            ))
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+/**
+ * 标签下拉树的一级项（v2.19.0 / T-3065）
+ *
+ * - 无 children：渲染为普通可点击项（点击切换选中）
+ * - 有 children：渲染为子菜单（hover 展开二级）
+ * - 一级标签自身也可勾选（与 TaskContextMenu「标签 ▸」子菜单一致）
+ *
+ * 提取为独立子组件：避免 TagField 内嵌套渲染逻辑过长（CLAUDE.md 原则 4：函数 ≤ 50 行）。
+ */
+function TagRootItem({
+  root,
+  selectedSet,
+  onToggle,
+}: {
+  root: TagNode;
+  selectedSet: Set<string>;
+  onToggle: (tagId: string) => void;
+}) {
+  const rootSelected = selectedSet.has(root.id);
+
+  // 无 children：一级标签作为普通可点击项
+  if (root.children.length === 0) {
+    return (
+      <DropdownMenuItem
+        onSelect={(e) => {
+          e.preventDefault();
+          onToggle(root.id);
+        }}
+        data-testid={`task-detail-tag-option-${root.id}`}
+      >
+        <span
+          className="h-2 w-2 flex-shrink-0 rounded-sm"
+          style={{ backgroundColor: root.color }}
+        />
+        {root.icon && <span aria-hidden>{root.icon}</span>}
+        <span className="flex-1 truncate">{root.name}</span>
+        {rootSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+      </DropdownMenuItem>
+    );
+  }
+
+  // 有 children：渲染为子菜单
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-testid={`task-detail-tag-root-${root.id}`}>
+        <span
+          className="h-2 w-2 flex-shrink-0 rounded-sm"
+          style={{ backgroundColor: root.color }}
+        />
+        {root.icon && <span aria-hidden>{root.icon}</span>}
+        <span className="flex-1 truncate">{root.name}</span>
+        {rootSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent sideOffset={2} className="min-w-[160px]">
+        {/* 一级标签自身也作为可选项 */}
+        <DropdownMenuItem
+          onSelect={(e) => {
+            e.preventDefault();
+            onToggle(root.id);
+          }}
+          data-testid={`task-detail-tag-option-${root.id}`}
+        >
+          <span
+            className="h-2 w-2 flex-shrink-0 rounded-sm"
+            style={{ backgroundColor: root.color }}
+          />
+          <span className="flex-1 truncate">{root.name}（一级）</span>
+          {rootSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {root.children.map((child) => {
+          const childSelected = selectedSet.has(child.id);
+          return (
+            <DropdownMenuItem
+              key={child.id}
+              onSelect={(e) => {
+                e.preventDefault();
+                onToggle(child.id);
+              }}
+              data-testid={`task-detail-tag-option-${child.id}`}
+            >
+              <span
+                className="h-1.5 w-1.5 flex-shrink-0 rounded-sm"
+                style={{ backgroundColor: child.color }}
+              />
+              {child.icon && <span aria-hidden>{child.icon}</span>}
+              <span className="flex-1 truncate text-xs">{child.name}</span>
+              {childSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }
 

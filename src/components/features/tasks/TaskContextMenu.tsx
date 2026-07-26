@@ -12,6 +12,8 @@
  *   2. **优先级 ▸** — 4 色旗子 P0 紧急 / P1 高 / P2 中 / P3 低 + 当前 priority 加勾
  *   3. **标签 ▸** — 按 `buildTagTree` 一级+二级分组 + 已选 tag 加勾 + "清除全部"
  *   4. **开始专注 ▸** — 番茄钟 / 自由计时；`task.status=done/cancelled` 时整组不渲染
+ * - v2.19.0：新增 **状态 ▸** 子菜单（位于「优先级」与「标签」之间），列出 task_statuses
+ *   字典所有状态，当前状态加勾；调用方下沉 `onSetStatus` + `statusOptions` props。
  *
  * 设计要点（v2.14.0）：
  * - **4 个新 callback 全部下沉到叶子节点**（TaskItem / KanbanCard）：
@@ -51,6 +53,7 @@ import {
   Timer,
   Hourglass,
   Check,
+  CircleDot,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Task } from "@/types/task";
@@ -58,6 +61,8 @@ import type { Project } from "@/types/project";
 import type { Tag } from "@/types/tag";
 import { PRIORITY_LABELS, PRIORITY_COLORS } from "@/lib/format";
 import { buildTagTree, type TagNode } from "@/lib/tags";
+// v2.19.0：状态子菜单选项类型（由调用方 useTaskStatusOptions 传入，保持纯 UI 原则）
+import type { TaskStatusOption } from "@/hooks/useTaskStatuses";
 import { cn } from "@/lib/cn";
 
 interface Props {
@@ -97,6 +102,17 @@ interface Props {
    * @param mode "pomodoro" 25min 倒计时 / "free" 正计时
    */
   onStartFocus: (mode: "pomodoro" | "free") => void;
+  // === v2.19.0 新增：状态子菜单（T-3050 系列延续） ===
+  /**
+   * 状态选项（由调用方 useTaskStatusOptions() 传入）。
+   * 不传或空数组 → 「状态 ▸」子菜单不渲染。
+   */
+  statusOptions?: TaskStatusOption[];
+  /**
+   * 状态切换回调：点击「状态 ▸ X」触发
+   * @param status 状态 value（如 "todo" / "doing" / "done" / "cancelled"）
+   */
+  onSetStatus?: (status: string) => void;
 }
 
 /**
@@ -118,6 +134,8 @@ export function TaskContextMenu({
   onSetPriority,
   onSetTags,
   onStartFocus,
+  statusOptions,
+  onSetStatus,
 }: Props) {
   // 右键位置 + open 状态
   const [open, setOpen] = useState(false);
@@ -319,6 +337,42 @@ export function TaskContextMenu({
             })}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+
+        {/* 状态 ▸（v2.19.0）— 仅在传入 statusOptions + onSetStatus 时渲染 */}
+        {onSetStatus && statusOptions && statusOptions.length > 0 && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger data-testid="task-context-status">
+              <CircleDot className="h-4 w-4" />
+              状态
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent sideOffset={2}>
+              {statusOptions.map((s) => {
+                const selected = task.status === s.value;
+                return (
+                  <DropdownMenuItem
+                    key={s.value}
+                    onSelect={() => {
+                      onSetStatus(s.value);
+                      setOpen(false);
+                    }}
+                    data-testid={`task-context-status-${s.value}`}
+                  >
+                    {s.icon && !s.icon.startsWith("lucide:") ? (
+                      <span className="text-sm leading-none">{s.icon}</span>
+                    ) : (
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ background: s.color }}
+                      />
+                    )}
+                    <span className="flex-1">{s.label}</span>
+                    {selected && <Check className="h-4 w-4 text-primary" />}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
 
         {/* 标签 ▸ */}
         <DropdownMenuSub>
