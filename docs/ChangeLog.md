@@ -6,6 +6,59 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.17.2] - 2026-07-26
+
+### Changed（MCP create_task 工具描述精简 — 修复 LLM 把"明确时间"放错字段）
+
+> **用户反馈**：在 MCP 客户端输入「创建任务：明天早上8点去跑步」时，LLM **不能正确创建任务时间**——把"明天8点"放到了 `due_date` 而非 `started_at`，导致：
+> 1. 任务开始时间不对（应该=明天8点，实际=创建时间）
+> 2. 截止时间被错误填充（应该=null，实际=明天8点）
+> 3. 准点提醒未建立（service 层联动 `started_at → remind_at`，因 `started_at` 为 None 不触发）
+>
+> **根因**：[`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs) 的 `create_task` 工具 `description` 字段过长（~700 字），混入了 v2.13.3 / v2.16.0 历史变更叙事、反幻觉兜底说明、联动机制说明，关键规则被淹没，LLM 读不懂或跳过。
+
+#### 改动点（[`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs#L260)）
+
+- **`create_task` 工具 `description` 字段精简**（~700 字 → ~250 字）：
+  - **去掉**：所有 "v2.13.3 / v2.15.0 / v2.16.0" 历史叙事（LLM 不关心版本演进）
+  - **去掉**：`v2.16.0 关键变更` / `v2.16.0 T-3061-fix` 这类对 LLM 无意义的标签
+  - **去掉**：冗长的反幻觉兜底机制叙事（保留关键提示，压缩到 1 段话）
+  - **新增**：3 条规则用编号列表突出（"必读"标签引起注意）
+    1. 用户说的「明确时间」→ 填 `started_at`，**不要**填 `due_date`
+    2. 用户没说截止时间 → `due_date` 传 `null`（不要瞎猜）
+    3. `started_at` 存在时，服务端**自动**以它作为提醒时间建准点提醒（无需 AI 设提醒）
+  - **新增**：2 个具体示例覆盖"明确时间"和"相对日期"两种典型场景
+    - 「明天早上 8 点去跑步」→ `started_at="明天T08:00:00+08:00"`, `due_date=null`
+    - 「下周一开会」→ `started_at="下周一T09:00:00+08:00"`, `due_date=null`
+
+#### CLI / API / IPC 路径：无代码改动
+
+- v2.16.0 已在 [`TaskService::create`](../src-tauri/src/services/task_service.rs#L168-L170) 实现联动：`input.started_at` 存在时自动调用 `maybe_create_default_reminder`
+- 四个入口（MCP / CLI / API / IPC）都通过 `svc.create()` 自动获得联动行为，无需重复改动
+- CLI 注释 [cli/commands/task.rs:14-24](../src-tauri/src/cli/commands/task.rs#L14-L24) 已说明 v2.16.0 行为
+- 用户原话"mcp、cli、api 对应调整"的实际含义 = 确认三者都通过 `TaskService::create` 自动联动（已确认）
+
+### 决策记录（D-127）
+
+- **MCP 工具描述精简策略**：采用「3 条规则 + 2 个示例 + 1 段反幻觉」结构，总字数控制在 ~250 字
+- **不做**：响应中返回 `remind_at` 字段（用户未选；留作后续可选项）
+- **不做**：CLI/API 增加显式 `--remind-at` / `remind_at` 参数（用户未选）
+
+### 同步
+
+- **`tauri.conf.json`**：version 2.17.1 → 2.17.2
+- **`Cargo.toml`**：package.version 2.17.1 → 2.17.2
+- **`README.md`**：版本徽章与"最后更新"同步 2.17.2（2026-07-26）
+
+### 验证
+
+- `cargo check`：✅ 0 warning 0 error（47.65s）
+- `cargo test ai::tools::task`：✅ 15/15 通过
+- `cargo test services::task_service`：✅ 20/20 通过（含 5 个 started_at → remind_at 联动测试）
+- 手动 MCP 实测：由用户验收（用 Claude Desktop / Cursor 测试「明天早上8点去跑步」）
+
+---
+
 ## [2.17.1] - 2026-07-26
 
 ### Fixed（DateTimePicker 弹窗紧凑化 — 修复向下弹出时按钮被遮挡）

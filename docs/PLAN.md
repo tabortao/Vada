@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-26（v2.17.1 DateTimePicker 弹窗紧凑化 — 修复向下弹出时按钮被遮挡；详见 D-125 后续修订）
+> 上次更新：2026-07-26（v2.17.2 MCP create_task 工具描述精简 — 修复 LLM 把"明确时间"放错字段；详见 D-127）
 
 ---
 
@@ -553,6 +553,40 @@ src-tauri/src/
 
 ---
 
+### D-127：MCP create_task 工具描述精简策略（v2.17.2 / T-3074）
+
+- **日期**：2026-07-26
+- **场景**：用户实测反馈在 MCP 客户端输入「创建任务：明天早上8点去跑步」时，LLM **不能正确创建任务时间**——把"明天8点"放到了 `due_date` 而非 `started_at`，导致：
+  1. 任务开始时间不对（应该=明天8点，实际=创建时间）
+  2. 截止时间被错误填充（应该=null，实际=明天8点）
+  3. 准点提醒未建立（service 层联动 `started_at → remind_at`，因 `started_at` 为 None 不触发）
+- **根因**：v2.16.0 在 [`TaskService::create`](../src-tauri/src/services/task_service.rs#L168-L170) 已实现联动，但 MCP `create_task` 工具 `description` 字段过长（~700 字），混入 v2.13.3 / v2.16.0 历史叙事 + 反幻觉兜底说明 + 联动机制说明，关键规则被淹没，LLM 读不懂或跳过
+- **策略**：采用「3 条规则 + 2 个示例 + 1 段反幻觉」结构，总字数控制在 ~250 字（原 ~700 字）
+  - **3 条规则**（编号列表突出，"必读"标签引起注意）：
+    1. 用户说的「明确时间」→ 填 `started_at`，**不要**填 `due_date`
+    2. 用户没说截止时间 → `due_date` 传 `null`（不要瞎猜）
+    3. `started_at` 存在时，服务端**自动**以它作为提醒时间建准点提醒（无需 AI 设提醒）
+  - **2 个示例**（覆盖"明确时间"和"相对日期"两种典型场景）：
+    - 「明天早上 8 点去跑步」→ `started_at="明天T08:00:00+08:00"`, `due_date=null`
+    - 「下周一开会」→ `started_at="下周一T09:00:00+08:00"`, `due_date=null`
+  - **1 段反幻觉**（保留关键提示，去掉冗余叙事）：传 `started_at` 前先调 `get_current_time`，服务端会软修正异常日期
+- **去掉**：
+  - 所有 "v2.13.3 / v2.15.0 / v2.16.0" 历史叙事（LLM 不关心版本演进）
+  - `v2.16.0 关键变更` / `v2.16.0 T-3061-fix` 这类对 LLM 无意义的标签
+  - 冗长的反幻觉兜底机制叙事
+- **影响文件**：
+  - [`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs#L260) — `create_task_tool()` 函数的 `description` 字段
+- **CLI / API / IPC 路径**：无代码改动
+  - v2.16.0 已在 [`TaskService::create`](../src-tauri/src/services/task_service.rs#L168-L170) 实现联动
+  - 四个入口（MCP / CLI / API / IPC）都通过 `svc.create()` 自动获得联动行为
+  - 用户原话"mcp、cli、api 对应调整"的实际含义 = 确认三者都通过 `TaskService::create` 自动联动（已确认）
+- **不做**：
+  - 响应中返回 `remind_at` 字段（用户未选；留作后续可选项，若未来 LLM 仍不信"服务端自动建提醒"可加）
+  - CLI/API 增加显式 `--remind-at` / `remind_at` 参数（用户未选）
+- **兼容性**：完全向后兼容（PATCH 版本）；仅修改 MCP 工具描述文本，无 API / IPC / CLI / 数据库 schema 变更
+
+---
+
 ## 八、风险与缓解
 
 | 风险              | 影响  | 缓解                       |
@@ -704,8 +738,14 @@ src-tauri/src/
   - 区块间距 `mb-2` → `mb-1.5`；按钮高度普遍 `h-7` → `h-6` / `h-5`
   - **D-125.4**：纯样式紧凑化，累计省下 ~94px（弹窗总高度从 ~480px 降到 ~386px）
   - `pnpm test:run DateTimePicker` 5/5 + `TaskFormDialog` 15/15 不回归
+- **M-MCPDescFix（MCP create_task 工具描述精简，W18）**：v2.17.2 完成
+  - 修复 v2.16.0 引入的问题：MCP `create_task` 工具描述过长（~700 字），LLM 把"明确时间"错放到 `due_date` 而非 `started_at`，导致准点提醒未建立
+  - 精简策略：3 条规则 + 2 个示例 + 1 段反幻觉（~250 字）
+  - CLI / API / IPC 路径无代码改动（v2.16.0 已在 `TaskService::create` 实现联动）
+  - **D-127**：MCP 工具描述精简策略
+  - `cargo test ai::tools::task` 15/15 + `services::task_service` 20/20 不回归
 
 ---
 
-**计划版本**：v2.17.1（M-UXPolish-fix1：DateTimePicker 弹窗紧凑化 + D-125.4 修订）
+**计划版本**：v2.17.2（M-MCPDescFix：MCP create_task 工具描述精简 + D-127 决策）
 **编制**：皮皮战士 协助 T 先生
