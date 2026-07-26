@@ -31,10 +31,11 @@ const items: { key: TaskViewKey; label: string; icon: typeof ListTodo; countKey:
   { key: "doing", label: "进行中", icon: PlayCircle, countKey: "doing" },
 ];
 
-/** v2.18.0：底部系统视图（已完成 / 垃圾桶），与上方主视图分区分隔 */
-const bottomItems: { key: TaskViewKey; label: string; icon: typeof ListTodo; countKey: "completed" | "trashed" }[] = [
-  { key: "completed", label: "已完成", icon: CheckCheck, countKey: "completed" },
-  { key: "trash", label: "垃圾桶", icon: Trash2, countKey: "trashed" },
+/** v2.18.0：底部系统视图（已完成 / 垃圾桶），与上方主视图分区分隔
+ * v2.18.1：去掉计数徽章（学习滴答清单：已完成/垃圾桶不显示数字） */
+const bottomItems: { key: TaskViewKey; label: string; icon: typeof ListTodo }[] = [
+  { key: "completed", label: "已完成", icon: CheckCheck },
+  { key: "trash", label: "垃圾桶", icon: Trash2 },
 ];
 
 export function TasksSecondaryPanel() {
@@ -148,12 +149,12 @@ export function TasksSecondaryPanel() {
         </div>
       </div>
 
-      {/* ===== v2.18.0：底部系统视图（已完成 / 垃圾桶） ===== */}
+      {/* ===== v2.18.0：底部系统视图（已完成 / 垃圾桶） =====
+          v2.18.1：去掉计数徽章（学习滴答清单） */}
       <div className="border-t border-border px-2 py-2" data-testid="bottom-system-views">
         <div className="space-y-0.5">
           {bottomItems.map((it) => {
             const Icon = it.icon;
-            const count = counts?.[it.countKey] ?? 0;
             return (
               <button
                 key={it.key}
@@ -166,19 +167,6 @@ export function TasksSecondaryPanel() {
               >
                 <Icon className="h-4 w-4" />
                 <span className="flex-1 text-left">{it.label}</span>
-                {count > 0 && (
-                  <span
-                    className={cn(
-                      "ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-medium tabular-nums",
-                      view === it.key
-                        ? "bg-primary/20 text-primary"
-                        : "bg-secondary text-muted-foreground",
-                    )}
-                    data-testid={`view-count-${it.key}`}
-                  >
-                    {count}
-                  </span>
-                )}
               </button>
             );
           })}
