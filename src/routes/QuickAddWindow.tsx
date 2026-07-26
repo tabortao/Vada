@@ -55,6 +55,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { call } from "@/lib/tauri";
+import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { useProjects } from "@/hooks/useProjects";
 import { useTags, useCreateTag } from "@/hooks/useTags";
@@ -175,6 +176,29 @@ export function QuickAddWindow() {
     el.style.height = `${newHeight}px`;
     el.style.overflowY = "hidden";
   }, []);
+
+  // v2.17.0 / 阶段 35：监听后端 emit 的桌面选中文本（Pull 模式抓取）
+  // 触发时机：用户按 Alt+F 时后端先模拟 Ctrl+C 抓取选中文本，再 emit 此事件
+  // 后端在 quick_add_show 之后 350ms emit（与 show 的 300ms 延迟 + 50ms 余量对齐），
+  // 确保前端 webview 已 mount 完成能收到事件
+  useEffect(() => {
+    const unlistenPromise = listen<string>("quick-add:selection", (event) => {
+      const text = event.payload?.trim();
+      if (!text) return;
+      setInput(text);
+      // 等下一帧再 resize（setInput 是异步状态更新）
+      requestAnimationFrame(autoResizeTextarea);
+    });
+    // 防御：测试环境或 listen 未实现时 unlistenPromise 可能为 undefined
+    if (!unlistenPromise || typeof unlistenPromise.then !== "function") {
+      return;
+    }
+    return () => {
+      unlistenPromise.then((unlisten) => {
+        if (typeof unlisten === "function") unlisten();
+      });
+    };
+  }, [autoResizeTextarea]);
 
   /**
    * v2.7.12：选中标签后把 `#标签名 `（带一个空格）拼接到 input 末尾

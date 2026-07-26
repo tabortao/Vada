@@ -6,3 +6,5 @@ pub mod fs;
 pub mod id;
 pub mod logger;
 pub mod paths;
+// v2.17.0 / 阶段 35：Pull 模式抓取桌面选中文本（仅 Windows 实现）
+pub mod selection;

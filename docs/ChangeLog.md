@@ -6,6 +6,128 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.17.1] - 2026-07-26
+
+### Fixed（DateTimePicker 弹窗紧凑化 — 修复向下弹出时按钮被遮挡）
+
+> **用户反馈**：v2.17.0 引入的"滴答清单式快选时间"区块 + 原有"快捷按钮"区块 + 日历网格（`aspect-square` 每格 ~34px × 6 行 = 204px）导致弹窗内容总高度过大，向下弹出时底部"清除/取消/确定"按钮被屏幕边缘遮挡。
+
+#### 优化点（[`DateTimePicker.tsx`](../src/components/ui/DateTimePicker.tsx)）
+
+- **PopoverContent 容器**：
+  - `p-3` → `p-2.5`（减少上下左右内边距，省 8px 总高度）
+  - 新增 `max-h-[85vh] overflow-y-auto`（兜底：极端小屏幕下弹窗仍可滚动，不会被截断）
+- **日历网格（关键优化）**：
+  - 日期格子 `aspect-square` → `h-6`（每格从 ~34px 降到 24px，6 行省 ~60px）
+  - 日期字号 `text-xs` → `text-[11px] leading-6`（适配 24px 行高，居中对齐）
+  - 空格子也改为 `h-6`（与日期格对齐）
+- **区块间距统一收紧**：
+  - 5 个区块的 `mb-2` → `mb-1.5`（每处省 2px = 总共省 10px）
+  - 星期表头 `mb-1` → `mb-0.5`
+  - 快选时间标签 `mb-1` → `mb-0.5`
+- **按钮高度收紧**：
+  - 月份切换按钮 `h-7 w-7` → `h-6 w-6`
+  - 时分下拉 `h-7` → `h-6`
+  - 快选时间按钮 `h-7` → `h-6 leading-6`
+  - 快捷按钮（现在/今天9:00/明天9:00）`h-6` → `h-5`
+  - 底部按钮（清除/取消/确定）`h-7` → `h-6`
+
+#### 累计省下高度
+
+- 内边距：8px
+- 区块间距：10px
+- 日历网格：60px
+- 按钮高度：约 16px（多按钮累计）
+- **合计 ~94px**（弹窗总高度从 ~480px 降到 ~386px，向下弹出时不再遮挡底部按钮）
+
+### Changed
+
+- **`tauri.conf.json`**：version 2.17.0 → 2.17.1
+- **`Cargo.toml`**：package.version 2.17.0 → 2.17.1
+- **`README.md`**：版本徽章与"最后更新"同步 2.17.1（2026-07-26）
+
+### 验证
+
+- `pnpm tsc -b`：✅ 0 error
+- `pnpm test:run DateTimePicker`：✅ 5/5 通过（v2.17.0 5 个用例不回归）
+- `pnpm test:run TaskFormDialog`：✅ 15/15 通过（`pickDateTime` 工具函数与新布局兼容）
+- `pnpm build`：✅ 5.69s
+
+---
+
+## [2.17.0] - 2026-07-25
+
+### Added（侧边栏圆点精简 + 快捷录入桌面选中文本抓取 + DateTimePicker 滴答清单式快选）
+
+> **用户反馈 3 项体验优化**（v2.16.0 任务时间/提醒改造的延续）：
+> 1. 侧边栏"收件箱"行右侧的颜色圆点冗余（与数量徽章并排显示视觉噪音）→ 删除圆点，仅保留数量徽章
+> 2. 用户在桌面任意位置（浏览器/Word/记事本等）选中文字后按快捷键唤起快捷录入窗口，需手动 Ctrl+C/V 才能填入 → 期望按下快捷键自动捕获选中文本填入输入框
+> 3. DateTimePicker 时间选择不够"快"：现有仅"现在 / 今天 9:00 / 明天 9:00"3 个快捷按钮 → 学习滴答清单，基于"现在时间"展示半点/整点快选（如 14:20 时显示 14:30、15:00、15:30、16:00、16:30、17:00）
+
+#### 需求 1：删除侧边栏收件箱圆点
+
+- **[`TasksSecondaryPanel.tsx`](../src/components/features/tasks/TasksSecondaryPanel.tsx)（T-3070 修改）**：
+  - 删除第 91-97 行 `it.key === "inbox"` 的 `INBOX_COLOR` 圆点 JSX
+  - 移除 `import { INBOX_COLOR } from "@/lib/projectColors";`（文件内已无其他引用）
+  - 视觉：5 个视图项右侧只保留数量徽章，无圆点
+
+#### 需求 2：Pull 模式抓取桌面选中文本
+
+> **设计决策 D-126**：采用 Pull 模式（模拟 Ctrl+C + 剪贴板备份/恢复）而非 UIA，因为 Windows 没有跨应用的"获取当前选中文本"系统 API（UIA 对终端/PDF 等部分应用不生效），Pull 模式兼容所有支持复制的应用。
+
+- **新增 [`utils/selection.rs`](../src-tauri/src/utils/selection.rs)（仅 Windows 实现）**：
+  - `capture_selection() -> Option<String>`：备份原剪贴板 → 清空 → SendInput 模拟 Ctrl+C → sleep 80ms → 读取剪贴板 → 恢复原剪贴板 → 返回新内容（与备份相同或为空时返回 None）
+  - 用 `windows = "0.62"` crate（features: `Win32_Foundation` / `Win32_UI_Input_KeyboardAndMouse` / `Win32_System_DataExchange` / `Win32_System_Memory` / `Win32_System_Ole`）
+  - 失败静默返回 None，不阻塞快捷键 handler 后续逻辑（显示窗口）
+
+- **[`Cargo.toml`](../src-tauri/Cargo.toml)（新增依赖）**：
+  - `[target.'cfg(windows)'.dependencies]` 段：新增 `windows = "0.62"` 依赖（仅 Windows 启用，Vada 当前仅打 NSIS）
+
+- **[`utils/mod.rs`](../src-tauri/src/utils/mod.rs)（模块注册）**：新增 `pub mod selection;`
+
+- **[`lib.rs`](../src-tauri/src/lib.rs#L213-L265)（全局快捷键 handler 改造）**：
+  - 在 `quick_add_show_sync` **之前**调用 `capture_selection`（关键顺序：窗口显示会抢焦点，原应用失焦后 Ctrl+C 无法复制）
+  - 用 `tokio::task::spawn_blocking` 派发（SendInput 是同步阻塞调用，避免阻塞 tokio runtime）
+  - `quick_add_show_sync` 之后 350ms（与 show 的 300ms 延迟 + 50ms 余量对齐）emit `quick-add:selection` 事件给前端
+  - 仅在抓取到非空文本时 emit（无选中或 Ctrl+C 未生效时不打扰）
+
+- **[`QuickAddWindow.tsx`](../src/routes/QuickAddWindow.tsx)（监听事件填入输入框）**：
+  - `useEffect` 中 `listen<string>("quick-add:selection", ...)`：收到事件 → `setInput(text)` + `requestAnimationFrame(autoResizeTextarea)`
+  - 防御性检查：测试环境或 listen 未实现时 unlistenPromise 可能为 undefined，加 `typeof unlistenPromise.then === "function"` 判断
+
+#### 需求 3：DateTimePicker 滴答清单式快选 + 只选日期默认 9:00
+
+- **[`DateTimePicker.tsx`](../src/components/ui/DateTimePicker.tsx)（T-3071 修改）**：
+  - **新增 `computeQuickTimeOptions(now: Date): Date[]`**：计算从"下一个半点/整点"开始的 6 个时间点（30 分钟间隔）
+    - 规则：now 分钟 = 0 → 起点 = +30min；1-30 → 当前小时 :30；31-59 → 下一小时 :00
+    - 例：14:20 → [14:30, 15:00, 15:30, 16:00, 16:30, 17:00]
+    - 例：14:50 → [15:00, 15:30, 16:00, 16:30, 17:00, 17:30]
+  - **新增 `handleQuickPick(opt: Date)`**：点击快选按钮 → setDraft + setHasTimeSet + 立即 onChange + 关闭弹窗（一气呵成，无二次确认）
+  - **新增 `hasTimeSet` state**：标记用户是否显式设置时间；`handleConfirm` 时若 `!hasTimeSet && draft` → 统一改为当天 09:00（开始/截止/提醒三个字段一致）
+  - **现有 handlers 加 `setHasTimeSet(true)`**：`handleSetTime` / `handleQuickNow` / `handleQuickToday` / `handleQuickTomorrow`
+  - **JSX 新增"快选时间"区块**：6 个半点/整点按钮（grid-cols-3），保留原"现在 / 今天 9:00 / 明天 9:00"3 个快捷按钮（语义不同：即时 / 工作日开始）
+  - **`quickOptions` 用 `useState` + `useEffect([open])`**：每次打开弹窗刷新，避免长时间打开后时间过期
+
+- **新增 [`__tests__/DateTimePicker.test.tsx`](../src/components/ui/__tests__/DateTimePicker.test.tsx)（5 个用例）**：
+  - 快选时间显示 6 个选项，均为半点或整点（:00 / :30）
+  - 点击快选按钮立即确认并关闭弹窗
+  - 只选日期未选时间，确认后时间为该日 09:00
+  - 选日期后再选时间，确认后保留用户选的时间
+  - 快选点击后弹窗应关闭（回归）
+  - **测试经验**：Radix Popover + fake timers 不兼容（userEvent.click 永久 hang），改用 real timers + 宽松断言（不依赖固定时间）
+
+### Changed
+
+- **`tauri.conf.json`**：version 2.16.0 → 2.17.0
+- **`Cargo.toml`**：package.version 2.16.0 → 2.17.0
+- **`README.md`**：版本徽章与"最后更新"同步 2.17.0
+
+### Dependencies
+
+- 新增 `windows = "0.62"`（仅 target.windows，用于 SendInput + 剪贴板操作）
+
+---
+
 ## [2.16.0] - 2026-07-25
 
 ### Added（任务时间字段全面升级 + 准点提醒语义重定义 + 侧边栏任务数量）

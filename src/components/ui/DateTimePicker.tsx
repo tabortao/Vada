@@ -57,6 +57,43 @@ const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) => i);
 
 /**
+ * v2.17.0 / 阶段 35：计算从"现在"起下一个半点/整点开始的 6 个时间点
+ *
+ * 学习滴答清单的时间快选：基于当前时间往后递推，第一个选项是"最近的半点或整点"。
+ *
+ * 规则：
+ * - now 分钟 = 0     → 起点 = now + 30min（下个半点）
+ * - now 分钟 1-30    → 起点 = 当前小时的 :30（下个半点）
+ * - now 分钟 31-59   → 起点 = 下一小时的 :00（下个整点）
+ *
+ * 例：
+ * - now=14:20 → [14:30, 15:00, 15:30, 16:00, 16:30, 17:00]
+ * - now=14:50 → [15:00, 15:30, 16:00, 16:30, 17:00, 17:30]
+ * - now=14:00 → [14:30, 15:00, 15:30, 16:00, 16:30, 17:00]
+ *
+ * @param now 当前时间基准
+ * @returns 6 个 Date（间隔 30 分钟），均保留 now 的年月日
+ */
+function computeQuickTimeOptions(now: Date): Date[] {
+  const start = new Date(now);
+  const min = start.getMinutes();
+  if (min === 0) {
+    start.setMinutes(30, 0, 0);
+  } else if (min <= 30) {
+    start.setMinutes(30, 0, 0);
+  } else {
+    start.setHours(start.getHours() + 1, 0, 0, 0);
+  }
+  const opts: Date[] = [];
+  for (let i = 0; i < 6; i++) {
+    const d = new Date(start);
+    d.setMinutes(start.getMinutes() + i * 30);
+    opts.push(d);
+  }
+  return opts;
+}
+
+/**
  * 把 Date 转为 "YYYY-MM-DD" 字符串（本地时区）
  */
 function dateToYmd(d: Date): string {
@@ -106,10 +143,17 @@ export function DateTimePicker({
   // 弹层中"草稿"日期：进入弹窗时拷贝 current，外部值变化不强制同步
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Date | null>(current);
-  // 弹窗打开时重置草稿
+  // v2.17.0：标记用户是否显式设置了时间（用于"只选日期未选时间 → 默认 9:00"）
+  // false = 未设时间，handleConfirm 时若 draft 存在则改为 09:00
+  const [hasTimeSet, setHasTimeSet] = useState(false);
+  // v2.17.0：滴答清单式快选时间选项（每次打开弹窗刷新，避免长时间打开后过期）
+  const [quickOptions, setQuickOptions] = useState<Date[]>([]);
+  // 弹窗打开时重置草稿 + hasTimeSet + 刷新快选选项
   useEffect(() => {
     if (open) {
       setDraft(current ?? null);
+      setHasTimeSet(false);
+      setQuickOptions(computeQuickTimeOptions(new Date()));
     }
   }, [open, current]);
 
@@ -147,12 +191,23 @@ export function DateTimePicker({
       newDate.setHours(h, m, 0, 0);
       setDraft(newDate);
     }
+    // v2.17.0：用户显式设置时间 → 标记，handleConfirm 时不再覆盖 9:00
+    setHasTimeSet(true);
   };
 
-  /** 确认：把草稿写回 onChange */
+  /**
+   * 确认：把草稿写回 onChange
+   *
+   * v2.17.0：若用户只选了日期未选时间（hasTimeSet=false），统一默认为当天 09:00
+   * （开始/截止/提醒三个字段一致；用户主动设时间或点快选/现在则保留）
+   */
   const handleConfirm = () => {
     if (draft) {
-      onChange(toLocalString(draft));
+      const finalDate = new Date(draft);
+      if (!hasTimeSet) {
+        finalDate.setHours(9, 0, 0, 0);
+      }
+      onChange(toLocalString(finalDate));
     } else {
       onChange(null);
     }
@@ -171,6 +226,7 @@ export function DateTimePicker({
     const d = new Date();
     d.setHours(9, 0, 0, 0);
     setDraft(d);
+    setHasTimeSet(true);
   };
 
   /** 快捷：明天 + 9:00 */
@@ -179,11 +235,26 @@ export function DateTimePicker({
     d.setDate(d.getDate() + 1);
     d.setHours(9, 0, 0, 0);
     setDraft(d);
+    setHasTimeSet(true);
   };
 
   /** 快捷：现在 */
   const handleQuickNow = () => {
     setDraft(new Date());
+    setHasTimeSet(true);
+  };
+
+  /**
+   * v2.17.0：滴答清单式快选 — 点击半点/整点立即确认关闭
+   *
+   * 与"现在"按钮的区别：现在 = 当前时刻；快选 = 最近的半点/整点（更"整"）
+   * 行为：setDraft + setHasTimeSet + 立即 onChange + 关闭弹窗（一气呵成，无二次确认）
+   */
+  const handleQuickPick = (opt: Date) => {
+    setDraft(opt);
+    setHasTimeSet(true);
+    onChange(toLocalString(opt));
+    setOpen(false);
   };
 
   /** 切换月份 */
@@ -287,17 +358,17 @@ export function DateTimePicker({
         onChange={(e) => onChange(e.target.value || null)}
       />
       <PopoverContent
-        className="w-72 p-3"
+        className="w-72 max-h-[85vh] overflow-y-auto p-2.5"
         align="start"
         data-testid={testId ? `${testId}-popover` : undefined}
       >
         {/* ===== 顶部：月份切换 ===== */}
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-1.5 flex items-center justify-between">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 w-7 p-0"
+            className="h-6 w-6 p-0"
             onClick={handlePrevMonth}
             aria-label="上个月"
           >
@@ -310,7 +381,7 @@ export function DateTimePicker({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 w-7 p-0"
+            className="h-6 w-6 p-0"
             onClick={handleNextMonth}
             aria-label="下个月"
           >
@@ -319,20 +390,22 @@ export function DateTimePicker({
         </div>
 
         {/* ===== 日历网格 ===== */}
-        <div className="mb-2">
+        <div className="mb-1.5">
           {/* 星期表头 */}
-          <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[10px] text-muted-foreground">
+          <div className="mb-0.5 grid grid-cols-7 gap-1 text-center text-[10px] text-muted-foreground">
             {WEEK_LABELS.map((w) => (
               <div key={w} className="py-0.5">
                 {w}
               </div>
             ))}
           </div>
-          {/* 日期格子 */}
+          {/* 日期格子
+              v2.17.1：aspect-square → h-6（每格从 ~34px 降到 24px，6 行省 ~60px，
+              避免向下弹出时底部按钮被屏幕边缘遮挡） */}
           <div className="grid grid-cols-7 gap-1">
             {days.map((cell, idx) => {
               if (cell.day === null) {
-                return <div key={idx} className="aspect-square" />;
+                return <div key={idx} className="h-6" />;
               }
               const cellYmd = `${viewYear}-${String(viewMonth + 1).padStart(2, "0")}-${String(cell.day).padStart(2, "0")}`;
               const isToday = cellYmd === todayYmd;
@@ -343,7 +416,7 @@ export function DateTimePicker({
                   type="button"
                   onClick={() => handleSelectDay(cell.day!)}
                   className={cn(
-                    "aspect-square rounded text-xs transition-colors",
+                    "h-6 rounded text-[11px] leading-6 transition-colors",
                     isSelected
                       ? "bg-primary text-primary-foreground"
                       : isToday
@@ -360,12 +433,12 @@ export function DateTimePicker({
         </div>
 
         {/* ===== 时分选择 ===== */}
-        <div className="mb-2 flex items-center gap-1.5">
+        <div className="mb-1.5 flex items-center gap-1.5">
           <span className="text-xs text-muted-foreground">时间</span>
           <select
             value={draft?.getHours() ?? ""}
             onChange={(e) => handleSetTime(Number(e.target.value), draft?.getMinutes() ?? 0)}
-            className="h-7 flex-1 rounded border border-input bg-background px-1.5 text-xs"
+            className="h-6 flex-1 rounded border border-input bg-background px-1.5 text-xs"
             data-testid={testId ? `${testId}-hour` : undefined}
           >
             <option value="">时</option>
@@ -379,7 +452,7 @@ export function DateTimePicker({
           <select
             value={draft?.getMinutes() ?? ""}
             onChange={(e) => handleSetTime(draft?.getHours() ?? 0, Number(e.target.value))}
-            className="h-7 flex-1 rounded border border-input bg-background px-1.5 text-xs"
+            className="h-6 flex-1 rounded border border-input bg-background px-1.5 text-xs"
             data-testid={testId ? `${testId}-minute` : undefined}
           >
             <option value="">分</option>
@@ -391,13 +464,36 @@ export function DateTimePicker({
           </select>
         </div>
 
-        {/* ===== 快捷按钮 ===== */}
-        <div className="mb-2 flex flex-wrap gap-1">
+        {/* v2.17.0 / 阶段 35：滴答清单式半点/整点快选（基于"现在时间"递推 6 个） */}
+        <div className="mb-1.5">
+          <div className="mb-0.5 text-[10px] text-muted-foreground">快选时间</div>
+          <div className="grid grid-cols-3 gap-1">
+            {quickOptions.map((opt, idx) => {
+              const hh = String(opt.getHours()).padStart(2, "0");
+              const mm = String(opt.getMinutes()).padStart(2, "0");
+              const isToday = dateToYmd(opt) === todayYmd;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handleQuickPick(opt)}
+                  className="h-6 rounded text-[11px] leading-6 tabular-nums hover:bg-secondary"
+                  data-testid={testId ? `${testId}-quick-${idx}` : undefined}
+                >
+                  {isToday ? "" : "次日 "}{hh}:{mm}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ===== 快捷按钮（现在 / 今天 9:00 / 明天 9:00） ===== */}
+        <div className="mb-1.5 flex flex-wrap gap-1">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="h-6 flex-1 text-[10px]"
+            className="h-5 flex-1 text-[10px]"
             onClick={handleQuickNow}
           >
             现在
@@ -406,7 +502,7 @@ export function DateTimePicker({
             type="button"
             variant="outline"
             size="sm"
-            className="h-6 flex-1 text-[10px]"
+            className="h-5 flex-1 text-[10px]"
             onClick={handleQuickToday}
           >
             今天 9:00
@@ -415,7 +511,7 @@ export function DateTimePicker({
             type="button"
             variant="outline"
             size="sm"
-            className="h-6 flex-1 text-[10px]"
+            className="h-5 flex-1 text-[10px]"
             onClick={handleQuickTomorrow}
           >
             明天 9:00
@@ -428,7 +524,7 @@ export function DateTimePicker({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 text-xs"
+            className="h-6 text-xs"
             onClick={handleClear}
           >
             清除
@@ -438,7 +534,7 @@ export function DateTimePicker({
               type="button"
               variant="outline"
               size="sm"
-              className="h-7 text-xs"
+              className="h-6 text-xs"
               onClick={() => setOpen(false)}
             >
               取消
@@ -446,7 +542,7 @@ export function DateTimePicker({
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
+              className="h-6 text-xs"
               onClick={handleConfirm}
               disabled={!draft}
               data-testid={testId ? `${testId}-confirm` : undefined}

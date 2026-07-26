@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-25（v2.16.0 时间字段升级 + 准点提醒语义重定义 + 侧边栏任务数量；详见 D-124）
+> 上次更新：2026-07-26（v2.17.1 DateTimePicker 弹窗紧凑化 — 修复向下弹出时按钮被遮挡；详见 D-125 后续修订）
 
 ---
 
@@ -499,6 +499,58 @@ src-tauri/src/
   - CLI [`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) `--help`：`task create --start` 触发提醒；新增 `task counts` 子命令
   - RESTful API：新增 `GET /api/v1/tasks/counts` 端点
 
+### D-125：侧边栏圆点精简 + 快捷录入桌面选中文本抓取 + DateTimePicker 滴答清单式快选（v2.17.0 / T-3070~T-3072）
+
+- **日期**：2026-07-25
+- **场景**：v2.16.0 任务时间/提醒改造完成后，用户提出 3 项体验优化：
+  1. **侧边栏收件箱圆点冗余**：`INBOX_COLOR` 圆点与数量徽章并排显示视觉噪音 → 删除圆点
+  2. **快捷录入需手动粘贴**：用户在桌面任意位置（浏览器/Word/记事本等）选中文字后按 Alt+F，需手动 Ctrl+C/V 才能填入 → 期望按下快捷键自动捕获选中文本
+  3. **DateTimePicker 时间选择不够"快"**：现有仅 3 个快捷按钮 → 学习滴答清单，基于"现在时间"展示半点/整点快选；只选日期不选时间时统一默认当天 09:00
+- **策略**：
+  - **D-125.1 — Pull 模式抓取桌面选中文本**
+    - 选择 Pull 模式（模拟 Ctrl+C + 剪贴板备份/恢复）而非 UIA，因为 Windows 没有跨应用的"获取当前选中文本"系统 API（UIA 对终端/PDF 等部分应用不生效）
+    - Pull 模式兼容所有支持复制的应用，是最通用的方案
+    - 关键顺序：`capture_selection` 必须在 `quick_add_show_sync` **之前**调用——一旦窗口显示会抢焦点，原应用失焦后 Ctrl+C 无法复制
+    - 剪贴板备份/恢复：保护用户原剪贴板内容，恢复失败仅 log::warn，不阻塞
+    - 80ms 等待：经验值，足够多数应用完成复制
+    - 用 `windows = "0.62"` crate（仅 target.windows 启用）
+  - **D-125.2 — DateTimePicker 滴答清单式快选**
+    - 6 个半点/整点快选按钮（基于"现在时间"动态计算），grid-cols-3 紧凑布局
+    - 规则：now 分钟 = 0 → 起点 = +30min；1-30 → 当前小时 :30；31-59 → 下一小时 :00
+    - "快选即定"：点击快选 → 立即 onChange + 关闭弹窗（与滴答清单一致，无二次确认）
+    - 保留原 3 个语义按钮（"现在" = 即时；"今天 9:00" / "明天 9:00" = 工作日开始）
+  - **D-125.3 — 只选日期未选时间 → 默认 09:00**
+    - 用 `hasTimeSet` state 标记用户是否显式设置时间
+    - `handleConfirm` 时若 `!hasTimeSet && draft` → 统一改为当天 09:00
+    - 开始/截止/提醒三个字段一致行为
+    - 理由：用户没选时间 = 不在意具体时刻 = 用工作日开始（符合直觉）
+- **影响文件**：
+  - [`TasksSecondaryPanel.tsx`](../src/components/features/tasks/TasksSecondaryPanel.tsx) 删除 `INBOX_COLOR` 圆点 + 移除 import
+  - **新增** [`utils/selection.rs`](../src-tauri/src/utils/selection.rs) — `capture_selection()` Pull 模式实现
+  - [`utils/mod.rs`](../src-tauri/src/utils/mod.rs) 注册 selection 模块
+  - [`Cargo.toml`](../src-tauri/Cargo.toml) 新增 `windows = "0.62"` 依赖
+  - [`lib.rs`](../src-tauri/src/lib.rs) 全局快捷键 handler 改造：先抓取选中文本再 show 窗口 + 350ms 后 emit `quick-add:selection`
+  - [`QuickAddWindow.tsx`](../src/routes/QuickAddWindow.tsx) listen `quick-add:selection` 事件填入 input
+  - [`DateTimePicker.tsx`](../src/components/ui/DateTimePicker.tsx) 滴答清单式快选 + 只选日期默认 9:00
+  - **新增** [`DateTimePicker.test.tsx`](../src/components/ui/__tests__/DateTimePicker.test.tsx) — 5 个用例
+- **MCP / CLI / API 同步**：
+  - 本版本无 MCP / CLI / API 改动（纯前端 + 全局快捷键 + Windows 系统调用）
+  - 不涉及反幻觉原则（无时间字段相关工具变更）
+
+### D-125.4（修订）：DateTimePicker 弹窗紧凑化（v2.17.1 / T-3073）
+
+- **日期**：2026-07-26
+- **场景**：v2.17.0 上线后用户反馈：DateTimePicker 弹窗因新增"滴答清单式快选时间"区块 + 原有"快捷按钮"区块 + 日历网格（`aspect-square` 每格 ~34px × 6 行 = 204px）导致内容总高度过大，**向下弹出时底部"清除/取消/确定"按钮被屏幕边缘遮挡**
+- **策略**：纯样式紧凑化，不动逻辑（testid 全保留，测试不回归）
+  - **PopoverContent 容器**：`p-3` → `p-2.5`；新增 `max-h-[85vh] overflow-y-auto` 兜底防截断
+  - **日历网格（关键优化）**：日期格子 `aspect-square` → `h-6`（每格从 ~34px 降到 24px，6 行省 ~60px）；字号 `text-xs` → `text-[11px] leading-6`
+  - **区块间距**：5 个 `mb-2` → `mb-1.5`（共省 10px）；星期表头/快选时间标签 `mb-1` → `mb-0.5`
+  - **按钮高度收紧**：月份切换 `h-7` → `h-6`；时分下拉 `h-7` → `h-6`；快选按钮 `h-7` → `h-6`；快捷按钮 `h-6` → `h-5`；底部按钮 `h-7` → `h-6`
+  - **累计省下 ~94px**（弹窗总高度从 ~480px 降到 ~386px）
+- **影响文件**：
+  - [`DateTimePicker.tsx`](../src/components/ui/DateTimePicker.tsx) PopoverContent 紧凑化
+- **兼容性**：纯样式调整，无 API / IPC / CLI / 行为变更；所有 testid 保留
+
 ---
 
 ## 八、风险与缓解
@@ -638,8 +690,22 @@ src-tauri/src/
   - **D-124**：准点提醒源头改为 started_at + DateTimePicker 替代 + 提醒显示优化 + 侧边栏 5 视图
   - TaskFormDialog 测试从 4 个旧用例（due_date 联动）重写为 4 个新用例（started_at 联动 + UI 交互）
   - 1 个新测试（1245/1245 通过），`cargo test --lib` 439/439，`pnpm tsc -b` 0 错误
+- **M-UXPolish（侧边栏圆点精简 + 快捷录入桌面选中文本抓取 + DateTimePicker 滴答清单式快选，W18）**：v2.17.0 完成
+  - 需求 1：**删除侧边栏收件箱圆点**（`TasksSecondaryPanel.tsx` 移除 `INBOX_COLOR` 圆点 JSX + import）
+  - 需求 2：**Pull 模式抓取桌面选中文本**（`utils/selection.rs` 模拟 Ctrl+C + 剪贴板备份/恢复；`lib.rs` 全局快捷键 handler 先抓后 show；`QuickAddWindow.tsx` listen `quick-add:selection` 事件填入输入框）
+  - 需求 3：**DateTimePicker 滴答清单式快选**（`computeQuickTimeOptions` 计算 6 个半点/整点 + `handleQuickPick` 快选即定 + `hasTimeSet` 只选日期默认 09:00）
+  - **D-125**：Pull 模式选中文本抓取 + DateTimePicker 滴答清单式快选 + 只选日期默认 9:00
+  - 新增 `windows = "0.62"` 依赖（仅 target.windows），5 个 DateTimePicker 新测试用例
+  - `pnpm tsc -b` 0 错误，`cargo check` 0 警告，`pnpm test:run` + `cargo test --lib` 全绿
+- **M-UXPolish-fix1（DateTimePicker 弹窗紧凑化，W18）**：v2.17.1 完成
+  - 修复 v2.17.0 引入的问题：弹窗内容总高度过大，向下弹出时底部"清除/取消/确定"按钮被屏幕边缘遮挡
+  - 日历网格 `aspect-square` → `h-6`（6 行省 ~60px，关键优化）
+  - 内边距 `p-3` → `p-2.5`；新增 `max-h-[85vh] overflow-y-auto` 兜底
+  - 区块间距 `mb-2` → `mb-1.5`；按钮高度普遍 `h-7` → `h-6` / `h-5`
+  - **D-125.4**：纯样式紧凑化，累计省下 ~94px（弹窗总高度从 ~480px 降到 ~386px）
+  - `pnpm test:run DateTimePicker` 5/5 + `TaskFormDialog` 15/15 不回归
 
 ---
 
-**计划版本**：v2.16.0（M-Reminder-v2：时间字段升级 + 准点提醒语义重定义 + 侧边栏任务数量 + 决策 D-124）
+**计划版本**：v2.17.1（M-UXPolish-fix1：DateTimePicker 弹窗紧凑化 + D-125.4 修订）
 **编制**：皮皮战士 协助 T 先生

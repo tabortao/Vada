@@ -228,9 +228,37 @@ pub fn run() {
                                     tracing::error!("global_shortcut: 读取设置失败: {e}");
                                 }
                             }
-                            // 同步调用 quick_add_show（不需要 state 因为它自己会从 AppHandle 拿）
+                            // v2.17.0 / 阶段 35：先抓取桌面选中文本（Pull 模式）
+                            // 必须在 quick_add_show_sync 之前调用，避免窗口显示抢焦点
+                            // 导致原应用失焦、Ctrl+C 无法复制原选中内容
+                            let selection = tokio::task::spawn_blocking(|| {
+                                utils::selection::capture_selection()
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                            if let Some(ref text) = selection {
+                                tracing::debug!(
+                                    text_len = text.len(),
+                                    "global_shortcut: 抓取到桌面选中文本"
+                                );
+                            }
+
+                            // 显示快捷录入窗口
                             if let Err(e) = commands::quick_add::quick_add_show_sync(&app_handle).await {
                                 tracing::error!("global_shortcut: quick_add_show 失败: {e}");
+                                return;
+                            }
+
+                            // v2.17.0：若有选中文本，等待前端 webview ready 后 emit 给前端
+                            // 与 quick_add_show 内部 show 延迟 300ms 对齐 + 50ms 余量
+                            if let Some(text) = selection {
+                                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                                if let Err(e) = app_handle.emit("quick-add:selection", &text) {
+                                    tracing::warn!(
+                                        "global_shortcut: emit quick-add:selection 失败: {e}"
+                                    );
+                                }
                             }
                         });
                     }

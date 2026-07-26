@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.16.0"
+version = "2.17.1"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -90,6 +90,19 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # - comfy-table 7：人类可读表格输出
 clap = { version = "4", features = ["derive", "wrap_help", "env"] }
 comfy-table = "7"
+
+# v2.17.0 / 阶段 35：Pull 模式抓取桌面选中文本
+# - SendInput 模拟 Ctrl+C 把当前选中文本复制到剪贴板
+# - OpenClipboard/GetClipboardData/SetClipboardData 备份/恢复原剪贴板
+# - 仅 Windows 平台启用（Vada 当前仅打包 Windows NSIS）
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+] }
 
 [dev-dependencies]
 tempfile = "3"

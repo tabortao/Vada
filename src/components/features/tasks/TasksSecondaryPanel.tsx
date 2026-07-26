@@ -15,7 +15,6 @@ import { useSearchParams } from "react-router-dom";
 import { Inbox, Calendar as CalendarIcon, CalendarDays, ListTodo, PlayCircle, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
-import { INBOX_COLOR } from "@/lib/projectColors";
 import { useTagTree } from "@/hooks/useTags";
 import { useTaskCounts } from "@/hooks/useTasks";
 import { TagTreeItem } from "@/components/features/tasks/TagTreeItem";
@@ -87,13 +86,6 @@ export function TasksSecondaryPanel() {
                 >
                   {count}
                 </span>
-              )}
-              {it.key === "inbox" && (
-                <span
-                  className="h-2 w-2 flex-shrink-0 rounded-full"
-                  style={{ backgroundColor: INBOX_COLOR, border: "1px solid rgba(0,0,0,0.08)" }}
-                  aria-label="收件箱颜色"
-                />
               )}
             </button>
           );
