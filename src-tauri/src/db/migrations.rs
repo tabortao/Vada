@@ -56,6 +56,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0017_task_soft_delete.sql"),
         None,
     ),
+    // v2.20.0：任务手动排序（sort_order 字段 + 复合索引；学习滴答清单）
+    (
+        "0018_task_sort_order",
+        include_str!("../../migrations/0018_task_sort_order.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

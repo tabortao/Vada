@@ -507,6 +507,34 @@ curl http://127.0.0.1:1421/api/v1/health
 
 > 路由注册顺序：`/trash` 必须在 `/:id` 之前注册，否则会被 `:id` 路径参数捕获。
 
+#### `POST /api/v1/tasks/reorder`（v2.20.0 新增）
+
+批量重排任务（同组内 sort_order 整体重排）。用于任务台列表视图的拖拽排序。
+
+**请求体**：
+
+```json
+{
+  "items": [
+    { "id": "task-uuid-1", "sort_order": 0 },
+    { "id": "task-uuid-2", "sort_order": 1 },
+    { "id": "task-uuid-3", "sort_order": 2 }
+  ]
+}
+```
+
+**响应 200**：空 body（无返回数据）。
+
+**错误**：
+- 任一 `id` 不存在 → 404 `NotFound`（事务回滚，所有 sort_order 保持原值）
+- `items` 为空 → 200（无操作，幂等）
+
+**说明**：
+- 同组定义：`project_id` 相同（包括都为 `None` 的收件箱）；不区分 inbox
+- 前端 `computeTaskReorderItems` 计算整体重排序列后一次性提交
+- 服务端在事务内逐条 UPDATE，保证原子性
+- 不校验同组约束（前端 DndContext 已限制仅同分组内拖拽）
+
 ---
 
 ### 5.4 标签
@@ -564,6 +592,30 @@ curl http://127.0.0.1:1421/api/v1/health
 #### `DELETE /api/v1/tags/:id`
 
 硬删除（级联清理子标签 + task_tag 关联）。
+
+#### `POST /api/v1/tags/reorder`（v2.20.0 新增）
+
+批量重排标签（同层级内 sort_order 整体重排）。用于侧边栏标签的拖拽排序。
+
+**请求体**：
+
+```json
+{
+  "items": [
+    { "id": "tag-uuid-1", "sort_order": 0 },
+    { "id": "tag-uuid-2", "sort_order": 1 },
+    { "id": "tag-uuid-3", "sort_order": 2 }
+  ]
+}
+```
+
+**响应 200**：空 body（无返回数据）。
+
+**说明**：
+- 同层级定义：`parent_id` 相同（包括都为 `None` 的一级标签）
+- 前端 `computeTagReorderItems` 计算整体重排序列后一次性提交
+- 服务端在事务内逐条 UPDATE，保证原子性
+- 不校验同层级约束（前端 DndContext 已限制仅同层级内拖拽）
 
 ---
 

@@ -17,6 +17,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 
 import { Tasks } from "../Tasks";
 
@@ -107,6 +108,38 @@ vi.mock("@/hooks/useTasks", () => ({
   usePurgeTask: () => ({ mutate: mockPurge }),
   useRestoreTask: () => ({ mutate: mockRestore }),
   usePurgeAll: () => ({ mutate: mockPurgeAll }),
+  // v2.20.0：任务拖拽排序（useTaskDnd 内部调用）
+  useReorderTasks: () => ({ mutate: vi.fn() }),
+}));
+
+// v2.20.0：mock @dnd-kit（Tasks.tsx 列表视图用 DndContext 包裹任务组）
+vi.mock("@dnd-kit/core", () => ({
+  DndContext: ({ children }: { children: ReactNode }) => <>{children}</>,
+  PointerSensor: "PointerSensor",
+  useSensor: () => ({}),
+  useSensors: (...sensors: unknown[]) => sensors,
+  closestCenter: "closestCenter",
+}));
+
+vi.mock("@dnd-kit/sortable", () => ({
+  SortableContext: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useSortable: () => ({
+    attributes: {},
+    listeners: {},
+    setNodeRef: () => {},
+    transform: null,
+    transition: null,
+    isDragging: false,
+  }),
+  verticalListSortingStrategy: "verticalListSortingStrategy",
+}));
+
+vi.mock("@dnd-kit/utilities", () => ({
+  CSS: {
+    Transform: {
+      toString: () => null,
+    },
+  },
 }));
 
 // v2.18.0：Tasks.tsx 引入 useTags 渲染 CompletedView/TrashView 的标签徽章

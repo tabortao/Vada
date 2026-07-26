@@ -15,12 +15,21 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Inbox, Calendar as CalendarIcon, CalendarDays, ListTodo, PlayCircle, Plus, CheckCheck, Trash2 } from "lucide-react";
+import {
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
-import { useTagTree } from "@/hooks/useTags";
+import { useTagTree, useReorderTags } from "@/hooks/useTags";
 import { useTaskCounts } from "@/hooks/useTasks";
 import { TagTreeItem } from "@/components/features/tasks/TagTreeItem";
 import { TagManageDialog } from "@/components/features/tags/TagManageDialog";
+import { computeTagReorderItems } from "@/lib/tagReorder";
 import type { TagNode } from "@/lib/tags";
 
 const items: { key: TaskViewKey; label: string; icon: typeof ListTodo; countKey: "all" | "today" | "inbox" | "week" | "doing" }[] = [

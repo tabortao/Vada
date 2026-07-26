@@ -30,6 +30,10 @@ import type { TaskViewKey } from "@/stores/feature";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 // v2.11.4 T-3011：AI 助理打开时，看板自动隐藏「已完成」列
 import { useUIStore } from "@/stores/ui";
+// v2.20.0：任务拖拽排序（@dnd-kit）
+import { DndContext } from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { useTaskDnd } from "@/hooks/useTaskDnd";
 
 /** v2.18.0：VALID_VIEWS 扩展为 7 个视图（加 completed / trash） */
 const VALID_VIEWS: TaskViewKey[] = ["all", "inbox", "today", "week", "doing", "completed", "trash"];
@@ -60,8 +64,13 @@ export function Tasks() {
   };
 
   const [extra, setExtra] = useState<TaskExtraFilter>({});
-  const [sortKey, setSortKey] = useState<SortKey>("due_date");
+  // v2.20.0：默认排序改为 manual（学习滴答清单，配合拖拽排序）
+  const [sortKey, setSortKey] = useState<SortKey>("manual");
   const [sortOrder, setSortOrder] = useState<SortOrder>("asc");
+  // v2.20.0：任务拖拽排序（拖拽时自动切换到 manual 排序）
+  const { sensors: taskDndSensors, handleDragEnd: handleTaskDragEnd } = useTaskDnd(
+    () => setSortKey("manual"),
+  );
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -340,26 +349,41 @@ export function Tasks() {
                         <span className="text-sm font-medium">{g.projectName}</span>
                         <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
                       </div>
-                      <div className="space-y-1">
-                        {g.tasks.map((t) => (
-                          <TaskItem
-                            key={t.id}
-                            task={t}
-                            projectName={projectName(t.project_id) ?? undefined}
-                            onComplete={() =>
-                              completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                            }
-                            onEdit={() => {
-                              setEditingTask(t);
-                              setDialogOpen(true);
-                            }}
-                            onDelete={() => handleDelete(t)}
-                            onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
-                            onOpenDetail={handleOpenDetail}
-                            projects={projects}
-                          />
-                        ))}
-                      </div>
+                      {/* v2.20.0：每个 project group 一个独立 DndContext（仅同分组内拖拽）
+                          - DndContext + SortableContext 包裹任务列表
+                          - handleTaskDragEnd 接收 g.tasks 计算重排序列
+                          - TaskItem draggable 启用拖拽手柄 */}
+                      <DndContext
+                        sensors={taskDndSensors}
+                        onDragEnd={(e) => handleTaskDragEnd(e, g.tasks)}
+                      >
+                        <SortableContext
+                          items={g.tasks.map((t) => t.id)}
+                          strategy={verticalListSortingStrategy}
+                        >
+                          <div className="space-y-1">
+                            {g.tasks.map((t) => (
+                              <TaskItem
+                                key={t.id}
+                                task={t}
+                                projectName={projectName(t.project_id) ?? undefined}
+                                onComplete={() =>
+                                  completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                                }
+                                onEdit={() => {
+                                  setEditingTask(t);
+                                  setDialogOpen(true);
+                                }}
+                                onDelete={() => handleDelete(t)}
+                                onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
+                                onOpenDetail={handleOpenDetail}
+                                projects={projects}
+                                draggable
+                              />
+                            ))}
+                          </div>
+                        </SortableContext>
+                      </DndContext>
                     </div>
                   ))}
 

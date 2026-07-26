@@ -594,9 +594,9 @@ mod tests {
         let sql = format!(
             "INSERT INTO tasks (id, project_id, title, description, priority, status, \
              due_date, started_at, completed_at, estimated_minutes, actual_minutes, \
-             is_favorite, inbox, created_at, updated_at, deleted_at) \
+             is_favorite, inbox, created_at, updated_at, deleted_at, sort_order) \
              VALUES ('{id}', NULL, '{title}', NULL, 2, '{status}', NULL, NULL, NULL, \
-             NULL, 0, 0, 0, '{now}', '{now}', {deleted_at})"
+             NULL, 0, 0, 0, '{now}', '{now}', {deleted_at}, 0)"
         );
         let stmt = Statement::from_string(DbBackend::Sqlite, sql);
         db.execute(stmt).await.unwrap();

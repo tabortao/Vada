@@ -469,6 +469,8 @@ mod tests {
             updated_at: Set(now),
             // v2.18.0：deleted_at = None（未软删除）
             deleted_at: Set(None),
+            // v2.20.0：sort_order = 0（测试种子数据）
+            sort_order: Set(0),
         }
         .insert(db)
         .await
@@ -532,6 +534,8 @@ mod tests {
             updated_at: Set(now),
             // v2.18.0：deleted_at = None（未软删除）
             deleted_at: Set(None),
+            // v2.20.0：sort_order = 0（测试种子数据）
+            sort_order: Set(0),
         }
         .insert(db.as_ref())
         .await
@@ -596,6 +600,8 @@ mod tests {
             updated_at: Set(now),
             // v2.18.0：deleted_at = None（未软删除）
             deleted_at: Set(None),
+            // v2.20.0：sort_order = 0（测试种子数据）
+            sort_order: Set(0),
         }
         .insert(db.as_ref())
         .await

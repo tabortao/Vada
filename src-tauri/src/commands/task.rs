@@ -8,7 +8,7 @@
 
 use tauri::{Emitter, State};
 
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
+use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts};
 use crate::services::task_service::TaskService;
 use crate::utils::error::CmdResult;
 use crate::AppState;
@@ -157,4 +157,22 @@ pub async fn task_move(
 #[tauri::command]
 pub async fn task_count_by_view(state: State<'_, AppState>) -> CmdResult<TaskViewCounts> {
     service(&state).count_by_view().await
+}
+
+/// v2.20.0：批量重排任务（拖拽排序）
+///
+/// - 前端拖拽后用 `computeTaskReorderItems` 计算整体重排序列
+/// - service 在事务内逐条 UPDATE sort_order
+/// - 仅同组内重排（前端 DndContext 限制）
+/// - 完成后 emit `task:updated` 事件触发前端 invalidate
+#[tauri::command]
+pub async fn task_reorder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<TaskReorderItem>,
+) -> CmdResult<()> {
+    service(&state).reorder(items).await?;
+    // emit 一个空 payload 触发前端 invalidate（与 task_purge_all 一致）
+    let _ = app.emit("task:updated", &());
+    Ok(())
 }

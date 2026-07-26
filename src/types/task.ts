@@ -21,6 +21,11 @@ export interface Task {
    * 后端 `model_to_dto` 总是返回该字段（非 undefined），生产代码可安全使用。
    * 业务判断：`t.deleted_at` truthy 即在垃圾桶（null / undefined 都视为未删除）。 */
   deleted_at?: string | null;
+  /** v2.20.0：手动排序值（同组内按升序排列；新建任务 = 同组 MAX+1）
+   *
+   * 标为可选以兼容旧测试 mock 数据；后端 `model_to_dto` 总是返回该字段。
+   * 默认排序（manual）按 sort_order ASC，拖拽后由前端 `computeTaskReorderItems` 整体重排。 */
+  sort_order?: number;
 }
 
 export interface TaskInput {
@@ -51,6 +56,18 @@ export interface TaskUpdate {
   is_favorite?: boolean;
   inbox?: boolean;
   tag_ids?: string[];
+  /** v2.20.0：手动排序值（拖拽走 task_reorder 批量；单条 update 也支持） */
+  sort_order?: number;
+}
+
+/** v2.20.0：任务批量重排条目（与后端 TaskReorderItem 对齐）
+ *
+ * - 前端拖拽后用 `computeTaskReorderItems` 计算整体重排序列
+ * - IPC `task_reorder` / RESTful `POST /api/v1/tasks/reorder` 接收
+ * - service 在事务内逐条 UPDATE sort_order */
+export interface TaskReorderItem {
+  id: string;
+  sort_order: number;
 }
 
 /** 任务状态枚举（与后端 TaskStatus 对齐） */

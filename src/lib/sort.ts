@@ -55,8 +55,26 @@ export function sortByCreatedAt(tasks: Task[], order: SortOrder = "desc"): Task[
   });
 }
 
-/** 任务排序键枚举 */
-export type SortKey = "due_date" | "priority" | "created_at";
+/**
+ * v2.20.0：按手动排序值升序（学习滴答清单，默认排序）
+ *
+ * - `sort_order` 越小越靠前（用户拖拽后的顺序）
+ * - `sort_order` 缺失（旧数据）视为 0
+ * - 同 `sort_order` 保持原相对顺序（稳定排序）
+ * - `order` 参数仅用于 UI 一致性，manual 模式下通常用 asc
+ */
+export function sortByManual(tasks: Task[], order: SortOrder = "asc"): Task[] {
+  const result = [...tasks];
+  const dir = order === "asc" ? 1 : -1;
+  return result.sort((a, b) => {
+    const sa = a.sort_order ?? 0;
+    const sb = b.sort_order ?? 0;
+    return (sa - sb) * dir;
+  });
+}
+
+/** 任务排序键枚举（v2.20.0：新增 manual 为默认） */
+export type SortKey = "manual" | "due_date" | "priority" | "created_at";
 
 /**
  * 通用排序入口
@@ -70,6 +88,8 @@ export function sortTasks(
   order: SortOrder = "asc"
 ): Task[] {
   switch (key) {
+    case "manual":
+      return sortByManual(tasks, order);
     case "due_date":
       return sortByDueDate(tasks, order);
     case "priority":

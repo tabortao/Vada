@@ -460,6 +460,8 @@ pub fn run() {
             commands::task::task_purge,
             commands::task::task_restore,
             commands::task::task_purge_all,
+            // v2.20.0：任务拖拽排序（批量重排 sort_order）
+            commands::task::task_reorder,
             commands::tag::tag_list,
             commands::tag::tag_create,
             commands::tag::tag_update,

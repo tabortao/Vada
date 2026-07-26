@@ -20,6 +20,12 @@
  * - 状态色点 / 徽章：从 statusMap 查 → fallback 字典
  * - 项目色点（v2.6.20 修复）：用 project.color（如果传入）或 INBOX_COLOR
  *   而不是固定的 `bg-primary`
+ *
+ * v2.20.0：拖拽排序（@dnd-kit，学习滴答清单）
+ * - `draggable` prop 控制是否启用拖拽（Tasks.tsx 列表视图传 true）
+ * - 拖拽手柄（GripVertical）位于优先级色条左侧，hover 时显示
+ * - 用户原话："拖拽不需要切换模式，直接拖拽任务左侧就可以拖拽排序"
+ * - 仅同分组内拖拽（DndContext 由 Tasks.tsx 在每个 project group 内包裹）
  */
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +33,7 @@ import {
   Bell,
   Calendar,
   Flag,
+  GripVertical,
 } from "lucide-react";
 import {
   formatDate,
@@ -49,6 +56,8 @@ import { useTaskActions } from "@/hooks/useTaskActions";
 import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 
 interface Props {
   task: Task;
@@ -59,6 +68,8 @@ interface Props {
   onMove: (projectId: string | null) => void;
   onOpenDetail?: (taskId: string) => void;
   projects: Project[];
+  /** v2.20.0：是否启用拖拽排序（Tasks.tsx 列表视图传 true；默认 false 向后兼容） */
+  draggable?: boolean;
 }
 
 export function TaskItem({
@@ -70,6 +81,7 @@ export function TaskItem({
   onMove,
   onOpenDetail,
   projects,
+  draggable = false,
 }: Props) {
   // v2.6.20：从 task_statuses 字典拉取
   const statusMap = useTaskStatusMap();
@@ -106,6 +118,18 @@ export function TaskItem({
 
   // v2.15.0 T-3062：查询任务提醒（用于显示闹钟图标）
   const { data: reminder } = useReminder(task.id);
+
+  // v2.20.0：拖拽排序（@dnd-kit/useSortable）
+  // - disabled 控制是否可拖（draggable=false 时禁用，但 hook 仍需顶层调用）
+  // - DndContext + SortableContext 由 Tasks.tsx 在每个 project group 内包裹
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: task.id, disabled: !draggable });
 
   /** 置顶回调：切换 is_favorite（T-1058 — 后端排序保证真生效） */
   const handlePin = useCallback(() => {
@@ -167,10 +191,20 @@ export function TaskItem({
         onSetStatus={handleSetStatus}
       >
         <div
+          ref={draggable ? setNodeRef : undefined}
           className={cn(
             "group flex cursor-pointer items-center gap-3 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
-            dimmed && "opacity-70"
+            dimmed && "opacity-70",
+            isDragging && "opacity-50",
           )}
+          style={
+            draggable
+              ? {
+                  transform: CSS.Transform.toString(transform),
+                  transition,
+                }
+              : undefined
+          }
           onClick={() => onOpenDetail?.(task.id)}
           onKeyDown={(e) => {
             if (e.key === "Enter") onOpenDetail?.(task.id);
@@ -179,6 +213,24 @@ export function TaskItem({
           tabIndex={0}
           data-testid="task-item"
         >
+          {/* v2.20.0：拖拽手柄（仅 draggable 时渲染；hover 显示；位于优先级色条左侧）
+              - GripVertical 图标 + listeners 挂载拖拽事件
+              - stopPropagation 避免触发任务详情打开
+              - opacity-0 group-hover:opacity-100 实现 hover 显示 */}
+          {draggable && (
+            <button
+              type="button"
+              {...attributes}
+              {...listeners}
+              className="flex h-8 w-4 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground/40 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 active:cursor-grabbing"
+              data-testid={`task-drag-handle-${task.id}`}
+              aria-label="拖拽排序"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <GripVertical className="h-3 w-3" />
+            </button>
+          )}
+
           {/* 优先级色条 */}
           <div
             className={cn("h-8 w-1 flex-shrink-0 rounded-sm", `priority-p${task.priority}-bar`)}

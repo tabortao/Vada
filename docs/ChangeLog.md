@@ -6,6 +6,87 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.20.0] - 2026-07-26
+
+### Added（标签 + 任务拖拽排序 + 移除一级标签「+」按钮）
+
+> **用户需求**：
+> 1. 一级标签任务数显示右侧还有个「+」来创建二级标签，取消「+」，因为菜单中已经包含。
+> 2. 侧边栏标签需要支持拖拽排序。
+> 3. 学习滴答清单，任务需要支持拖拽排序。
+
+#### 1. 移除一级标签行尾的「+」按钮（[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx)）
+
+- **场景**：用户原话「一级标签任务数显示右侧还有个『+』来创建二级标签，取消『+』，因为菜单中已经包含」
+- **变更**：删除 `TagTreeItem.tsx` 中独立的 `+` 按钮（`tag-tree-add-child-${id}` testid）
+- **保留**：下拉菜单「添加子标签」项继续工作（`tag-tree-menu-add-child-${id}` testid），由 `onAddChild` prop 触发
+- **测试**：新增 2 项断言「+ 按钮不渲染」+「菜单内『添加子标签』项仍可触发」
+
+#### 2. 侧边栏标签拖拽排序（@dnd-kit，仅同层级内）
+
+- **新增依赖**：`@dnd-kit/core@^6.3.1` + `@dnd-kit/sortable@^8.0.0` + `@dnd-kit/modifiers@^7.0.0` + `@dnd-kit/utilities@^3.2.2`
+- **后端** [`services/tag_service.rs`](../src-tauri/src/services/tag_service.rs)：新增 `reorder(items: Vec<TagReorderItem>)` 方法，事务内逐条 UPDATE sort_order
+- **后端** [`db/models/tag.rs`](../src-tauri/src/db/models/tag.rs)：新增 `TagReorderItem { id, sort_order }` DTO
+- **后端** [`commands/tag.rs`](../src-tauri/src/commands/tag.rs) + [`api/routes/tags.rs`](../src-tauri/src/api/routes/tags.rs)：新增 `tag_reorder` IPC + `POST /api/v1/tags/reorder` RESTful 端点
+- **前端** [`lib/tagReorder.ts`](../src/lib/tagReorder.ts)：新增 `computeTagReorderItems(oldIndex, newIndex, items)` 纯函数（整体重排为 0,1,2,... 避免浮点累积）
+- **前端** [`hooks/useTags.ts`](../src/hooks/useTags.ts)：新增 `useReorderTags` mutation hook
+- **前端** [`components/features/tasks/TasksSecondaryPanel.tsx`](../src/components/features/tasks/TasksSecondaryPanel.tsx)：root 标签外层包 `DndContext + SortableContext`（一级标签之间排序）
+- **前端** [`components/features/tasks/TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx)：
+  - 顶层 `useSortable({ id, disabled: !draggable })` 启用拖拽（GripVertical 手柄 hover 显示）
+  - 二级标签列表外层包独立 `DndContext + SortableContext`（同父下 children 之间排序，不涉及跨父）
+- **约束**：仅同层级内排序，不涉及父子关系变更（用户原话「仅同层级内排序（推荐）」）
+- **测试**：[`tagReorder.test.ts`](../src/lib/__tests__/tagReorder.test.ts) 6 项纯函数测试
+
+#### 3. 任务拖拽排序（学习滴答清单，仅同分组内）
+
+- **数据库** [`migrations/0018_task_sort_order.sql`](../src-tauri/migrations/0018_task_sort_order.sql)：新增 `sort_order INTEGER NOT NULL DEFAULT 0` 列 + 复合索引 `idx_tasks_sort_order(project_id, inbox, deleted_at, sort_order)`
+- **后端** [`db/entities/task.rs`](../src-tauri/src/db/entities/task.rs) + [`db/models/task.rs`](../src-tauri/src/db/models/task.rs)：`Task` 实体新增 `sort_order: i32` 字段；新增 `TaskReorderItem { id, sort_order }` DTO；`TaskUpdate` 新增 `sort_order: Option<i32>`
+- **后端** [`services/task_service.rs`](../src-tauri/src/services/task_service.rs)：
+  - `list` 默认排序改为 `sort_order ASC, created_at ASC`（替换原 `is_favorite DESC` 优先；置顶改由前端 sortTasks 在非 manual 模式下处理）
+  - `create` 自动 `sort_order = 同组 MAX + 1`（新建任务出现在分组底部）
+  - `move_to_project` 跨项目移动时重置 `sort_order = 目标组 MAX + 1`（任务在目标项目底部）
+  - 新增 `reorder(items)` 方法：事务内逐条 UPDATE，任一 id 不存在 → 回滚返回 `NotFound`
+  - 新增 `next_sort_order_for_group(project_id)` 私有方法：仅统计 `deleted_at IS NULL` 的任务（垃圾桶不计入 MAX）
+- **后端** [`commands/task.rs`](../src-tauri/src/commands/task.rs) + [`api/routes/tasks.rs`](../src-tauri/src/api/routes/tasks.rs) + [`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs)：新增 `task_reorder` IPC + `POST /api/v1/tasks/reorder` RESTful 端点；CLI `TaskUpdate` 同步 `sort_order` 字段
+- **前端** [`types/task.ts`](../src/types/task.ts)：`Task` 新增 `sort_order?: number`（向后兼容旧测试）；`TaskUpdate` 新增 `sort_order?`；新增 `TaskReorderItem` 类型
+- **前端** [`hooks/useTasks.ts`](../src/hooks/useTasks.ts)：新增 `useReorderTasks` mutation hook
+- **前端** [`lib/sort.ts`](../src/lib/sort.ts)：新增 `sortByManual(tasks, order)` 函数 + `SortKey` 类型新增 `"manual"` 为默认值
+- **前端** [`lib/taskReorder.ts`](../src/lib/taskReorder.ts)：新增 `computeTaskReorderItems(oldIndex, newIndex, items)` 纯函数（与 tagReorder 同模式）
+- **前端** [`hooks/useTaskDnd.ts`](../src/hooks/useTaskDnd.ts)：新增 `useTaskDnd(onSwitchToManual?)` hook，封装 PointerSensor + handleDragEnd（拖拽时自动切换到 manual 排序）
+- **前端** [`components/features/tasks/SortSelector.tsx`](../src/components/features/tasks/SortSelector.tsx)：下拉菜单新增「手动排序」选项
+- **前端** [`components/features/tasks/TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx)：
+  - 顶层 `useSortable({ id, disabled: !draggable })`
+  - 拖拽手柄（GripVertical）位于优先级色条左侧，`opacity-0 group-hover:opacity-100` 实现 hover 显示
+  - `draggable` prop 控制是否启用拖拽（Tasks.tsx 列表视图传 true，其它视图默认 false 向后兼容）
+- **前端** [`routes/Tasks.tsx`](../src/routes/Tasks.tsx)：
+  - 默认 `sortKey = "manual"`（替换原 `due_date`）
+  - 每个 project group 外层包 `DndContext + SortableContext`（同分组内拖拽，不涉及跨组）
+  - `useTaskDnd` 拖拽时自动 `setSortKey("manual")`
+- **交互**：用户原话「拖拽不需要切换模式，直接拖拽任务左侧就可以拖拽排序」— 不需要切换「排序模式」，hover 任务行直接出现手柄即可拖拽
+- **测试**：
+  - [`taskReorder.test.ts`](../src/lib/__tests__/taskReorder.test.ts) 10 项纯函数测试
+  - [`sort.manual.test.ts`](../src/lib/__tests__/sort.manual.test.ts) 9 项排序函数测试
+  - [`TaskItem.drag.test.tsx`](../src/components/features/tasks/__tests__/TaskItem.drag.test.tsx) 7 项拖拽手柄渲染测试
+  - 后端 `task_service.rs` 7 项 v2.20.0 测试（reorder / list_orders_by_sort_order / create_assigns_next_sort_order / create_sort_order_independent_per_group / move_to_project_resets_sort_order / next_sort_order_excludes_soft_deleted / reorder_with_unknown_id_returns_not_found）
+
+### Changed
+
+- **任务默认排序**：`SortKey` 默认值由 `"due_date"` 改为 `"manual"`（学习滴答清单，配合拖拽排序）
+- **后端 list 排序**：`is_favorite DESC, created_at DESC` → `sort_order ASC, created_at ASC`（置顶改由前端处理）
+- **CSS import 修正**：`CSS` 从 `@dnd-kit/sortable` 改为 `@dnd-kit/utilities`（`CSS.Transform.toString` 的真实导出位置；新增 `@dnd-kit/utilities` 顶层依赖）
+
+### Test
+
+- 前端：`pnpm test:run` 1315/1315 通过（95 个测试文件，含 26 个 v2.20.0 新增测试）
+- 后端：`cargo test --lib services::task_service` 37/37 通过（含 7 个 v2.20.0 新增测试）
+- `cargo check` 0 警告 0 错误；`pnpm tsc -b` 通过；`pnpm build` 6.93s 成功
+
+### Fixed
+
+- **CSS 导入位置错误**：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) + [`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 原从 `@dnd-kit/sortable` 导入 `CSS`，实际 `CSS.Transform.toString` 由 `@dnd-kit/utilities` 包提供（`@dnd-kit/sortable` 不导出 `CSS`），修正 import 并新增 `@dnd-kit/utilities` 顶层依赖
+
+---
+
 ## [2.19.0] - 2026-07-26
 
 ### Added（标签层级筛选 + 默认书签图标 + 右键状态 + 详情面板可编辑）

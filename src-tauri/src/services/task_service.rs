@@ -8,13 +8,13 @@ use std::sync::Arc;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, QueryOrder, Set,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 
 use crate::db::entities::task::{ActiveModel as TaskActive, Column, Entity as TaskEntity, Model as TaskModel};
 use crate::db::entities::task_tag::{ActiveModel as TaskTagActive, Entity as TaskTagEntity};
 use crate::db::models::reminder::ReminderInput;
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
+use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts};
 use crate::services::reminder_service::ReminderService;
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::{new_uuid, now_iso};
@@ -114,12 +114,12 @@ impl TaskService {
         }
 
         let rows: Vec<TaskModel> = q
-            // 收藏（is_favorite = 1）排在最前，呼应右键「置顶」（T-1058）
-            .order_by_desc(Column::IsFavorite)
-            .order_by_asc(Column::Status)
-            .order_by_asc(Column::Priority)
-            .order_by_asc(Column::DueDate)
-            .order_by_desc(Column::CreatedAt)
+            // v2.20.0：手动排序为默认（学习滴答清单）
+            // - sort_order ASC：用户拖拽后的顺序
+            // - created_at ASC：同 sort_order 时按创建时间正序（稳定排序）
+            // - 置顶（is_favorite）不再由后端控制，改由前端 sortTasks 在非 manual 模式下处理
+            .order_by_asc(Column::SortOrder)
+            .order_by_asc(Column::CreatedAt)
             .all(self.db.as_ref())
             .await?;
 
@@ -151,12 +151,15 @@ impl TaskService {
     ///   - 调用方零修改：MCP `create_task` / CLI `task create --started-at` / API `POST /tasks` 都自动获得
     ///   - 变更说明：v2.15.0 之前是从 `due_date` 联动；用户反馈"明确时间"应指**开始时间**（任务从什么时候开始），
     ///     截止时间常常未说明。语义：`remind_at = started_at`（"8 点去跑步" → 8:00 提醒我）
+    /// - **v2.20.0**：`sort_order` 自动 = 同组 MAX(sort_order) + 1（新建任务出现在分组底部）
     pub async fn create(&self, input: TaskInput) -> CmdResult<Task> {
         let now = now_iso();
         let id = new_uuid();
         let inbox = if input.project_id.is_none() { 1 } else { input.inbox as i32 };
         // 开始时间默认 = 创建时间
         let started_at = input.started_at.clone().unwrap_or_else(|| now.clone());
+        // v2.20.0：新建任务 sort_order = 同组 MAX + 1（同组 = 同 project_id，含都为 NULL 的收件箱）
+        let sort_order = self.next_sort_order_for_group(&input.project_id).await?;
 
         let active = TaskActive {
             id: Set(id.clone()),
@@ -176,6 +179,8 @@ impl TaskService {
             updated_at: Set(now),
             // v2.18.0：新建任务 deleted_at = NULL（未进入垃圾桶）
             deleted_at: Set(None),
+            // v2.20.0：手动排序值（同组底部）
+            sort_order: Set(sort_order),
         };
         active.insert(self.db.as_ref()).await?;
 
@@ -252,6 +257,10 @@ impl TaskService {
         } else if input.project_id.is_some() {
             // 显式指定 project_id：inbox 自动关闭
             active.inbox = Set(0);
+        }
+        // v2.20.0：sort_order 单条更新（拖拽走 task_reorder 批量；单条 update 也支持）
+        if let Some(s) = input.sort_order {
+            active.sort_order = Set(s);
         }
         active.updated_at = Set(now);
 
@@ -354,17 +363,24 @@ impl TaskService {
     }
 
     /// 移动任务到指定项目（None 表示收件箱）
+    ///
+    /// v2.20.0：跨项目移动时**重置 sort_order** = 目标组 MAX + 1（任务出现在目标项目底部）
+    /// - 同滴答清单行为：跨清单移动后任务在新清单底部
+    /// - 避免源组的 sort_order 在目标组中冲突或乱序
     pub async fn move_to_project(
         &self,
         id: &str,
         project_id: Option<String>,
     ) -> CmdResult<Task> {
         let is_inbox = project_id.is_none();
+        // v2.20.0：计算目标组的 next sort_order（任务在目标项目底部）
+        let next_sort_order = self.next_sort_order_for_group(&project_id).await?;
         self.update(
             id,
             TaskUpdate {
                 project_id,
                 inbox: Some(is_inbox),
+                sort_order: Some(next_sort_order),
                 ..Default::default()
             },
         )
@@ -443,6 +459,56 @@ impl TaskService {
             .exec(self.db.as_ref())
             .await?;
         Ok(res.rows_affected as u64)
+    }
+
+    /// v2.20.0：批量重排任务（同组内 sort_order 整体重排）
+    ///
+    /// - 前端拖拽后用 `computeTaskReorderItems` 计算整体重排序列
+    /// - 在事务内逐条 UPDATE sort_order（克隆 `TagService::reorder` 模式）
+    /// - 不校验同组约束（前端 DndContext 已限制仅同分组内拖拽）
+    /// - 任一 id 不存在 → 事务回滚，返回 `NotFound`
+    pub async fn reorder(&self, items: Vec<TaskReorderItem>) -> CmdResult<()> {
+        let txn = self.db.begin().await?;
+        for it in items {
+            let m = TaskEntity::find_by_id(it.id.clone())
+                .one(&txn)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("任务不存在: {}", it.id)))?;
+            let mut active: TaskActive = m.into_active_model();
+            active.sort_order = Set(it.sort_order);
+            active.update(&txn).await?;
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
+    /// v2.20.0：计算同组内下一个 sort_order（MAX + 1）
+    ///
+    /// 同组定义：`project_id` 相同（包括都为 `None` 的收件箱）；不区分 inbox
+    ///
+    /// - 空组（无任务）→ 返回 0
+    /// - 非空组 → 返回 MAX(sort_order) + 1
+    /// - 仅统计 `deleted_at IS NULL` 的任务（垃圾桶任务不计入）
+    async fn next_sort_order_for_group(&self, project_id: &Option<String>) -> CmdResult<i32> {
+        let mut q = TaskEntity::find()
+            .filter(Column::DeletedAt.is_null());
+        match project_id {
+            Some(pid) => {
+                q = q.filter(Column::ProjectId.eq(pid.clone()));
+            }
+            None => {
+                q = q.filter(Column::ProjectId.is_null());
+            }
+        }
+        // MAX(sort_order) 在空组时返回 NULL → 用 Option<i32> 接收，flatten 后处理
+        let max: Option<i32> = q
+            .select_only()
+            .column_as(Column::SortOrder.max(), "max_sort")
+            .into_tuple::<Option<i32>>()
+            .one(self.db.as_ref())
+            .await?
+            .flatten();
+        Ok(max.unwrap_or(-1) + 1)
     }
 
     /// 任务的关联 tag id 列表（按 tag_id 排序）
@@ -611,6 +677,7 @@ fn model_to_dto(m: TaskModel, tag_ids: Vec<String>) -> Task {
         updated_at: m.updated_at,
         tag_ids,
         deleted_at: m.deleted_at,
+        sort_order: m.sort_order,
     }
 }
 
@@ -1089,17 +1156,23 @@ mod tests {
         assert_eq!(updated.started_at.as_deref(), Some("2026-01-15T09:00:00Z"));
     }
 
-    /// T-1058：右键「置顶」要真把任务排到列表最前。
-    /// 验证 list 排序第一优先级是 `is_favorite DESC`。
+    /// v2.20.0：list 默认按 `sort_order ASC, created_at ASC` 排序（手动排序为默认）
+    ///
+    /// 替换原 `list_orders_favorite_first`（v2.19.0 及之前 is_favorite DESC 优先）。
+    /// 新行为：置顶（is_favorite）不再由后端控制，改由前端 sortTasks 在非 manual 模式下处理。
     #[tokio::test]
-    async fn list_orders_favorite_first() {
+    async fn list_orders_by_sort_order_then_created_at() {
         let db = build_test_db().await;
         let svc = TaskService::new(db);
-        // 创建 3 个非收藏任务
-        let a = svc.create(sample_input("A 普通 1")).await.unwrap();
-        let b = svc.create(sample_input("B 普通 2")).await.unwrap();
-        let c = svc.create(sample_input("C 普通 3")).await.unwrap();
-        // 把 b 设为收藏（置顶）
+        // 创建 3 个任务（sort_order 自动 = 0, 1, 2）
+        let a = svc.create(sample_input("A")).await.unwrap();
+        let b = svc.create(sample_input("B")).await.unwrap();
+        let c = svc.create(sample_input("C")).await.unwrap();
+        assert_eq!(a.sort_order, 0);
+        assert_eq!(b.sort_order, 1);
+        assert_eq!(c.sort_order, 2);
+
+        // 把 b 设为收藏（置顶）—— sort_order 不变
         let b2 = svc
             .update(
                 &b.id,
@@ -1111,14 +1184,208 @@ mod tests {
             .await
             .unwrap();
         assert!(b2.is_favorite);
-        // 列表 → b 应在第一位
+        assert_eq!(b2.sort_order, 1, "置顶不改 sort_order");
+
+        // list → 按 sort_order ASC：[a, b, c]
         let list = svc.list(TaskFilter::default()).await.unwrap();
         let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids.first().copied(), Some(b.id.as_str()), "收藏任务必须排在最前");
-        // a / c 顺序：按 created_at desc 倒序
-        let pos_a = ids.iter().position(|x| *x == a.id).unwrap();
-        let pos_c = ids.iter().position(|x| *x == c.id).unwrap();
-        assert!(pos_c < pos_a, "C 后创建 → 排 A 之前（created_at desc）");
+        assert_eq!(ids, vec![a.id.as_str(), b.id.as_str(), c.id.as_str()]);
+    }
+
+    /// v2.20.0：reorder 整体重排 sort_order
+    ///
+    /// 场景：3 个任务 [a(0), b(1), c(2)]，把 c 拖到第一位
+    /// 期望：reorder 后 sort_order 为 [a=1, b=2, c=0]，list 返回 [c, a, b]
+    #[tokio::test]
+    async fn reorder_updates_sort_order() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let a = svc.create(sample_input("A")).await.unwrap();
+        let b = svc.create(sample_input("B")).await.unwrap();
+        let c = svc.create(sample_input("C")).await.unwrap();
+
+        // 把 c 拖到第一位（前端 computeTaskReorderItems 计算的结果）
+        let items = vec![
+            TaskReorderItem { id: c.id.clone(), sort_order: 0 },
+            TaskReorderItem { id: a.id.clone(), sort_order: 1 },
+            TaskReorderItem { id: b.id.clone(), sort_order: 2 },
+        ];
+        svc.reorder(items).await.unwrap();
+
+        // 验证 sort_order 已更新
+        let a2 = svc.get(&a.id).await.unwrap();
+        let b2 = svc.get(&b.id).await.unwrap();
+        let c2 = svc.get(&c.id).await.unwrap();
+        assert_eq!(a2.sort_order, 1);
+        assert_eq!(b2.sort_order, 2);
+        assert_eq!(c2.sort_order, 0);
+
+        // list 返回 [c, a, b]
+        let list = svc.list(TaskFilter::default()).await.unwrap();
+        let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec![c.id.as_str(), a.id.as_str(), b.id.as_str()]);
+    }
+
+    /// v2.20.0：reorder 中任一 id 不存在 → 事务回滚，返回 NotFound
+    #[tokio::test]
+    async fn reorder_with_unknown_id_returns_not_found() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let a = svc.create(sample_input("A")).await.unwrap();
+        let items = vec![
+            TaskReorderItem { id: a.id.clone(), sort_order: 0 },
+            TaskReorderItem { id: "non-existent".to_string(), sort_order: 1 },
+        ];
+        let r = svc.reorder(items).await;
+        assert!(
+            matches!(r, Err(AppError::NotFound(_))),
+            "reorder 中 id 不存在应返回 NotFound"
+        );
+        // 事务回滚 → a 的 sort_order 未变
+        let a2 = svc.get(&a.id).await.unwrap();
+        assert_eq!(a2.sort_order, 0, "事务回滚后 sort_order 不变");
+    }
+
+    /// v2.20.0：create 默认 sort_order = 同组 MAX + 1
+    ///
+    /// 场景：收件箱组已有 2 个任务（sort_order=0,1），新建任务 sort_order=2
+    #[tokio::test]
+    async fn create_assigns_next_sort_order_in_group() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let a = svc.create(sample_input("A")).await.unwrap();
+        let b = svc.create(sample_input("B")).await.unwrap();
+        let c = svc.create(sample_input("C")).await.unwrap();
+        assert_eq!(a.sort_order, 0);
+        assert_eq!(b.sort_order, 1);
+        assert_eq!(c.sort_order, 2, "新建任务 sort_order = 同组 MAX + 1");
+    }
+
+    /// v2.20.0：不同 project_id 的任务 sort_order 独立计数
+    ///
+    /// 场景：项目 P1 有 1 个任务（sort_order=0），收件箱有 1 个任务（sort_order=0）
+    ///       在 P1 中新建任务 → sort_order=1；在收件箱中新建任务 → sort_order=1
+    #[tokio::test]
+    async fn create_sort_order_independent_per_group() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+
+        // 创建项目 P1
+        use crate::db::entities::project::ActiveModel as ProjectActive;
+        let pid = new_uuid();
+        let now = now_iso();
+        let tmp = tempdir().unwrap();
+        ProjectActive {
+            id: Set(pid.clone()),
+            name: Set("P1".to_string()),
+            code: Set(None),
+            project_type: Set("sponge".to_string()),
+            phase: Set("scheme".to_string()),
+            client: Set(None),
+            start_date: Set(None),
+            end_date: Set(None),
+            status: Set("active".to_string()),
+            archived_at: Set(None),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+            notes: Set(None),
+            folder_path: Set(tmp.path().to_string_lossy().to_string()),
+            color: Set(None),
+            thumbnail_path: Set(None),
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+
+        // 收件箱任务 + P1 任务（各自 sort_order=0）
+        let inbox_t = svc.create(sample_input("收件箱任务")).await.unwrap();
+        let mut p1_input = sample_input("P1任务");
+        p1_input.project_id = Some(pid.clone());
+        let p1_t = svc.create(p1_input).await.unwrap();
+        assert_eq!(inbox_t.sort_order, 0, "收件箱首个任务 sort_order=0");
+        assert_eq!(p1_t.sort_order, 0, "P1 首个任务 sort_order=0（独立计数）");
+
+        // 在 P1 中新建任务 → sort_order=1
+        let mut p1_input2 = sample_input("P1任务2");
+        p1_input2.project_id = Some(pid.clone());
+        let p1_t2 = svc.create(p1_input2).await.unwrap();
+        assert_eq!(p1_t2.sort_order, 1, "P1 第二个任务 sort_order=1");
+
+        // 在收件箱中新建任务 → sort_order=1（不受 P1 影响）
+        let inbox_t2 = svc.create(sample_input("收件箱任务2")).await.unwrap();
+        assert_eq!(inbox_t2.sort_order, 1, "收件箱第二个任务 sort_order=1（独立计数）");
+    }
+
+    /// v2.20.0：move_to_project 跨项目移动时重置 sort_order = 目标组 MAX + 1
+    ///
+    /// 场景：收件箱有 a(0), b(1)；P1 有 c(0)
+    ///       把 b 移动到 P1 → b.sort_order = 1（P1 组 MAX + 1）
+    #[tokio::test]
+    async fn move_to_project_resets_sort_order() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db.clone());
+
+        // 创建项目 P1
+        use crate::db::entities::project::ActiveModel as ProjectActive;
+        let pid = new_uuid();
+        let now = now_iso();
+        let tmp = tempdir().unwrap();
+        ProjectActive {
+            id: Set(pid.clone()),
+            name: Set("P1".to_string()),
+            code: Set(None),
+            project_type: Set("sponge".to_string()),
+            phase: Set("scheme".to_string()),
+            client: Set(None),
+            start_date: Set(None),
+            end_date: Set(None),
+            status: Set("active".to_string()),
+            archived_at: Set(None),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+            notes: Set(None),
+            folder_path: Set(tmp.path().to_string_lossy().to_string()),
+            color: Set(None),
+            thumbnail_path: Set(None),
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+
+        // 收件箱 a(0), b(1)；P1 c(0)
+        let a = svc.create(sample_input("A")).await.unwrap();
+        let b = svc.create(sample_input("B")).await.unwrap();
+        let mut p1_input = sample_input("C");
+        p1_input.project_id = Some(pid.clone());
+        let c = svc.create(p1_input).await.unwrap();
+        assert_eq!(a.sort_order, 0);
+        assert_eq!(b.sort_order, 1);
+        assert_eq!(c.sort_order, 0);
+
+        // 把 b 移动到 P1 → sort_order = 1（P1 组 MAX + 1）
+        let moved = svc.move_to_project(&b.id, Some(pid.clone())).await.unwrap();
+        assert_eq!(moved.sort_order, 1, "跨项目移动后 sort_order = 目标组 MAX + 1");
+        assert_eq!(moved.project_id.as_deref(), Some(pid.as_str()));
+    }
+
+    /// v2.20.0：软删除任务不计入 next_sort_order_for_group
+    ///
+    /// 场景：收件箱 a(0), b(1)；删除 b（软删除）；新建 c → c.sort_order=1（不是 2）
+    #[tokio::test]
+    async fn next_sort_order_excludes_soft_deleted() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let a = svc.create(sample_input("A")).await.unwrap();
+        let b = svc.create(sample_input("B")).await.unwrap();
+        assert_eq!(a.sort_order, 0);
+        assert_eq!(b.sort_order, 1);
+
+        // 软删除 b
+        svc.delete(&b.id).await.unwrap();
+
+        // 新建 c → sort_order=1（b 已软删除，不计入 MAX）
+        let c = svc.create(sample_input("C")).await.unwrap();
+        assert_eq!(c.sort_order, 1, "软删除任务不计入 next_sort_order");
     }
 
     // ============================================================

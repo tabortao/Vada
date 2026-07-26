@@ -20,7 +20,7 @@ use tauri::Emitter;
 use crate::api::error::ApiError;
 use crate::api::extractor::ApiJson;
 use crate::api::state::ApiState;
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
+use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts};
 use crate::services::task_service::TaskService;
 
 #[derive(Debug, Deserialize, Default)]
@@ -219,4 +219,29 @@ pub async fn counts(State(state): State<ApiState>) -> Result<Json<TaskViewCounts
     let svc = TaskService::new(state.sea.clone());
     let c = svc.count_by_view().await?;
     Ok(Json(c))
+}
+
+/// v2.20.0：批量重排任务（拖拽排序）
+///
+/// `POST /api/v1/tasks/reorder` → 200 OK
+///
+/// 请求体：`{ "items": [{ "id": "...", "sort_order": 0 }, ...] }`
+///
+/// - 前端拖拽后用 `computeTaskReorderItems` 计算整体重排序列
+/// - service 在事务内逐条 UPDATE sort_order
+/// - 仅同组内重排（前端 DndContext 限制）
+/// - 完成后 emit `task:updated` 事件触发前端 invalidate
+#[derive(Debug, Deserialize)]
+pub struct ReorderBody {
+    pub items: Vec<TaskReorderItem>,
+}
+
+pub async fn reorder(
+    State(state): State<ApiState>,
+    ApiJson(body): ApiJson<ReorderBody>,
+) -> Result<StatusCode, ApiError> {
+    let svc = TaskService::new(state.sea.clone());
+    svc.reorder(body.items).await?;
+    let _ = state.app.emit("task:updated", &());
+    Ok(StatusCode::OK)
 }

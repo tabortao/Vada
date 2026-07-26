@@ -20,11 +20,13 @@ import type { TagNode } from "@/lib/tags";
 
 const mockSetPinned = { mutateAsync: vi.fn() };
 const mockDeleteTag = { mutateAsync: vi.fn() };
+const mockReorderTags = { mutate: vi.fn() };
 const mockConfirm = vi.fn(async () => true);
 
 vi.mock("@/hooks/useTags", () => ({
   useSetTagPinned: () => mockSetPinned,
   useDeleteTag: () => mockDeleteTag,
+  useReorderTags: () => mockReorderTags,
 }));
 
 vi.mock("@/components/ui/ConfirmDialog", () => ({
@@ -33,6 +35,40 @@ vi.mock("@/components/ui/ConfirmDialog", () => ({
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+// === Mock @dnd-kit（v2.20.0 拖拽排序） ===
+// TagTreeItem 顶层调用 useSortable，需返回固定 stub
+vi.mock("@dnd-kit/sortable", () => ({
+  useSortable: () => ({
+    attributes: {},
+    listeners: {},
+    setNodeRef: () => {},
+    transform: null,
+    transition: null,
+    isDragging: false,
+  }),
+  SortableContext: ({ children }: { children: ReactNode }) => <>{children}</>,
+  verticalListSortingStrategy: "verticalListSortingStrategy",
+}));
+
+vi.mock("@dnd-kit/utilities", () => ({
+  CSS: {
+    Transform: {
+      toString: () => null,
+    },
+  },
+}));
+
+vi.mock("@dnd-kit/core", () => ({
+  DndContext: ({ children }: { children: ReactNode }) => <>{children}</>,
+  PointerSensor: "PointerSensor",
+  useSensor: () => ({}),
+  useSensors: (...sensors: unknown[]) => sensors,
+}));
+
+vi.mock("@/lib/tagReorder", () => ({
+  computeTagReorderItems: () => [],
 }));
 
 function wrap() {
@@ -154,5 +190,36 @@ describe("TagTreeItem (v2.19.0 默认书签图标 + 颜色/数量靠右布局)",
     // 子标签也渲染
     expect(screen.getByTestId("tag-tree-color-child1")).toBeInTheDocument();
     expect(screen.getByTestId("tag-tree-task-count-child1")).toHaveTextContent("3");
+  });
+});
+
+describe("TagTreeItem (v2.20.0 移除一级标签 + 按钮)", () => {
+  beforeEach(() => {
+    mockSetPinned.mutateAsync.mockClear();
+    mockDeleteTag.mutateAsync.mockClear();
+    mockConfirm.mockClear();
+  });
+
+  it("10. 一级标签渲染后不应出现独立的 + 按钮 testid", () => {
+    const onAddChild = vi.fn();
+    render(<TagTreeItem node={baseNode} onAddChild={onAddChild} depth={0} />, {
+      wrapper: wrap(),
+    });
+    // v2.20.0：删除独立 + 按钮后，该 testid 不应存在
+    expect(screen.queryByTestId("tag-tree-add-child-t1")).not.toBeInTheDocument();
+  });
+
+  it("11. 菜单内仍有「添加子标签」项可触发 onAddChild", async () => {
+    const onAddChild = vi.fn();
+    const user = userEvent.setup();
+    render(<TagTreeItem node={baseNode} onAddChild={onAddChild} depth={0} />, {
+      wrapper: wrap(),
+    });
+    // 打开下拉菜单
+    await user.click(screen.getByTestId("tag-tree-menu-t1"));
+    // 菜单内的「添加子标签」项存在并可点击
+    const menuItem = await screen.findByTestId("tag-tree-menu-add-child-t1");
+    await user.click(menuItem);
+    expect(onAddChild).toHaveBeenCalledWith(baseNode);
   });
 });

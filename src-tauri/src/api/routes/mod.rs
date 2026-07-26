@@ -62,11 +62,13 @@ pub async fn build_router(state: ApiState) -> Router {
         )
         // 任务
         .route("/api/v1/tasks", get(tasks::list).post(tasks::create))
-        // v2.18.0：固定路径（/counts、/trash）必须放在 :id 之前，否则会被 :id 捕获
+        // v2.18.0：固定路径（/counts、/trash、/reorder）必须放在 :id 之前，否则会被 :id 捕获
         // v2.16.0 T-3064：侧边栏 5 视图任务数量（TasksSecondaryPanel 数量徽章）
         .route("/api/v1/tasks/counts", get(tasks::counts))
         // v2.18.0：清空垃圾桶（DELETE /api/v1/tasks/trash）
         .route("/api/v1/tasks/trash", delete(tasks::purge_all))
+        // v2.20.0：批量重排任务（POST /api/v1/tasks/reorder）
+        .route("/api/v1/tasks/reorder", post(tasks::reorder))
         .route(
             "/api/v1/tasks/:id",
             get(tasks::get)
@@ -81,6 +83,8 @@ pub async fn build_router(state: ApiState) -> Router {
         .route("/api/v1/tasks/:id/restore", post(tasks::restore))
         // 标签
         .route("/api/v1/tags", get(tags::list).post(tags::create))
+        // v2.20.0：批量重排标签（POST /api/v1/tags/reorder，必须放在 :id 之前）
+        .route("/api/v1/tags/reorder", post(tags::reorder))
         .route(
             "/api/v1/tags/:id",
             put(tags::update).delete(tags::delete),

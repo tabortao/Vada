@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
-import type { Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts } from "@/types/task";
+import type { Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts } from "@/types/task";
 
 /** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
 type ExtraOptions = { enabled?: boolean };
@@ -205,6 +205,25 @@ export function useSetTaskStatus() {
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
       // v2.18.2：失效标签树（状态切换影响 active 类，进而影响 task_count）
       qc.invalidateQueries({ queryKey: ["tags"] });
+    },
+  });
+}
+
+/**
+ * v2.20.0：批量重排任务（拖拽排序）
+ *
+ * - 前端拖拽后用 `computeTaskReorderItems` 计算整体重排序列
+ * - 调用 IPC `task_reorder`（事务内逐条 UPDATE sort_order）
+ * - onSuccess 失效 `["tasks"]` 让列表重新拉取（按新 sort_order 排序）
+ * - 不需要失效 `["task", "counts"]` / `["tags"]`（sort_order 不影响计数/标签）
+ */
+export function useReorderTasks() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (items: TaskReorderItem[]) =>
+      call<void>("task_reorder", { items }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
 }

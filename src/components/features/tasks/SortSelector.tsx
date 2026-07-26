@@ -33,8 +33,9 @@ interface Props {
   className?: string;
 }
 
-/** key → 中文标签 */
+/** key → 中文标签（v2.20.0：manual 放在首位作为默认） */
 const KEY_LABELS: Record<SortKey, string> = {
+  manual: "手动排序",
   due_date: "按截止日期",
   priority: "按优先级",
   created_at: "按创建时间",

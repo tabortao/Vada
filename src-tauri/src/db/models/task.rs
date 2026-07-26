@@ -52,6 +52,8 @@ pub struct Task {
     pub tag_ids: Vec<String>,
     /// v2.18.0：软删除时间戳（NULL = 未删除；非空 = 已进垃圾桶）
     pub deleted_at: Option<String>,
+    /// v2.20.0：手动排序值（同组内按升序排列；新建任务 = 同组 MAX+1）
+    pub sort_order: i32,
 }
 
 /// 创建任务输入
@@ -108,6 +110,9 @@ pub struct TaskUpdate {
     pub inbox: Option<bool>,
     #[serde(default)]
     pub tag_ids: Option<Vec<String>>,
+    /// v2.20.0：手动排序值（前端拖拽后调用 task_reorder 批量更新；单条 update 也支持）
+    #[serde(default)]
+    pub sort_order: Option<i32>,
 }
 
 /// 任务查询过滤
@@ -181,4 +186,15 @@ pub struct TaskViewCounts {
     pub completed: i64,
     /// v2.18.0：垃圾桶中的任务数（deleted_at IS NOT NULL）
     pub trashed: i64,
+}
+
+/// v2.20.0：任务批量重排条目（与 `TagReorderItem` 同模式）
+///
+/// - 前端拖拽后用 `computeTaskReorderItems` 计算整体重排序列
+/// - service::reorder 在事务内逐条 UPDATE sort_order
+/// - 仅同组内重排（前端 DndContext 限制，service 不再校验）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskReorderItem {
+    pub id: String,
+    pub sort_order: i32,
 }

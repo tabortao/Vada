@@ -1522,6 +1522,8 @@ mod tests {
             updated_at: Set(created_at.to_string()),
             // v2.18.0：deleted_at = None（未软删除）
             deleted_at: Set(None),
+            // v2.20.0：sort_order = 0（测试种子数据）
+            sort_order: Set(0),
         };
         TaskEntity::insert(active).exec(db).await.unwrap();
     }

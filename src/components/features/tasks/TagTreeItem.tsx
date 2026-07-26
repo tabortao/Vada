@@ -8,6 +8,16 @@
  *
  * v2.19.0 默认图标：node.icon 为空时渲染 `<Bookmark />`（书签），不再留空。
  *
+ * v2.20.0 移除一级标签行尾的独立 + 按钮（与下拉菜单「添加子标签」项重复），
+ * 改由菜单触发添加子标签。hover 操作区仅保留「⋯」菜单按钮。
+ *
+ * v2.20.0 拖拽排序（@dnd-kit）：
+ * - `draggable` prop 控制是否启用拖拽（一级和二级都传 true）
+ * - 拖拽手柄（GripVertical）位于 chevron 左侧，hover 时显示
+ * - 一级标签的 DndContext 由父组件 TasksSecondaryPanel 包裹（root 之间排序）
+ * - 二级标签的 DndContext 在本组件内部包裹（同父下 children 之间排序）
+ * - 仅同层级内排序，不涉及父子关系变更
+ *
  * 菜单项：
  * - 一级：编辑 / 置顶 / 添加子标签 / 删除
  * - 二级：编辑 / 置顶 / 删除
@@ -16,8 +26,21 @@
  */
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Pin, Trash2, Pencil, Bookmark } from "lucide-react";
+import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Pin, Trash2, Pencil, Bookmark, GripVertical } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
+import {
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,9 +50,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { useSetTagPinned, useDeleteTag } from "@/hooks/useTags";
+import { useSetTagPinned, useDeleteTag, useReorderTags } from "@/hooks/useTags";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { TagNode } from "@/lib/tags";
+import { computeTagReorderItems } from "@/lib/tagReorder";
 import { toast } from "sonner";
 
 const COLLAPSED_KEY = "tags.tree.collapsed";
@@ -42,9 +66,11 @@ interface Props {
   onEdit?: (tag: TagNode) => void;
   /** 嵌套深度（0 = 一级；1 = 二级） */
   depth?: number;
+  /** v2.20.0：是否启用拖拽排序（一级和二级都传 true；默认 false 向后兼容） */
+  draggable?: boolean;
 }
 
-export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
+export function TagTreeItem({ node, onAddChild, onEdit, depth = 0, draggable = false }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const selected = searchParams.get("tag") === node.id;
   const isRoot = depth === 0;
@@ -70,6 +96,33 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
   const setPinned = useSetTagPinned();
   const deleteTag = useDeleteTag();
   const confirm = useConfirm();
+
+  // v2.20.0：拖拽排序（@dnd-kit/useSortable）
+  // - disabled 控制是否可拖（draggable=false 时禁用，但 hook 仍需顶层调用）
+  // - 一级标签的 DndContext 在父组件 TasksSecondaryPanel；二级标签的 DndContext 在本组件子标签列表外层
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: node.id, disabled: !draggable });
+
+  // 子标签拖拽：仅一级标签且有 children 时启用（同父下 children 之间排序）
+  const reorderTags = useReorderTags();
+  const childSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
+  const handleChildDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = node.children.findIndex((c) => c.id === active.id);
+    const newIndex = node.children.findIndex((c) => c.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    const items = computeTagReorderItems(oldIndex, newIndex, node.children);
+    reorderTags.mutate(items);
+  };
 
   const handleSelect = () => {
     setSearchParams((prev) => {
@@ -102,15 +155,43 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
   return (
     <div>
       <div
+        ref={draggable ? setNodeRef : undefined}
         className={cn(
           "group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-secondary/60",
           selected && "bg-primary/15 text-primary",
+          isDragging && "opacity-50",
         )}
-        style={{ paddingLeft: `${8 + depth * 12}px` }}
+        style={{
+          paddingLeft: `${8 + depth * 12}px`,
+          ...(draggable
+            ? {
+                transform: CSS.Transform.toString(transform),
+                transition,
+              }
+            : {}),
+        }}
         onClick={handleSelect}
         data-testid={`tag-tree-item-${node.id}`}
         data-depth={depth}
       >
+        {/* v2.20.0：拖拽手柄（仅 draggable 时渲染；hover 显示；位于 chevron 左侧）
+            - GripVertical 图标 + listeners 挂载拖拽事件
+            - stopPropagation 避免触发标签选中
+            - opacity-0 group-hover:opacity-100 实现 hover 显示 */}
+        {draggable && (
+          <button
+            type="button"
+            {...attributes}
+            {...listeners}
+            className="flex h-4 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground/40 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 active:cursor-grabbing"
+            data-testid={`tag-tree-drag-handle-${node.id}`}
+            aria-label="拖拽排序"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <GripVertical className="h-3 w-3" />
+          </button>
+        )}
+
         {/* 折叠 chevron（仅一级有 children） */}
         {isRoot ? (
           <button
@@ -190,25 +271,9 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
           )}
         </div>
 
-        {/* 右侧操作区（hover 显示；位于颜色/数量右侧，无 ml-auto） */}
+        {/* 右侧操作区（hover 显示；位于颜色/数量右侧，无 ml-auto）
+            v2.20.0：移除独立的 + 按钮（与菜单「添加子标签」项重复），仅保留 ⋯ 菜单 */}
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-          {/* + 添加子标签（仅一级） */}
-          {isRoot && onAddChild && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={(e) => {
-                e.stopPropagation();
-                onAddChild(node);
-              }}
-              title="添加子标签"
-              data-testid={`tag-tree-add-child-${node.id}`}
-            >
-              <Plus className="h-3 w-3" />
-            </Button>
-          )}
-
           {/* ⋯ 菜单 */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -278,18 +343,40 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0 }: Props) {
         </div>
       </div>
 
-      {/* 子标签列表 */}
+      {/* 子标签列表 — v2.20.0：draggable 时包独立 DndContext（仅同父下 children 之间排序）
+          - 每个 root 一个独立 DndContext，保证不同 root 的 children 互不干扰
+          - children 之间排序通过 handleChildDragEnd 调用 useReorderTags */}
       {isRoot && !isCollapsed && node.children.length > 0 && (
         <div className="mt-0.5">
-          {node.children.map((child) => (
-            <TagTreeItem
-              key={child.id}
-              node={child}
-              onAddChild={onAddChild}
-              onEdit={onEdit}
-              depth={1}
-            />
-          ))}
+          {draggable ? (
+            <DndContext sensors={childSensors} onDragEnd={handleChildDragEnd}>
+              <SortableContext
+                items={node.children.map((c) => c.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                {node.children.map((child) => (
+                  <TagTreeItem
+                    key={child.id}
+                    node={child}
+                    onAddChild={onAddChild}
+                    onEdit={onEdit}
+                    depth={1}
+                    draggable
+                  />
+                ))}
+              </SortableContext>
+            </DndContext>
+          ) : (
+            node.children.map((child) => (
+              <TagTreeItem
+                key={child.id}
+                node={child}
+                onAddChild={onAddChild}
+                onEdit={onEdit}
+                depth={1}
+              />
+            ))
+          )}
         </div>
       )}
     </div>

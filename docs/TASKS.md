@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-26（v2.19.0 标签层级筛选 + 默认书签图标 + 右键状态 + 详情面板可编辑）
+> 上次更新：2026-07-26（v2.20.0 移除一级标签「+」按钮 + 标签拖拽排序 + 任务拖拽排序）
 
 ---
 
@@ -5222,6 +5222,74 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - 前端 `TaskFilter.tag_ids` 是可选字段，旧调用路径无影响
 - `TaskContextMenu` 新增 props `statusOptions` / `onSetStatus` 为可选，旧调用方不受影响
 - `TaskDetailPanel` 内部重构（FieldRow / StatusSelect / 新增 PrioritySelect / TagField），无 props 变化
+
+---
+
+### 阶段 39：移除一级标签「+」按钮 + 标签拖拽排序 + 任务拖拽排序（v2.20.0 / T-3078）
+
+> **用户需求**：
+> 1. 一级标签任务数显示右侧还有个「+」来创建二级标签，取消「+」，因为菜单中已经包含。
+> 2. 侧边栏标签需要支持拖拽排序。
+> 3. 学习滴答清单，任务需要支持拖拽排序。
+
+#### T-3078.1：移除一级标签「+」按钮
+
+- [x] **T-3078.1a**（UI）：[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 删除独立「+」按钮（保留菜单「添加子标签」项）
+- [x] **T-3078.1b**（测试）：[`TagTreeItem.test.tsx`](../src/components/features/tasks/__tests__/TagTreeItem.test.tsx) 新增 2 项断言（按钮不渲染 + 菜单项可触发）
+
+#### T-3078.2：标签拖拽排序（@dnd-kit）
+
+- [x] **T-3078.2a**（依赖）：[`package.json`](../package.json) 新增 `@dnd-kit/core` + `@dnd-kit/sortable` + `@dnd-kit/modifiers` + `@dnd-kit/utilities`
+- [x] **T-3078.2b**（后端 DTO）：[`db/models/tag.rs`](../src-tauri/src/db/models/tag.rs) 新增 `TagReorderItem { id, sort_order }`
+- [x] **T-3078.2c**（后端 service）：[`services/tag_service.rs`](../src-tauri/src/services/tag_service.rs) 新增 `reorder(items)` 方法（事务内逐条 UPDATE）
+- [x] **T-3078.2d**（IPC + RESTful）：[`commands/tag.rs`](../src-tauri/src/commands/tag.rs) `tag_reorder` + [`api/routes/tags.rs`](../src-tauri/src/api/routes/tags.rs) `POST /api/v1/tags/reorder`
+- [x] **T-3078.2e**（前端纯函数）：[`lib/tagReorder.ts`](../src/lib/tagReorder.ts) `computeTagReorderItems(oldIndex, newIndex, items)`
+- [x] **T-3078.2f**（前端 hook）：[`hooks/useTags.ts`](../src/hooks/useTags.ts) `useReorderTags`
+- [x] **T-3078.2g**（前端组件）：[`TasksSecondaryPanel.tsx`](../src/components/features/tasks/TasksSecondaryPanel.tsx) root 标签外层包 `DndContext`；[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 顶层 `useSortable` + 二级标签外层包独立 `DndContext`
+- [x] **T-3078.2h**（测试）：[`tagReorder.test.ts`](../src/lib/__tests__/tagReorder.test.ts) 6 项纯函数测试
+
+#### T-3078.3：任务拖拽排序（学习滴答清单）
+
+- [x] **T-3078.3a**（数据库）：[`migrations/0018_task_sort_order.sql`](../src-tauri/migrations/0018_task_sort_order.sql) `sort_order INTEGER NOT NULL DEFAULT 0` + 复合索引；[`db/migrations.rs`](../src-tauri/src/db/migrations.rs) 注册
+- [x] **T-3078.3b**（后端实体 + DTO）：[`db/entities/task.rs`](../src-tauri/src/db/entities/task.rs) + [`db/models/task.rs`](../src-tauri/src/db/models/task.rs) `sort_order: i32` + `TaskReorderItem` + `TaskUpdate.sort_order`
+- [x] **T-3078.3c**（后端 service）：[`services/task_service.rs`](../src-tauri/src/services/task_service.rs) `reorder` + `next_sort_order_for_group` + `list` 默认按 `sort_order ASC` + `create` 自动 MAX+1 + `move_to_project` 重置 sort_order
+- [x] **T-3078.3d**（IPC + RESTful + CLI）：[`commands/task.rs`](../src-tauri/src/commands/task.rs) `task_reorder` + [`api/routes/tasks.rs`](../src-tauri/src/api/routes/tasks.rs) `POST /api/v1/tasks/reorder` + [`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) `TaskUpdate.sort_order`
+- [x] **T-3078.3e**（前端类型 + hook）：[`types/task.ts`](../src/types/task.ts) `Task.sort_order` + `TaskReorderItem`；[`hooks/useTasks.ts`](../src/hooks/useTasks.ts) `useReorderTasks`
+- [x] **T-3078.3f**（前端纯函数 + hook）：[`lib/sort.ts`](../src/lib/sort.ts) `sortByManual` + `SortKey="manual"`；[`lib/taskReorder.ts`](../src/lib/taskReorder.ts) `computeTaskReorderItems`；[`hooks/useTaskDnd.ts`](../src/hooks/useTaskDnd.ts) `useTaskDnd`
+- [x] **T-3078.3g**（前端组件）：[`SortSelector.tsx`](../src/components/features/tasks/SortSelector.tsx) 新增「手动排序」选项；[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) `useSortable` + GripVertical 手柄（hover 显示）；[`Tasks.tsx`](../src/routes/Tasks.tsx) 默认 manual + 每个 project group 包 `DndContext`
+- [x] **T-3078.3h**（测试）：[`taskReorder.test.ts`](../src/lib/__tests__/taskReorder.test.ts) 10 项 + [`sort.manual.test.ts`](../src/lib/__tests__/sort.manual.test.ts) 9 项 + [`TaskItem.drag.test.tsx`](../src/components/features/tasks/__tests__/TaskItem.drag.test.tsx) 7 项；后端 `task_service.rs` 7 项 v2.20.0 测试
+
+#### T-3078.4：CSS 导入修正
+
+- [x] **T-3078.4a**（fixed）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) + [`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) `CSS` 从 `@dnd-kit/sortable` 改为 `@dnd-kit/utilities`（真实导出位置）；新增 `@dnd-kit/utilities` 顶层依赖
+
+#### T-3078.5：文档同步
+
+- [x] **T-3078.5a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.19.0 → 2.20.0`
+- [x] **T-3078.5b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.20.0]` 段
+- [x] **T-3078.5c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 39」（本段）
+- [x] **T-3078.5d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-136 / D-137 / D-138
+- [x] **T-3078.5e**（API）：[`docs/API.md`](./API.md) `POST /api/v1/tasks/reorder` + `POST /api/v1/tags/reorder` 文档
+
+#### 总验证
+
+- [x] **T-3078.x**：
+  - `cargo check`：✅ 0 warning 0 error
+  - `cargo test --lib services::task_service`：✅ 37/37 通过（含 7 个 v2.20.0 新增测试）
+  - `pnpm tsc -b`：✅ 0 error
+  - `pnpm test:run`：✅ 1315/1315 通过（95 个测试文件，含 26 个 v2.20.0 新增测试）
+  - `pnpm build`：✅ 6.93s
+  - `pnpm tauri build`：✅ 完成（NSIS 安装包 `Vada_2.20.0_x64-setup.exe` 5.26 MB）
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本）
+- 后端 `Task.sort_order` 是新字段，旧客户端不传时默认为 0（list 排序兼容旧数据）
+- `TaskUpdate.sort_order` 可选，旧调用路径不受影响
+- `TaskItem` `draggable` prop 默认 false，旧调用方（KanbanView / ProjectView 等）不变
+- `SortKey` 默认值由 `"due_date"` 改为 `"manual"`，但 manual 排序对旧数据（sort_order=0）保持稳定
+- 后端 `list` 排序由 `is_favorite DESC` 改为 `sort_order ASC`，置顶任务不再优先（前端 sortTasks 在非 manual 模式下处理置顶）
+- 标签「+」按钮移除是 UI 减法，菜单「添加子标签」项保留等价功能
 
 ---
 

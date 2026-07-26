@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-26（v2.18.0 任务台「已完成 + 垃圾桶」视图 + 悬浮球 hover 显示当前任务；详见 D-128 / D-129 / D-130）
+> 上次更新：2026-07-26（v2.20.0 移除一级标签「+」按钮 + 标签拖拽排序 + 任务拖拽排序；详见 D-136 / D-137 / D-138）
 
 ---
 
@@ -744,6 +744,60 @@ src-tauri/src/
   - TaskDetailPanel 内部新增 3 个组件（PrioritySelect / TagField / TagRootItem），无 props 变化
   - FieldRow 右侧元素类型从 `<span>` 改为 `<div>`（DOM 结构变更，但不影响测试）
   - 状态下拉文字色修复对所有用户可见
+
+### D-136：移除一级标签行尾「+」按钮 — 由菜单项承载「添加子标签」（v2.20.0 / T-3078）
+
+- **日期**：2026-07-26
+- **场景**：用户原话「一级标签任务数显示右侧还有个『+』来创建二级标签，取消『+』，因为菜单中已经包含」。独立「+」按钮与下拉菜单「添加子标签」项功能重复，且占据侧边栏横向空间。
+- **决策**：删除 `TagTreeItem.tsx` 中独立的「+」按钮（`tag-tree-add-child-${id}` testid），仅保留菜单项（`tag-tree-menu-add-child-${id}` testid）
+- **影响**：
+  - UI 更简洁，一级标签行尾只保留任务数徽章
+  - 「添加子标签」入口统一由右键菜单 / 三点菜单承载
+  - 测试新增 2 项断言：「+」按钮不渲染 + 菜单项仍可触发
+
+### D-137：标签拖拽排序 — @dnd-kit + 仅同层级内（v2.20.0 / T-3078）
+
+- **日期**：2026-07-26
+- **选型**：`@dnd-kit/core` + `@dnd-kit/sortable` + `@dnd-kit/modifiers` + `@dnd-kit/utilities`
+- **理由**：
+  - `@dnd-kit` 是 React 生态最主流的拖拽库，零依赖、可访问性良好、支持 PointerSensor / KeyboardSensor
+  - 替代方案 `react-dnd` 过度复杂（HTML5 backend + useDrag/useDrop），`react-beautiful-dnd` 已停止维护
+- **约束**：仅同层级内排序（用户原话「仅同层级内排序（推荐）」），不涉及父子关系变更
+- **架构**：
+  - **后端**：`TagService::reorder(items)` 事务内逐条 UPDATE sort_order；新增 `TagReorderItem { id, sort_order }` DTO
+  - **前端**：
+    - `TasksSecondaryPanel.tsx` root 标签外层包 `DndContext + SortableContext`（一级标签之间排序）
+    - `TagTreeItem.tsx` 二级标签列表外层包**独立** `DndContext + SortableContext`（同父下 children 之间排序，不涉及跨父）
+    - 拖拽手柄（GripVertical）`opacity-0 group-hover:opacity-100` 实现 hover 显示
+  - **纯函数**：`computeTagReorderItems(oldIndex, newIndex, items)` 整体重排为 0,1,2,... 避免浮点累积
+- **API**：新增 `POST /api/v1/tags/reorder` RESTful 端点 + `tag_reorder` IPC 命令
+
+### D-138：任务拖拽排序 — sort_order 列 + 学习滴答清单交互（v2.20.0 / T-3078）
+
+- **日期**：2026-07-26
+- **场景**：用户原话「学习滴答清单，任务需要支持拖拽排序」+「拖拽不需要切换模式，直接拖拽任务左侧就可以拖拽排序」
+- **决策**：
+  - **数据库**：`migrations/0018_task_sort_order.sql` 新增 `sort_order INTEGER NOT NULL DEFAULT 0` 列 + 复合索引 `idx_tasks_sort_order(project_id, inbox, deleted_at, sort_order)`
+  - **后端**：
+    - `TaskService::list` 默认排序改为 `sort_order ASC, created_at ASC`（替换原 `is_favorite DESC, created_at DESC`）
+    - `TaskService::create` 自动 `sort_order = 同组 MAX + 1`（新建任务出现在分组底部）
+    - `TaskService::move_to_project` 跨项目移动时重置 `sort_order = 目标组 MAX + 1`
+    - `TaskService::reorder(items)` 事务内逐条 UPDATE，任一 id 不存在 → 回滚返回 `NotFound`
+    - `next_sort_order_for_group(project_id)` 仅统计 `deleted_at IS NULL` 的任务（垃圾桶不计入 MAX）
+  - **前端**：
+    - `Tasks.tsx` 默认 `sortKey = "manual"`（替换原 `due_date`）
+    - 每个 project group 外层包 `DndContext + SortableContext`（同分组内拖拽，不涉及跨组）
+    - `useTaskDnd` 拖拽时自动 `setSortKey("manual")`
+    - `TaskItem.tsx` 拖拽手柄（GripVertical）位于优先级色条左侧，`opacity-0 group-hover:opacity-100` 实现 hover 显示
+    - `draggable` prop 控制是否启用拖拽（Tasks.tsx 列表视图传 true，其它视图默认 false 向后兼容）
+  - **API**：新增 `POST /api/v1/tasks/reorder` RESTful 端点 + `task_reorder` IPC 命令
+- **备选方案（未选）**：
+  - 切换「排序模式」后再拖拽 — 缺点：交互重，违背用户原话「不需要切换模式」
+  - 跨分组拖拽 — 缺点：与滴答清单交互不一致，且涉及 project_id 变更复杂
+- **影响**：
+  - `SortKey` 默认值由 `"due_date"` 改为 `"manual"`（学习滴答清单）
+  - 置顶任务改由前端 `sortTasks` 在非 manual 模式下处理（后端不再 `is_favorite DESC`）
+  - CLI `TaskUpdate` 同步新增 `sort_order: Option<i32>` 字段
 
 ---
 
