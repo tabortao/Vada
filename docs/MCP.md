@@ -217,26 +217,27 @@ Cherry Studio 在「设置 → MCP 服务器 → 添加服务器」中：
 
 ---
 
-## 4. 工具列表（18 个）
+## 4. 工具列表（21 个）
 
-MCP 服务直接复用 Vada 内部的 18 个 AI 工具（与 Vada 自带的 AI 助理、AI 报告等功能
+MCP 服务直接复用 Vada 内部的 21 个 AI 工具（与 Vada 自带的 AI 助理、AI 报告等功能
 **共享同一份实现**），由 [`ToolRegistry::default`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/mod.rs) 暴露：
 
 | 分类 | 工具名 | 说明 |
 | --- | --- | --- |
 | 项目 | `list_projects` / `get_project` | 列出 / 获取项目 |
 | 项目 | `create_project` / `update_project` | 创建 / 更新项目 |
-| 项目 | `archive_project` / `unarchive_project` | 归档 / 取消归档 |
+| 项目 | `archive_project` / `delete_project` | 归档 / 删除项目 |
 | 任务 | `list_tasks` / `get_task` | 列出 / 获取任务 |
 | 任务 | `create_task` / `update_task` | 创建 / 更新任务 |
-| 任务 | `complete_task` / `reopen_task` | 完成 / 重开任务 |
-| 任务 | `delete_task` | 删除任务 |
+| 任务 | `complete_task` / `delete_task` | 完成 / 删除任务（v2.18.0：delete 为软删除，可恢复） |
+| 任务 | `purge_task` / `restore_task` | **v2.18.0 新增** — 永久删除 / 恢复软删除任务 |
+| 任务 | `count_tasks` | **v2.16.0 新增** — 按视图统计任务数 |
 | 备注 | `list_project_notes` / `get_project_note` | 列出 / 获取项目备注 |
 | 备注 | `create_project_note` / `update_project_note` | 创建 / 更新备注 |
 | 备注 | `delete_project_note` | 删除备注 |
 | 时间 | `get_current_time` | **v2.13.3 新增** — 获取服务端当前时间（反 LLM 时间幻觉） |
 
-> **数量说明**：工具数会随 Vada 版本演进。本表为 v2.13.3 快照（17 → 18，新增 `get_current_time`）。
+> **数量说明**：工具数会随 Vada 版本演进。本表为 v2.18.0 快照（19 → 21，新增 `purge_task` / `restore_task`）。
 > 实际数量可通过 `GET /mcp/health` 返回的 `tools_count` 字段查看，
 > 或调 `tools/list` 动态获取。
 

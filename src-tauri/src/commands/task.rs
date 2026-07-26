@@ -89,9 +89,54 @@ pub async fn task_set_status(
     Ok(task)
 }
 
+/// v2.18.0：删除任务（现为软删除，进入垃圾桶，可恢复）
+///
+/// - 旧行为：物理 DELETE（不可恢复）
+/// - 新行为：UPDATE 设置 `deleted_at = now`（任务进入垃圾桶）
+/// - 调用方无需改代码：返回成功语义不变
+/// - 永久删除用 [`task_purge`]；恢复用 [`task_restore`]
 #[tauri::command]
-pub async fn task_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    service(&state).delete(&id).await
+pub async fn task_delete(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    service(&state).delete(&id).await?;
+    let _ = app.emit("task:updated", &id);
+    Ok(())
+}
+
+/// v2.18.0：永久删除任务（不可逆，从数据库物理删除）
+///
+/// - 用于垃圾桶视图的"永久删除"按钮
+/// - 调用前应由 UI 弹确认对话框（IPC 层不强制确认）
+/// - 关联的 task_tags 通过外键 CASCADE 自动清理
+#[tauri::command]
+pub async fn task_purge(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    service(&state).purge(&id).await?;
+    let _ = app.emit("task:updated", &id);
+    Ok(())
+}
+
+/// v2.18.0：恢复软删除任务（从垃圾桶还原到正常视图）
+///
+/// - 清空 `deleted_at`，任务回到原视图
+/// - 若任务未被软删除，返回 `AppError::Invalid`
+/// - 返回恢复后的最新任务 DTO
+#[tauri::command]
+pub async fn task_restore(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<Task> {
+    let task = service(&state).restore(&id).await?;
+    let _ = app.emit("task:updated", &task);
+    Ok(task)
+}
+
+/// v2.18.0：清空垃圾桶（永久删除所有软删除任务）
+///
+/// - 用于垃圾桶视图的"清空垃圾桶"按钮
+/// - 返回实际删除的任务数
+/// - 调用前应由 UI 弹确认对话框
+#[tauri::command]
+pub async fn task_purge_all(app: tauri::AppHandle, state: State<'_, AppState>) -> CmdResult<u64> {
+    let n = service(&state).purge_all().await?;
+    // emit 一个空 payload 触发前端 invalidate
+    let _ = app.emit("task:updated", &());
+    Ok(n)
 }
 
 #[tauri::command]

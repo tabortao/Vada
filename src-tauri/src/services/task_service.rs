@@ -31,8 +31,20 @@ impl TaskService {
     }
 
     /// 列出任务，支持多种过滤条件
+    ///
+    /// v2.18.0：默认仅返回 `deleted_at IS NULL`（向后兼容）；
+    /// 当 `filter.deleted == Some(true)` 时仅返回垃圾桶中的任务。
     pub async fn list(&self, filter: TaskFilter) -> CmdResult<Vec<Task>> {
         let mut q = TaskEntity::find();
+
+        // v2.18.0：软删除过滤
+        // - deleted=None / Some(false) → deleted_at IS NULL（默认，向后兼容）
+        // - deleted=Some(true)         → deleted_at IS NOT NULL（垃圾桶视图）
+        if filter.deleted == Some(true) {
+            q = q.filter(Column::DeletedAt.is_not_null());
+        } else {
+            q = q.filter(Column::DeletedAt.is_null());
+        }
 
         if let Some(pid) = &filter.project_id {
             q = q.filter(Column::ProjectId.eq(pid.clone()));
@@ -147,6 +159,8 @@ impl TaskService {
             inbox: Set(inbox),
             created_at: Set(now.clone()),
             updated_at: Set(now),
+            // v2.18.0：新建任务 deleted_at = NULL（未进入垃圾桶）
+            deleted_at: Set(None),
         };
         active.insert(self.db.as_ref()).await?;
 
@@ -342,8 +356,37 @@ impl TaskService {
         .await
     }
 
-    /// 删除任务（关联的 task_tags 通过外键 ON DELETE CASCADE 自动清理）
+    /// 删除任务（v2.18.0：改为**软删除**，可恢复）
+    ///
+    /// - 旧行为：物理 DELETE（不可恢复，关联 task_tags 通过外键 CASCADE 清理）
+    /// - 新行为：UPDATE 设置 `deleted_at = now`（任务进入垃圾桶）
+    /// - 调用方无需改代码：返回成功语义不变（任务从所有正常视图中消失）
+    /// - 如需永久删除，调用 [`purge`](Self::purge)
+    /// - 如需恢复，调用 [`restore`](Self::restore)
+    ///
+    /// 重复软删除：`filter(deleted_at.is_null())` 防止已删除任务被再次设置 deleted_at
     pub async fn delete(&self, id: &str) -> CmdResult<()> {
+        let now = now_iso();
+        let res = TaskEntity::update_many()
+            .col_expr(Column::DeletedAt, Expr::value(Some(now.clone())))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(id.to_string()))
+            .filter(Column::DeletedAt.is_null())
+            .exec(self.db.as_ref())
+            .await?;
+        if res.rows_affected == 0 {
+            // 任务不存在 或 已在垃圾桶中（重复删除）
+            return Err(AppError::NotFound(format!("任务不存在或已删除: {id}")));
+        }
+        Ok(())
+    }
+
+    /// v2.18.0：永久删除任务（不可逆，从数据库物理删除）
+    ///
+    /// - 关联的 task_tags 通过外键 ON DELETE CASCADE 自动清理
+    /// - 调用前应与用户确认（IPC/API 层不强制确认，由 UI/CLI 决定）
+    /// - 用于垃圾桶视图的"永久删除"按钮
+    pub async fn purge(&self, id: &str) -> CmdResult<()> {
         let res = TaskEntity::delete_by_id(id.to_string())
             .exec(self.db.as_ref())
             .await?;
@@ -351,6 +394,40 @@ impl TaskService {
             return Err(AppError::NotFound(format!("任务不存在: {id}")));
         }
         Ok(())
+    }
+
+    /// v2.18.0：恢复软删除任务（从垃圾桶还原）
+    ///
+    /// - 清空 `deleted_at`（设为 NULL），任务回到正常视图
+    /// - 若任务未被软删除，返回 `AppError::Invalid`（避免误操作）
+    /// - 返回恢复后的最新任务 DTO
+    pub async fn restore(&self, id: &str) -> CmdResult<Task> {
+        let m = TaskEntity::find_by_id(id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("任务不存在: {id}")))?;
+        if m.deleted_at.is_none() {
+            return Err(AppError::Invalid("任务未被删除，无需恢复".to_string()));
+        }
+        let mut active: TaskActive = m.into_active_model();
+        active.deleted_at = Set(None);
+        active.updated_at = Set(now_iso());
+        active.update(self.db.as_ref()).await?;
+        self.get(id).await
+    }
+
+    /// v2.18.0：清空垃圾桶（永久删除所有软删除任务）
+    ///
+    /// - 一次性 DELETE 所有 `deleted_at IS NOT NULL` 的任务
+    /// - 关联的 task_tags 通过外键 CASCADE 自动清理
+    /// - 返回实际删除的任务数（rows_affected）
+    /// - 用于垃圾桶视图的"清空垃圾桶"按钮
+    pub async fn purge_all(&self) -> CmdResult<u64> {
+        let res = TaskEntity::delete_many()
+            .filter(Column::DeletedAt.is_not_null())
+            .exec(self.db.as_ref())
+            .await?;
+        Ok(res.rows_affected as u64)
     }
 
     /// 任务的关联 tag id 列表（按 tag_id 排序）
@@ -365,15 +442,19 @@ impl TaskService {
     }
 
     /// v2.16.0 T-3064：侧边栏 5 视图任务数量统计
+    /// v2.18.0：扩展为 7 视图（加 completed / trashed）
     ///
-    /// 一次返回 `{all, today, week, inbox, doing}` 5 个数字，避免前端 5 次 N+1 轮询。
+    /// 一次返回 `{all, today, week, inbox, doing, completed, trashed}` 7 个数字，
+    /// 避免前端 N+1 轮询。
     ///
     /// 状态语义（与 TasksSecondaryPanel UI 严格对齐）：
-    /// - **all** 全部任务：仅未完成（active 类：doing/short_term/long_term）
-    /// - **today** 今天：未完成 + due_date 本地日期 = 今天
-    /// - **week** 本周：未完成 + due_date 本地日期 ∈ [本周一, 下周一)
-    /// - **inbox** 收件箱：未完成 + inbox = 1
-    /// - **doing** 进行中：status = "doing"（不分完成态，与"进行中"语义对齐）
+    /// - **all** 全部任务：仅未完成（active 类：doing/short_term/long_term）+ deleted_at IS NULL
+    /// - **today** 今天：未完成 + due_date 本地日期 = 今天 + deleted_at IS NULL
+    /// - **week** 本周：未完成 + due_date 本地日期 ∈ [本周一, 下周一) + deleted_at IS NULL
+    /// - **inbox** 收件箱：未完成 + inbox = 1 + deleted_at IS NULL
+    /// - **doing** 进行中：status = "doing"（不分完成态）+ deleted_at IS NULL
+    /// - **completed** 已完成（v2.18.0）：status = 'done' + deleted_at IS NULL
+    /// - **trashed** 垃圾桶（v2.18.0）：deleted_at IS NOT NULL
     ///
     /// 日期范围计算（按本地时区）：
     /// - today_str = `chrono::Local::now().format("%Y-%m-%d")`
@@ -384,6 +465,8 @@ impl TaskService {
 
         // 未完成状态过滤（"active" 类：3 个状态值都是字面量，无注入风险）
         const ACTIVE_IN: &str = "status IN ('doing', 'short_term', 'long_term')";
+        // v2.18.0：未删除过滤（追加到所有正常视图查询）
+        const NOT_DELETED: &str = "deleted_at IS NULL";
 
         let now = chrono::Local::now();
         let today_str = now.format("%Y-%m-%d").to_string();
@@ -404,31 +487,47 @@ impl TaskService {
         let safe_wend = week_end_str.replace('\'', "''");
 
         let all = TaskEntity::find()
-            .filter(Expr::cust(ACTIVE_IN))
+            .filter(Expr::cust(format!("{ACTIVE_IN} AND {NOT_DELETED}")))
             .count(self.db.as_ref())
             .await? as i64;
 
         let today_count = TaskEntity::find()
             .filter(Expr::cust(format!(
-                "{ACTIVE_IN} AND due_date IS NOT NULL AND substr(due_date, 1, 10) = '{safe_today}'"
+                "{ACTIVE_IN} AND {NOT_DELETED} AND due_date IS NOT NULL AND substr(due_date, 1, 10) = '{safe_today}'"
             )))
             .count(self.db.as_ref())
             .await? as i64;
 
         let week_count = TaskEntity::find()
             .filter(Expr::cust(format!(
-                "{ACTIVE_IN} AND due_date IS NOT NULL AND substr(due_date, 1, 10) >= '{safe_wstart}' AND substr(due_date, 1, 10) < '{safe_wend}'"
+                "{ACTIVE_IN} AND {NOT_DELETED} AND due_date IS NOT NULL AND substr(due_date, 1, 10) >= '{safe_wstart}' AND substr(due_date, 1, 10) < '{safe_wend}'"
             )))
             .count(self.db.as_ref())
             .await? as i64;
 
         let inbox = TaskEntity::find()
-            .filter(Expr::cust(format!("{ACTIVE_IN} AND inbox = 1")))
+            .filter(Expr::cust(format!("{ACTIVE_IN} AND {NOT_DELETED} AND inbox = 1")))
             .count(self.db.as_ref())
             .await? as i64;
 
         let doing = TaskEntity::find()
-            .filter(Column::Status.eq("doing"))
+            .filter(Expr::cust(format!(
+                "status = 'doing' AND {NOT_DELETED}"
+            )))
+            .count(self.db.as_ref())
+            .await? as i64;
+
+        // v2.18.0：已完成（status='done' 且未删除）
+        let completed = TaskEntity::find()
+            .filter(Expr::cust(format!(
+                "status = 'done' AND {NOT_DELETED}"
+            )))
+            .count(self.db.as_ref())
+            .await? as i64;
+
+        // v2.18.0：垃圾桶（deleted_at IS NOT NULL）
+        let trashed = TaskEntity::find()
+            .filter(Column::DeletedAt.is_not_null())
             .count(self.db.as_ref())
             .await? as i64;
 
@@ -438,6 +537,8 @@ impl TaskService {
             week: week_count,
             inbox,
             doing,
+            completed,
+            trashed,
         })
     }
 
@@ -494,6 +595,7 @@ fn model_to_dto(m: TaskModel, tag_ids: Vec<String>) -> Task {
         created_at: m.created_at,
         updated_at: m.updated_at,
         tag_ids,
+        deleted_at: m.deleted_at,
     }
 }
 
@@ -624,14 +726,152 @@ mod tests {
         assert!(reopened.completed_at.is_none());
     }
 
+    /// v2.18.0：delete 改为软删除，task 仍可被 get 找到（deleted_at 字段标记）
     #[tokio::test]
-    async fn delete_then_get_not_found() {
+    async fn delete_marks_deleted_at_not_physical_delete() {
         let db = build_test_db().await;
         let svc = TaskService::new(db);
         let t = svc.create(sample_input("Y")).await.unwrap();
+        assert!(t.deleted_at.is_none(), "新任务 deleted_at 应为 NULL");
         svc.delete(&t.id).await.unwrap();
+        // 软删除后任务仍可被 get 找到（用于垃圾桶视图 / 恢复）
+        let after = svc.get(&t.id).await.unwrap();
+        assert!(
+            after.deleted_at.is_some(),
+            "v2.18.0：delete 改为软删除，deleted_at 应被填充"
+        );
+        // 默认 list（不传 deleted）应排除已删除任务
+        let list = svc.list(TaskFilter::default()).await.unwrap();
+        assert!(
+            !list.iter().any(|x| x.id == t.id),
+            "默认 list 应排除已删除任务"
+        );
+        // deleted=Some(true) 应只返回垃圾桶任务
+        let trash = svc
+            .list(TaskFilter {
+                deleted: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(trash.iter().any(|x| x.id == t.id), "垃圾桶应包含已删除任务");
+    }
+
+    /// v2.18.0：purge 永久删除，get 之后返回 NotFound
+    #[tokio::test]
+    async fn purge_permanently_deletes_task() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("待永久删除")).await.unwrap();
+        svc.purge(&t.id).await.unwrap();
         let r = svc.get(&t.id).await;
-        assert!(matches!(r, Err(AppError::NotFound(_))));
+        assert!(
+            matches!(r, Err(AppError::NotFound(_))),
+            "purge 后任务应不存在"
+        );
+    }
+
+    /// v2.18.0：restore 恢复软删除任务
+    #[tokio::test]
+    async fn restore_brings_back_soft_deleted_task() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("待恢复")).await.unwrap();
+        svc.delete(&t.id).await.unwrap();
+        let restored = svc.restore(&t.id).await.unwrap();
+        assert!(
+            restored.deleted_at.is_none(),
+            "restore 后 deleted_at 应为 NULL"
+        );
+        // 恢复后任务应出现在默认 list 中
+        let list = svc.list(TaskFilter::default()).await.unwrap();
+        assert!(list.iter().any(|x| x.id == t.id));
+    }
+
+    /// v2.18.0：restore 未删除的任务应报错（避免误操作）
+    #[tokio::test]
+    async fn restore_undeleted_task_errors() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("未删除")).await.unwrap();
+        let r = svc.restore(&t.id).await;
+        assert!(
+            matches!(r, Err(AppError::Invalid(_))),
+            "未删除任务 restore 应返回 Invalid 错误"
+        );
+    }
+
+    /// v2.18.0：purge_all 清空垃圾桶
+    #[tokio::test]
+    async fn purge_all_empties_trash() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t1 = svc.create(sample_input("垃圾1")).await.unwrap();
+        let t2 = svc.create(sample_input("垃圾2")).await.unwrap();
+        let t3 = svc.create(sample_input("保留")).await.unwrap();
+        svc.delete(&t1.id).await.unwrap();
+        svc.delete(&t2.id).await.unwrap();
+        // 3 个任务，2 个在垃圾桶
+        let trash_before = svc
+            .list(TaskFilter {
+                deleted: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(trash_before.len(), 2);
+        // 清空垃圾桶
+        let n = svc.purge_all().await.unwrap();
+        assert_eq!(n, 2, "应删除 2 个任务");
+        // 垃圾桶空
+        let trash_after = svc
+            .list(TaskFilter {
+                deleted: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(trash_after.is_empty(), "垃圾桶应已清空");
+        // 未删除的任务保留
+        let normal = svc.list(TaskFilter::default()).await.unwrap();
+        assert!(normal.iter().any(|x| x.id == t3.id), "未删除任务应保留");
+    }
+
+    /// v2.18.0：重复 delete 同一任务应失败（已在垃圾桶）
+    #[tokio::test]
+    async fn delete_twice_returns_error() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("重复删除")).await.unwrap();
+        svc.delete(&t.id).await.unwrap();
+        let r = svc.delete(&t.id).await;
+        assert!(
+            matches!(r, Err(AppError::NotFound(_))),
+            "v2.18.0：重复 delete 已在垃圾桶的任务应失败"
+        );
+    }
+
+    /// v2.18.0：count_by_view 应返回 completed 和 trashed 计数
+    #[tokio::test]
+    async fn count_by_view_includes_completed_and_trashed() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t1 = svc.create(sample_input("未完成1")).await.unwrap();
+        let t2 = svc.create(sample_input("已完成1")).await.unwrap();
+        let t3 = svc.create(sample_input("已删除1")).await.unwrap();
+        let t4 = svc.create(sample_input("已删除2")).await.unwrap();
+        // 完成 t2
+        svc.complete(&t2.id, true).await.unwrap();
+        // 软删除 t3 和 t4
+        svc.delete(&t3.id).await.unwrap();
+        svc.delete(&t4.id).await.unwrap();
+        let counts = svc.count_by_view().await.unwrap();
+        assert!(counts.completed >= 1, "completed 应统计 status='done'");
+        assert!(counts.trashed >= 2, "trashed 应统计 deleted_at IS NOT NULL");
+        // t1 仍应计入 all
+        assert!(counts.all >= 1);
+        // 不再使用 t1（仅用于计数）
+        let _ = t1;
     }
 
     #[tokio::test]

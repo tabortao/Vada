@@ -1520,6 +1520,8 @@ mod tests {
             inbox: Set(0),
             created_at: Set(created_at.to_string()),
             updated_at: Set(created_at.to_string()),
+            // v2.18.0：deleted_at = None（未软删除）
+            deleted_at: Set(None),
         };
         TaskEntity::insert(active).exec(db).await.unwrap();
     }

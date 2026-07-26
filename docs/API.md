@@ -403,6 +403,7 @@ curl http://127.0.0.1:1421/api/v1/health
 | `inbox` | bool | 是否仅查收件箱 |
 | `due_before` | ISO-8601 | 截止日期早于该时间 |
 | `due_after` | ISO-8601 | 截止日期晚于该时间 |
+| `deleted` | bool | v2.18.0：`true`=仅垃圾桶中的软删除任务；默认 `false`（仅返回未删除任务，向后兼容） |
 
 #### `GET /api/v1/tasks/:id`
 
@@ -475,9 +476,35 @@ curl http://127.0.0.1:1421/api/v1/health
 
 #### `DELETE /api/v1/tasks/:id`
 
-删除任务。
+删除任务（v2.18.0 起为**软删除**，进入垃圾桶可恢复）。
 
 **响应 204**
+
+#### `DELETE /api/v1/tasks/:id/purge`（v2.18.0 新增）
+
+永久删除任务（不可逆，从数据库物理删除）。区别于 `DELETE /tasks/:id`（软删除进垃圾桶）。
+
+**响应 204**
+
+#### `POST /api/v1/tasks/:id/restore`（v2.18.0 新增）
+
+恢复软删除任务（从垃圾桶还原到正常视图，清空 `deleted_at`）。
+
+**响应 200**：返回恢复后的 Task JSON。
+
+若任务未被软删除，返回 400 `Invalid`。
+
+#### `DELETE /api/v1/tasks/trash`（v2.18.0 新增）
+
+清空垃圾桶（永久删除所有软删除任务）。用于垃圾桶视图的"清空垃圾桶"按钮。
+
+**响应 200**：
+
+```json
+{ "deleted_count": 5 }
+```
+
+> 路由注册顺序：`/trash` 必须在 `/:id` 之前注册，否则会被 `:id` 路径参数捕获。
 
 ---
 

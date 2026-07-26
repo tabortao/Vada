@@ -73,6 +73,15 @@ export function filterByView(tasks: Task[], view: TaskViewKey): Task[] {
       });
     case "doing":
       return tasks.filter((t) => t.status === "doing");
+    case "completed":
+      // v2.18.0：已完成视图（status='done'）
+      // 后端 buildFilter 已传 status='done'，理论上 tasks 全是 done；
+      // 这里再过滤一次是防御性写法（兼容 statusMap 自定义完成态）
+      return tasks.filter((t) => t.status === "done");
+    case "trash":
+      // v2.18.0：垃圾桶视图（deleted_at 非空）
+      // 后端 buildFilter 已传 deleted=true，前端不再过滤（直接返回所有）
+      return tasks;
     default:
       return tasks;
   }

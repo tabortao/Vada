@@ -456,6 +456,10 @@ pub fn run() {
             commands::task::task_move,
             // v2.16.0 T-3064：侧边栏 5 视图任务数量
             commands::task::task_count_by_view,
+            // v2.18.0：任务软删除 / 恢复 / 永久删除 / 清空垃圾桶
+            commands::task::task_purge,
+            commands::task::task_restore,
+            commands::task::task_purge_all,
             commands::tag::tag_list,
             commands::tag::tag_create,
             commands::tag::tag_update,

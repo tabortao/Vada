@@ -15,6 +15,12 @@ export interface Task {
   created_at: string;
   updated_at: string;
   tag_ids: string[];
+  /** v2.18.0：软删除时间戳（NULL = 未删除；非空 = 已进垃圾桶）
+   *
+   * 标为可选是为了让旧测试 mock 数据（v2.18.0 之前创建）无需修改即可通过类型检查；
+   * 后端 `model_to_dto` 总是返回该字段（非 undefined），生产代码可安全使用。
+   * 业务判断：`t.deleted_at` truthy 即在垃圾桶（null / undefined 都视为未删除）。 */
+  deleted_at?: string | null;
 }
 
 export interface TaskInput {
@@ -62,6 +68,12 @@ export interface TaskFilter {
   search?: string;
   due_before?: string;
   due_after?: string;
+  /** v2.18.0：是否仅查垃圾桶（软删除）任务
+   *
+   * - `undefined` / `false`：默认仅返回 `deleted_at IS NULL`（向后兼容）
+   * - `true`：仅返回 `deleted_at IS NOT NULL`（垃圾桶视图）
+   */
+  deleted?: boolean;
 }
 
 /**
@@ -70,11 +82,13 @@ export interface TaskFilter {
  * 对应后端 [TaskViewCounts](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/task.rs) 与
  * IPC `task_count_by_view` / RESTful `GET /api/v1/tasks/counts` / MCP `count_tasks`。
  *
- * - `all`    全部未完成任务数（active 类：doing/short_term/long_term）
- * - `today`  今天到期的未完成任务数（本地时区）
- * - `week`   本周（周一到周日）到期的未完成任务数（本地时区）
- * - `inbox`  收件箱中未完成任务数
- * - `doing`  状态为「进行中」的任务数
+ * - `all`        全部未完成任务数（active 类：doing/short_term/long_term）
+ * - `today`      今天到期的未完成任务数（本地时区）
+ * - `week`       本周（周一到周日）到期的未完成任务数（本地时区）
+ * - `inbox`      收件箱中未完成任务数
+ * - `doing`      状态为「进行中」的任务数
+ * - `completed`  v2.18.0：已完成任务数（status='done' 且 deleted_at IS NULL）
+ * - `trashed`    v2.18.0：垃圾桶中的任务数（deleted_at IS NOT NULL）
  */
 export interface TaskViewCounts {
   all: number;
@@ -82,4 +96,8 @@ export interface TaskViewCounts {
   week: number;
   inbox: number;
   doing: number;
+  /** v2.18.0：已完成任务数（status='done' 且 deleted_at IS NULL） */
+  completed: number;
+  /** v2.18.0：垃圾桶中的任务数（deleted_at IS NOT NULL） */
+  trashed: number;
 }

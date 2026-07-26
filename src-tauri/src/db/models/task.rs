@@ -50,6 +50,8 @@ pub struct Task {
     pub created_at: String,
     pub updated_at: String,
     pub tag_ids: Vec<String>,
+    /// v2.18.0：软删除时间戳（NULL = 未删除；非空 = 已进垃圾桶）
+    pub deleted_at: Option<String>,
 }
 
 /// 创建任务输入
@@ -132,6 +134,12 @@ pub struct TaskFilter {
     pub due_before: Option<String>,
     #[serde(default)]
     pub due_after: Option<String>,
+    /// v2.18.0：是否仅查垃圾桶（软删除）任务
+    ///
+    /// - `None` / `Some(false)`：默认仅返回 `deleted_at IS NULL`（向后兼容）
+    /// - `Some(true)`：仅返回 `deleted_at IS NOT NULL`（垃圾桶视图）
+    #[serde(default)]
+    pub deleted: Option<bool>,
 }
 
 /// v2.16.0 T-3064：侧边栏 5 视图任务数量统计
@@ -147,6 +155,8 @@ pub struct TaskFilter {
 /// - **今天 / 本周**：按**本地时区**计算（`chrono::Local`），与 UI 顶部日期一致
 /// - due_date 提取用 `substr(due_date, 1, 10)`：兼容 `2026-07-25T14:44`（本地）
 ///   与 `2026-07-25T06:44:00Z`（UTC）两种格式的字符串头 10 位
+///
+/// v2.18.0 扩展：新增 `completed`（已完成视图）和 `trashed`（垃圾桶视图）两个计数
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TaskViewCounts {
     /// 全部未完成任务数
@@ -159,4 +169,8 @@ pub struct TaskViewCounts {
     pub inbox: i64,
     /// 状态为「进行中」的任务数（doing）
     pub doing: i64,
+    /// v2.18.0：已完成任务数（status='done' 且 deleted_at IS NULL）
+    pub completed: i64,
+    /// v2.18.0：垃圾桶中的任务数（deleted_at IS NOT NULL）
+    pub trashed: i64,
 }

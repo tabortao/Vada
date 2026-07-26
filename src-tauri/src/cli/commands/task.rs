@@ -1,13 +1,16 @@
 //! v2.10.0：task 子命令（T-2024 真实逻辑）
 //!
 //! ## 命令
-//! - `vada task list [--project <id>] [--status <s>] [--priority <0-3>] [--tag <id>] [--inbox] [--search <text>]`
+//! - `vada task list [--project <id>] [--status <s>] [--priority <0-3>] [--tag <id>] [--inbox] [--search <text>] [--trash]`
 //! - `vada task get <id>`
 //! - `vada task create --title <t> [--project <id>] [--priority <0-3>] [--started-at <iso>] [--due <iso>] [--description <d>] [--tag <id,id,...>] [--inbox] [--estimate <min>]`
 //! - `vada task update <id> [--title] [--project] [--priority] [--started-at] [--due] [--description] [--estimate] [--tag]`
 //! - `vada task complete <id>`
 //! - `vada task reopen <id>`
-//! - `vada task delete <id> [--yes]`
+//! - `vada task delete <id> [--yes]` — v2.18.0：软删除（进垃圾桶，可用 restore 恢复）
+//! - `vada task purge <id> [--yes]` — v2.18.0：永久删除（不可逆）
+//! - `vada task restore <id>` — v2.18.0：恢复软删除任务
+//! - `vada task empty-trash [--yes]` — v2.18.0：清空垃圾桶
 //! - `vada task set-status <id> <status>`
 //! - `vada task move <id> --project <new_id>` / `vada task move <id> --inbox`（移除项目）
 //!
@@ -22,6 +25,13 @@
 //! - **`started_at`**：任务的**开始时间**。用户说「明天早上 8 点」应填这里
 //! - **`due_date`**：任务的**截止时间**。用户**未说明时不要瞎猜**，传 null 即可
 //! - v2.15.0 之前准点提醒联动 `due_date`；v2.16.0 改为联动 `started_at`（用户语义：「明确时间」= 开始时间）
+//!
+//! ## v2.18.0 软删除（垃圾桶）
+//! - `task delete <id>` 改为软删除（任务进入垃圾桶，可恢复）
+//! - `task purge <id>` 才是永久删除（不可逆）
+//! - `task restore <id>` 恢复软删除任务
+//! - `task empty-trash` 一次性清空垃圾桶
+//! - `task list --trash` 查看垃圾桶中的任务
 
 use std::sync::Arc;
 
@@ -53,9 +63,24 @@ pub enum TaskAction {
     Complete { id: String },
     /// 重新打开已完成任务
     Reopen { id: String },
-    /// 删除任务
+    /// 删除任务（v2.18.0：软删除，进入垃圾桶，可用 restore 恢复）
     Delete {
         id: String,
+        /// 跳过确认提示
+        #[arg(long)]
+        yes: bool,
+    },
+    /// v2.18.0：永久删除任务（不可逆，从数据库物理删除）
+    Purge {
+        id: String,
+        /// 跳过确认提示
+        #[arg(long)]
+        yes: bool,
+    },
+    /// v2.18.0：恢复软删除任务（从垃圾桶还原到正常视图）
+    Restore { id: String },
+    /// v2.18.0：清空垃圾桶（永久删除所有软删除任务）
+    EmptyTrash {
         /// 跳过确认提示
         #[arg(long)]
         yes: bool,
@@ -71,7 +96,7 @@ pub enum TaskAction {
         #[arg(long, conflicts_with = "project")]
         inbox: bool,
     },
-    /// v2.16.0 T-3064：侧边栏 5 视图任务数量（all/today/week/inbox/doing）
+    /// v2.16.0 T-3064：侧边栏 5 视图任务数量（all/today/week/inbox/doing/completed/trashed）
     Counts,
 }
 
@@ -102,6 +127,9 @@ pub struct ListArgs {
     /// 仅到期晚于该日期的任务（ISO 格式）
     #[arg(long)]
     pub due_after: Option<String>,
+    /// v2.18.0：仅查看垃圾桶中的任务（软删除）
+    #[arg(long)]
+    pub trash: bool,
 }
 
 /// task create / update 参数
@@ -152,6 +180,9 @@ pub async fn execute(
         TaskAction::Complete { id } => cmd_complete(&svc, output, &id, true).await,
         TaskAction::Reopen { id } => cmd_complete(&svc, output, &id, false).await,
         TaskAction::Delete { id, yes } => cmd_delete(&svc, output, &id, yes).await,
+        TaskAction::Purge { id, yes } => cmd_purge(&svc, output, &id, yes).await,
+        TaskAction::Restore { id } => cmd_restore(&svc, output, &id).await,
+        TaskAction::EmptyTrash { yes } => cmd_empty_trash(&svc, output, yes).await,
         TaskAction::SetStatus { id, status } => {
             cmd_set_status(&svc, output, &id, &status).await
         }
@@ -174,6 +205,8 @@ async fn cmd_list(svc: &TaskService, output: &Output, args: ListArgs) -> Result<
         search: args.search,
         due_before: args.due_before,
         due_after: args.due_after,
+        // v2.18.0：--trash 仅查看垃圾桶任务
+        deleted: if args.trash { Some(true) } else { None },
     };
     let items = svc.list(filter).await.map_err(CliError::from)?;
     print_tasks(output, &items);
@@ -272,7 +305,7 @@ async fn cmd_complete(
     Ok(())
 }
 
-/// task delete
+/// task delete（v2.18.0：软删除，进入垃圾桶）
 async fn cmd_delete(
     svc: &TaskService,
     output: &Output,
@@ -284,7 +317,47 @@ async fn cmd_delete(
         return Ok(());
     }
     svc.delete(id).await.map_err(CliError::from)?;
-    output.success(&format!("已删除任务 {id}"));
+    output.success(&format!(
+        "已软删除任务 {id}（已进入垃圾桶，可用 `vada task restore {id}` 恢复，或 `vada task purge {id}` 永久删除）"
+    ));
+    Ok(())
+}
+
+/// v2.18.0：task purge（永久删除，不可逆）
+async fn cmd_purge(
+    svc: &TaskService,
+    output: &Output,
+    id: &str,
+    yes: bool,
+) -> Result<()> {
+    if !yes {
+        output.warn("未传 --yes，跳过永久删除（保护机制）。如确认请加 --yes（此操作不可逆）");
+        return Ok(());
+    }
+    svc.purge(id).await.map_err(CliError::from)?;
+    output.success(&format!("已永久删除任务 {id}（不可恢复）"));
+    Ok(())
+}
+
+/// v2.18.0：task restore（恢复软删除任务）
+async fn cmd_restore(svc: &TaskService, output: &Output, id: &str) -> Result<()> {
+    let t = svc.restore(id).await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&t);
+    } else {
+        output.success(&format!("已恢复任务: {} ({})", t.title, t.id));
+    }
+    Ok(())
+}
+
+/// v2.18.0：task empty-trash（清空垃圾桶）
+async fn cmd_empty_trash(svc: &TaskService, output: &Output, yes: bool) -> Result<()> {
+    if !yes {
+        output.warn("未传 --yes，跳过清空垃圾桶（保护机制）。如确认请加 --yes（此操作不可逆）");
+        return Ok(());
+    }
+    let n = svc.purge_all().await.map_err(CliError::from)?;
+    output.success(&format!("已清空垃圾桶，永久删除 {n} 个任务"));
     Ok(())
 }
 
@@ -340,7 +413,7 @@ async fn cmd_counts(svc: &TaskService, output: &Output) -> Result<()> {
     Ok(())
 }
 
-/// 打印 5 视图数量（人类可读 key-value）
+/// 打印 7 视图数量（人类可读 key-value）
 #[allow(dead_code, unused_variables)] // output 仅为了与其它 print_*_table 函数签名对齐（保持一致扩展性）
 fn print_counts_table(output: &Output, c: &TaskViewCounts) {
     use comfy_table::{Row, Table};
@@ -351,6 +424,9 @@ fn print_counts_table(output: &Output, c: &TaskViewCounts) {
     table.add_row(Row::from(vec!["本周", c.week.to_string().as_str()]));
     table.add_row(Row::from(vec!["收件箱", c.inbox.to_string().as_str()]));
     table.add_row(Row::from(vec!["进行中", c.doing.to_string().as_str()]));
+    // v2.18.0：新增 completed / trashed
+    table.add_row(Row::from(vec!["已完成", c.completed.to_string().as_str()]));
+    table.add_row(Row::from(vec!["垃圾桶", c.trashed.to_string().as_str()]));
     println!("{table}");
 }
 
@@ -437,6 +513,11 @@ fn print_task_object(t: &Task) {
     ]));
     table.add_row(Row::from(vec!["创建", t.created_at.as_str()]));
     table.add_row(Row::from(vec!["更新", t.updated_at.as_str()]));
+    // v2.18.0：软删除标记
+    table.add_row(Row::from(vec![
+        "已删除",
+        t.deleted_at.as_deref().unwrap_or("—"),
+    ]));
     println!("{table}");
 }
 

@@ -206,7 +206,7 @@ vada/
 │       ├── db/                   # 数据库（entities / models / migrations）
 │       ├── ai/                   # AI 模块（prompts / tools / tool_runner）
 │       │   ├── prompts.rs        # 系统提示（含 build_system_prompt_with_date）
-│       │   └── tools/            # 18 个 AI 工具（6 项目 + 6 任务 + 5 备注 + 1 时间）
+│       │   └── tools/            # 21 个 AI 工具（6 项目 + 9 任务 + 5 备注 + 1 时间）
 │       ├── api/                  # RESTful API + MCP 路由
 │       │   ├── routes/           # 7 资源路由 + health
 │       │   └── mcp/              # MCP handler / protocol / error

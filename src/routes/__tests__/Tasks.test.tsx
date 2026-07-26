@@ -88,6 +88,10 @@ const mockComplete = vi.fn();
 const mockDelete = vi.fn();
 const mockMove = vi.fn();
 const mockSetTaskStatus = vi.fn();
+// v2.18.0：垃圾桶视图三个 mutation
+const mockPurge = vi.fn();
+const mockRestore = vi.fn();
+const mockPurgeAll = vi.fn();
 
 vi.mock("@/hooks/useTasks", () => ({
   useTasks: () => ({ data: mockList(), isLoading: false }),
@@ -99,6 +103,21 @@ vi.mock("@/hooks/useTasks", () => ({
   useDeleteTask: () => ({ mutate: mockDelete }),
   useMoveTask: () => ({ mutate: mockMove }),
   useSetTaskStatus: () => ({ mutate: mockSetTaskStatus }),
+  // v2.18.0：垃圾桶视图三个 mutation（默认 mock 为 no-op）
+  usePurgeTask: () => ({ mutate: mockPurge }),
+  useRestoreTask: () => ({ mutate: mockRestore }),
+  usePurgeAll: () => ({ mutate: mockPurgeAll }),
+}));
+
+// v2.18.0：Tasks.tsx 引入 useTags 渲染 CompletedView/TrashView 的标签徽章
+vi.mock("@/hooks/useTags", () => ({
+  useTags: () => ({ data: [] }),
+  useTagTree: () => ({ data: [] }),
+  useCreateTag: () => ({ mutate: vi.fn() }),
+  useUpdateTag: () => ({ mutate: vi.fn() }),
+  useDeleteTag: () => ({ mutate: vi.fn() }),
+  useReorderTags: () => ({ mutate: vi.fn() }),
+  useSetTagPinned: () => ({ mutate: vi.fn() }),
 }));
 
 // v2.6.20：mock 任务状态字典（默认 5 个：进行中/短期/长期/已完成/已取消）

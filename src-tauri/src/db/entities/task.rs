@@ -21,6 +21,12 @@ pub struct Model {
     pub inbox: i32,
     pub created_at: String,
     pub updated_at: String,
+    /// v2.18.0：软删除时间戳（NULL = 未删除；非空 = 已进垃圾桶）
+    ///
+    /// - `task_delete` 改为 UPDATE 设置 `deleted_at = now`（软删除，可恢复）
+    /// - `task_purge` 才是物理删除（不可逆）
+    /// - 所有正常视图查询追加 `deleted_at IS NULL` 过滤
+    pub deleted_at: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -52,7 +58,7 @@ mod tests {
 
     #[test]
     fn column_count_matches() {
-        // 15 字段，编译期通过即验证字段映射
+        // v2.18.0：16 字段（含 deleted_at），编译期通过即验证字段映射
         let _ = std::mem::size_of::<super::Model>();
     }
 }

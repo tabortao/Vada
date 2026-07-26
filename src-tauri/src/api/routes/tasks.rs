@@ -41,6 +41,9 @@ pub struct ListQuery {
     pub due_before: Option<String>,
     #[serde(default)]
     pub due_after: Option<String>,
+    /// v2.18.0：true=仅垃圾桶任务（deleted_at IS NOT NULL）
+    #[serde(default)]
+    pub deleted: Option<bool>,
 }
 
 impl ListQuery {
@@ -55,6 +58,7 @@ impl ListQuery {
             search: self.search,
             due_before: self.due_before,
             due_after: self.due_after,
+            deleted: self.deleted,
         }
     }
 }
@@ -108,6 +112,52 @@ pub async fn delete(
     // 删除也 emit（payload 携带任务 id 让前端 invalidate）
     let _ = state.app.emit("task:updated", &id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// v2.18.0：永久删除任务（不可逆，从数据库物理删除）
+///
+/// `DELETE /api/v1/tasks/:id/purge` → 204 No Content
+///
+/// - 用于垃圾桶视图的"永久删除"按钮
+/// - 调用前应由客户端弹确认对话框
+/// - 区别于 `DELETE /api/v1/tasks/:id`（软删除，进垃圾桶可恢复）
+pub async fn purge(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let svc = TaskService::new(state.sea.clone());
+    svc.purge(&id).await?;
+    let _ = state.app.emit("task:updated", &id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// v2.18.0：恢复软删除任务（从垃圾桶还原到正常视图）
+///
+/// `POST /api/v1/tasks/:id/restore` → 200 OK + Task JSON
+///
+/// - 清空 `deleted_at`，任务回到原视图
+/// - 若任务未被软删除，返回 400 Invalid
+pub async fn restore(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    let svc = TaskService::new(state.sea.clone());
+    let t = svc.restore(&id).await?;
+    let _ = state.app.emit("task:updated", &t);
+    Ok(Json(t))
+}
+
+/// v2.18.0：清空垃圾桶（永久删除所有软删除任务）
+///
+/// `DELETE /api/v1/tasks/trash` → 200 OK + `{ "deleted_count": N }`
+///
+/// - 用于垃圾桶视图的"清空垃圾桶"按钮
+/// - 返回实际删除的任务数
+pub async fn purge_all(State(state): State<ApiState>) -> Result<Json<u64>, ApiError> {
+    let svc = TaskService::new(state.sea.clone());
+    let n = svc.purge_all().await?;
+    let _ = state.app.emit("task:updated", &());
+    Ok(Json(n))
 }
 
 #[derive(Debug, Deserialize)]

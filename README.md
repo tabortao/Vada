@@ -2,7 +2,7 @@
 
 > **本地优先的 AI 增强项目全生命周期管理工具** — 面向所有独立工程师与知识工作者（咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等），一站式管理项目、任务、复盘、报告、收款、附件与 AI 助理。
 
-[![version](https://img.shields.io/badge/version-2.17.2-blue)](https://github.com/Tsycur/Vada)
+[![version](https://img.shields.io/badge/version-2.18.0-blue)](https://github.com/Tsycur/Vada)
 [![tauri](https://img.shields.io/badge/Tauri-2.x-FFC131)](https://tauri.app/)
 [![rust](https://img.shields.io/badge/rust-1.77%2B-DEA584)](https://www.rust-lang.org)
 [![react](https://img.shields.io/badge/React-18-61DAFB)](https://react.dev)
@@ -58,7 +58,7 @@
 
 ### 🤖 AI 助理（v2.11+）
 
-- 18 个工具调用：项目 6 + 任务 6 + 备注 5 + 时间 1（`get_current_time`）
+- 21 个工具调用：项目 6 + 任务 9 + 备注 5 + 时间 1（`get_current_time`）
 - 灵魂（SOUL）+ 长期记忆 + 技能系统 + 多对话
 - OpenAI 兼容协议（DeepSeek / 通义千问 / Ollama / OpenAI / ...）
 - **反 LLM 时间幻觉三层防御**（v2.13.3，详见 [§AI 助理与反幻觉](#ai-助理与反幻觉)）
@@ -400,5 +400,5 @@ cd src-tauri && cargo test && cargo clippy
 ***
 
 **项目维护人**：T先生
-**最后更新**：2026-07-26（v2.17.2）
+**最后更新**：2026-07-26（v2.18.0）
 **AI 助手约定**：见 [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md)

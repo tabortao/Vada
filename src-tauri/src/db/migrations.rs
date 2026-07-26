@@ -50,6 +50,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0016_ai_conversations.sql"),
         None,
     ),
+    // v2.18.0：任务软删除（垃圾桶功能，deleted_at 字段 + 索引）
+    (
+        "0017_task_soft_delete",
+        include_str!("../../migrations/0017_task_soft_delete.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

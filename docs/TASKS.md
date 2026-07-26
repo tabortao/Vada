@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-24（v2.13.5 产品定位泛化：移除「绿色建筑 / 海绵城市」特定领域描述）
+> 上次更新：2026-07-26（v2.18.0 任务台「已完成 + 垃圾桶」视图 + 悬浮球 hover 显示当前任务）
 
 ---
 
@@ -4993,6 +4993,95 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - **完全向后兼容**（PATCH 版本）
 - 仅修改 MCP 工具描述文本，无 API / IPC / CLI / 数据库 schema 变更
 - service 层联动逻辑、fail-soft 机制、测试用例全部保留
+
+---
+
+### 阶段 36：任务台「已完成 + 垃圾桶」视图 + 悬浮球 hover 显示当前任务（v2.18.0 / T-3075）
+
+> **用户需求**：
+> 1. 鼠标指到悬浮球上面，显示正在计时的是哪个任务。
+> 2. 任务台左侧导航栏最下方增加"已完成"、"垃圾桶"两个视图（学习滴答清单）。
+>
+> **决策记录**：D-128（软删除方案）/ D-129（CSS hover 即时标签）/ D-130（已完成仅含 done）
+
+#### T-3075.1：悬浮球 hover 显示当前任务
+
+- [x] **T-3075.1a**：[`FloatingBall.tsx`](../src/routes/FloatingBall.tsx) 新增 CSS `group-hover` tooltip（`pointer-events-none` + `opacity-0 → group-hover:opacity-100`），显示 `state.task_title`
+- [x] **T-3075.1b**：复用现有 `useTaskActions.ts` focus start 时 `setTaskTitle` 推送（v1.4.0 起就有），无需改动业务逻辑
+
+#### T-3075.2：任务软删除机制（后端核心）
+
+- [x] **T-3075.2a**（迁移）：[`migrations/0017_task_soft_delete.sql`](../src-tauri/migrations/0017_task_soft_delete.sql) 新增 `deleted_at TEXT` 字段 + `idx_tasks_deleted_at` 索引
+- [x] **T-3075.2b**（entity）：[`db/entities/task.rs`](../src-tauri/src/db/entities/task.rs) `Model` 新增 `deleted_at: Option<String>`
+- [x] **T-3075.2c**（DTO）：[`db/models/task.rs`](../src-tauri/src/db/models/task.rs) `Task` / `TaskFilter` / `TaskViewCounts` 扩展字段
+- [x] **T-3075.2d**（service）：
+  - [`task_service.rs`](../src-tauri/src/services/task_service.rs) `list()` 默认过滤 `deleted_at IS NULL`，`filter.deleted=Some(true)` 仅返回垃圾桶任务
+  - `delete()` 改为软删除（UPDATE `deleted_at = now`）
+  - 新增 `purge()` / `restore()` / `purge_all()` 方法
+  - `count_by_view()` 新增 `completed` / `trashed` 计数
+
+#### T-3075.3：多入口同步（IPC / API / CLI / MCP）
+
+- [x] **T-3075.3a**（IPC）：[`commands/task.rs`](../src-tauri/src/commands/task.rs) 新增 `task_purge` / `task_restore` / `task_purge_all` 命令；`lib.rs` 注册
+- [x] **T-3075.3b**（API）：[`api/routes/tasks.rs`](../src-tauri/src/api/routes/tasks.rs) 新增 `DELETE /tasks/:id/purge` / `POST /tasks/:id/restore` / `DELETE /tasks/trash`；`GET /tasks` 新增 `deleted` 查询参数；路由注册顺序：`/trash` 在 `/:id` 之前
+- [x] **T-3075.3c**（CLI）：[`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs) 新增 `Purge` / `Restore` / `EmptyTrash` 子命令；`list` 新增 `--trash` 标志
+- [x] **T-3075.3d**（MCP）：[`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs) 新增 `purge_task` / `restore_task` 工具；`list_tasks` 新增 `trash` 参数；`delete_task` 描述明确"软删除可恢复"
+- [x] **T-3075.3e**（工具计数）：[`ai/tools/mod.rs`](../src-tauri/src/ai/tools/mod.rs) `expected_tool_count_is_19` → `expected_tool_count_is_21`；注释中 18→21
+
+#### T-3075.4：前端视图
+
+- [x] **T-3075.4a**：[`stores/feature.ts`](../src/stores/feature.ts) `TaskViewKey` 扩展为 7 视图（加 `completed` / `trash`）
+- [x] **T-3075.4b**：[`types/task.ts`](../src/types/task.ts) `Task` / `TaskFilter` / `TaskViewCounts` 扩展字段
+- [x] **T-3075.4c**：[`lib/filter.ts`](../src/lib/filter.ts) `filterByView` 新增 `completed` / `trash` case
+- [x] **T-3075.4d**：[`TasksSecondaryPanel.tsx`](../src/components/features/tasks/TasksSecondaryPanel.tsx) 底部新增"已完成"和"垃圾桶"导航项（带计数徽章）
+- [x] **T-3075.4e**：[`CompletedView.tsx`](../src/components/features/tasks/CompletedView.tsx) 新组件 — 按 `completed_at` 倒序 + 4 类日期分组 + 项目名/标签/完成时间
+- [x] **T-3075.4f**：[`TrashView.tsx`](../src/components/features/tasks/TrashView.tsx) 新组件 — 按 `deleted_at` 倒序 + 清空按钮 + 恢复/永久删除操作
+- [x] **T-3075.4g**：[`Tasks.tsx`](../src/routes/Tasks.tsx) `VALID_VIEWS` 扩展；`view === "completed" | "trash"` 时渲染新组件
+- [x] **T-3075.4h**：[`useTasks.ts`](../src/hooks/useTasks.ts) 新增 `usePurgeTask` / `useRestoreTask` / `usePurgeAll` mutation hooks
+
+#### T-3075.5：测试
+
+- [x] **T-3075.5a**（后端软删除测试）：[`task_service.rs`](../src-tauri/src/services/task_service.rs) `#[cfg(test)]` 模块新增 7 个测试
+  - `delete_marks_deleted_at_not_physical_delete` — 软删除后 `deleted_at` 非空，默认 list 排除
+  - `purge_permanently_deletes_task` — purge 后 get 返回 NotFound
+  - `restore_brings_back_soft_deleted_task` — restore 后 `deleted_at` 为 NULL，回到默认 list
+  - `restore_undeleted_task_errors` — 未删除任务 restore 返回 Invalid
+  - `purge_all_empties_trash` — 清空垃圾桶，未删除任务保留
+  - `delete_twice_returns_error` — 重复 delete 已在垃圾桶的任务返回 NotFound
+  - `count_by_view_includes_completed_and_trashed` — counts 包含 completed / trashed
+- [x] **T-3075.5b**（前端组件测试）：
+  - [`CompletedView.test.tsx`](../src/components/features/tasks/__tests__/CompletedView.test.tsx) — 7 个用例（空状态 / 渲染 / 倒序 / 分组 / onReopen / onDelete / 收件箱）
+  - [`TrashView.test.tsx`](../src/components/features/tasks/__tests__/TrashView.test.tsx) — 7 个用例（空状态 / 渲染 / 倒序 / onRestore / onPurge / onPurgeAll / 收件箱）
+- [x] **T-3075.5c**（工具计数测试）：`ai::tools::tests::expected_tool_count_is_21` + `expected_tool_names` 验证 `purge_task` / `restore_task`
+
+#### T-3075.6：文档同步
+
+- [x] **T-3075.6a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.17.2 → 2.18.0`
+- [x] **T-3075.6b**（README 工具数）：18 → 21（项目 6 + 任务 9 + 备注 5 + 时间 1）
+- [x] **T-3075.6c**（CLAUDE.md）：工具数注释 18→21
+- [x] **T-3075.6d**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.18.0]` 段
+- [x] **T-3075.6e**（API.md）：新增 3 个端点 + `deleted` 查询参数
+- [x] **T-3075.6f**（CLI.md）：新增 3 个子命令 + `--trash` 标志；命令数 8→11
+- [x] **T-3075.6g**（MCP.md）：工具数 18→21，新增 `purge_task` / `restore_task`
+- [x] **T-3075.6h**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 36」（本段）
+- [x] **T-3075.6i**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-128 / D-129 / D-130 + 阶段 36
+
+#### 总验证
+
+- [x] **T-3075.x**：
+  - `cargo check`：✅ 0 warning 0 error
+  - `cargo test services::task_service`：✅ 26/26 通过（含 7 个 v2.18.0 软删除测试）
+  - `cargo test ai::tools::tests::expected_tool`：✅ 2/2 通过
+  - `pnpm tsc -b`：✅ 0 error
+  - `pnpm test:run CompletedView TrashView`：✅ 14/14 通过
+  - `pnpm tauri build`：待执行（Phase C3）
+
+#### 兼容性
+
+- **完全向后兼容**（MINOR 版本）
+- 旧调用方代码无需修改：`task_delete` 仍返回成功语义（任务从所有正常视图中消失）
+- `TaskViewCounts` 新增 2 个字段，原有 5 个字段保持不变
+- `Task` / `TaskFilter` 新增字段为 `Optional` / `serde(default)`
 
 ---
 

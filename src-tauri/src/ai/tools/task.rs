@@ -1,4 +1,4 @@
-//! AI 工具 — 任务管理 6 个工具
+//! AI 工具 — 任务管理 9 个工具（v2.18.0：新增 purge_task / restore_task，list_tasks 加 trash 参数）
 //!
 //! | 工具 | 用途 | 对应 service |
 //! | --- | --- | --- |
@@ -7,9 +7,12 @@
 //! | `create_task` | 创建任务 | TaskService::create |
 //! | `update_task` | 更新任务 | TaskService::update |
 //! | `complete_task` | 完成任务 | TaskService::complete |
-//! | `delete_task` | 删除任务 | TaskService::delete |
+//! | `delete_task` | 软删除任务（v2.18.0：进入垃圾桶，可恢复） | TaskService::delete |
+//! | `purge_task` | v2.18.0：永久删除任务（不可逆） | TaskService::purge |
+//! | `restore_task` | v2.18.0：恢复软删除任务 | TaskService::restore |
+//! | `count_tasks` | v2.16.0：5+2 视图任务数量 | TaskService::count_by_view |
 //!
-//! 写操作（create/update/complete/delete）成功后 emit `task:updated` 事件。
+//! 写操作（create/update/complete/delete/purge/restore）成功后 emit `task:updated` 事件。
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -70,6 +73,10 @@ impl ToolHandler for ListTasks {
             }
         }
 
+        // v2.18.0：trash 参数已通过 serde 自动反序列化到 filter.deleted
+        // - args.trash == true → filter.deleted = Some(true) → 仅返回垃圾桶任务
+        // - 不传 / false → filter.deleted = None → 默认仅返回正常任务（向后兼容）
+
         let svc = TaskService::new(ctx.db.clone());
         let tasks = svc.list(filter).await?;
         serde_json::to_value(tasks).map_err(|e| AppError::Other(format!("序列化失败: {e}")))
@@ -79,7 +86,7 @@ impl ToolHandler for ListTasks {
 fn list_tasks_tool() -> Tool {
     Tool {
         name: "list_tasks",
-        description: "列出任务（带可选过滤）。返回 JSON 数组，每项含 id/title/status/priority/due_date/project_id 等。",
+        description: "列出任务（带可选过滤）。返回 JSON 数组，每项含 id/title/status/priority/due_date/project_id/deleted_at 等。\n\nv2.18.0：新增 `trash` 参数（true=仅垃圾桶中的软删除任务）。",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -94,7 +101,8 @@ fn list_tasks_tool() -> Tool {
                 "search": {"type": "string", "description": "按标题/描述模糊搜索"},
                 "due_before": {"type": "string", "format": "date", "description": "截止日期早于 YYYY-MM-DD"},
                 "due_after": {"type": "string", "format": "date", "description": "截止日期晚于 YYYY-MM-DD"},
-                "tag_id": {"type": "string", "description": "按标签 ID 过滤"}
+                "tag_id": {"type": "string", "description": "按标签 ID 过滤"},
+                "trash": {"type": "boolean", "description": "v2.18.0：true=仅垃圾桶中的软删除任务（用户问「最近删了什么」时使用）", "default": false}
             },
             "required": []
         }),
@@ -417,14 +425,14 @@ impl ToolHandler for DeleteTask {
         let svc = TaskService::new(ctx.db.clone());
         svc.delete(&id).await?;
         let _ = ctx.app.emit("task:updated", &());
-        Ok(json!({ "deleted": true, "id": id }))
+        Ok(json!({ "deleted": true, "id": id, "soft_delete": true, "note": "任务已进入垃圾桶，可用 restore_task 恢复，或 purge_task 永久删除" }))
     }
 }
 
 fn delete_task_tool() -> Tool {
     Tool {
         name: "delete_task",
-        description: "删除任务（不可逆！）。AI 在调用前必须先与用户确认。",
+        description: "删除任务（v2.18.0：软删除，进入垃圾桶，可恢复）。\n\n- 调用后任务从所有正常视图中消失，但仍保留在数据库中\n- 如需恢复 → 用 `restore_task`\n- 如需永久删除（不可逆）→ 用 `purge_task`\n- AI 调用前建议与用户确认（虽可恢复，但避免误删）",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -433,6 +441,78 @@ fn delete_task_tool() -> Tool {
             "required": ["id"]
         }),
         handler: std::sync::Arc::new(DeleteTask),
+    }
+}
+
+// =============================================================================
+// purge_task (v2.18.0：永久删除)
+// =============================================================================
+
+pub struct PurgeTask;
+
+#[async_trait]
+impl ToolHandler for PurgeTask {
+    async fn execute(&self, ctx: &ToolContext, args: Value) -> CmdResult<ToolResult> {
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| AppError::Invalid("purge_task 缺少 id".to_string()))?
+            .to_string();
+        let svc = TaskService::new(ctx.db.clone());
+        svc.purge(&id).await?;
+        let _ = ctx.app.emit("task:updated", &());
+        Ok(json!({ "purged": true, "id": id, "permanent": true, "note": "任务已永久删除，不可恢复" }))
+    }
+}
+
+fn purge_task_tool() -> Tool {
+    Tool {
+        name: "purge_task",
+        description: "v2.18.0：永久删除任务（不可逆！）。AI 调用前**必须**与用户确认。\n\n- 区别于 `delete_task`（软删除，可恢复）：purge 是物理 DELETE\n- 通常用于：用户明确说「彻底删除」「永久删除」「不要这个任务了」\n- 若用户只是说「删除」 → 优先用 `delete_task`（软删除，可恢复更安全）",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "任务 ID（必填）"}
+            },
+            "required": ["id"]
+        }),
+        handler: std::sync::Arc::new(PurgeTask),
+    }
+}
+
+// =============================================================================
+// restore_task (v2.18.0：恢复软删除任务)
+// =============================================================================
+
+pub struct RestoreTask;
+
+#[async_trait]
+impl ToolHandler for RestoreTask {
+    async fn execute(&self, ctx: &ToolContext, args: Value) -> CmdResult<ToolResult> {
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| AppError::Invalid("restore_task 缺少 id".to_string()))?
+            .to_string();
+        let svc = TaskService::new(ctx.db.clone());
+        let task = svc.restore(&id).await?;
+        let _ = ctx.app.emit("task:updated", &task);
+        serde_json::to_value(task).map_err(|e| AppError::Other(format!("序列化失败: {e}")))
+    }
+}
+
+fn restore_task_tool() -> Tool {
+    Tool {
+        name: "restore_task",
+        description: "v2.18.0：恢复软删除任务（从垃圾桶还原到正常视图）。\n\n- 仅当任务 `deleted_at` 非空（在垃圾桶中）时有效\n- 任务未被删除时返回 400 错误\n- 用户说「恢复任务」「我误删了」「还原任务」时使用\n- 可先用 `list_tasks` + `trash=true` 查看垃圾桶中的任务 ID",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "任务 ID（必填，可通过 list_tasks + trash=true 查询）"}
+            },
+            "required": ["id"]
+        }),
+        handler: std::sync::Arc::new(RestoreTask),
     }
 }
 
@@ -454,7 +534,7 @@ impl ToolHandler for CountTasks {
 fn count_tasks_tool() -> Tool {
     Tool {
         name: "count_tasks",
-        description: "v2.16.0 T-3064：返回侧边栏 5 视图任务数量。\n\n返回 JSON：\n```\n{\n  \"all\": N,    // 全部未完成任务数\n  \"today\": N,  // 今天到期的未完成任务数（本地时区）\n  \"week\": N,   // 本周（周一到周日）到期的未完成任务数（本地时区）\n  \"inbox\": N,  // 收件箱中未完成任务数\n  \"doing\": N   // 状态为「进行中」的任务数\n}\n```\n\n状态语义：\n- all / today / week / inbox：仅统计**未完成**任务（active 类：doing/short_term/long_term）\n- doing：仅统计 status = \"doing\"（与「进行中」视图语义对齐）\n\n用途：用户在问「今天有几件事要做」「本周有什么安排」时，先调本工具拿到数量摘要，\n再决定是否调 list_tasks 看具体内容（避免 list_tasks 返回大量数据）。",
+        description: "v2.16.0 T-3064：返回侧边栏 7 视图任务数量（v2.18.0 扩展为 7 个）。\n\n返回 JSON：\n```\n{\n  \"all\": N,        // 全部未完成任务数\n  \"today\": N,      // 今天到期的未完成任务数（本地时区）\n  \"week\": N,       // 本周（周一到周日）到期的未完成任务数（本地时区）\n  \"inbox\": N,      // 收件箱中未完成任务数\n  \"doing\": N,      // 状态为「进行中」的任务数\n  \"completed\": N,  // v2.18.0：已完成任务数（status='done' 且未删除）\n  \"trashed\": N     // v2.18.0：垃圾桶中的任务数（deleted_at IS NOT NULL）\n}\n```\n\n状态语义：\n- all / today / week / inbox：仅统计**未完成**任务（active 类：doing/short_term/long_term）\n- doing：仅统计 status = \"doing\"（与「进行中」视图语义对齐）\n- completed：仅统计 status = \"done\"（不含 cancelled）\n- trashed：仅统计 deleted_at IS NOT NULL（垃圾桶）\n\n用途：用户在问「今天有几件事要做」「本周有什么安排」「最近完成了多少」「垃圾桶里有什么」时，先调本工具拿到数量摘要。",
         parameters: json!({
             "type": "object",
             "properties": {},
@@ -476,6 +556,9 @@ pub fn tools() -> Vec<Tool> {
         update_task_tool(),
         complete_task_tool(),
         delete_task_tool(),
+        // v2.18.0：新增 purge / restore（软删除 + 恢复机制）
+        purge_task_tool(),
+        restore_task_tool(),
         // v2.16.0 T-3064
         count_tasks_tool(),
     ]
@@ -487,9 +570,9 @@ mod tests {
     use chrono::Duration;
 
     #[test]
-    fn task_tools_count_is_7() {
-        // v2.16.0 T-3064：新增 count_tasks → 7 个
-        assert_eq!(tools().len(), 7);
+    fn task_tools_count_is_9() {
+        // v2.18.0：新增 purge_task / restore_task → 9 个
+        assert_eq!(tools().len(), 9);
     }
 
     #[test]
@@ -507,6 +590,35 @@ mod tests {
         assert!(props.contains_key("project_id"));
         assert!(props.contains_key("status"));
         assert!(props.contains_key("search"));
+        // v2.18.0：新增 trash 参数
+        assert!(props.contains_key("trash"), "list_tasks 应支持 trash 参数");
+    }
+
+    /// v2.18.0：purge_task 和 restore_task 必须存在且必填 id
+    #[test]
+    fn purge_and_restore_tools_exist_with_id_required() {
+        let purge = tools().into_iter().find(|t| t.name == "purge_task");
+        assert!(purge.is_some(), "purge_task 工具必须存在");
+        let purge = purge.unwrap();
+        let req = purge.parameters["required"].as_array().unwrap();
+        let reqs: Vec<&str> = req.iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(reqs, vec!["id"]);
+
+        let restore = tools().into_iter().find(|t| t.name == "restore_task");
+        assert!(restore.is_some(), "restore_task 工具必须存在");
+        let restore = restore.unwrap();
+        let req = restore.parameters["required"].as_array().unwrap();
+        let reqs: Vec<&str> = req.iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(reqs, vec!["id"]);
+    }
+
+    /// v2.18.0：delete_task 描述必须说明软删除（可恢复）
+    #[test]
+    fn delete_task_description_mentions_soft_delete() {
+        let tool = tools().into_iter().find(|t| t.name == "delete_task").unwrap();
+        let desc: &str = &tool.description;
+        assert!(desc.contains("软删除") || desc.contains("可恢复"),
+                "delete_task 描述必须说明是软删除可恢复，实际 = {desc}");
     }
 
     // =================================================================

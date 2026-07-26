@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useTasks, useTask, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { useTasks, useTask, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus, usePurgeTask, useRestoreTask, usePurgeAll } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { useTaskStatusMap, useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { useTags } from "@/hooks/useTags";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
@@ -15,6 +16,8 @@ import { ProjectView } from "@/components/features/tasks/ProjectView";
 import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
 import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
 import { CompletedTaskSection } from "@/components/features/tasks/CompletedTaskSection";
+import { CompletedView } from "@/components/features/tasks/CompletedView";
+import { TrashView } from "@/components/features/tasks/TrashView";
 import { ListChecks, Timer } from "lucide-react";
 import type { Task, TaskFilter } from "@/types/task";
 import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
@@ -26,17 +29,17 @@ import { useConfirm } from "@/components/ui/ConfirmDialog";
 // v2.11.4 T-3011：AI 助理打开时，看板自动隐藏「已完成」列
 import { useUIStore } from "@/stores/ui";
 
-type ViewKey = "all" | "inbox" | "today" | "week" | "doing";
-const VALID_VIEWS: ViewKey[] = ["all", "inbox", "today", "week", "doing"];
+/** v2.18.0：VALID_VIEWS 扩展为 7 个视图（加 completed / trash） */
+const VALID_VIEWS: TaskViewKey[] = ["all", "inbox", "today", "week", "doing", "completed", "trash"];
 
 export function Tasks() {
   const { data: projects = [] } = useProjects();
   const [searchParams, setSearchParams] = useSearchParams();
   const viewParam = searchParams.get("view") ?? "all";
-  const view: ViewKey = VALID_VIEWS.includes(viewParam as ViewKey) ? (viewParam as ViewKey) : "all";
+  const view: TaskViewKey = VALID_VIEWS.includes(viewParam as TaskViewKey) ? (viewParam as TaskViewKey) : "all";
   // v2.6.23 T-1076：标签过滤（与 view 正交）
   const tagParam = searchParams.get("tag");
-  const setView = (v: ViewKey) => {
+  const setView = (v: TaskViewKey) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("view", v);
@@ -100,17 +103,52 @@ export function Tasks() {
   const deleteTask = useDeleteTask();
   const moveTask = useMoveTask();
   const setTaskStatus = useSetTaskStatus();
+  // v2.18.0：垃圾桶视图所需的三个 mutation
+  const purgeTask = usePurgeTask();
+  const restoreTask = useRestoreTask();
+  const purgeAll = usePurgeAll();
+  // v2.18.0：CompletedView / TrashView 渲染标签徽章需要 tag 列表
+  // （v2.6.27 T-1079 曾移除 useTags，但此处是新需求场景，不复用历史"标签筛选"逻辑）
+  const { data: tags = [] } = useTags();
   const confirm = useConfirm();
 
-  /** 删除任务：弹出确认对话框后执行 */
+  /** 删除任务：v2.18.0 起为软删除（进入垃圾桶，可恢复）
+   *  语义变更：文案保留"删除"，但描述改为"移到垃圾桶"以引导用户认知新机制 */
   const handleDelete = async (t: Task) => {
     const ok = await confirm({
       title: "删除任务",
-      description: `确定删除任务「${t.title}」？\n\n此操作不可撤销。`,
+      description: `确定删除任务「${t.title}」？\n\n任务将移到垃圾桶，30 天内可在垃圾桶恢复。`,
       variant: "danger",
       confirmText: "确认删除",
     });
     if (ok) deleteTask.mutate(t.id);
+  };
+
+  /** v2.18.0：永久删除单个任务（从垃圾桶物理删除，不可恢复） */
+  const handlePurge = async (t: Task) => {
+    const ok = await confirm({
+      title: "永久删除任务",
+      description: `确定永久删除任务「${t.title}」？\n\n此操作不可恢复，任务及其关联数据将被彻底清除。`,
+      variant: "danger",
+      confirmText: "永久删除",
+    });
+    if (ok) purgeTask.mutate(t.id);
+  };
+
+  /** v2.18.0：恢复单个任务（从垃圾桶还原到原视图） */
+  const handleRestore = (t: Task) => {
+    restoreTask.mutate(t.id);
+  };
+
+  /** v2.18.0：清空垃圾桶（永久删除所有软删除任务，不可恢复） */
+  const handlePurgeAll = async () => {
+    const ok = await confirm({
+      title: "清空垃圾桶",
+      description: `确定清空垃圾桶中的所有任务？\n\n此操作不可恢复，所有已删除任务将被彻底清除。`,
+      variant: "danger",
+      confirmText: "清空垃圾桶",
+    });
+    if (ok) purgeAll.mutate();
   };
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
@@ -163,31 +201,39 @@ export function Tasks() {
           view === "today" ? "今天" :
           view === "week" ? "本周" :
           view === "inbox" ? "收件箱" :
-          view === "doing" ? "进行中" : "全部任务"
+          view === "doing" ? "进行中" :
+          view === "completed" ? "已完成" :
+          view === "trash" ? "垃圾桶" : "全部任务"
         }
         right={
-          <div className="flex items-center gap-2">
-            <ViewSwitcher value={viewMode} onChange={setViewMode} />
-            <SortSelector
-              value={{ key: sortKey, order: sortOrder }}
-              onChange={(v) => {
-                setSortKey(v.key);
-                setSortOrder(v.order);
-              }}
-            />
-            <FilterSelector value={extra} onChange={setExtra} />
-          </div>
+          // v2.18.0：已完成 / 垃圾桶视图是只读浏览，隐藏排序/筛选/视图切换控件
+          view === "completed" || view === "trash" ? null : (
+            <div className="flex items-center gap-2">
+              <ViewSwitcher value={viewMode} onChange={setViewMode} />
+              <SortSelector
+                value={{ key: sortKey, order: sortOrder }}
+                onChange={(v) => {
+                  setSortKey(v.key);
+                  setSortOrder(v.order);
+                }}
+              />
+              <FilterSelector value={extra} onChange={setExtra} />
+            </div>
+          )
         }
       />
 
-      <div className="border-b border-border p-4">
-        <TaskInputBar
-          projects={projects}
-          onCreate={async (input) => {
-            await createTask.mutateAsync(input);
-          }}
-        />
-      </div>
+      {/* v2.18.0：已完成 / 垃圾桶视图不显示新建任务输入框（只读浏览） */}
+      {view !== "completed" && view !== "trash" && (
+        <div className="border-b border-border p-4">
+          <TaskInputBar
+            projects={projects}
+            onCreate={async (input) => {
+              await createTask.mutateAsync(input);
+            }}
+          />
+        </div>
+      )}
 
       <ScrollArea className="flex-1">
         {/* v2.6.22 T-1074：Kanban 模式需要横向 5 列空间，去掉 max-w-6xl 限制；
@@ -202,121 +248,155 @@ export function Tasks() {
             viewMode !== "kanban" && "mx-auto max-w-6xl",
           )}
         >
-          {/* 状态分布统计条 — 让当前视图 / 筛选结果一目了然 */}
-          {tasks.length > 0 && (
-            <StatusDistribution tasks={sortedTasks} view={view} />
-          )}
-          {isLoading ? (
-            <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
-          ) : tasks.length === 0 ? (
-            <Empty
-              title="没有任务"
-              desc="在上方输入框回车创建，或切换视图查看其它"
-              icon={<ListChecks className="h-8 w-8" />}
-            />
-          ) : viewMode === "kanban" ? (
-            <KanbanView
-              tasks={sortedTasks}
-              projects={projects}
-              onComplete={(id) =>
-                completeTask.mutate({ id, complete: true })
-              }
-              onEdit={handleEdit}
-              onDelete={(id) => {
-                const t = tasks.find((x) => x.id === id);
-                if (t) handleDelete(t);
-              }}
-              onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
-              onOpenDetail={handleOpenDetail}
-              onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
-              // v2.6.21 T-1072：筛选某状态时，看板只显示该状态列
-              filterStatus={extra.status ?? null}
-              // v2.11.4 T-3011：AI 助理打开时自动隐藏「已完成」列
-              hideCompleted={aiPanelOpen}
-            />
-          ) : viewMode === "project" ? (
-            <ProjectView
-              tasks={sortedTasks}
-              projects={projects}
-              onComplete={(t) =>
-                completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-              }
-              onEdit={(t) => {
-                setEditingTask(t);
-                setDialogOpen(true);
-              }}
-              onDelete={(t) => handleDelete(t)}
-              onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
-              onOpenDetail={handleOpenDetail}
-            />
+          {/* v2.18.0：completed / trash 视图直接渲染对应子组件，跳过原分组/看板/项目视图逻辑 */}
+          {view === "completed" ? (
+            isLoading ? (
+              <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
+            ) : (
+              <CompletedView
+                tasks={tasks}
+                projects={projects}
+                tags={tags}
+                onReopen={(t) => completeTask.mutate({ id: t.id, complete: false })}
+                onEdit={(t) => {
+                  setEditingTask(t);
+                  setDialogOpen(true);
+                }}
+                onDelete={handleDelete}
+              />
+            )
+          ) : view === "trash" ? (
+            isLoading ? (
+              <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
+            ) : (
+              <TrashView
+                tasks={tasks}
+                projects={projects}
+                tags={tags}
+                onRestore={handleRestore}
+                onPurge={handlePurge}
+                onPurgeAll={handlePurgeAll}
+              />
+            )
           ) : (
-            <div className="space-y-4">
-              {groups.map((g) => (
-                <div key={g.projectId ?? "_inbox"}>
-                  <div className="sticky top-0 z-10 mb-2 flex items-center gap-2 border-b border-border bg-background/95 py-1.5 backdrop-blur">
-                    <span className="text-sm font-medium">{g.projectName}</span>
-                    <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
-                  </div>
-                  <div className="space-y-1">
-                    {g.tasks.map((t) => (
-                      <TaskItem
-                        key={t.id}
-                        task={t}
-                        projectName={projectName(t.project_id) ?? undefined}
-                        onComplete={() =>
-                          completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                        }
-                        onEdit={() => {
-                          setEditingTask(t);
-                          setDialogOpen(true);
-                        }}
-                        onDelete={() => handleDelete(t)}
-                        onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
-                        onOpenDetail={handleOpenDetail}
-                        projects={projects}
-                      />
-                    ))}
-                  </div>
+            <>
+              {/* 状态分布统计条 — 让当前视图 / 筛选结果一目了然 */}
+              {tasks.length > 0 && (
+                <StatusDistribution tasks={sortedTasks} view={view} />
+              )}
+              {isLoading ? (
+                <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
+              ) : tasks.length === 0 ? (
+                <Empty
+                  title="没有任务"
+                  desc="在上方输入框回车创建，或切换视图查看其它"
+                  icon={<ListChecks className="h-8 w-8" />}
+                />
+              ) : viewMode === "kanban" ? (
+                <KanbanView
+                  tasks={sortedTasks}
+                  projects={projects}
+                  onComplete={(id) =>
+                    completeTask.mutate({ id, complete: true })
+                  }
+                  onEdit={handleEdit}
+                  onDelete={(id) => {
+                    const t = tasks.find((x) => x.id === id);
+                    if (t) handleDelete(t);
+                  }}
+                  onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
+                  onOpenDetail={handleOpenDetail}
+                  onMoveStatus={(id, status) => setTaskStatus.mutate({ id, status })}
+                  // v2.6.21 T-1072：筛选某状态时，看板只显示该状态列
+                  filterStatus={extra.status ?? null}
+                  // v2.11.4 T-3011：AI 助理打开时自动隐藏「已完成」列
+                  hideCompleted={aiPanelOpen}
+                />
+              ) : viewMode === "project" ? (
+                <ProjectView
+                  tasks={sortedTasks}
+                  projects={projects}
+                  onComplete={(t) =>
+                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                  }
+                  onEdit={(t) => {
+                    setEditingTask(t);
+                    setDialogOpen(true);
+                  }}
+                  onDelete={(t) => handleDelete(t)}
+                  onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
+                  onOpenDetail={handleOpenDetail}
+                />
+              ) : (
+                <div className="space-y-4">
+                  {groups.map((g) => (
+                    <div key={g.projectId ?? "_inbox"}>
+                      <div className="sticky top-0 z-10 mb-2 flex items-center gap-2 border-b border-border bg-background/95 py-1.5 backdrop-blur">
+                        <span className="text-sm font-medium">{g.projectName}</span>
+                        <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
+                      </div>
+                      <div className="space-y-1">
+                        {g.tasks.map((t) => (
+                          <TaskItem
+                            key={t.id}
+                            task={t}
+                            projectName={projectName(t.project_id) ?? undefined}
+                            onComplete={() =>
+                              completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                            }
+                            onEdit={() => {
+                              setEditingTask(t);
+                              setDialogOpen(true);
+                            }}
+                            onDelete={() => handleDelete(t)}
+                            onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
+                            onOpenDetail={handleOpenDetail}
+                            projects={projects}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* 已完成任务折叠区：默认展开 */}
+                  {completedSorted.length > 0 && (
+                    <CompletedTaskSection
+                      tasks={completedSorted}
+                      onComplete={(t) =>
+                        completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                      }
+                      onEdit={(t) => {
+                        setEditingTask(t);
+                        setDialogOpen(true);
+                      }}
+                      onDelete={(t) => handleDelete(t)}
+                      onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
+                      onOpenDetail={handleOpenDetail}
+                      projects={projects}
+                    />
+                  )}
+
+                  {/* 已取消任务折叠区：默认折叠（v1.8.0） */}
+                  {cancelledSorted.length > 0 && (
+                    <CompletedTaskSection
+                      variant="cancelled"
+                      tasks={cancelledSorted}
+                      onComplete={(t) =>
+                        completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                      }
+                      onEdit={(t) => {
+                        setEditingTask(t);
+                        setDialogOpen(true);
+                      }}
+                      onDelete={(t) => handleDelete(t)}
+                      onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
+                      onOpenDetail={handleOpenDetail}
+                      projects={projects}
+                    />
+                  )}
                 </div>
-              ))}
-
-              {/* 已完成任务折叠区：默认展开 */}
-              {completedSorted.length > 0 && (
-                <CompletedTaskSection
-                  tasks={completedSorted}
-                  onComplete={(t) =>
-                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                  }
-                  onEdit={(t) => {
-                    setEditingTask(t);
-                    setDialogOpen(true);
-                  }}
-                  onDelete={(t) => handleDelete(t)}
-                  onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
-                  onOpenDetail={handleOpenDetail}
-                  projects={projects}
-                />
               )}
-
-              {/* 已取消任务折叠区：默认折叠（v1.8.0） */}
-              {cancelledSorted.length > 0 && (
-                <CompletedTaskSection
-                  variant="cancelled"
-                  tasks={cancelledSorted}
-                  onComplete={(t) =>
-                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                  }
-                  onEdit={(t) => {
-                    setEditingTask(t);
-                    setDialogOpen(true);
-                  }}
-                  onDelete={(t) => handleDelete(t)}
-                  onMove={(t, projectId) => moveTask.mutate({ id: t.id, projectId })}
-                  onOpenDetail={handleOpenDetail}
-                  projects={projects}
-                />
-              )}
-            </div>
+            </>
           )}
         </div>
       </ScrollArea>
@@ -406,6 +486,11 @@ function splitTasks(
  * - today / week / all：不加后端过滤，全部拉取，前端 filterByView 客户端过滤
  *   原因：today/week 视图需要支持无 due_date 的任务按 created_at 兜底归入，
  *         如果用 due_after/due_before 后端过滤会把它们排除掉，导致新建任务进不了视图。
+ *
+ * v2.18.0 扩展：
+ * - completed：后端 filter `status: "done"`（精确已完成，垃圾桶之外）
+ * - trash：后端 filter `deleted: true`（仅垃圾桶中的软删除任务）
+ *   注意：trash 视图下后端会自动跳过 deleted_at IS NULL 过滤，仅返回 deleted_at IS NOT NULL。
  */
 function buildFilter(
   view: TaskViewKey,
@@ -416,6 +501,10 @@ function buildFilter(
   if (status) f.status = status;
   if (view === "inbox") f.inbox = true;
   else if (view === "doing") f.status = "doing";
+  // v2.18.0：已完成视图（status='done'）
+  else if (view === "completed") f.status = "done";
+  // v2.18.0：垃圾桶视图（deleted_at IS NOT NULL）
+  else if (view === "trash") f.deleted = true;
   // v2.6.23 T-1076：标签过滤（与 view / status 正交）
   if (tagId) f.tag_id = tagId;
   // today / week / all：不传后端 filter，前端 filterByView 处理
@@ -481,12 +570,15 @@ function StatusDistribution({
   const total = tasks.length;
 
   // 视图中文
+  // v2.18.0：扩展为 7 视图（加 completed / trash）
   const viewLabel: Record<TaskViewKey, string> = {
     all: "全部",
     today: "今天",
     week: "本周",
     inbox: "收件箱",
     doing: "进行中",
+    completed: "已完成",
+    trash: "垃圾桶",
   } as Record<TaskViewKey, string>;
 
   return (

@@ -85,6 +85,65 @@ export function useDeleteTask() {
   });
 }
 
+/**
+ * v2.18.0：永久删除任务（不可逆，从数据库物理删除）
+ *
+ * - 用于垃圾桶视图的"永久删除"按钮
+ * - 区别于 `useDeleteTask`（软删除，进垃圾桶可恢复）
+ * - 调用方应在调用前弹确认对话框
+ */
+export function usePurgeTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => call<void>("task_purge", { id }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.18.0：失效侧边栏视图数量（trashed 计数会减少）
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
+    },
+  });
+}
+
+/**
+ * v2.18.0：恢复软删除任务（从垃圾桶还原到正常视图）
+ *
+ * - 清空 `deleted_at`，任务回到原视图
+ * - 返回恢复后的最新任务 DTO
+ */
+export function useRestoreTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => call<Task>("task_restore", { id }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.18.0：失效侧边栏视图数量（trashed -1，原视图 +1）
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
+    },
+  });
+}
+
+/**
+ * v2.18.0：清空垃圾桶（永久删除所有软删除任务）
+ *
+ * - 用于垃圾桶视图的"清空垃圾桶"按钮
+ * - 返回实际删除的任务数
+ * - 调用方应在调用前弹确认对话框
+ */
+export function usePurgeAll() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => call<number>("task_purge_all"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      // v2.18.0：失效侧边栏视图数量（trashed 归零）
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
+    },
+  });
+}
+
 export function useMoveTask() {
   const qc = useQueryClient();
   return useMutation({

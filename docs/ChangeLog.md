@@ -6,6 +6,116 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.18.0] - 2026-07-26
+
+### Added（任务台「已完成 + 垃圾桶」视图 + 悬浮球 hover 显示当前任务）
+
+> **用户需求**：
+> 1. 鼠标指到悬浮球上面，显示正在计时的是哪个任务。
+> 2. 任务台左侧导航栏最下方增加"已完成"、"垃圾桶"两个视图（学习滴答清单）：
+>    - 「已完成」按 `completed_at` 倒序、按日期分类（今天 / 昨天 / 本周 / 更早）展示已完成的任务，每条任务展示标签和项目名。
+>    - 「垃圾桶」展示所有删除的任务，提供"清空垃圾桶"按钮一键清除。
+
+#### 1. 悬浮球 hover 显示当前任务（[`FloatingBall.tsx`](../src/routes/FloatingBall.tsx)）
+
+- 当 `state.task_title` 非空（有任务正在计时）时，鼠标悬停悬浮球显示"正在计时：{任务名}"
+- **采用 CSS `group-hover` 即时显示**（无延迟，无需 JS hover state）
+  - `pointer-events-none` 避免遮挡点击
+  - `opacity-0 → group-hover:opacity-100` + `transition-opacity duration-150` 实现淡入
+  - `whitespace-nowrap` 避免长标题换行
+- 已通过现有 `useTaskActions.ts` 中 focus start 时 `setTaskTitle` 推送（v1.4.0 起就有），无需改动业务逻辑
+
+#### 2. 任务软删除机制（后端核心改动）
+
+##### 数据库迁移（[`migrations/0017_task_soft_delete.sql`](../src-tauri/migrations/0017_task_soft_delete.sql)）
+
+- 新增 `deleted_at TEXT` 字段（NULL = 正常任务；非空 = 已进垃圾桶）
+- 新增 `idx_tasks_deleted_at` 索引（垃圾桶视图查询性能）
+
+##### Service 层（[`services/task_service.rs`](../src-tauri/src/services/task_service.rs)）
+
+| 方法 | 行为变更 |
+| --- | --- |
+| `list(filter)` | 默认仅返回 `deleted_at IS NULL`（向后兼容）；`filter.deleted=Some(true)` 仅返回垃圾桶任务 |
+| `delete(id)` | **改为软删除**：UPDATE `deleted_at = now`（旧：物理 DELETE）；重复 delete 返回 `NotFound` |
+| `purge(id)` | **新增**：永久删除（物理 DELETE，不可恢复） |
+| `restore(id)` | **新增**：恢复软删除任务（清空 `deleted_at`）；未删除任务返回 `Invalid` |
+| `purge_all()` | **新增**：清空垃圾桶（DELETE 所有 `deleted_at IS NOT NULL`）；返回删除数 |
+| `count_by_view()` | 扩展：新增 `completed`（status='done' 且未删除）和 `trashed`（已软删除）两个字段 |
+
+##### 多入口同步
+
+| 入口 | 改动 |
+| --- | --- |
+| **IPC**（[`commands/task.rs`](../src-tauri/src/commands/task.rs)） | 新增 `task_purge` / `task_restore` / `task_purge_all` 命令 |
+| **RESTful API**（[`api/routes/tasks.rs`](../src-tauri/src/api/routes/tasks.rs)） | 新增 `DELETE /tasks/:id/purge` / `POST /tasks/:id/restore` / `DELETE /tasks/trash`；`GET /tasks` 新增 `deleted` 查询参数 |
+| **CLI**（[`cli/commands/task.rs`](../src-tauri/src/cli/commands/task.rs)） | 新增 `task purge <id>` / `task restore <id>` / `task empty-trash` 子命令；`task list` 新增 `--trash` 标志 |
+| **MCP**（[`ai/tools/task.rs`](../src-tauri/src/ai/tools/task.rs)） | 新增 `purge_task` / `restore_task` 工具；`list_tasks` 新增 `trash` 参数；`delete_task` 描述明确"软删除可恢复" |
+
+#### 3. 前端视图（学习滴答清单）
+
+##### 侧边栏（[`TasksSecondaryPanel.tsx`](../src/components/features/tasks/TasksSecondaryPanel.tsx)）
+
+- 底部新增"已完成"和"垃圾桶"两个导航项（带计数徽章）
+- `TaskViewKey` 扩展：`"all" | "inbox" | "today" | "week" | "doing" | "completed" | "trash"`（[`stores/feature.ts`](../src/stores/feature.ts)）
+
+##### CompletedView（[`components/features/tasks/CompletedView.tsx`](../src/components/features/tasks/CompletedView.tsx)）
+
+- 顶部统计："共 N 个已完成任务"
+- 按 `completed_at` 倒序排列
+- 按 4 类日期分组：**今天 / 昨天 / 本周 / 更早**（仅显示有任务的分组）
+- 每条任务展示：勾选框（取消完成）+ 标题 + 项目名（含色点）+ 标签 + 完成时间 + 删除按钮
+- 无 `project_id` 的任务归到"收件箱"
+
+##### TrashView（[`components/features/tasks/TrashView.tsx`](../src/components/features/tasks/TrashView.tsx)）
+
+- 顶部统计 + "清空垃圾桶"按钮（红色警告样式）
+- 按 `deleted_at` 倒序排列
+- 每条任务展示：标题（删除线灰显）+ 项目名（含色点）+ 标签 + 删除时间 + 恢复按钮 + 永久删除按钮
+- 空状态："垃圾桶是空的"（不显示清空按钮）
+
+#### 4. TypeScript 类型扩展（[`types/task.ts`](../src/types/task.ts)）
+
+- `Task` 新增 `deleted_at?: string | null` 字段
+- `TaskFilter` 新增 `deleted?: boolean` 字段
+- `TaskViewCounts` 新增 `completed: number` 和 `trashed: number` 字段
+
+### Changed
+
+- **AI 工具总数**：19 → **21**（新增 `purge_task` + `restore_task`）
+  - README.md / CLAUDE.md / AGENTS.md / `ai/tools/mod.rs` 中工具计数同步更新
+  - `expected_tool_count_is_19` 测试改为 `expected_tool_count_is_21`
+- **`task_delete` 语义变更**：物理删除 → 软删除（向后兼容：调用方代码无需修改）
+- **`TaskViewCounts` 扩展**：新增 2 个字段（completed / trashed），原有 5 个字段保持不变
+
+### 决策记录
+
+- **D-128：采用软删除而非物理删除** — 用户原话"垃圾桶展示所有删除的任务"意味着删除应可恢复；软删除方案改动最小（仅加 `deleted_at` 字段），向后兼容（旧调用方代码无需修改），且支持"清空垃圾桶"批量永久删除
+- **D-129：hover 显示任务名用 CSS group-hover 而非 JS state** — 即时显示无延迟，无需新增 React state，符合 KISS 原则；用户选项"CSS hover 即时标签"
+- **D-130：「已完成」视图仅含 status='done'** — 不包含 cancelled（已取消），cancelled 仍在原视图的折叠区显示；用户选项"仅 done（推荐）"
+
+### 同步
+
+- **`tauri.conf.json`**：version 2.17.2 → 2.18.0
+- **`Cargo.toml`**：package.version 2.17.2 → 2.18.0
+- **`README.md`**：版本徽章 + "最后更新" + AI 工具数（18→21）同步
+- **`CLAUDE.md`**：AI 工具数注释同步（18→21）
+- **`docs/API.md`**：新增 3 个端点 + `deleted` 查询参数
+- **`docs/CLI.md`**：新增 3 个子命令 + `--trash` 标志
+- **`docs/MCP.md`**：工具数 18→21，新增 `purge_task` / `restore_task`
+- **`docs/TASKS.md`**：v2.18.0 任务条目
+- **`docs/PLAN.md`**：D-128 / D-129 / D-130 决策记录 + 阶段 36
+
+### 验证
+
+- `cargo check`：✅ 0 warning 0 error
+- `cargo test services::task_service`：✅ 26/26 通过（含 7 个 v2.18.0 软删除测试）
+- `cargo test ai::tools`：✅ 工具计数与名称验证通过
+- `pnpm tsc -b`：✅ 0 error
+- `pnpm test:run CompletedView TrashView`：✅ 14/14 通过（每个视图 7 个用例）
+
+---
+
 ## [2.17.2] - 2026-07-26
 
 ### Changed（MCP create_task 工具描述精简 — 修复 LLM 把"明确时间"放错字段）

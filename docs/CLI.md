@@ -624,19 +624,24 @@ $ vada project create --name "节能评估-翠湖花园" --client "万科地产"
 
 ---
 
-### 8.3 `vada task` — 任务管理（8 命令 · 最常用）
+### 8.3 `vada task` — 任务管理（11 命令 · 最常用）
 
 | 命令 | 说明 |
 | --- | --- |
-| `vada task list` | 列出任务（支持 `--project` / `--status` / `--priority` / `--tag` / `--inbox` / `--search`） |
+| `vada task list` | 列出任务（支持 `--project` / `--status` / `--priority` / `--tag` / `--inbox` / `--search` / `--trash`） |
 | `vada task get <id>` | 任务详情 |
 | `vada task create --title <text>` | 创建任务 |
 | `vada task update <id>` | 更新任务 |
 | `vada task complete <id>` | 标记完成 |
 | `vada task reopen <id>` | 重新打开 |
-| `vada task delete <id> [--yes]` | 删除任务 |
+| `vada task delete <id> [--yes]` | 删除任务（v2.18.0：软删除，进垃圾桶可恢复） |
+| `vada task purge <id> [--yes]` | **v2.18.0 新增** — 永久删除（不可逆，从数据库物理删除） |
+| `vada task restore <id>` | **v2.18.0 新增** — 恢复软删除任务（从垃圾桶还原） |
+| `vada task empty-trash [--yes]` | **v2.18.0 新增** — 清空垃圾桶（永久删除所有软删除任务） |
 | `vada task set-status <id> <status>` | 设置状态 |
 | `vada task move <id> --project <new_id>` | 跨项目移动 |
+
+> **v2.18.0 软删除说明**：`task delete` 改为软删除（UPDATE `deleted_at`），任务进入垃圾桶可恢复；如需永久删除，使用 `task purge`；如需恢复，使用 `task restore`；如需一键清空垃圾桶，使用 `task empty-trash`。`task list --trash` 仅查看垃圾桶中的任务。
 
 **Table 行**（list）：ID | Title | Status | Priority | Due | Project
 

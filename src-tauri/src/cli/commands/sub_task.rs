@@ -228,6 +228,8 @@ mod tests {
             inbox: Set(1),
             created_at: Set(now.clone()),
             updated_at: Set(now),
+            // v2.18.0：deleted_at = None（未软删除）
+            deleted_at: Set(None),
         }
         .insert(db)
         .await

@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-26（v2.17.2 MCP create_task 工具描述精简 — 修复 LLM 把"明确时间"放错字段；详见 D-127）
+> 上次更新：2026-07-26（v2.18.0 任务台「已完成 + 垃圾桶」视图 + 悬浮球 hover 显示当前任务；详见 D-128 / D-129 / D-130）
 
 ---
 
@@ -584,6 +584,68 @@ src-tauri/src/
   - 响应中返回 `remind_at` 字段（用户未选；留作后续可选项，若未来 LLM 仍不信"服务端自动建提醒"可加）
   - CLI/API 增加显式 `--remind-at` / `remind_at` 参数（用户未选）
 - **兼容性**：完全向后兼容（PATCH 版本）；仅修改 MCP 工具描述文本，无 API / IPC / CLI / 数据库 schema 变更
+
+---
+
+### D-128：任务软删除机制 — `deleted_at` 字段 + 垃圾桶视图（v2.18.0 / T-3075）
+
+- **日期**：2026-07-26
+- **场景**：用户原话"任务台左侧导航栏最下方增加'已完成'、'垃圾桶'……垃圾桶展示所有删除的任务，点击清除按钮可以一键清除垃圾桶中的任务"。这意味着删除操作应可恢复。
+- **选项**：
+  - A. 物理删除 + 新增 `trashed` 状态字段（task_statuses 字典污染）
+  - B. 软删除 `deleted_at` 字段（推荐）
+  - C. 单独 `trashed_tasks` 表（JOIN 复杂）
+- **决策**：选 **B**（软删除 `deleted_at` 字段）
+  - 改动最小：仅加 1 列 + 1 索引（[`migrations/0017_task_soft_delete.sql`](../src-tauri/migrations/0017_task_soft_delete.sql)）
+  - 向后兼容：`task_delete` 改为 UPDATE，调用方代码无需修改
+  - 支持恢复：`restore` 清空 `deleted_at`，任务回原视图
+  - 支持永久删除：`purge` 物理 DELETE，`purge_all` 清空垃圾桶
+  - 默认过滤：`list` 默认 `deleted_at IS NULL`，垃圾桶视图 `deleted=Some(true)`
+- **影响范围**（多入口同步）：
+  - IPC：`task_purge` / `task_restore` / `task_purge_all`
+  - API：`DELETE /tasks/:id/purge` / `POST /tasks/:id/restore` / `DELETE /tasks/trash`；`GET /tasks?deleted=true`
+  - CLI：`task purge <id>` / `task restore <id>` / `task empty-trash`；`task list --trash`
+  - MCP：`purge_task` / `restore_task` 工具；`list_tasks` 新增 `trash` 参数；`delete_task` 描述明确"软删除可恢复"
+- **`TaskViewCounts` 扩展**：新增 `completed`（status='done' 且未删除）+ `trashed`（已软删除）两个计数，原有 5 个字段保持不变
+- **路由注册顺序**：API `/trash` 必须在 `/:id` 之前注册，否则会被 `:id` 路径参数捕获
+- **兼容性**：MINOR 版本；向后兼容（旧调用方代码无需修改）
+
+---
+
+### D-129：悬浮球 hover 显示当前任务用 CSS `group-hover`（v2.18.0 / T-3075）
+
+- **日期**：2026-07-26
+- **场景**：用户原话"鼠标指到悬浮球上面，显示正在计时的是哪个任务"。
+- **选项**：
+  - A. JS hover state（`onMouseEnter` / `onMouseLeave` + `useState`）— 需新增 React state，有事件延迟
+  - B. CSS `group-hover` 即时标签（推荐）— 无 JS state，CSS 即时切换
+  - C. Tauri 原生 tooltip（`title` 属性）— 浏览器原生样式不美观，延迟 1s+
+- **决策**：选 **B**（CSS `group-hover`）
+  - 即时显示无延迟（CSS `:hover` 立即生效）
+  - 无需新增 React state（KISS 原则）
+  - 样式可控（`bg-popover` + `border` + `text-[11px]` + `whitespace-nowrap`）
+  - `pointer-events-none` 避免遮挡悬浮球点击
+  - `transition-opacity duration-150` 实现淡入
+- **前置条件**：`state.task_title` 已由 v1.4.0 `useTaskActions.ts` focus start 时 `setTaskTitle` 推送，无需改动业务逻辑
+- **影响文件**：[`FloatingBall.tsx`](../src/routes/FloatingBall.tsx) 仅新增 1 个 div（10 行 JSX）
+
+---
+
+### D-130：「已完成」视图仅含 `status='done'`（v2.18.0 / T-3075）
+
+- **日期**：2026-07-26
+- **场景**：用户原话"点击已完成按时间倒序、按日期分类展示已完成的任务"。"已完成"的定义需明确。
+- **选项**：
+  - A. 仅 `status='done'`（推荐）— 严格按"已完成"语义
+  - B. `status IN ('done', 'cancelled')` — 含已取消（已取消也算"完成"了）
+  - C. `completed_at IS NOT NULL` — 字段驱动（但 cancelled 不写 completed_at，会漏）
+- **决策**：选 **A**（仅 `status='done'`）
+  - 语义清晰：「已完成」= 用户主动标记完成
+  - 「已取消」仍在原视图的折叠区显示（v1.8.0 `CompletedTaskSection variant="cancelled"`），不重复
+  - `count_by_view.completed` 同样按 `status='done'` 统计，与视图一致
+- **影响**：
+  - `TaskFilter` 不传 `status` 时 `list` 默认返回所有未删除任务；`CompletedView` 前端再过滤一次（防御性）
+  - 后端 `count_by_view.completed` 直接 `status='done' AND deleted_at IS NULL` 统计
 
 ---
 

@@ -2,17 +2,19 @@
  * 任务台左侧视图切换面板 + 标签树（v2.6.23 T-1076）
  *
  * - 5 个视图项：全部任务 / 今天 / 收件箱 / 本周 / 进行中
+ * - v2.18.0 底部新增：已完成 / 垃圾桶（学习滴答清单）
  * - 标签分组：一级 + 二级（树形）；右侧 + 全局新建一级
  * - 选中态：?view=xxx 或 ?tag=<id>
  *
  * v2.16.0 T-3064：5 个视图均显示任务数量徽章（来自后端 task_count_by_view）
  * - 5 个数量一次查询，避免 N+1
  * - 5s 轮询 + invalidate on task mutation
+ * - v2.18.0：扩展为 7 视图（加 completed / trashed 计数）
  */
 
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Inbox, Calendar as CalendarIcon, CalendarDays, ListTodo, PlayCircle, Plus } from "lucide-react";
+import { Inbox, Calendar as CalendarIcon, CalendarDays, ListTodo, PlayCircle, Plus, CheckCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
 import { useTagTree } from "@/hooks/useTags";
@@ -27,6 +29,12 @@ const items: { key: TaskViewKey; label: string; icon: typeof ListTodo; countKey:
   { key: "inbox", label: "收件箱", icon: Inbox, countKey: "inbox" },
   { key: "week", label: "本周", icon: CalendarDays, countKey: "week" },
   { key: "doing", label: "进行中", icon: PlayCircle, countKey: "doing" },
+];
+
+/** v2.18.0：底部系统视图（已完成 / 垃圾桶），与上方主视图分区分隔 */
+const bottomItems: { key: TaskViewKey; label: string; icon: typeof ListTodo; countKey: "completed" | "trashed" }[] = [
+  { key: "completed", label: "已完成", icon: CheckCheck, countKey: "completed" },
+  { key: "trash", label: "垃圾桶", icon: Trash2, countKey: "trashed" },
 ];
 
 export function TasksSecondaryPanel() {
@@ -44,6 +52,7 @@ export function TasksSecondaryPanel() {
   const { data: tree = [] } = useTagTree();
 
   // v2.16.0 T-3064：5 视图任务数量（IPC task_count_by_view）
+  // v2.18.0：扩展为 7 视图（加 completed / trashed 计数）
   const { data: counts } = useTaskCounts();
 
   // 对话框状态
@@ -136,6 +145,43 @@ export function TasksSecondaryPanel() {
               />
             ))
           )}
+        </div>
+      </div>
+
+      {/* ===== v2.18.0：底部系统视图（已完成 / 垃圾桶） ===== */}
+      <div className="border-t border-border px-2 py-2" data-testid="bottom-system-views">
+        <div className="space-y-0.5">
+          {bottomItems.map((it) => {
+            const Icon = it.icon;
+            const count = counts?.[it.countKey] ?? 0;
+            return (
+              <button
+                key={it.key}
+                onClick={() => setView(it.key)}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-secondary",
+                  view === it.key && "bg-primary/15 text-primary",
+                )}
+                data-testid={`view-btn-${it.key}`}
+              >
+                <Icon className="h-4 w-4" />
+                <span className="flex-1 text-left">{it.label}</span>
+                {count > 0 && (
+                  <span
+                    className={cn(
+                      "ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-medium tabular-nums",
+                      view === it.key
+                        ? "bg-primary/20 text-primary"
+                        : "bg-secondary text-muted-foreground",
+                    )}
+                    data-testid={`view-count-${it.key}`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 

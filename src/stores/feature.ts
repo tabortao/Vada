@@ -1,6 +1,20 @@
 import { create } from "zustand";
 
-export type TaskViewKey = "all" | "inbox" | "today" | "week" | "doing";
+/**
+ * 任务台视图键
+ *
+ * v2.18.0 扩展：新增 `completed`（已完成）和 `trash`（垃圾桶）两个底部视图，
+ * 学习滴答清单的"已完成 + 垃圾桶"模式。
+ *
+ * - `all`        全部任务（active 类）
+ * - `inbox`      收件箱
+ * - `today`      今天
+ * - `week`       本周
+ * - `doing`      进行中
+ * - `completed`  v2.18.0：已完成（status='done'，按完成时间倒序、按日期分组）
+ * - `trash`      v2.18.0：垃圾桶（deleted_at 非空，可恢复/永久删除/清空）
+ */
+export type TaskViewKey = "all" | "inbox" | "today" | "week" | "doing" | "completed" | "trash";
 
 interface TasksUIState {
   view: TaskViewKey;

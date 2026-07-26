@@ -351,12 +351,13 @@ export function FloatingBall() {
       data-testid="floating-ball-root"
     >
       {/* 球形悬浮球：64x64 圆，半透明，整球可拖 + 双击结束 + 右键菜单 */}
+      {/* v2.18.0：加 `group` class 让 hover tooltip 可通过 group-hover 控制 */}
       <div
         data-testid="floating-ball"
         data-paused={state.paused ? "true" : "false"}
         onPointerDown={onPointerDown}
         onContextMenu={onContextMenu}
-        className="relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/50 text-white transition-colors active:cursor-grabbing"
+        className="group relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/50 text-white transition-colors active:cursor-grabbing"
         title="双击结束 / 按住拖动移动 / 右键菜单"
       >
         {/* 进度环（仅 pomodoro 模式） */}
@@ -373,6 +374,20 @@ export function FloatingBall() {
 
         {/* 内圈遮罩（让中间区域可读，保持半透明，比外圈更透以保留层级） */}
         <div className="absolute inset-[3px] rounded-full bg-sky-500/40" />
+
+        {/* v2.18.0：hover 显示正在计时的任务名（CSS hover 即时显示，无延迟）
+            - pointer-events-none：tooltip 不阻挡球体的 pointer 事件（拖动/双击/右键）
+            - opacity-0 → group-hover:opacity-100：hover 球体时显示
+            - 位置：球体右侧（left-full + ml-2），垂直居中（top-1/2 + -translate-y-1/2）
+            - 仅当 task_title 非空时渲染（启动专注但无任务时 task_title="" 不显示） */}
+        {state.task_title && (
+          <div
+            data-testid="floating-ball-task-title"
+            className="pointer-events-none absolute left-full top-1/2 z-40 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100"
+          >
+            正在计时：{state.task_title}
+          </div>
+        )}
 
         {/* 时间文本 */}
         <span
