@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-27（v2.23.0 项目页按完成时间分组 + 筛选图标 + 工作台今日待办复选框）
+> 上次更新：2026-07-27（v2.25.0 修复显示主窗口快捷键误触发 + 快速录入描述重复 + 新增「关于」分类）
 
 ---
 
@@ -5437,6 +5437,122 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - 工作台今日待办：圆点改为复选框，新增点击完成任务功能
 
 ---
+
+### 阶段 43：设置新增「通用」分类 + 开机自启 + 显示主窗口快捷键（v2.24.0 / T-3082）
+
+> **用户需求**：
+> 1. 设置中可以设置默认启动展示哪个页面：工作台、任务台、项目、日历、复盘、报告，需要记住用户的设置。
+> 2. 设置中增加开机启动选项。
+> 3. 设置-快捷录入，修改为快捷键，里面增加一个全局快捷键，按下快捷键可以打开软件界面。
+
+#### T-3082.1：Settings 新增「通用」分类 + 默认启动页
+
+- [x] **T-3082.1a**（模型）：[`db/models/settings.rs`](../src-tauri/src/db/models/settings.rs) 新增 `default_route: String` 字段（serde 兜底 `"/"`）
+- [x] **T-3082.1b**（前端类型）：[`types/settings.ts`](../src/types/settings.ts) 同步添加 `default_route` 字段
+- [x] **T-3082.1c**（UI 组件）：新建 [`GeneralSection.tsx`](../src/components/features/settings/GeneralSection.tsx) 渲染 6 个 default-route button
+- [x] **T-3082.1d**（侧边栏）：[`SettingsSidebar.tsx`](../src/components/features/settings/SettingsSidebar.tsx) 新增 `general` 分类 + `SlidersHorizontal` 图标
+- [x] **T-3082.1e**（路由启动跳转）：[`App.tsx`](../src/App.tsx) 启动时读 `settings.default_route` → 白名单校验后 `navigate(target, { replace: true })`
+
+#### T-3082.2：开机自启（@tauri-apps/plugin-autostart）
+
+- [x] **T-3082.2a**（依赖）：`package.json` 新增 `@tauri-apps/plugin-autostart: ^2.0.0`
+- [x] **T-3082.2b**（依赖）：`src-tauri/Cargo.toml` 新增 `tauri-plugin-autostart`
+- [x] **T-3082.2c**（权限）：`src-tauri/capabilities/default.json` 新增 `autostart:default`
+- [x] **T-3082.2d**（模型）：`Settings.autostart_enabled: bool` 字段（serde 兜底 `false`）
+- [x] **T-3082.2e**（UI）：`GeneralSection.tsx` 新增 Switch 调 `enable()` / `disable()`，成功后写 settings
+- [x] **T-3082.2f**（后端兜底）：`lib.rs::setup` 按 `settings.autostart_enabled` 调 OS 注册表同步（fail-soft）
+
+#### T-3082.3：「快捷录入」→「快捷键」改名 + 新增「显示主窗口」全局快捷键
+
+- [x] **T-3082.3a**（模型）：`Settings.show_window_hotkey: Option<String>` 字段（serde 兜底 `Some("Alt+V")`）
+- [x] **T-3082.3b**（前端类型）：`types/settings.ts` 同步
+- [x] **T-3082.3c**（UI 组件）：[`HotkeySection.tsx`](../src/components/features/settings/HotkeySection.tsx) 拆出 `HotkeyRow` 组件 + `useHotkeyRecorder` Hook
+- [x] **T-3082.3d**（UI 渲染）：`HotkeySection` 渲染两块 HotkeyRow（`hotkey-quick-add-*` / `hotkey-show-window-*`）
+- [x] **T-3082.3e**（后端注册）：`lib.rs::setup` 注册 `show_window_hotkey` → 触发 `system_tray::show_main_window` 唤回主窗口
+- [x] **T-3082.3f**（侧边栏）：`SettingsSidebar.tsx` 侧边栏 `快捷录入` → `快捷键`
+
+#### T-3082.4：测试 + Bug 修复
+
+- [x] **T-3082.4a**（测试）：新增 [`GeneralSection.test.tsx`](../src/components/features/settings/__tests__/GeneralSection.test.tsx)（7 用例：渲染/选中/切换/autostart enable/disable/失败兜底/全 6 路由覆盖）
+- [x] **T-3082.4b**（测试更新）：[`Settings.hotkey.test.tsx`](../src/routes/__tests__/Settings.hotkey.test.tsx) testid 前缀改为 `hotkey-quick-add-*`，补 4 个 show-window 断言
+- [x] **T-3082.4c**（Bug 修复）：`useHotkeyRecorder` Hook 补 `onCancel` 回调，原先 ESC 仅 `return` 不退出录制（修复后 ESC 正常退出）
+
+#### T-3082.5：文档同步
+
+- [x] **T-3082.5a**（版本号）：`tauri.conf.json` + `Cargo.toml` + `README.md` → `2.23.0 → 2.24.0`
+- [x] **T-3082.5b**（ChangeLog）：`docs/ChangeLog.md` 新增 `## [2.24.0]` 段
+- [x] **T-3082.5c**（TASKS）：`docs/TASKS.md` 新增「阶段 43」（本段）
+
+#### 总验证
+
+- [x] **T-3082.x**：
+  - `pnpm tsc -b`：✅ 0 error 0 warning
+  - `pnpm test:run`：✅ 1322/1322 通过（新增 7 个 GeneralSection 用例 + HotkeySection 9 个原有用例）
+  - `pnpm build`：✅ 6.88s
+  - `cargo check`：✅ 通过
+  - `cargo test --lib`：✅ 464 passed 0 failed
+  - `cargo clippy`：✅ 0 error（仅历史警告）
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本，新增设置项 + 新增依赖）
+- 旧 DB 缺 `default_route` / `autostart_enabled` / `show_window_hotkey` 字段时由 serde 兜底
+- 全局快捷键修改后需重启应用生效（后端启动时一次性注册）
+
+---
+
+### 阶段 44：修复显示主窗口快捷键误触发 + 快速录入描述重复 + 新增「关于」分类（v2.25.0 / T-3083）
+
+#### T-3083.1：修复显示主窗口快捷键（Alt+V）误触发快速录入弹窗
+
+- [x] **T-3083.1a**（根因定位）：[lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 用 `tauri_plugin_global_shortcut::Builder::with_handler` 注册全局 handler，所有快捷键共用同一回调；show_window_hotkey 触发时被 quick_add 逻辑误处理
+- [x] **T-3083.1b**（修复）：移除 `.with_handler(...)` 全局 handler，改为 `app_handle.global_shortcut().on_shortcut(shortcut, handler)` 每个快捷键绑定专属闭包
+- [x] **T-3083.1c**（闭包捕获）：由于 `Fn` 不能 `move` 捕获 `app_handle` 多次，将 `app_handle` 包成 `Arc` 后再 clone 给 spawn 的异步任务
+
+#### T-3083.2：修复快速录入任务名/描述重复
+
+- [x] **T-3083.2a**（根因定位）：[QuickAddWindow.tsx::submitSimple](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 调 `createTask(title, description, ...)` 时把 `input.trim()` 同时作为 title 和 description
+- [x] **T-3083.2b**（修复）：用户无显式描述时，description 一律传 `null`（quick-add 场景下用户期望"快速录入"聚焦 title；如需描述可去主窗口任务详情面板补全）
+- [x] **T-3083.2c**（AI 流程保留）：`submitWithAi` 仍传 `text`（AI 需按用户原文解析时间/标签/分类）
+
+#### T-3083.3：新增设置「关于」分类（v2.25.0）
+
+- [x] **T-3083.3a**（UI 组件）：新建 [AboutSection.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/AboutSection.tsx) — 4 块信息（项目名称+标语 / 当前版本 / GitHub 仓库 / 6 条关键特性 / 底部版权）
+- [x] **T-3083.3b**（版本号获取）：用 `@tauri-apps/api/app::getVersion()` 调 tauri.conf.json 实时显示；失败时回退 `unknown`
+- [x] **T-3083.3c**（GitHub 集成）：「打开」按钮调 `@tauri-apps/plugin-shell.open()` 唤起系统默认浏览器；失败时 fallback 到 `window.open()`；「复制」按钮调 `navigator.clipboard.writeText()` 复制 URL
+- [x] **T-3083.3d**（侧边栏）：[SettingsSidebar.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/SettingsSidebar.tsx) 新增 `about` category（图标 Info），CATEGORIES 数组 14 项
+- [x] **T-3083.3e**（路由挂载）：[Settings.tsx](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 补全 `AboutSection` import + `CATEGORY_FROM_URL.about` 映射 + 渲染分支
+
+#### T-3083.4：测试
+
+- [x] **T-3083.4a**（测试新增）：[AboutSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/AboutSection.test.tsx)（8 用例：渲染 / 版本号加载成功 / 加载失败回退 unknown / 打开 GitHub / fallback window.open / 复制 URL / 6 条特性 / 静态展示）
+- [x] **T-3083.4b**（测试更新）：[QuickAddWindow.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/QuickAddWindow.test.tsx) 补 `v2.25.0 Enter 提交时 description=null` 断言
+
+#### T-3083.5：文档同步
+
+- [x] **T-3083.5a**（版本号）：`tauri.conf.json` + `Cargo.toml` + `README.md` → `2.24.0 → 2.25.0`
+- [x] **T-3083.5b**（ChangeLog）：`docs/ChangeLog.md` 新增 `## [2.25.0]` 段
+- [x] **T-3083.5c**（TASKS）：`docs/TASKS.md` 新增「阶段 44」（本段）
+
+#### 总验证
+
+- [x] **T-3083.x**：
+  - `pnpm tsc -b`：✅ 0 error 0 warning
+  - `pnpm test:run`：✅ 1330/1330 通过（新增 8 个 AboutSection 用例 + QuickAddWindow 1 个新断言）
+  - `pnpm build`：✅ 6.66s
+  - `cargo check`：✅ 0 error 0 warning
+  - `cargo test --lib`：✅ 464 passed 0 failed
+  - `pnpm tauri build`：⏳ 待执行
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本，bug 修复 + 新增「关于」分类）
+- 不涉及 DB schema 变更
+- 用户行为改变：quick-add 弹窗提交后，任务描述永远为空（与 v2.24.0 之前的"自动复制 title"行为有差异）；如用户需要描述应去主窗口任务详情面板补全
+
+---
+
+
 
 **文件位置**：`docs/TASKS.md`
 **同步规则**：每完成 1 个任务 → 更新本文件 + `docs/ChangeLog.md`

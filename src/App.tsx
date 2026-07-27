@@ -45,6 +45,18 @@ import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsS
 import { ConfirmHost } from "@/components/ui/ConfirmDialog";
 import { call } from "@/lib/tauri";
 import type { DueReminder } from "@/types/reminder";
+// v2.24.0：默认启动页（读 settings.default_route 后 navigate）
+import type { Settings } from "@/types/settings";
+
+/** v2.24.0：默认启动页白名单（与 Settings.default_route 类型一致） */
+const DEFAULT_ROUTE_ALLOWED = new Set<Settings["default_route"]>([
+  "/",
+  "/tasks",
+  "/projects",
+  "/calendar",
+  "/review",
+  "/reports",
+]);
 
 function App() {
   // v2.2.8：监听后端 Rust focus_stop 事件，失效任务缓存。
@@ -186,6 +198,30 @@ function App() {
     return () => {
       void unlisten.then((u) => u());
     };
+  }, [navigate]);
+
+  // v2.24.0：默认启动页（settings.default_route）
+  // - 仅在主窗口首次加载时（pathname === "/"）生效，避免子窗口被强制 navigate
+  // - 子窗口（/quick-add /floating-ball /reminder-popup /snooze-popup）由 Tauri 独立 WebviewUrl 加载，
+  //   加载时 pathname 是子窗口的 URL（如 "/quick-add"），守卫不触发
+  // - `replace: true` 避免在历史栈里塞一个 "/"（影响前进后退）
+  useEffect(() => {
+    if (window.location.pathname !== "/") return;
+    (async () => {
+      try {
+        const s = await call<Settings>("settings_get");
+        const target = s.default_route ?? "/";
+        if (DEFAULT_ROUTE_ALLOWED.has(target) && target !== "/") {
+          // eslint-disable-next-line no-console
+          console.log("[default_route] 启动后跳转 →", target);
+          navigate(target, { replace: true });
+        }
+      } catch (e) {
+        // 读取失败保持默认 /
+        // eslint-disable-next-line no-console
+        console.warn("[default_route] 读取设置失败，保持 /:", e);
+      }
+    })();
   }, [navigate]);
 
   return (

@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.23.0"
+version = "2.25.0"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -45,6 +45,8 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-clipboard-manager = "2"
 # T-3018 / v2.11.11：单实例插件（再次点击应用图标 → 唤起已有窗口 + 切到项目页面，而非多开）
 tauri-plugin-single-instance = "2"
+# v2.24.0：开机启动插件（用户设置 autostart_enabled 后注册到 Windows 注册表 / macOS LaunchAgent）
+tauri-plugin-autostart = "2"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

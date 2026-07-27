@@ -6,6 +6,71 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.25.0] - 2026-07-27
+
+### Fixed（显示主窗口快捷键误触发快速录入 + 快速录入描述重复）
+
+- **修复显示主窗口快捷键（Alt+V）误触发快速录入弹窗**
+  - 现象：按下 Alt+V 唤回主窗口的同时，quick-add 子窗口也一并弹出
+  - 根因：[lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 用 `Builder.with_handler` 注册全局 handler，所有快捷键共用同一回调，show_window_hotkey 触发时被 quick_add 逻辑误处理
+  - 修复：移除全局 handler，每个快捷键用 `global_shortcut().on_shortcut(shortcut, handler)` 绑定专属闭包，确保 show_window_hotkey 不会走 quick_add 路径
+- **修复快速录入任务名/描述重复**
+  - 现象：在快速录入弹窗输入「买菜」并点击「添加」，任务被创建为「买菜（描述：买菜）」
+  - 根因：[QuickAddWindow.tsx::submitSimple](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 调 `createTask` 时把 `input.trim()` 同时作为 `title` 和 `description`
+  - 修复：用户无显式描述时，description 一律传 `null`（quick-add 场景下用户期望"快速录入"，应避免冗余；如需描述可去主窗口任务详情面板补全）
+
+### Added（设置新增「关于」分类）
+
+- **设置-关于**：新增「关于」分类（侧边栏第 14 项）
+  - **项目名称 + 标语**：Vada · 本地优先的 AI 增强项目全生命周期管理工具
+  - **当前版本**：从 `tauri.conf.json` 读取（`@tauri-apps/api/app::getVersion()`），实时显示
+  - **GitHub 仓库**：`https://github.com/tabortao/Vada`（点击「打开」调 `@tauri-apps/plugin-shell.open()` 唤起系统默认浏览器；点击「复制」调 `navigator.clipboard.writeText()`）
+  - **6 条关键特性**：任务管理 / 项目与合同 / AI 助理 / RESTful API + MCP / CLI 工具 / 本地优先
+  - **底部版权**：© 2026 T先生 · 本地优先 · MIT License
+- **测试**：新增 [AboutSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/AboutSection.test.tsx)（8 个用例：渲染 / 版本号加载成功 / 加载失败回退 unknown / 打开 GitHub / fallback window.open / 复制 URL / 6 条特性 / 静态展示）
+- **侧边栏**：SettingsSidebar 新增 `about` category（图标 Info），Settings.tsx 补全 import + URL 映射 + 渲染分支
+
+---
+
+## [2.24.0] - 2026-07-27
+
+### Added（设置新增「通用」分类 + 开机自启 + 显示主窗口快捷键）
+
+- **设置-通用**：新增「通用」分类（侧边栏首项，默认展示）
+  - **默认启动页**：6 个选项（工作台 / 任务台 / 项目 / 日历 / 复盘 / 报告），写 `settings.default_route`
+  - **开机自启**：Switch 调 `@tauri-apps/plugin-autostart` 的 enable/disable，写 `settings.autostart_enabled`
+  - 同步：新增 `Settings.default_route` / `Settings.autostart_enabled` / `Settings.show_window_hotkey` 三个字段
+- **设置-快捷键**：原「快捷录入」改名为「快捷键」（侧边栏）
+  - 保留「快捷录入」（默认 Alt+F，弹 quick-add 子窗口）
+  - **新增**「显示主窗口」（默认 Alt+V，唤回最小化/隐藏的主窗口）
+  - 复用 `useHotkeyRecorder` Hook + `HotkeyRow` 组件
+- **App.tsx**：启动时读 `settings.default_route` → 白名单校验后 `navigate(target, { replace: true })`
+- **后端 `lib.rs`**：
+  - 注册 `tauri-plugin-autostart` 插件，setup 时按 `settings.autostart_enabled` 做一次兜底同步（fail-soft）
+  - 注册 `show_window_hotkey`（默认 Alt+V）→ 触发 `plugins::system_tray::show_main_window` 唤回主窗口
+  - 与原 `quick_add_hotkey` 独立 handler，互不干扰
+- **依赖**：
+  - `package.json`：新增 `@tauri-apps/plugin-autostart: ^2.0.0`
+  - `src-tauri/Cargo.toml`：新增 `tauri-plugin-autostart`
+  - `src-tauri/capabilities/default.json`：新增 `autostart:default` 权限
+
+### Changed
+
+- **SettingsSidebar**：新增 `general` 分类 + `快捷录入` → `快捷键` 改名（侧边栏首项默认激活）
+- **Settings.tsx**：默认分类从「个人资料」改为「通用」；新增 `defaultRoute` / `autostartEnabled` 两个 prop 透传到 `GeneralSection`
+- **HotkeySection**：拆为两个独立 `HotkeyRow`（`hotkey-quick-add-*` / `hotkey-show-window-*`），ESC 取消逻辑补全（`onCancel` 回调）
+
+### Fixed
+
+- **HotkeySection**：修复 `useHotkeyRecorder` Hook 缺失 ESC 取消回调的 bug（原先 ESC 只 `return` 不调取消，录制状态无法退出）
+
+### Compatibility
+
+- 旧 DB 缺 `default_route` / `autostart_enabled` / `show_window_hotkey` 字段时由 serde 兜底为 `"/"` / `false` / `Some("Alt+V")`，平滑升级
+- 「通用」分类仅是侧边栏项，settings 表 schema 不变
+
+---
+
 ## [2.23.0] - 2026-07-27
 
 ### Changed（项目页按完成时间分组 + 筛选图标 + 工作台今日待办复选框）

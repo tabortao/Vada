@@ -22,6 +22,7 @@
     "fs:default",
     "notification:default",
     "store:default",
-    "shell:default"
+    "shell:default",
+    "autostart:default"
   ]
 }

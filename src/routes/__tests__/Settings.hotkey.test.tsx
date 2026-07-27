@@ -1,7 +1,7 @@
 /**
- * Settings 页「快捷录入」卡片单元测试（v2.7.0 / T-1100）
+ * Settings 页「快捷键」卡片单元测试（v2.7.0 / T-1100 + v2.24.0 拆两块）
  *
- * 覆盖 [HotkeySection](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 的关键交互：
+ * 覆盖 [HotkeySection](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 的关键交互（聚焦「快捷录入」块）：
  * 1. 渲染：显示当前 hotkey 字符串 + 启用开关默认开
  * 2. 点击「录制」→ 进入录制模式（显示「取消录制（ESC）」按钮 + 提示文案）
  * 3. 录制中按 ESC → 退出录制
@@ -14,7 +14,7 @@
  *
  * 设计：HotkeySection 在 Settings 主组件内嵌，**不独立导出**。
  * 因此整体渲染 `<Settings />` + 完整 Provider 链，用 `data-testid="settings-hotkey-section"`
- * 锁定卡片作用域，再在其内部查询 testid。
+ * 锁定卡片作用域，再在其内部查询 testid（v2.24.0 改用 `hotkey-quick-add-*` 前缀）。
  *
  * Mock 策略：
  * - useSettings / useUpdateSettings：返回受控 data + mock mutateAsync
@@ -128,6 +128,12 @@ const DEFAULT_SETTINGS: SettingsType = {
   last_backups: [],
   // T-3033 / v2.13.0：MCP 端点配置（测试中不验证，仅补字段以通过类型检查）
   mcp: { enabled: false, cors_enabled: false, cors_origins: [] },
+  // v2.24.0：默认启动页（测试中不验证，仅补字段以通过类型检查）
+  default_route: "/",
+  // v2.24.0：是否开机自启
+  autostart_enabled: false,
+  // v2.24.0：显示主窗口的全局快捷键
+  show_window_hotkey: "Alt+V",
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {
@@ -163,63 +169,63 @@ beforeEach(() => {
 
 // ---- 测试 ----
 
-describe("Settings - HotkeySection（v2.7.0 / T-1100 + v2.7.10 侧边栏适配）", () => {
+describe("Settings - HotkeySection（v2.7.0 / T-1100 + v2.7.10 侧边栏适配 + v2.24.0 拆两块）", () => {
   it("1. 渲染：显示当前 hotkey 字符串「Alt+F」+ 启用开关默认开", () => {
     renderSettingsAndOpenHotkey();
     const card = screen.getByTestId("settings-hotkey-section");
     // input 显示当前快捷键
-    const input = within(card).getByTestId("hotkey-input") as HTMLInputElement;
+    const input = within(card).getByTestId("hotkey-quick-add-input") as HTMLInputElement;
     expect(input.value).toBe("Alt+F");
     expect(input.readOnly).toBe(true);
     // 启用开关存在
-    const sw = within(card).getByTestId("hotkey-enabled-switch");
+    const sw = within(card).getByTestId("hotkey-quick-add-enabled-switch");
     expect(sw).toBeInTheDocument();
   });
 
   it("2. 点击「录制」→ 进入录制模式（显示「取消录制（ESC）」按钮 + 提示文案）", () => {
     renderSettingsAndOpenHotkey();
     const card = screen.getByTestId("settings-hotkey-section");
-    const recordBtn = within(card).getByTestId("hotkey-record-btn");
+    const recordBtn = within(card).getByTestId("hotkey-quick-add-record-btn");
     fireEvent.click(recordBtn);
     // 取消录制按钮出现
-    const cancelBtn = within(card).getByTestId("hotkey-cancel-record");
+    const cancelBtn = within(card).getByTestId("hotkey-quick-add-cancel-record");
     expect(cancelBtn).toBeInTheDocument();
     // 录制提示文案出现
-    const hint = within(card).getByTestId("hotkey-record-hint");
+    const hint = within(card).getByTestId("hotkey-quick-add-record-hint");
     expect(hint.textContent).toContain("请按下组合键");
   });
 
   it("3. 录制中按 ESC → 退出录制（恢复显示「录制」按钮）", () => {
     renderSettingsAndOpenHotkey();
     const card = screen.getByTestId("settings-hotkey-section");
-    fireEvent.click(within(card).getByTestId("hotkey-record-btn"));
-    expect(within(card).getByTestId("hotkey-cancel-record")).toBeInTheDocument();
+    fireEvent.click(within(card).getByTestId("hotkey-quick-add-record-btn"));
+    expect(within(card).getByTestId("hotkey-quick-add-cancel-record")).toBeInTheDocument();
 
     // 模拟录制中按 ESC
     fireEvent.keyDown(window, { key: "Escape" });
     // 录制按钮重新出现
-    expect(within(card).getByTestId("hotkey-record-btn")).toBeInTheDocument();
-    expect(within(card).queryByTestId("hotkey-cancel-record")).not.toBeInTheDocument();
+    expect(within(card).getByTestId("hotkey-quick-add-record-btn")).toBeInTheDocument();
+    expect(within(card).queryByTestId("hotkey-quick-add-cancel-record")).not.toBeInTheDocument();
   });
 
   it("4. 录制中按 Alt+F → 关闭录制（恢复「录制」按钮）", async () => {
     renderSettingsAndOpenHotkey();
     const card = screen.getByTestId("settings-hotkey-section");
-    fireEvent.click(within(card).getByTestId("hotkey-record-btn"));
+    fireEvent.click(within(card).getByTestId("hotkey-quick-add-record-btn"));
 
     // 模拟 keydown 事件：altKey=true, key="f"
     fireEvent.keyDown(window, { key: "f", altKey: true });
 
     // 录制关闭（恢复「录制」按钮）
     await waitFor(() => {
-      expect(within(card).getByTestId("hotkey-record-btn")).toBeInTheDocument();
+      expect(within(card).getByTestId("hotkey-quick-add-record-btn")).toBeInTheDocument();
     });
   });
 
   it("5. 录制中按 Ctrl+Shift+A → 关闭录制", async () => {
     renderSettingsAndOpenHotkey();
     const card = screen.getByTestId("settings-hotkey-section");
-    fireEvent.click(within(card).getByTestId("hotkey-record-btn"));
+    fireEvent.click(within(card).getByTestId("hotkey-quick-add-record-btn"));
 
     // 模拟 Ctrl+Shift+A
     fireEvent.keyDown(window, {
@@ -229,14 +235,14 @@ describe("Settings - HotkeySection（v2.7.0 / T-1100 + v2.7.10 侧边栏适配�
     });
 
     await waitFor(() => {
-      expect(within(card).getByTestId("hotkey-record-btn")).toBeInTheDocument();
+      expect(within(card).getByTestId("hotkey-quick-add-record-btn")).toBeInTheDocument();
     });
   });
 
   it("6. 「恢复默认」按钮 + 当前已是 Alt+F 时按钮 disabled", () => {
     renderSettingsAndOpenHotkey({ quick_add_hotkey: "Alt+F" });
     const card = screen.getByTestId("settings-hotkey-section");
-    const resetBtn = within(card).getByTestId("hotkey-reset-btn") as HTMLButtonElement;
+    const resetBtn = within(card).getByTestId("hotkey-quick-add-reset-btn") as HTMLButtonElement;
     expect(resetBtn).toBeInTheDocument();
     // 当前已为 Alt+F → 按钮 disabled
     expect(resetBtn.disabled).toBe(true);
@@ -245,55 +251,50 @@ describe("Settings - HotkeySection（v2.7.0 / T-1100 + v2.7.10 侧边栏适配�
   it("7. 「恢复默认」按钮在 hotkey 非默认时 enabled", () => {
     renderSettingsAndOpenHotkey({ quick_add_hotkey: "Alt+Q" });
     const card = screen.getByTestId("settings-hotkey-section");
-    const resetBtn = within(card).getByTestId("hotkey-reset-btn") as HTMLButtonElement;
+    const resetBtn = within(card).getByTestId("hotkey-quick-add-reset-btn") as HTMLButtonElement;
     expect(resetBtn.disabled).toBe(false);
   });
 
   it("8. 「启用快捷键」开关组件存在（hotkey=Alt+F 时）", () => {
     renderSettingsAndOpenHotkey({ quick_add_hotkey: "Alt+F" });
     const card = screen.getByTestId("settings-hotkey-section");
-    const sw = within(card).getByTestId("hotkey-enabled-switch");
+    const sw = within(card).getByTestId("hotkey-quick-add-enabled-switch");
     expect(sw).toBeInTheDocument();
-    const input = within(card).getByTestId("hotkey-input") as HTMLInputElement;
+    const input = within(card).getByTestId("hotkey-quick-add-input") as HTMLInputElement;
     expect(input.value).toBe("Alt+F");
   });
 
   it("9. settings.quick_add_hotkey=null 时 Settings 顶层用 ?? 兜底为「Alt+F」", () => {
-    // Settings.tsx:113 —— `hotkey={settings.quick_add_hotkey ?? "Alt+F"}`
-    // 即使用户禁用（settings 层存 null），Settings 卡片 UI 仍显示 Alt+F 占位
-    // （实际"启用/禁用"由下方 Switch 状态决定，Switch checked = hotkey !== null）
+    // Settings.tsx 改成 `quickAddHotkey={settings.quick_add_hotkey ?? "Alt+F"}`，
+    // 即使用户禁用（settings 层存 null），HotkeyRow 收到的 hotkey 仍为 "Alt+F"（占位）。
+    // 实际"启用/禁用"由 HotkeyRow 内 Switch 状态决定（Switch checked = hotkey !== null）
     renderSettingsAndOpenHotkey({ quick_add_hotkey: null });
     const card = screen.getByTestId("settings-hotkey-section");
-    const input = within(card).getByTestId("hotkey-input") as HTMLInputElement;
+    const input = within(card).getByTestId("hotkey-quick-add-input") as HTMLInputElement;
     // Settings 层兜底：input 显示 "Alt+F"
     expect(input.value).toBe("Alt+F");
   });
 });
 
 /**
- * v2.7.10 / T-C2：设置页侧边栏行为
- *
- * 1. 默认选中「个人资料」（v2.8.0：从「数据与备份」改为「个人资料」）
- * 2. 点击「快捷录入」→ 切换到 HotkeySection
- * 3. AISection 不再渲染「AI 隐私模式」开关（用户要求取消）
- * 4. 「报告占位符说明」卡片已删除（侧边栏无对应入口）
+ * v2.7.10 / T-C2 + v2.8.0 默认页调整 + v2.24.0 默认页改为「通用」
  */
-describe("Settings - 侧边栏（v2.7.10 / T-C2 + v2.8.0 默认页调整）", () => {
-  it("1. v2.8.0：默认选中「个人资料」分类（v2.8.0 从数据与备份改为个人资料）", () => {
+describe("Settings - 侧边栏（v2.7.10 / T-C2 + v2.8.0 默认页调整 + v2.24.0 改默认「通用」）", () => {
+  it("1. v2.24.0：默认选中「通用」分类（v2.8.0 原为「个人资料」,v2.24.0 改为「通用」）", () => {
     renderSettings();
     // 侧边栏存在
     expect(screen.getByTestId("settings-sidebar")).toBeInTheDocument();
-    // 默认 personal 包含 bg-primary/10 高亮
-    const active = screen.getByTestId("settings-nav-personal");
+    // 默认 general 包含 bg-primary/10 高亮
+    const active = screen.getByTestId("settings-nav-general");
     expect(active.className).toContain("bg-primary/10");
-    // data-backup 不再是默认激活
-    const dataBackup = screen.getByTestId("settings-nav-data-backup");
-    expect(dataBackup.className).not.toContain("bg-primary/10");
+    // personal 不再是默认激活
+    const personal = screen.getByTestId("settings-nav-personal");
+    expect(personal.className).not.toContain("bg-primary/10");
   });
 
-  it("2. 点击「快捷录入」→ 切换到 HotkeySection", () => {
+  it("2. 点击「快捷键」→ 切换到 HotkeySection", () => {
     renderSettings();
-    // 初始无 hotkey section（默认是个人资料）
+    // 初始无 hotkey section（默认是通用）
     expect(screen.queryByTestId("settings-hotkey-section")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("settings-nav-hotkey"));
     // 切换后 hotkey section 出现

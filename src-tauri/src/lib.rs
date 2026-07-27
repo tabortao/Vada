@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 mod ai;
 mod api;
@@ -208,65 +208,17 @@ pub fn run() {
         // - close_action 由 `AppState.close_action` 缓存驱动，O(1) 决策
         .plugin(plugins::system_tray::init())
         // v2.7.0 / T-1100：全局快捷键插件（捕获 Alt+F 等系统级组合键）
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        // 按下快捷键时：调用 quick_add_show 命令
-                        // 直接调 Rust 函数（避免 IPC 往返）
-                        let app_handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            use tauri::Manager;
-                            let state = app_handle.state::<AppState>();
-                            match state.settings.get().await {
-                                Ok(s) => {
-                                    if s.quick_add_hotkey.is_none() {
-                                        return; // 用户禁用
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!("global_shortcut: 读取设置失败: {e}");
-                                }
-                            }
-                            // v2.17.0 / 阶段 35：先抓取桌面选中文本（Pull 模式）
-                            // 必须在 quick_add_show_sync 之前调用，避免窗口显示抢焦点
-                            // 导致原应用失焦、Ctrl+C 无法复制原选中内容
-                            let selection = tokio::task::spawn_blocking(|| {
-                                utils::selection::capture_selection()
-                            })
-                            .await
-                            .ok()
-                            .flatten();
-                            if let Some(ref text) = selection {
-                                tracing::debug!(
-                                    text_len = text.len(),
-                                    "global_shortcut: 抓取到桌面选中文本"
-                                );
-                            }
-
-                            // 显示快捷录入窗口
-                            if let Err(e) = commands::quick_add::quick_add_show_sync(&app_handle).await {
-                                tracing::error!("global_shortcut: quick_add_show 失败: {e}");
-                                return;
-                            }
-
-                            // v2.17.0：若有选中文本，等待前端 webview ready 后 emit 给前端
-                            // 与 quick_add_show 内部 show 延迟 300ms 对齐 + 50ms 余量
-                            if let Some(text) = selection {
-                                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-                                if let Err(e) = app_handle.emit("quick-add:selection", &text) {
-                                    tracing::warn!(
-                                        "global_shortcut: emit quick-add:selection 失败: {e}"
-                                    );
-                                }
-                            }
-                        });
-                    }
-                })
-                .build(),
-        )
+        // v2.25.0：移除 Builder.with_handler（之前是全局 handler，会被 show_window_hotkey 误触发
+        //   导致 Alt+V 同时弹 quick-add 窗口）。现在每个快捷键用各自的 on_shortcut 绑定专属 handler。
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // v2.7.0 / T-1100：剪切板读取插件（窗口打开时自动读取剪贴板内容）
         .plugin(tauri_plugin_clipboard_manager::init())
+        // v2.24.0：开机启动插件（用户在「设置-通用」切换 autostart_enabled 时调 enable/disable；
+        //           setup 阶段也按 settings.autostart_enabled 做一次兜底同步）
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             // =================================================================
             // T-3026 / v2.11.12：setup 阶段只保留首屏强依赖的同步初始化
@@ -377,7 +329,11 @@ pub fn run() {
                     }
                 });
 
-                // 6.5 全局快捷键注册（从 settings 读取）
+                // 6.5 全局快捷键注册（quick_add_hotkey / 默认 Alt+F，v2.25.0 拆出专属 handler）
+                // - v2.25.0 之前：逻辑放在 Builder.with_handler 全局 handler 里，
+                //   但全局 handler 会被 show_window_hotkey（Alt+V）误触发，
+                //   导致按下 Alt+V 同时弹 quick-add 窗口（用户报告的 bug 1）
+                // - v2.25.0 修复：移除全局 handler，每个快捷键用 on_shortcut 绑定专属逻辑
                 let app_handle_for_shortcut = app_handle.clone();
                 let shortcut_str = state.settings.get().await.ok().and_then(|s| s.quick_add_hotkey);
                 if let Some(s) = shortcut_str.as_deref() {
@@ -386,10 +342,65 @@ pub fn run() {
                         parse_hotkey_string("Alt+F")
                     });
                     if let Some(shortcut) = parsed {
+                        // 闭包类型是 Fn（可多次调用），不能 move 捕获 → 包成 Arc
+                        // 每次调用 .clone() 出一个新 handle 给 spawn 的异步任务
+                        let app_handle_for_quick_add =
+                            std::sync::Arc::new(app_handle_for_shortcut.clone());
                         if let Err(e) = app_handle_for_shortcut.global_shortcut().on_shortcut(
                             shortcut,
-                            |_app, _shortcut, _event| {
-                                tracing::debug!("global_shortcut: 已注册");
+                            move |_app, _shortcut, _event| {
+                                let app_handle = app_handle_for_quick_add.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    use tauri::Manager;
+                                    let state = app_handle.state::<AppState>();
+                                    // 检查用户是否禁用了快捷键（与启动时一致；这里兜底）
+                                    if let Ok(s) = state.settings.get().await {
+                                        if s.quick_add_hotkey.is_none() {
+                                            return; // 用户禁用
+                                        }
+                                    }
+                                    // v2.17.0 / 阶段 35：先抓取桌面选中文本（Pull 模式）
+                                    // 必须在 quick_add_show_sync 之前调用，避免窗口显示抢焦点
+                                    // 导致原应用失焦、Ctrl+C 无法复制原选中内容
+                                    let selection = tokio::task::spawn_blocking(|| {
+                                        utils::selection::capture_selection()
+                                    })
+                                    .await
+                                    .ok()
+                                    .flatten();
+                                    if let Some(ref text) = selection {
+                                        tracing::debug!(
+                                            text_len = text.len(),
+                                            "global_shortcut: 抓取到桌面选中文本"
+                                        );
+                                    }
+
+                                    // 显示快捷录入窗口
+                                    if let Err(e) =
+                                        commands::quick_add::quick_add_show_sync(&app_handle).await
+                                    {
+                                        tracing::error!(
+                                            "global_shortcut: quick_add_show 失败: {e}"
+                                        );
+                                        return;
+                                    }
+
+                                    // v2.17.0：若有选中文本，等待前端 webview ready 后 emit 给前端
+                                    // 与 quick_add_show 内部 show 延迟 300ms 对齐 + 50ms 余量
+                                    if let Some(text) = selection {
+                                        tokio::time::sleep(std::time::Duration::from_millis(
+                                            350,
+                                        ))
+                                        .await;
+                                        if let Err(e) =
+                                            app_handle.emit("quick-add:selection", &text)
+                                        {
+                                            tracing::warn!(
+                                                "global_shortcut: emit quick-add:selection 失败: {e}"
+                                            );
+                                        }
+                                    }
+                                });
                             },
                         ) {
                             tracing::error!("global_shortcut: 注册失败: {e}");
@@ -399,6 +410,62 @@ pub fn run() {
                     }
                 } else {
                     tracing::info!("global_shortcut: 用户禁用快捷键");
+                }
+
+                // 6.7 v2.24.0：开机启动启动同步（按 settings.autostart_enabled 调 OS 注册表）
+                // - 失败仅 warn（fail-soft），不影响主流程
+                // - 前端 plugin-autostart 调 enable/disable 时也同步写 settings，
+                //   这里的同步主要用于"用户从外部改了设置"后的兜底
+                use tauri_plugin_autostart::ManagerExt;
+                let autolaunch = app_handle.autolaunch();
+                let autostart_target = state
+                    .settings
+                    .get()
+                    .await
+                    .ok()
+                    .map(|s| s.autostart_enabled)
+                    .unwrap_or(false);
+                let autostart_res = if autostart_target {
+                    autolaunch.enable()
+                } else {
+                    autolaunch.disable()
+                };
+                if let Err(e) = autostart_res {
+                    tracing::warn!("autostart 启动同步失败（fail-soft）: {e}");
+                } else {
+                    tracing::info!("autostart 启动同步完成: enabled={autostart_target}");
+                }
+
+                // 6.8 v2.24.0：显示主窗口全局快捷键（默认 Alt+V，独立 handler）
+                // - 与 quick_add_hotkey 区分：前者弹 quick-add 子窗口；本快捷键 show + focus 主窗口
+                // - 复用 system_tray::show_main_window（show → unminimize → set_focus 三步）
+                let show_window_str = state
+                    .settings
+                    .get()
+                    .await
+                    .ok()
+                    .and_then(|s| s.show_window_hotkey);
+                if let Some(s) = show_window_str.as_deref() {
+                    let parsed = parse_hotkey_string(s).or_else(|| {
+                        tracing::error!("show_window_hotkey: 解析失败: {s}，回退到默认 Alt+V");
+                        parse_hotkey_string("Alt+V")
+                    });
+                    if let Some(shortcut) = parsed {
+                        // 闭包内要 move 持有 app_handle,与外层 on_shortcut 借用冲突 → 单独 clone
+                        let app_handle_for_closure = app_handle.clone();
+                        if let Err(e) = app_handle.global_shortcut().on_shortcut(
+                            shortcut,
+                            move |_app, _shortcut, _event| {
+                                plugins::system_tray::show_main_window(&app_handle_for_closure);
+                            },
+                        ) {
+                            tracing::error!("show_window_hotkey: 注册失败: {e}");
+                        } else {
+                            tracing::info!("show_window_hotkey: 已注册 {s}");
+                        }
+                    }
+                } else {
+                    tracing::info!("show_window_hotkey: 用户禁用");
                 }
 
                 // 6.6 RESTful API 服务启动决策（按 settings.api.enabled）

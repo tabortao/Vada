@@ -727,7 +727,7 @@ describe("QuickAddWindow (v2.7.8)", () => {
   // 任务提交相关测试
   // =====================================================================
 
-  it("Enter 提交时 description 用用户原文（input.trim()）", async () => {
+  it("v2.25.0：Enter 提交时 description=null（用户无描述时不复制 title）", async () => {
     renderWithProviders();
     await waitFor(() => {
       expect(screen.getByTestId("quick-add-input")).toBeInTheDocument();
@@ -743,7 +743,8 @@ describe("QuickAddWindow (v2.7.8)", () => {
         expect.objectContaining({
           input: expect.objectContaining({
             title: "明天下午 3 点给张总打电话",
-            description: "明天下午 3 点给张总打电话",
+            // v2.25.0：bug 修复，description 一律 null（避免与 title 重复）
+            description: null,
             inbox: true,
             project_id: null,
           }),
@@ -770,7 +771,8 @@ describe("QuickAddWindow (v2.7.8)", () => {
         expect.objectContaining({
           input: expect.objectContaining({
             title: "买菜",
-            description: "买菜",
+            // v2.25.0：bug 修复，description 一律 null
+            description: null,
           }),
         })
       );
@@ -1175,8 +1177,8 @@ describe("QuickAddWindow v2.7.12：# 标签弹窗（与主窗口 TaskInputBar �
         expect.objectContaining({
           input: expect.objectContaining({
             title: "写周报",
-            // description 保留用户原文
-            description: "#工作 写周报",
+            // v2.25.0：bug 修复，description 一律 null（用户无显式描述时）
+            description: null,
             // tag_ids 为已存在的"工作"标签 id
             tag_ids: ["tag-1"],
           }),
@@ -1431,7 +1433,8 @@ describe("QuickAddWindow v2.7.14：修复二级标签被误创建为一级标签
         expect.objectContaining({
           input: expect.objectContaining({
             title: "写周报",
-            description: "#会议 写周报",
+            // v2.25.0：bug 修复，description 一律 null
+            description: null,
             tag_ids: ["tag-1a"], // 关键：用的是二级"会议"已有的 ID
           }),
         }),

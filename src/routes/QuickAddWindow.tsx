@@ -400,7 +400,10 @@ export function QuickAddWindow() {
   /**
    * Enter / "添加" 提交：
    * - v2.7.12：用 `parseHashInput` 解析 `#标签A 任务名` 格式（与 TaskInputBar 一致）
-   * - description 始终用 input.trim()（保留用户原文）
+   * - v2.25.0：description 一律传 null（用户没有显式输入描述时，描述为空）
+   *   - 修复：v2.25.0 之前 description 用 input.trim()，导致 title 和 description 重复
+   *   - 兜底：若用户需要描述，应在主窗口/任务详情面板中编辑（quick-add 聚焦"快速录入"）
+   *   - AI 流程（submitWithAi）仍传 text，让 AI 解析时间/标签/分类
    */
   const submitSimple = useCallback(async () => {
     const text = input.trim();
@@ -433,7 +436,7 @@ export function QuickAddWindow() {
       finalTagIds = [tag.id];
     }
 
-    await createTask(titleFromHash ?? text, text, { tagIds: finalTagIds });
+    await createTask(titleFromHash ?? text, null, { tagIds: finalTagIds });
   }, [input, submitting, parsing, createTask, tagIds, resolveParentId, findOrCreateTag]);
 
   /**

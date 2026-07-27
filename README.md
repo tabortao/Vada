@@ -400,5 +400,5 @@ cd src-tauri && cargo test && cargo clippy
 ***
 
 **项目维护人**：T先生
-**最后更新**：2026-07-27（v2.23.0）
+**最后更新**：2026-07-27（v2.25.0）
 **AI 助手约定**：见 [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md)

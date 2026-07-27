@@ -183,6 +183,30 @@ pub struct Settings {
     /// - `cors_origins`：允许的 Origin 列表；包含 `"*"` 时全放行
     #[serde(default)]
     pub mcp: McpConfig,
+    /// v2.24.0：默认启动路由（应用启动后自动跳转到的页面）
+    ///
+    /// 取值："workbench" | "task" | "project" | "calendar" | "review" | "report"（前端用中文标签映射）
+    /// 实际存路由 path（"/" / "/tasks" / "/projects" / "/calendar" / "/review" / "/reports"）
+    /// 由前端 App.tsx 启动时 navigate（白名单校验后）。
+    /// 旧 DB 缺字段 → `default_default_route` 兜底为 "/"
+    #[serde(default = "default_default_route")]
+    pub default_route: String,
+    /// v2.24.0：是否开机自启
+    ///
+    /// 由前端 @tauri-apps/plugin-autostart 调 OS（Windows 注册表 / macOS LaunchAgent）；
+    /// 后端仅在 setup 启动时按本字段做一次兜底同步。
+    /// 旧 DB 缺字段 → 默认 false
+    #[serde(default)]
+    pub autostart_enabled: bool,
+    /// v2.24.0：显示主窗口的全局快捷键
+    ///
+    /// 字符串格式同 quick_add_hotkey（"Alt+V" 等）。
+    /// None = 禁用（用户主动关闭）。
+    /// 由后端在 setup 启动时注册到 tauri-plugin-global-shortcut，
+    /// 触发时调 `plugins::system_tray::show_main_window` 唤起主窗口。
+    /// 旧 DB 缺字段 → `default_show_window_hotkey` 兜底为 Some("Alt+V")
+    #[serde(default = "default_show_window_hotkey")]
+    pub show_window_hotkey: Option<String>,
 }
 
 /// T-3033 / v2.13.0：MCP 端点配置
@@ -240,6 +264,23 @@ fn default_close_action() -> String {
     "tray".to_string()
 }
 
+/// v2.24.0：默认启动路由（"workbench" | "task" | "project" | "calendar" | "review" | "report"）
+///
+/// 旧 settings JSON 缺该字段时由 `#[serde(default = "default_default_route")]` 兜底为 "/"
+/// （前端会按 ALLOWED 列表校验后再 navigate）。
+fn default_default_route() -> String {
+    "/".to_string()
+}
+
+/// v2.24.0：显示主窗口的全局快捷键（默认 Alt+V）
+///
+/// 字符串格式同 quick_add_hotkey（"Alt+V" / "Ctrl+Shift+A" 等）。
+/// None = 禁用快捷键（用户主动关闭）。
+/// 旧 settings JSON 缺该字段时由 `#[serde(default = "default_show_window_hotkey")]` 兜底。
+fn default_show_window_hotkey() -> Option<String> {
+    Some("Alt+V".to_string())
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -282,6 +323,12 @@ impl Default for Settings {
             last_backups: vec![],
             // T-3033 / v2.13.0：MCP 端点默认禁用，由用户在「设置 - MCP 工具」中启用
             mcp: McpConfig::default(),
+            // v2.24.0：默认启动路由（"workbench" | ... | "report"），旧 DB 缺字段时由 serde_default 兜底
+            default_route: "/".to_string(),
+            // v2.24.0：是否开机自启
+            autostart_enabled: false,
+            // v2.24.0：显示主窗口的全局快捷键（默认 Alt+V，None = 禁用）
+            show_window_hotkey: Some("Alt+V".to_string()),
         }
     }
 }

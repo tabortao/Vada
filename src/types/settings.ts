@@ -58,6 +58,12 @@ export interface Settings {
    * - 启用后第三方 AI 工具可调用 Vada 全部 17 个 AI 工具
    */
   mcp: McpConfig;
+  /** v2.24.0：默认启动页（6 个选项之一） */
+  default_route: "/" | "/tasks" | "/projects" | "/calendar" | "/review" | "/reports";
+  /** v2.24.0：是否开机自启 */
+  autostart_enabled: boolean;
+  /** v2.24.0：显示主窗口的全局快捷键，null = 禁用 */
+  show_window_hotkey: string | null;
 }
 
 export interface BackupHistoryEntry {

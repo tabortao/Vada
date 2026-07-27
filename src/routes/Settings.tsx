@@ -1,24 +1,26 @@
 /**
  * 设置页面（v2.7.10 侧边栏化重构 + v2.8.0 默认页改为「个人资料」+ v2.9.0 新增「API 接入」
- *          + v2.10.1 新增「CLI 工具」+ v2.11.0 新增「AI 助理」+ v2.13.0 新增「MCP 工具」）
+ *          + v2.10.1 新增「CLI 工具」+ v2.11.0 新增「AI 助理」+ v2.13.0 新增「MCP 工具」
+ *          + v2.24.0 新增「通用」+ 「快捷录入」→「快捷键」+ 新增 show_window_hotkey）
  *
  * **布局**：flex 容器 → 左侧 200px 侧边栏（图标 + 文字 + active 高亮） + 右侧 ScrollArea 主内容区
  *
- * **状态**：useState<SettingsCategory>("personal")，无路由变化
+ * **状态**：useState<SettingsCategory>("general")（v2.24.0 默认改为「通用」），无路由变化
  *
- * **12 个分类**（侧边栏导航）：
- * 1. 个人资料（PersonalProfileSection）— v2.8.0 新增，默认
- * 2. 数据与备份（DataBackupSection）
- * 3. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
- * 4. 任务状态（TaskStatusSection）
- * 5. 专注计时（FocusSection）
- * 6. 快捷录入（HotkeySection）— 含 hotkey 测试关注的所有 data-testid
- * 7. 通知（NotificationSection）
- * 8. 外观（AppearanceSection）
- * 9. API 接入（ApiSection）— v2.9.0 新增
- * 10. CLI 工具（CLISection）— v2.10.1 新增
- * 11. AI 助理（SoulSection）— v2.11.0 新增
- * 12. MCP 工具（McpSection）— v2.13.0 新增
+ * **13 个分类**（侧边栏导航）：
+ * 1. 通用（GeneralSection）— v2.24.0 新增（默认启动页 + 开机自启）
+ * 2. 个人资料（PersonalProfileSection）— v2.8.0 新增
+ * 3. 数据与备份（DataBackupSection）
+ * 4. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
+ * 5. 任务状态（TaskStatusSection）
+ * 6. 专注计时（FocusSection）
+ * 7. 快捷键（HotkeySection）— v2.24.0 改名（原「快捷录入」），新增 show_window_hotkey
+ * 8. 通知（NotificationSection）
+ * 9. 外观（AppearanceSection）
+ * 10. API 接入（ApiSection）— v2.9.0 新增
+ * 11. CLI 工具（CLISection）— v2.10.1 新增
+ * 12. AI 助理（SoulSection）— v2.11.0 新增
+ * 13. MCP 工具（McpSection）— v2.13.0 新增
  *
  * **v2.7.10 变更**：
  * - 974 行 → ≤ 200 行（7 个 section 拆到 [src/components/features/settings/](file:///d:/Code/Rust/Vada/src/components/features/settings/)）
@@ -34,6 +36,11 @@
  *
  * **v2.13.0 变更**：
  * - 新增 McpSection 分类（共享 RESTful API 端口 + Token，启用第三方 AI 工具调用）
+ *
+ * **v2.24.0 变更**：
+ * - 新增 GeneralSection 分类（默认启动页 + 开机自启）
+ * - HotkeySection 拆分两块（快捷录入 Alt+F + 显示主窗口 Alt+V）
+ * - 默认页从「个人资料」改为「通用」
  */
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -44,6 +51,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   SettingsSidebar,
   type SettingsCategory,
+  GeneralSection,
   PersonalProfileSection,
   DataBackupSection,
   AISection,
@@ -56,14 +64,18 @@ import {
   CLISection,
   SoulSection,
   McpSection,
+  // v2.25.0：关于页面（项目版本 + GitHub 地址 + 关键特性）
+  AboutSection,
 } from "@/components/features/settings";
 
 /**
  * URL 参数 category 值 → SettingsCategory 映射
  *
  * v2.11.0 T-3006：让"AI 助理 → 前往配置"按钮直达 AI 设置页
+ * v2.24.0：加 general 映射
  */
 const CATEGORY_FROM_URL: Record<string, SettingsCategory> = {
+  general: "general",
   personal: "personal",
   "data-backup": "data-backup",
   ai: "ai",
@@ -77,11 +89,13 @@ const CATEGORY_FROM_URL: Record<string, SettingsCategory> = {
   "ai-assistant": "ai-assistant",
   // T-3033 / v2.13.0：MCP 工具
   mcp: "mcp",
+  // v2.25.0：关于页面
+  about: "about",
 };
 
 function parseCategoryParam(s: string | null): SettingsCategory {
-  if (!s) return "personal";
-  return CATEGORY_FROM_URL[s] ?? "personal";
+  if (!s) return "general";
+  return CATEGORY_FROM_URL[s] ?? "general";
 }
 
 export function Settings() {
@@ -126,6 +140,15 @@ export function Settings() {
             className="mx-auto max-w-3xl space-y-4 p-6"
             data-testid="settings-content"
           >
+            {category === "general" && (
+              // v2.24.0：通用（默认启动页 + 开机自启）
+              <GeneralSection
+                defaultRoute={settings.default_route ?? "/"}
+                onDefaultRouteChange={(v) => patch({ default_route: v })}
+                autostartEnabled={settings.autostart_enabled ?? false}
+                onAutostartChange={(v) => patch({ autostart_enabled: v })}
+              />
+            )}
             {category === "personal" && <PersonalProfileSection />}
             {category === "data-backup" && (
               // T-3030 / v2.12.0：3 Card 布局（数据目录 / 备份 / 恢复）
@@ -154,9 +177,12 @@ export function Settings() {
               />
             )}
             {category === "hotkey" && (
+              // v2.24.0：快捷键板块改名 + 新增 show_window_hotkey 块
               <HotkeySection
-                hotkey={settings.quick_add_hotkey ?? "Alt+F"}
-                onChange={(v) => patch({ quick_add_hotkey: v })}
+                quickAddHotkey={settings.quick_add_hotkey ?? "Alt+F"}
+                onQuickAddChange={(v) => patch({ quick_add_hotkey: v })}
+                showWindowHotkey={settings.show_window_hotkey ?? "Alt+V"}
+                onShowWindowChange={(v) => patch({ show_window_hotkey: v })}
               />
             )}
             {category === "notification" && (
@@ -196,6 +222,8 @@ export function Settings() {
                 onApiChange={(api) => patch({ api })}
               />
             )}
+            {/* v2.25.0：关于页面（项目版本 + GitHub 地址 + 关键特性） */}
+            {category === "about" && <AboutSection />}
           </div>
         </ScrollArea>
       </div>
