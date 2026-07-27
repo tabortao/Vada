@@ -6,6 +6,61 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.21.0] - 2026-07-26
+
+### Changed（侧边栏标签对齐 + 任务台列表间距 + 看板拖拽排序）
+
+> **用户需求**：
+> 1. 侧边栏标签任务数竖向靠最右侧对齐，标签颜色为紧挨着的一列对齐，从竖向看，标签任务数是一列，标签颜色是一列，这些更美观。
+> 2. 任务台列表页面，任务拖拽图标与复选框之间距离太远。任务复选框需要更靠近左侧一些。
+> 3. 看板页面，任务也需要支持拖拽排序。
+
+#### 1. 侧边栏标签颜色圆点 + 任务数分列竖向对齐（[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx)）
+
+- **场景**：用户原话「侧边栏标签任务数竖向靠最右侧对齐，标签颜色为紧挨着的一列对齐」
+- **变更**：把原先紧贴在一起的「颜色圆点 + 任务数」拆分为两个**固定宽度的列**，确保所有标签行竖向对齐：
+  - 颜色圆点列：`w-3 flex-shrink-0 items-center justify-center`（固定 12px 宽，居中显示 10px 圆点）
+  - 任务数列：`w-7 flex-shrink-0 items-center justify-end`（固定 28px 宽，右对齐显示数字徽章）
+  - 数字徽章添加 `tabular-nums`（等宽数字），位数不同也对齐
+- **布局**：`[拖拽手柄][chevron][图标][名称][pin] ... ml-auto [颜色列 w-3][数量列 w-7][hover:菜单]`
+- **效果**：所有标签行的颜色圆点形成竖向一列、任务数形成竖向一列，视觉更整齐美观
+
+#### 2. 任务台列表：拖拽手柄与复选框间距收紧（[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx)）
+
+- **场景**：用户原话「任务拖拽图标与复选框之间距离太远。任务复选框需要更靠近左侧一些」
+- **变更**：
+  - 任务行容器 `gap-3` → `gap-2`（间距从 12px 缩至 8px）
+  - 拖拽手柄宽度 `w-4` → `w-3`（手柄列从 16px 缩至 12px）
+- **效果**：复选框整体向左移动约 8px，更贴近窗口左侧，与滴答清单等竞品的紧凑度一致
+
+#### 3. 看板页面任务拖拽排序（@dnd-kit，同列内排序 + 跨列改状态）
+
+- **场景**：用户原话「看板页面，任务也需要支持拖拽排序」
+- **前端** [`components/features/tasks/KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx)：
+  - 移除 HTML5 原生拖拽（`draggable` / `onDragStart` / `onDragEnd` props 全部删除）
+  - 改用 `@dnd-kit/sortable` 的 `useSortable({ id, disabled: !draggable })` hook
+  - 整卡可拖（`listeners` 挂在根 div），`PointerSensor distance=5` 避免误触点击
+  - `cursor-grab` class 改为条件性添加（仅 `draggable=true` 时显示，避免 `onMoveStatus` 未传时仍显示拖拽光标的回归问题）
+- **前端** [`components/features/tasks/KanbanView.tsx`](../src/components/features/tasks/KanbanView.tsx)：
+  - 整体看板外层包 `DndContext`（`PointerSensor` + `handleCardDragEnd` onDragEnd 处理器）
+  - 每个列内的卡片列表外层包 `SortableContext`（`verticalListSortingStrategy` 垂直排序策略）
+  - `handleCardDragEnd` 逻辑分两种情况：
+    - **同列内拖拽**：通过 `computeTaskReorderItems` 计算新 `sort_order` 序列，调 `useReorderTasks` 持久化（复用列表视图已有的排序逻辑）
+    - **跨列拖拽**：调 `onMoveStatus(taskId, newStatus)` 改变任务状态（保留 v2.6.21 起的跨列移动功能）
+- **行为统一**：看板与列表视图现在使用同一套 `@dnd-kit` 拖拽机制，行为一致（hover 手柄显示 + distance=5 避免误触）
+- **测试**：
+  - [`KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx) 14 项测试更新：移除 `isDragging` / `onDragStart` / `onDragEnd` props；测试 10/11 改为验证 `cursor-grab` class 是否根据 `draggable` prop 正确添加
+  - [`KanbanView.test.tsx`](../src/components/features/tasks/__tests__/KanbanView.test.tsx) 22 项测试更新：原 HTML5 `dragStart` / `drop` 事件测试改为结构性断言（验证 `cursor-grab` class），jsdom 无法模拟 @dnd-kit 的 PointerSensor 真实拖拽流程
+
+### Verified（验证）
+
+- `pnpm tsc -b`：0 错误 0 警告
+- `pnpm test:run`：1315/1315 通过（含 KanbanCard 14 项 + KanbanView 22 项）
+- `pnpm build`：Vite 生产构建成功
+- `cargo check`：Rust 编译通过（本次无后端改动）
+
+---
+
 ## [2.20.0] - 2026-07-26
 
 ### Added（标签 + 任务拖拽排序 + 移除一级标签「+」按钮）

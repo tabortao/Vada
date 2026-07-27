@@ -38,6 +38,16 @@ import {
   STANDARD_STATUS_FALLBACK,
   type TaskStatusLite,
 } from "@/lib/taskStatusOrder";
+import { useReorderTasks } from "@/hooks/useTasks";
+import { computeTaskReorderItems } from "@/lib/taskReorder";
+import {
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 
 interface Props {
   tasks: Task[];
@@ -190,10 +200,13 @@ export function KanbanView({
   filterStatus,
   hideCompleted = false,
 }: Props) {
-  // 当前拖拽中的任务 id（用于高亮可放置列）
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  // 当前拖拽悬停的列 key（用于高亮）
-  const [dragOverCol, setDragOverCol] = useState<string | null>(null);
+  // v2.21.0：@dnd-kit 卡片拖拽传感器（替换 HTML5 原生拖拽）
+  // - PointerSensor distance=5 避免误触点击
+  // - 卡片同列内排序 + 跨列移动 status
+  const reorderTasks = useReorderTasks();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
   // v2.6.21：列折叠状态（按 status value 持久化）
   const [collapsedCols, setCollapsedCols] = useState<Set<string>>(
     () => readCollapsed(STORAGE_KEY_COLLAPSED),
@@ -336,54 +349,84 @@ export function KanbanView({
   // projectId → Project 映射（O(1) 查询；T-1059）
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
-  // 筛选单列时宽度自适应
-  const isFiltered = !!filterStatus;
+  // v2.21.0：@dnd-kit 卡片拖拽 onDragEnd 处理
+  // - 同列内拖拽 → sort_order 重排（computeTaskReorderItems + useReorderTasks）
+  // - 跨列拖拽 → 改变 status（onMoveStatus 回调）
+  const handleCardDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const activeId = String(active.id);
+    const overId = String(over.id);
+
+    // 找到 active 和 over 所在的列（status value）
+    let activeColValue: string | null = null;
+    let overColValue: string | null = null;
+    for (const col of visibleColumns) {
+      const colTasks = buckets[col.value] ?? [];
+      if (colTasks.some((t) => t.id === activeId)) activeColValue = col.value;
+      if (colTasks.some((t) => t.id === overId)) overColValue = col.value;
+    }
+    if (!activeColValue || !overColValue) return;
+
+    if (activeColValue === overColValue) {
+      // 同列内排序：计算 sort_order 重排序列
+      const colTasks = buckets[activeColValue] ?? [];
+      const oldIndex = colTasks.findIndex((t) => t.id === activeId);
+      const newIndex = colTasks.findIndex((t) => t.id === overId);
+      if (oldIndex < 0 || newIndex < 0) return;
+      const items = computeTaskReorderItems(oldIndex, newIndex, colTasks);
+      reorderTasks.mutate(items);
+    } else {
+      // 跨列移动：改变 status
+      onMoveStatus?.(activeId, overColValue);
+    }
+  };
+
   return (
-    <div
-      ref={containerRef}
-      data-testid="kanban-view"
-      // v2.6.22 T-1073：flex-wrap 让自定义列在第 5 列后换行（避免横向滚动到屏幕外）；
-      // 最后一个列 mr-4 给"已完成"与项目边界留呼吸空间
-      className={cn(
-        "flex flex-wrap items-start gap-3 pb-2",
-      )}
-    >
-      {visibleColumns.map((col, idx) => {
-        const isLast = idx === visibleColumns.length - 1;
-        return (
-          <KanbanColumn
-            key={col.value}
-            column={col}
-            tasks={buckets[col.value] ?? []}
-            projects={projects}
-            projectMap={projectMap}
-            onComplete={onComplete}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onMove={onMove}
-            onOpenDetail={onOpenDetail}
-            onMoveStatus={onMoveStatus}
-            draggingId={draggingId}
-            setDraggingId={setDraggingId}
-            isDragOver={dragOverCol === col.value}
-            setDragOverCol={setDragOverCol}
-            isCollapsed={collapsedCols.has(col.value)}
-            // v2.6.22 T-1073：用函数式更新 + 捕获列 value，修复"点击短期其他列跟着折叠"bug
-            onToggleCollapse={() => {
-              setCollapsedCols((s) => toggleKey(s, col.value));
-            }}
-            // v2.6.22 T-1073：列头拖动重排
-            dragColValue={dragColValue}
-            setDragColValue={setDragColValue}
-            dragOverColValue={dragOverColValue}
-            setDragOverColValue={setDragOverColValue}
-            onColumnDrop={handleColumnDrop}
-            // v2.6.22 T-1073：最后一列右侧额外留空（与项目边界呼吸空间）
-            isLast={isLast}
-          />
-        );
-      })}
-    </div>
+    <DndContext sensors={sensors} onDragEnd={handleCardDragEnd}>
+      <div
+        ref={containerRef}
+        data-testid="kanban-view"
+        // v2.6.22 T-1073：flex-wrap 让自定义列在第 5 列后换行（避免横向滚动到屏幕外）；
+        // 最后一个列 mr-4 给"已完成"与项目边界留呼吸空间
+        className={cn(
+          "flex flex-wrap items-start gap-3 pb-2",
+        )}
+      >
+        {visibleColumns.map((col, idx) => {
+          const isLast = idx === visibleColumns.length - 1;
+          return (
+            <KanbanColumn
+              key={col.value}
+              column={col}
+              tasks={buckets[col.value] ?? []}
+              projects={projects}
+              projectMap={projectMap}
+              onComplete={onComplete}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onMove={onMove}
+              onOpenDetail={onOpenDetail}
+              onMoveStatus={onMoveStatus}
+              isCollapsed={collapsedCols.has(col.value)}
+              // v2.6.22 T-1073：用函数式更新 + 捕获列 value，修复"点击短期其他列跟着折叠"bug
+              onToggleCollapse={() => {
+                setCollapsedCols((s) => toggleKey(s, col.value));
+              }}
+              // v2.6.22 T-1073：列头拖动重排
+              dragColValue={dragColValue}
+              setDragColValue={setDragColValue}
+              dragOverColValue={dragOverColValue}
+              setDragOverColValue={setDragOverColValue}
+              onColumnDrop={handleColumnDrop}
+              // v2.6.22 T-1073：最后一列右侧额外留空（与项目边界呼吸空间）
+              isLast={isLast}
+            />
+          );
+        })}
+      </div>
+    </DndContext>
   );
 }
 
@@ -398,10 +441,6 @@ interface ColumnProps {
   onMove?: (taskId: string, projectId: string | null) => void;
   onOpenDetail?: (taskId: string) => void;
   onMoveStatus?: (taskId: string, status: string) => void;
-  draggingId: string | null;
-  setDraggingId: (id: string | null) => void;
-  isDragOver: boolean;
-  setDragOverCol: (col: string | null) => void;
   /** v2.6.21 T-1072：是否折叠 */
   isCollapsed: boolean;
   /** v2.6.21 T-1072：切换折叠 */
@@ -427,10 +466,6 @@ function KanbanColumn({
   onMove,
   onOpenDetail,
   onMoveStatus,
-  draggingId,
-  setDraggingId,
-  isDragOver,
-  setDragOverCol,
   isCollapsed,
   onToggleCollapse,
   dragColValue,
@@ -445,24 +480,6 @@ function KanbanColumn({
   return (
     <div
       data-testid={`kanban-col-${column.value}`}
-      onDragOver={(e) => {
-        if (!onMoveStatus) return;
-        e.preventDefault();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-        setDragOverCol(column.value);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragOverCol(null);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragOverCol(null);
-        const tid = e.dataTransfer?.getData("text/plain") ?? "";
-        if (tid && onMoveStatus) {
-          onMoveStatus(tid, column.value);
-        }
-        setDraggingId(null);
-      }}
       style={{
         borderColor: withAlpha(column.color, 0.3),
         background: withAlpha(column.color, 0.08),
@@ -474,7 +491,6 @@ function KanbanColumn({
       }}
       className={cn(
         "flex flex-col rounded-lg border transition-all",
-        isDragOver && "ring-2 ring-offset-1 ring-offset-background",
       )}
     >
       {/* v2.6.21 T-1072：可点击头部（折叠/展开整个列） */}
@@ -566,23 +582,26 @@ function KanbanColumn({
               暂无
             </div>
           ) : (
-            tasks.map((t) => (
-              <KanbanCard
-                key={t.id}
-                task={t}
-                projectMap={projectMap}
-                columnColor={column.color}
-                onComplete={onComplete}
-                onEdit={onEdit}
-                onDelete={onDelete}
-                onMove={onMove}
-                onOpenDetail={onOpenDetail}
-                draggable={!!onMoveStatus}
-                isDragging={draggingId === t.id}
-                onDragStart={() => setDraggingId(t.id)}
-                onDragEnd={() => setDraggingId(null)}
-              />
-            ))
+            // v2.21.0：@dnd-kit SortableContext 包裹同列卡片，支持同列内拖拽排序
+            <SortableContext
+              items={tasks.map((t) => t.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              {tasks.map((t) => (
+                <KanbanCard
+                  key={t.id}
+                  task={t}
+                  projectMap={projectMap}
+                  columnColor={column.color}
+                  onComplete={onComplete}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onMove={onMove}
+                  onOpenDetail={onOpenDetail}
+                  draggable={!!onMoveStatus}
+                />
+              ))}
+            </SortableContext>
           )}
         </div>
       )}
@@ -601,9 +620,6 @@ interface CardProps {
   onMove?: (taskId: string, projectId: string | null) => void;
   onOpenDetail?: (taskId: string) => void;
   draggable: boolean;
-  isDragging: boolean;
-  onDragStart: () => void;
-  onDragEnd: () => void;
 }
 
 /**

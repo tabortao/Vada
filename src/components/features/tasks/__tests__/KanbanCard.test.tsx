@@ -15,9 +15,9 @@
  * 7. 点击「标签 ▸ 标签名」→ useUpdateTask 调 tag_ids 切换
  * 8. done / cancelled 卡片不显示「开始专注」子菜单
  *
- * 拖拽：
- * 9. draggable=true 时支持拖拽
- * 10. onDragStart / onDragEnd 触发
+ * 拖拽（v2.21.0 起改用 @dnd-kit/useSortable，不再用 HTML5 draggable 属性）：
+ * 9. draggable=true 时卡片显示 cursor-grab class
+ * 10. draggable=false 时卡片不显示 cursor-grab class
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -191,9 +191,6 @@ describe("KanbanCard - 基础渲染", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -215,9 +212,6 @@ describe("KanbanCard - 基础渲染", () => {
         onComplete={onComplete}
         onOpenDetail={onOpenDetail}
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -240,9 +234,6 @@ describe("KanbanCard - 基础渲染", () => {
         columnColor="#5B5BD6"
         onOpenDetail={onOpenDetail}
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -265,9 +256,6 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -292,9 +280,6 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -330,9 +315,6 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -367,9 +349,6 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -400,9 +379,6 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -422,9 +398,6 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -438,51 +411,40 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
   });
 });
 
-describe("KanbanCard - 拖拽", () => {
-  it("10. draggable=true 时设置 draggable 属性 + 拖动事件触发", () => {
-    const onDragStart = vi.fn();
-    const onDragEnd = vi.fn();
+describe("KanbanCard - 拖拽（v2.21.0 @dnd-kit）", () => {
+  // v2.21.0：拖拽改用 @dnd-kit/useSortable，不再用 HTML5 draggable 属性
+  // - useSortable hook 在没有 DndContext 父级时仍能渲染（仅 console.warn）
+  // - 这里只验证 cursor-grab class 是否根据 draggable prop 正确添加
+  // - 真实拖拽行为由 KanbanView.test.tsx 的 DndContext 集成测试覆盖
+
+  it("10. draggable=true 时卡片显示 cursor-grab class", () => {
     render(
       <KanbanCard
         task={baseTask}
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={true}
-        isDragging={false}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
       />,
       { wrapper: wrap() },
     );
 
     const card = screen.getByTestId("kanban-card-t1");
-    expect(card).toHaveAttribute("draggable", "true");
-
-    fireEvent.dragStart(card, {
-      dataTransfer: { setData: vi.fn(), effectAllowed: "move" },
-    });
-    expect(onDragStart).toHaveBeenCalledTimes(1);
-
-    fireEvent.dragEnd(card);
-    expect(onDragEnd).toHaveBeenCalledTimes(1);
+    expect(card.className).toMatch(/cursor-grab/);
   });
 
-  it("11. draggable=false 时不设置 draggable 属性", () => {
+  it("11. draggable=false 时卡片不显示 cursor-grab class", () => {
     render(
       <KanbanCard
         task={baseTask}
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
 
     const card = screen.getByTestId("kanban-card-t1");
-    expect(card).not.toHaveAttribute("draggable", "true");
+    expect(card.className).not.toMatch(/cursor-grab/);
   });
 });
 
@@ -503,9 +465,6 @@ describe("KanbanCard - v2.15.0 T-3062 闹钟图标", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -529,9 +488,6 @@ describe("KanbanCard - v2.15.0 T-3062 闹钟图标", () => {
         projectMap={projectMap}
         columnColor="#5B5BD6"
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );
@@ -562,9 +518,6 @@ describe("KanbanCard - v2.15.0 T-3062 闹钟图标", () => {
         columnColor="#5B5BD6"
         onOpenDetail={onOpenDetail}
         draggable={false}
-        isDragging={false}
-        onDragStart={vi.fn()}
-        onDragEnd={vi.fn()}
       />,
       { wrapper: wrap() },
     );

@@ -13,9 +13,14 @@
  *   - 「优先级」/「标签」→ useUpdateTask 立即更新
  *   - 「开始专注」→ useTaskActions.startFocus 复用 FocusLauncher 流程
  *
+ * v2.21.0：拖拽改用 @dnd-kit/useSortable（替换 HTML5 原生拖拽）
+ * - 整卡可拖（listeners 挂在根 div），PointerSensor distance=5 避免误触点击
+ * - 同列内拖拽 → sort_order 重排（由 KanbanView 的 DndContext onDragEnd 处理）
+ * - 跨列拖拽 → 改变 status（由 KanbanView 的 DndContext onDragEnd 处理）
+ * - isDragging 由 useSortable 提供（不再由 props 传入）
+ *
  * 设计：
  * - 与 TaskItem 行为对齐：右键菜单 + 4 个新功能子菜单
- * - 拖动支持：保留 v2.6.22 的卡片拖动（draggable / onDragStart / onDragEnd）
  * - 完成按钮：内联 Check 图标（v2.6.21）；completed / cancelled 状态时不显示
  */
 import { useState, useCallback } from "react";
@@ -36,6 +41,8 @@ import { useTaskStatuses } from "@/hooks/useTaskStatuses";
 import { INBOX_COLOR, resolveProjectColor } from "@/lib/projectColors";
 import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
 import { useNavigate } from "react-router-dom";
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 
 interface KanbanCardProps {
   task: Task;
@@ -48,9 +55,6 @@ interface KanbanCardProps {
   onOpenDetail?: (taskId: string) => void;
   /** 是否可拖拽（onMoveStatus 存在时为 true） */
   draggable: boolean;
-  isDragging: boolean;
-  onDragStart: () => void;
-  onDragEnd: () => void;
 }
 
 /**
@@ -66,9 +70,6 @@ export function KanbanCard({
   onMove,
   onOpenDetail,
   draggable,
-  isDragging,
-  onDragStart,
-  onDragEnd,
 }: KanbanCardProps) {
   // v2.6.21：状态 kind 判定
   const statusMap = useTaskStatuses();
@@ -105,6 +106,19 @@ export function KanbanCard({
   // v2.15.0 T-3062：查询任务提醒（用于显示闹钟图标）
   const { data: reminder } = useReminder(task.id);
 
+  // v2.21.0：@dnd-kit 拖拽排序（替换 HTML5 原生拖拽）
+  // - disabled 控制是否可拖（draggable=false 时禁用，但 hook 仍需顶层调用）
+  // - DndContext + SortableContext 由 KanbanView 包裹
+  // - 整卡可拖：listeners 挂在根 div（PointerSensor distance=5 避免误触点击）
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging: isSortableDragging,
+  } = useSortable({ id: task.id, disabled: !draggable });
+
   /** v2.14.0 T-3051：设置优先级 */
   const handleSetPriority = useCallback(
     (priority: number) => {
@@ -136,21 +150,21 @@ export function KanbanCard({
 
   return (
     <div
+      ref={setNodeRef}
       data-testid={`kanban-card-${task.id}`}
       data-task-id={task.id}
-      draggable={draggable}
-      onDragStart={(e) => {
-        if (e.dataTransfer) {
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/plain", task.id);
-        }
-        onDragStart();
-      }}
-      onDragEnd={onDragEnd}
       className={cn(
-        "group relative cursor-pointer overflow-hidden rounded-md border border-border bg-card p-2 pl-3 shadow-sm transition-colors hover:bg-secondary",
-        isDragging && "opacity-40",
+        "group relative overflow-hidden rounded-md border border-border bg-card p-2 pl-3 shadow-sm transition-colors hover:bg-secondary",
+        // v2.21.0：cursor-grab 仅在 draggable=true 时显示（onMoveStatus 未传时不可拖拽）
+        draggable && "cursor-grab active:cursor-grabbing",
+        isSortableDragging && "opacity-40",
       )}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }}
+      {...attributes}
+      {...listeners}
     >
       <TaskContextMenu
         task={task}

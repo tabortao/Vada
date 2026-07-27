@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-26（v2.20.0 移除一级标签「+」按钮 + 标签拖拽排序 + 任务拖拽排序；详见 D-136 / D-137 / D-138）
+> 上次更新：2026-07-26（v2.21.0 侧边栏标签对齐 + 任务台列表间距 + 看板拖拽排序；详见 D-139 / D-140 / D-141）
 
 ---
 
@@ -798,6 +798,49 @@ src-tauri/src/
   - `SortKey` 默认值由 `"due_date"` 改为 `"manual"`（学习滴答清单）
   - 置顶任务改由前端 `sortTasks` 在非 manual 模式下处理（后端不再 `is_favorite DESC`）
   - CLI `TaskUpdate` 同步新增 `sort_order: Option<i32>` 字段
+
+### D-139：侧边栏标签颜色圆点 + 任务数分列竖向对齐（v2.21.0 / T-3079）
+
+- **日期**：2026-07-26
+- **场景**：用户原话「侧边栏标签任务数竖向靠最右侧对齐，标签颜色为紧挨着的一列对齐，从竖向看，标签任务数是一列，标签颜色是一列，这些更美观」
+- **决策**：
+  - 把原先紧贴在一起的「颜色圆点 + 任务数」拆分为两个**固定宽度的列**：
+    - 颜色圆点列：`w-3 flex-shrink-0 items-center justify-center`（固定 12px 宽，居中显示 10px 圆点）
+    - 任务数列：`w-7 flex-shrink-0 items-center justify-end`（固定 28px 宽，右对齐显示数字徽章）
+  - 数字徽章添加 `tabular-nums`（等宽数字），位数不同也对齐
+  - 布局保持 `ml-auto` 推到行尾 + hover 菜单在颜色/数量右侧
+- **备选方案（未选）**：
+  - 用 CSS Grid 对齐 — 缺点：与现有 flex 布局不一致，改动范围大
+  - 用 `text-right` 自然对齐 — 缺点：数字位数不同时圆点位置会漂移
+- **影响**：纯视觉调整，无行为变化；所有标签行的颜色圆点和任务数都形成竖向一列
+
+### D-140：任务台列表拖拽手柄与复选框间距收紧（v2.21.0 / T-3079）
+
+- **日期**：2026-07-26
+- **场景**：用户原话「任务拖拽图标与复选框之间距离太远。任务复选框需要更靠近左侧一些」
+- **决策**：
+  - 任务行容器 `gap-3` → `gap-2`（间距从 12px 缩至 8px）
+  - 拖拽手柄宽度 `w-4` → `w-3`（手柄列从 16px 缩至 12px）
+- **影响**：复选框整体向左移动约 8px，更贴近窗口左侧，与滴答清单等竞品的紧凑度一致
+
+### D-141：看板页面任务拖拽排序 — @dnd-kit 统一机制（v2.21.0 / T-3079）
+
+- **日期**：2026-07-26
+- **场景**：用户原话「看板页面，任务也需要支持拖拽排序」
+- **决策**：
+  - **KanbanCard**：移除 HTML5 原生拖拽（`draggable` / `onDragStart` / `onDragEnd` props），改用 `@dnd-kit/sortable` 的 `useSortable({ id, disabled: !draggable })` hook
+  - **KanbanView**：整体看板外层包 `DndContext`（PointerSensor + `handleCardDragEnd`）；每个列内卡片列表外层包 `SortableContext`（`verticalListSortingStrategy`）
+  - **拖拽逻辑分两种情况**：
+    - **同列内拖拽**：调 `computeTaskReorderItems` + `useReorderTasks` 持久化 `sort_order`（复用列表视图已有的排序逻辑）
+    - **跨列拖拽**：调 `onMoveStatus(taskId, newStatus)` 改变任务状态（保留 v2.6.21 起的跨列移动功能）
+  - **`cursor-grab` class 改为条件性添加**：仅 `draggable=true` 时显示，避免 `onMoveStatus` 未传时仍显示拖拽光标的回归问题（v2.21.0 前的 bug）
+- **备选方案（未选）**：
+  - 保留 HTML5 拖拽 + 单独加同列排序逻辑 — 缺点：两套机制不统一，维护成本高
+  - 用 react-beautiful-dnd — 缺点：库已停止维护，不推荐新项目使用
+- **影响**：
+  - 看板与列表视图现在使用同一套 `@dnd-kit` 拖拽机制，行为一致
+  - `KanbanCard` 移除 `isDragging` / `onDragStart` / `onDragEnd` props 是 breaking change，但仅 KanbanView 内部使用，无外部调用方
+  - 测试同步更新：HTML5 `dragStart` / `drop` 事件测试改为结构性断言（jsdom 无法模拟 @dnd-kit 的 PointerSensor 真实拖拽流程）
 
 ---
 

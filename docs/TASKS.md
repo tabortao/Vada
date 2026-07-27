@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-26（v2.20.0 移除一级标签「+」按钮 + 标签拖拽排序 + 任务拖拽排序）
+> 上次更新：2026-07-26（v2.21.0 侧边栏标签对齐 + 任务台列表间距 + 看板拖拽排序）
 
 ---
 
@@ -5290,6 +5290,59 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - `SortKey` 默认值由 `"due_date"` 改为 `"manual"`，但 manual 排序对旧数据（sort_order=0）保持稳定
 - 后端 `list` 排序由 `is_favorite DESC` 改为 `sort_order ASC`，置顶任务不再优先（前端 sortTasks 在非 manual 模式下处理置顶）
 - 标签「+」按钮移除是 UI 减法，菜单「添加子标签」项保留等价功能
+
+---
+
+### 阶段 40：侧边栏标签对齐 + 任务台列表间距 + 看板拖拽排序（v2.21.0 / T-3079）
+
+> **用户需求**：
+> 1. 侧边栏标签任务数竖向靠最右侧对齐，标签颜色为紧挨着的一列对齐，从竖向看，标签任务数是一列，标签颜色是一列，这些更美观。
+> 2. 任务台列表页面，任务拖拽图标与复选框之间距离太远。任务复选框需要更靠近左侧一些。
+> 3. 看板页面，任务也需要支持拖拽排序。
+
+#### T-3079.1：侧边栏标签颜色圆点 + 任务数分列竖向对齐
+
+- [x] **T-3079.1a**（UI）：[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 把「颜色圆点 + 任务数」拆分为两个固定宽度的列（`w-3` 颜色列 + `w-7` 任务数列），数字徽章加 `tabular-nums` 等宽对齐
+- [x] **T-3079.1b**（兼容）：布局保持 `ml-auto` 推到行尾 + hover 菜单在颜色/数量右侧
+
+#### T-3079.2：任务台列表拖拽手柄与复选框间距收紧
+
+- [x] **T-3079.2a**（UI）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) 任务行容器 `gap-3` → `gap-2`（12px → 8px）
+- [x] **T-3079.2b**（UI）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) 拖拽手柄宽度 `w-4` → `w-3`（16px → 12px）
+
+#### T-3079.3：看板页面任务拖拽排序（@dnd-kit）
+
+- [x] **T-3079.3a**（组件迁移）：[`KanbanCard.tsx`](../src/components/features/tasks/KanbanCard.tsx) 移除 HTML5 原生拖拽（`draggable` / `onDragStart` / `onDragEnd` props），改用 `useSortable({ id, disabled: !draggable })` hook；`cursor-grab` class 改为条件性添加（仅 `draggable=true` 时显示）
+- [x] **T-3079.3b**（容器包装）：[`KanbanView.tsx`](../src/components/features/tasks/KanbanView.tsx) 整体看板外层包 `DndContext`（PointerSensor + handleCardDragEnd）；每个列内卡片列表外层包 `SortableContext`（verticalListSortingStrategy）
+- [x] **T-3079.3c**（拖拽逻辑）：[`KanbanView.tsx`](../src/components/features/tasks/KanbanView.tsx) `handleCardDragEnd` 分两种情况：同列内拖拽调 `useReorderTasks` 持久化 sort_order；跨列拖拽调 `onMoveStatus(taskId, newStatus)` 改变状态
+- [x] **T-3079.3d**（类型修复）：[`KanbanView.tsx`](../src/components/features/tasks/KanbanView.tsx) 补充 `TaskStatusOption` 类型导入
+
+#### T-3079.4：测试同步更新
+
+- [x] **T-3079.4a**（KanbanCard 测试）：[`KanbanCard.test.tsx`](../src/components/features/tasks/__tests__/KanbanCard.test.tsx) 移除 `isDragging` / `onDragStart` / `onDragEnd` props；测试 10/11 改为验证 `cursor-grab` class
+- [x] **T-3079.4b**（KanbanView 测试）：[`KanbanView.test.tsx`](../src/components/features/tasks/__tests__/KanbanView.test.tsx) 原 HTML5 `dragStart` / `drop` 事件测试改为结构性断言（验证 `cursor-grab` class）
+
+#### T-3079.5：文档同步
+
+- [x] **T-3079.5a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.20.0 → 2.21.0`
+- [x] **T-3079.5b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.21.0]` 段
+- [x] **T-3079.5c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 40」（本段）
+- [x] **T-3079.5d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-139 / D-140 / D-141
+
+#### 总验证
+
+- [x] **T-3079.x**：
+  - `pnpm tsc -b`：✅ 0 error 0 warning
+  - `pnpm test:run`：✅ 1315/1315 通过（含 KanbanCard 14 项 + KanbanView 22 项）
+  - `pnpm build`：✅ 6.54s
+  - `cargo check`：✅ 通过（本次无后端改动）
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本，纯 UI 优化 + 看板拖拽功能增强）
+- 看板拖拽行为与列表视图统一为 @dnd-kit 机制，跨列改状态功能保留（v2.6.21 起）
+- `KanbanCard` 移除 `isDragging` / `onDragStart` / `onDragEnd` props 是 breaking change，但仅 KanbanView 内部使用，无外部调用方
+- `cursor-grab` class 改为条件性添加修复了 v2.21.0 前的回归问题（onMoveStatus 未传时仍显示拖拽光标）
 
 ---
 

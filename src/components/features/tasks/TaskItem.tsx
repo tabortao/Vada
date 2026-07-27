@@ -193,7 +193,7 @@ export function TaskItem({
         <div
           ref={draggable ? setNodeRef : undefined}
           className={cn(
-            "group flex cursor-pointer items-center gap-3 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
+            "group flex cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
             dimmed && "opacity-70",
             isDragging && "opacity-50",
           )}
@@ -222,7 +222,7 @@ export function TaskItem({
               type="button"
               {...attributes}
               {...listeners}
-              className="flex h-8 w-4 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground/40 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 active:cursor-grabbing"
+              className="flex h-8 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground/40 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 active:cursor-grabbing"
               data-testid={`task-drag-handle-${task.id}`}
               aria-label="拖拽排序"
               onClick={(e) => e.stopPropagation()}

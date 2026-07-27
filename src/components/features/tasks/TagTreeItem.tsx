@@ -244,32 +244,39 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0, draggable = f
           <Pin className="h-3 w-3 flex-shrink-0 text-amber-500" aria-label="置顶" />
         )}
 
-        {/* v2.19.0：颜色圆点 + 任务数组合，ml-auto 推到行尾
-            - 未 hover：[chevron][emoji][name][pin] ............ [color-dot][count]
-            - hover：[chevron][emoji][name][pin] ............ [color-dot][count] [+][⋯]
-            操作区在颜色/数量右侧，避免 hover 时把颜色/数量挤到中间 */}
-        <div className="ml-auto flex items-center gap-1">
-          {/* 标签颜色圆点 */}
+        {/* v2.21.0：颜色圆点 + 任务数分离为两个固定宽度的列，竖向对齐
+            - 颜色圆点列（w-3 固定宽度，居中）→ 所有行竖向形成一列
+            - 任务数列（w-7 固定宽度，右对齐）→ 所有行竖向形成一列
+            - ml-auto 推到行尾，hover 操作区在它们右侧
+            - 布局：[name][pin] ... [color-col][count-col] [hover:menu] */}
+        {/* 标签颜色圆点 — 固定宽度列（紧挨任务数左侧） */}
+        <span
+          className="ml-auto flex h-2.5 w-3 flex-shrink-0 items-center justify-center"
+          aria-hidden
+        >
           <span
-            className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
+            className="h-2.5 w-2.5 rounded-full"
             style={{ backgroundColor: node.color }}
-            aria-hidden
             data-testid={`tag-tree-color-${node.id}`}
           />
-          {/* 任务数徽标（仅 >0 时显示，避免冗余）
-              v2.18.2：一级标签显示的是聚合值（自身 + 所有子标签总和）
-              始终显示（非 hover），便于一眼看清各标签任务量 */}
+        </span>
+        {/* 任务数徽标 — 固定宽度列（右对齐，形成竖向一列）
+            v2.18.2：一级标签显示的是聚合值（自身 + 所有子标签总和）
+            v2.21.0：容器固定 w-7 右对齐，数字位数不同也对齐 */}
+        <span
+          className="flex h-4 w-7 flex-shrink-0 items-center justify-end"
+          onClick={(e) => e.stopPropagation()}
+        >
           {node.task_count != null && node.task_count > 0 && (
             <span
-              className="flex-shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-medium text-primary"
+              className="rounded-full bg-primary/15 px-1.5 text-[10px] font-medium tabular-nums text-primary"
               data-testid={`tag-tree-task-count-${node.id}`}
               title={`${node.task_count} 个未完成任务`}
-              onClick={(e) => e.stopPropagation()}
             >
               {node.task_count}
             </span>
           )}
-        </div>
+        </span>
 
         {/* 右侧操作区（hover 显示；位于颜色/数量右侧，无 ml-auto）
             v2.20.0：移除独立的 + 按钮（与菜单「添加子标签」项重复），仅保留 ⋯ 菜单 */}
