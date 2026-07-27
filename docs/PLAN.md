@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-26（v2.21.0 侧边栏标签对齐 + 任务台列表间距 + 看板拖拽排序；详见 D-139 / D-140 / D-141）
+> 上次更新：2026-07-27（v2.22.0 标签任务数与菜单重合 + 任务台列表间距进一步收紧；详见 D-142 / D-143）
 
 ---
 
@@ -841,6 +841,41 @@ src-tauri/src/
   - 看板与列表视图现在使用同一套 `@dnd-kit` 拖拽机制，行为一致
   - `KanbanCard` 移除 `isDragging` / `onDragStart` / `onDragEnd` props 是 breaking change，但仅 KanbanView 内部使用，无外部调用方
   - 测试同步更新：HTML5 `dragStart` / `drop` 事件测试改为结构性断言（jsdom 无法模拟 @dnd-kit 的 PointerSensor 真实拖拽流程）
+
+### D-142：侧边栏标签任务数与菜单重合 — relative + absolute 切换显示（v2.22.0 / T-3080）
+
+- **日期**：2026-07-27
+- **场景**：用户原话「任务数需要与标签菜单重合，默认显示任务数，鼠标指过去后显示三个点的菜单」
+- **决策**：
+  - 把原先「任务数列 + 菜单列」两个独立列改为**重合在同一位置**：
+    - 任务数和 ⋯ 菜单放在同一个 `relative w-7` 容器内，两者都 `absolute right-0` 右对齐
+    - **默认状态**：任务数 `opacity-100`，菜单 `opacity-0 + pointer-events-none`
+    - **hover tag-tree-item**：任务数 `opacity-0 + pointer-events-none`，菜单 `opacity-100 + pointer-events-auto`
+    - **菜单打开状态**：用 `menuOpen` useState 控制，即使鼠标离开 tag-tree-item 也保持菜单显示
+  - `menuOpen` state：`DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}`，解决「鼠标移到菜单项时离开 group-hover 区域导致菜单消失」的常见问题
+  - `pointer-events` 切换：隐藏的元素 `pointer-events-none` 避免误触（opacity-0 的元素默认仍可点击）
+  - 颜色圆点列 `w-3` 保持不变（v2.21.0 对齐需求仍有效）
+- **备选方案（未选）**：
+  - 用 CSS Grid 把任务数和菜单放在同一 cell — 缺点：需要 z-index 管理，且 DropdownMenu 弹出位置可能不准
+  - 用条件渲染（hover 时卸载任务数、挂载菜单）— 缺点：DOM 频繁挂载/卸载影响性能，且 DropdownMenu trigger focus 丢失
+- **影响**：
+  - 标签任务数显示行为改变：默认仍显示任务数，hover 时切换为菜单（之前是任务数和菜单并列显示）
+  - 视觉上任务数和菜单共享同一位置，更紧凑
+
+### D-143：任务台列表拖拽手柄与复选框间距进一步收紧 — gap-1 + ml-1 补偿（v2.22.0 / T-3080）
+
+- **日期**：2026-07-27
+- **场景**：用户原话「任务拖拽图标与复选框之间距离还是太大了，要非常接近」（v2.21.0 已从 gap-3 缩到 gap-2，用户仍觉得大）
+- **决策**：
+  - 任务行容器 `gap-2` → `gap-1`（间距从 8px 缩至 4px）
+  - 标题容器添加 `ml-1`（4px 左 margin）补偿 gap 缩小，保持复选框到标题的间距不变
+- **效果**：
+  - 拖拽手柄到复选框距离从 20px（8+4+8）缩至 12px（4+4+4）
+  - 复选框到标题距离保持 8px（4+4）不变
+- **备选方案（未选）**：
+  - 只缩小拖拽手柄到色条的间距（用 negative margin）— 缺点：negative margin 难维护，且影响 dnd-kit transform 计算
+  - 去掉优先级色条 — 缺点：丢失优先级视觉标识
+- **影响**：精确控制只缩小拖拽手柄到复选框的距离，不影响复选框到标题的视觉间距
 
 ---
 

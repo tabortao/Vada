@@ -6,6 +6,45 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.22.0] - 2026-07-27
+
+### Changed（标签任务数与菜单重合 + 任务台列表间距进一步收紧）
+
+> **用户需求**：
+> 1. 任务栏标签任务数需要与标签菜单重合，默认显示任务数，鼠标指过去后显示三个点的菜单。
+> 2. 任务台列表拖拽手柄与复选框间距还是太大了，要非常接近。
+
+#### 1. 侧边栏标签任务数与菜单重合（[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx)）
+
+- **场景**：用户原话「任务数需要与标签菜单重合，默认显示任务数，鼠标指过去后显示三个点的菜单」
+- **变更**：把原先「任务数列 + 菜单列」两个独立列改为**重合在同一位置**（relative 容器 + absolute right-0）：
+  - 任务数和 ⋯ 菜单放在同一个 `relative w-7` 容器内，两者都 `absolute right-0` 右对齐
+  - **默认状态**：任务数 `opacity-100`，菜单 `opacity-0 + pointer-events-none`
+  - **hover tag-tree-item**：任务数 `opacity-0 + pointer-events-none`，菜单 `opacity-100 + pointer-events-auto`
+  - **菜单打开状态**：用 `menuOpen` useState 控制，即使鼠标离开 tag-tree-item 也保持菜单显示（避免 DropdownMenu 关闭）
+- **menuOpen state**：`DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}`，解决「鼠标移到菜单项时离开 group-hover 区域导致菜单消失」的常见问题
+- **pointer-events 切换**：隐藏的元素 `pointer-events-none` 避免误触（opacity-0 的元素默认仍可点击）
+- **颜色圆点列不变**：`w-3` 固定宽度列保持竖向对齐（v2.21.0 对齐需求仍有效）
+- **布局**：`[拖拽手柄][chevron][图标][名称][pin] ... ml-auto [颜色 w-3][任务数/菜单重合 w-7]`
+
+#### 2. 任务台列表拖拽手柄与复选框间距进一步收紧（[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx)）
+
+- **场景**：用户原话「任务拖拽图标与复选框之间距离还是太大了，要非常接近」（v2.21.0 已从 gap-3 缩到 gap-2，用户仍觉得大）
+- **变更**：
+  - 任务行容器 `gap-2` → `gap-1`（间距从 8px 缩至 4px）
+  - 标题容器添加 `ml-1`（4px 左 margin）补偿 gap 缩小，保持复选框到标题的间距不变（仅拖拽手柄到复选框更近）
+- **效果**：拖拽手柄到复选框距离从 20px（8+4+8）缩至 12px（4+4+4），复选框到标题距离保持 8px（4+4）不变
+- **精确控制**：只缩小拖拽手柄到复选框的距离，不影响复选框到标题的视觉间距
+
+### Verified（验证）
+
+- `pnpm tsc -b`：0 错误 0 警告
+- `pnpm test:run`：1315/1315 通过（含 TagTreeItem 11 项 + TaskItem.drag 7 项）
+- `pnpm build`：Vite 生产构建成功（6.42s）
+- `cargo check`：Rust 编译通过（本次无后端改动）
+
+---
+
 ## [2.21.0] - 2026-07-26
 
 ### Changed（侧边栏标签对齐 + 任务台列表间距 + 看板拖拽排序）

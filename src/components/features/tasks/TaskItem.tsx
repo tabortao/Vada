@@ -193,7 +193,8 @@ export function TaskItem({
         <div
           ref={draggable ? setNodeRef : undefined}
           className={cn(
-            "group flex cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
+            // v2.22.0：gap-2 → gap-1，拖拽手柄与复选框更接近（用户原话"非常接近"）
+            "group flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
             dimmed && "opacity-70",
             isDragging && "opacity-50",
           )}
@@ -241,7 +242,8 @@ export function TaskItem({
             <Checkbox checked={isDone} onCheckedChange={onComplete} />
           </div>
 
-          <div className="flex-1 min-w-0">
+          {/* v2.22.0：ml-1 补偿 gap-1 缩小，保持复选框到标题的间距不变（仅拖拽手柄到复选框更近） */}
+          <div className="ml-1 flex-1 min-w-0">
             <div
               className={cn(
                 "truncate text-sm",

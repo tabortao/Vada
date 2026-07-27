@@ -18,6 +18,13 @@
  * - 二级标签的 DndContext 在本组件内部包裹（同父下 children 之间排序）
  * - 仅同层级内排序，不涉及父子关系变更
  *
+ * v2.22.0 任务数与菜单重合（用户原话"任务数需要与标签菜单重合，默认显示任务数，鼠标指过去后显示三个点的菜单"）：
+ * - 任务数和 ⋯ 菜单放在同一个 relative 容器内（w-7 固定宽度列）
+ * - 默认显示任务数，hover tag-tree-item 或菜单打开时切换为菜单
+ * - 用 menuOpen state 控制：DropdownMenu 打开时即使鼠标离开 tag-tree-item 也保持显示
+ * - pointer-events-none/auto 切换避免隐藏元素误触
+ * - 颜色圆点列（w-3）保持不变，竖向对齐不受影响
+ *
  * 菜单项：
  * - 一级：编辑 / 置顶 / 添加子标签 / 删除
  * - 二级：编辑 / 置顶 / 删除
@@ -74,6 +81,10 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0, draggable = f
   const [searchParams, setSearchParams] = useSearchParams();
   const selected = searchParams.get("tag") === node.id;
   const isRoot = depth === 0;
+  // v2.22.0：菜单打开状态 — 用于控制任务数/菜单重合显示
+  // - 默认显示任务数，hover 或菜单打开时切换为菜单
+  // - 菜单打开时即使鼠标离开 tag-tree-item 也保持显示（避免 DropdownMenu 关闭）
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // 折叠状态（仅一级有 children 时）
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
@@ -245,10 +256,10 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0, draggable = f
         )}
 
         {/* v2.21.0：颜色圆点 + 任务数分离为两个固定宽度的列，竖向对齐
+            v2.22.0：任务数与菜单重合 — 默认显示任务数，hover/菜单打开时切换为菜单
             - 颜色圆点列（w-3 固定宽度，居中）→ 所有行竖向形成一列
-            - 任务数列（w-7 固定宽度，右对齐）→ 所有行竖向形成一列
-            - ml-auto 推到行尾，hover 操作区在它们右侧
-            - 布局：[name][pin] ... [color-col][count-col] [hover:menu] */}
+            - 任务数/菜单重合列（w-7 固定宽度，右对齐）→ 任务数和菜单共享同一位置
+            - 布局：[name][pin] ... ml-auto [color-col w-3][count/menu-col w-7] */}
         {/* 标签颜色圆点 — 固定宽度列（紧挨任务数左侧） */}
         <span
           className="ml-auto flex h-2.5 w-3 flex-shrink-0 items-center justify-center"
@@ -260,93 +271,111 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0, draggable = f
             data-testid={`tag-tree-color-${node.id}`}
           />
         </span>
-        {/* 任务数徽标 — 固定宽度列（右对齐，形成竖向一列）
-            v2.18.2：一级标签显示的是聚合值（自身 + 所有子标签总和）
-            v2.21.0：容器固定 w-7 右对齐，数字位数不同也对齐 */}
-        <span
-          className="flex h-4 w-7 flex-shrink-0 items-center justify-end"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {node.task_count != null && node.task_count > 0 && (
-            <span
-              className="rounded-full bg-primary/15 px-1.5 text-[10px] font-medium tabular-nums text-primary"
-              data-testid={`tag-tree-task-count-${node.id}`}
-              title={`${node.task_count} 个未完成任务`}
-            >
-              {node.task_count}
-            </span>
-          )}
-        </span>
+        {/* v2.22.0：任务数 + 菜单重合列 — relative 容器，两者 absolute right-0
+            - 任务数：默认 opacity-100，group-hover/menuOpen 时 opacity-0 + pointer-events-none
+            - 菜单：默认 opacity-0 + pointer-events-none，group-hover/menuOpen 时 opacity-100
+            - menuOpen 状态保证 DropdownMenu 打开时鼠标离开 tag-tree-item 菜单不消失 */}
+        <div className="relative flex h-5 w-7 flex-shrink-0 items-center justify-end">
+          {/* 任务数徽标 — 默认显示，hover/菜单打开时隐藏
+              v2.18.2：一级标签显示的是聚合值（自身 + 所有子标签总和）
+              v2.21.0：容器固定 w-7 右对齐，数字位数不同也对齐 */}
+          <span
+            className={cn(
+              "absolute right-0 flex items-center justify-end transition-opacity duration-150",
+              menuOpen
+                ? "pointer-events-none opacity-0"
+                : "opacity-100 group-hover:pointer-events-none group-hover:opacity-0",
+            )}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {node.task_count != null && node.task_count > 0 && (
+              <span
+                className="rounded-full bg-primary/15 px-1.5 text-[10px] font-medium tabular-nums text-primary"
+                data-testid={`tag-tree-task-count-${node.id}`}
+                title={`${node.task_count} 个未完成任务`}
+              >
+                {node.task_count}
+              </span>
+            )}
+          </span>
 
-        {/* 右侧操作区（hover 显示；位于颜色/数量右侧，无 ml-auto）
-            v2.20.0：移除独立的 + 按钮（与菜单「添加子标签」项重复），仅保留 ⋯ 菜单 */}
-        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-          {/* ⋯ 菜单 */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-5 w-5"
-                onClick={(e) => e.stopPropagation()}
-                title="更多"
-                data-testid={`tag-tree-menu-${node.id}`}
-              >
-                <MoreHorizontal className="h-3 w-3" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" data-testid={`tag-tree-menu-content-${node.id}`}>
-              <DropdownMenuItem
-                onSelect={(e) => {
-                  e.preventDefault();
-                  onEdit?.(node);
-                }}
-                data-testid={`tag-tree-edit-${node.id}`}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                编辑
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={async (e) => {
-                  e.preventDefault();
-                  try {
-                    await setPinned.mutateAsync({ id: node.id, pinned: node.pinned === 0 });
-                    toast.success(node.pinned > 0 ? "已取消置顶" : "已置顶");
-                  } catch (err) {
-                    toast.error(`操作失败：${err}`);
-                  }
-                }}
-                data-testid={`tag-tree-pin-${node.id}`}
-              >
-                <Pin className="h-3.5 w-3.5" />
-                {node.pinned > 0 ? "取消置顶" : "置顶"}
-              </DropdownMenuItem>
-              {isRoot && onAddChild && (
+          {/* ⋯ 菜单 — 默认隐藏，hover/菜单打开时显示
+              v2.20.0：移除独立的 + 按钮（与菜单「添加子标签」项重复），仅保留 ⋯ 菜单
+              v2.22.0：菜单与任务数重合，共享同一位置 */}
+          <div
+            className={cn(
+              "absolute right-0 flex items-center transition-opacity duration-150",
+              menuOpen
+                ? "opacity-100"
+                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100",
+            )}
+          >
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-5 w-5"
+                  onClick={(e) => e.stopPropagation()}
+                  title="更多"
+                  data-testid={`tag-tree-menu-${node.id}`}
+                >
+                  <MoreHorizontal className="h-3 w-3" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" data-testid={`tag-tree-menu-content-${node.id}`}>
                 <DropdownMenuItem
                   onSelect={(e) => {
                     e.preventDefault();
-                    onAddChild(node);
+                    onEdit?.(node);
                   }}
-                  data-testid={`tag-tree-menu-add-child-${node.id}`}
+                  data-testid={`tag-tree-edit-${node.id}`}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  添加子标签
+                  <Pencil className="h-3.5 w-3.5" />
+                  编辑
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={async (e) => {
-                  e.preventDefault();
-                  await handleDelete();
-                }}
-                className="text-destructive focus:text-destructive"
-                data-testid={`tag-tree-delete-${node.id}`}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                删除
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuItem
+                  onSelect={async (e) => {
+                    e.preventDefault();
+                    try {
+                      await setPinned.mutateAsync({ id: node.id, pinned: node.pinned === 0 });
+                      toast.success(node.pinned > 0 ? "已取消置顶" : "已置顶");
+                    } catch (err) {
+                      toast.error(`操作失败：${err}`);
+                    }
+                  }}
+                  data-testid={`tag-tree-pin-${node.id}`}
+                >
+                  <Pin className="h-3.5 w-3.5" />
+                  {node.pinned > 0 ? "取消置顶" : "置顶"}
+                </DropdownMenuItem>
+                {isRoot && onAddChild && (
+                  <DropdownMenuItem
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      onAddChild(node);
+                    }}
+                    data-testid={`tag-tree-menu-add-child-${node.id}`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    添加子标签
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={async (e) => {
+                    e.preventDefault();
+                    await handleDelete();
+                  }}
+                  className="text-destructive focus:text-destructive"
+                  data-testid={`tag-tree-delete-${node.id}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </div>
 

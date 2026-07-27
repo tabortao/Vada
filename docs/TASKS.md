@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-26（v2.21.0 侧边栏标签对齐 + 任务台列表间距 + 看板拖拽排序）
+> 上次更新：2026-07-27（v2.22.0 标签任务数与菜单重合 + 任务台列表间距进一步收紧）
 
 ---
 
@@ -5343,6 +5343,47 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - 看板拖拽行为与列表视图统一为 @dnd-kit 机制，跨列改状态功能保留（v2.6.21 起）
 - `KanbanCard` 移除 `isDragging` / `onDragStart` / `onDragEnd` props 是 breaking change，但仅 KanbanView 内部使用，无外部调用方
 - `cursor-grab` class 改为条件性添加修复了 v2.21.0 前的回归问题（onMoveStatus 未传时仍显示拖拽光标）
+
+---
+
+### 阶段 41：标签任务数与菜单重合 + 任务台列表间距进一步收紧（v2.22.0 / T-3080）
+
+> **用户需求**：
+> 1. 任务栏标签任务数需要与标签菜单重合，默认显示任务数，鼠标指过去后显示三个点的菜单。
+> 2. 任务台列表拖拽手柄与复选框间距还是太大了，要非常接近。
+
+#### T-3080.1：侧边栏标签任务数与菜单重合
+
+- [x] **T-3080.1a**（state）：[`TagTreeItem.tsx`](../src/components/features/tasks/TagTreeItem.tsx) 新增 `menuOpen` useState，控制 DropdownMenu 打开状态
+- [x] **T-3080.1b**（UI）：把任务数列和菜单列合并为 `relative w-7` 重合容器，两者 `absolute right-0`
+- [x] **T-3080.1c**（CSS 切换）：任务数默认 `opacity-100`，hover/menuOpen 时 `opacity-0 + pointer-events-none`；菜单默认 `opacity-0 + pointer-events-none`，hover/menuOpen 时 `opacity-100 + pointer-events-auto`
+- [x] **T-3080.1d**（兼容）：颜色圆点列 `w-3` 保持不变，竖向对齐不受影响
+
+#### T-3080.2：任务台列表拖拽手柄与复选框间距进一步收紧
+
+- [x] **T-3080.2a**（UI）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) 任务行容器 `gap-2` → `gap-1`（8px → 4px）
+- [x] **T-3080.2b**（补偿）：[`TaskItem.tsx`](../src/components/features/tasks/TaskItem.tsx) 标题容器添加 `ml-1`（4px）补偿 gap 缩小，保持复选框到标题间距不变
+
+#### T-3080.3：文档同步
+
+- [x] **T-3080.3a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.21.0 → 2.22.0`
+- [x] **T-3080.3b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.22.0]` 段
+- [x] **T-3080.3c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 41」（本段）
+- [x] **T-3080.3d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-142 / D-143
+
+#### 总验证
+
+- [x] **T-3080.x**：
+  - `pnpm tsc -b`：✅ 0 error 0 warning
+  - `pnpm test:run`：✅ 1315/1315 通过（含 TagTreeItem 11 项 + TaskItem.drag 7 项）
+  - `pnpm build`：✅ 6.42s
+  - `cargo check`：✅ 通过（本次无后端改动）
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本，纯 UI 优化）
+- 标签任务数显示行为改变：默认仍显示任务数，hover 时切换为菜单（之前是任务数和菜单并列显示）
+- 任务台列表间距缩小：仅影响拖拽手柄到复选框的距离，复选框到标题距离保持不变
 
 ---
 
