@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-27（v2.22.0 标签任务数与菜单重合 + 任务台列表间距进一步收紧）
+> 上次更新：2026-07-27（v2.23.0 项目页按完成时间分组 + 筛选图标 + 工作台今日待办复选框）
 
 ---
 
@@ -5384,6 +5384,57 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - **向后兼容**（MINOR 版本，纯 UI 优化）
 - 标签任务数显示行为改变：默认仍显示任务数，hover 时切换为菜单（之前是任务数和菜单并列显示）
 - 任务台列表间距缩小：仅影响拖拽手柄到复选框的距离，复选框到标题距离保持不变
+
+---
+
+### 阶段 42：项目页按完成时间分组 + 筛选图标 + 工作台今日待办复选框（v2.23.0 / T-3081）
+
+> **用户需求**：
+> 1. 任务台-项目页面中，以任务最终完成时间来确定它属于哪一周分类，而不是任务的创建时间。
+> 2. 任务台-筛选下拉菜单中，优先级、仅逾期、仅收藏左侧都需要有对应图标。
+> 3. 工作台-今日待办下方，任务的左侧圆点取消，任务左侧增加复选框，点击可以完成该任务，复选框的颜色与圆点的颜色一致（即任务紧急程度颜色一致）。
+
+#### T-3081.1：项目页面按 completed_at 分组
+
+- [x] **T-3081.1a**（逻辑）：[`groupByWeekProject.ts`](../src/lib/groupByWeekProject.ts) 锚定日期从 `getTaskAnchorDate(t)` 改为 `t.completed_at ?? getTaskAnchorDate(t)`
+- [x] **T-3081.1b**（注释）：更新文件头注释说明 v2.23.0 锚定日期变更
+
+#### T-3081.2：筛选下拉菜单图标
+
+- [x] **T-3081.2a**（导入）：[`FilterSelector.tsx`](../src/components/features/tasks/FilterSelector.tsx) 导入 `AlertCircle`、`Star` 图标和 `PRIORITY_COLORS`
+- [x] **T-3081.2b**（UI）：优先级项（P0/P1/P2/P3）左侧加彩色圆点（`PRIORITY_COLORS[p.value]`）
+- [x] **T-3081.2c**（UI）：仅逾期项左侧加 `AlertCircle` 图标
+- [x] **T-3081.2d**（UI）：仅收藏项左侧加 `Star` 图标
+
+#### T-3081.3：工作台今日待办复选框
+
+- [x] **T-3081.3a**（导入）：[`Dashboard.tsx`](../src/routes/Dashboard.tsx) 导入 `useCompleteTask` hook 和 `Check` 图标
+- [x] **T-3081.3b**（hook）：在 Dashboard 组件内调用 `const completeTask = useCompleteTask()`
+- [x] **T-3081.3c**（UI）：移除圆点 span，改为自定义 button 复选框（`role="checkbox"`），边框颜色 = `PRIORITY_COLORS[t.priority]`
+- [x] **T-3081.3d**（交互）：点击复选框调 `completeTask.mutate({ id, complete: true })`，`stopPropagation` 阻止 Link 跳转
+- [x] **T-3081.3e**（视觉）：hover 时显示淡色勾（`group-hover:opacity-50`）提示可点击
+
+#### T-3081.4：文档同步
+
+- [x] **T-3081.4a**（版本号）：[`tauri.conf.json`](../src-tauri/tauri.conf.json) + [`Cargo.toml`](../src-tauri/Cargo.toml) + [`README.md`](../README.md) → `2.22.0 → 2.23.0`
+- [x] **T-3081.4b**（ChangeLog）：[`docs/ChangeLog.md`](./ChangeLog.md) 新增 `## [2.23.0]` 段
+- [x] **T-3081.4c**（TASKS）：[`docs/TASKS.md`](./TASKS.md) 新增「阶段 42」（本段）
+- [x] **T-3081.4d**（PLAN）：[`docs/PLAN.md`](./PLAN.md) §七 D-144 / D-145 / D-146
+
+#### 总验证
+
+- [x] **T-3081.x**：
+  - `pnpm tsc -b`：✅ 0 error 0 warning
+  - `pnpm test:run`：✅ 1315/1315 通过（含 groupByWeekProject 12 项 + Dashboard 15 项 + FilterSelector 10 项）
+  - `pnpm build`：✅ 6.56s
+  - `cargo check`：✅ 通过（本次无后端改动）
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本，纯 UI/逻辑优化）
+- 项目页面分组行为变化：已完成任务从按 due_date 分组改为按 completed_at 分组（用户明确要求）
+- 筛选菜单新增图标：纯视觉增强，不影响功能
+- 工作台今日待办：圆点改为复选框，新增点击完成任务功能
 
 ---
 

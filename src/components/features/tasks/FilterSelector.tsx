@@ -9,7 +9,7 @@
  *
  * 每组是「互斥单选」：状态/优先级 单选可取消；逾期/收藏 是开关。
  */
-import { Filter } from "lucide-react";
+import { Filter, AlertCircle, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/cn";
 import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { PRIORITY_COLORS } from "@/lib/format";
 import type { TaskExtraFilter } from "@/lib/filter";
 
 interface Props {
@@ -121,6 +122,11 @@ export function FilterSelector({ value, onChange, className }: Props) {
               onChange(next);
             }}
           >
+            {/* v2.23.0：优先级彩色圆点（与任务优先级颜色一致） */}
+            <span
+              className="mr-1.5 h-2 w-2 rounded-full"
+              style={{ background: PRIORITY_COLORS[p.value] }}
+            />
             {p.label}
           </DropdownMenuCheckboxItem>
         ))}
@@ -134,6 +140,8 @@ export function FilterSelector({ value, onChange, className }: Props) {
             onChange(next);
           }}
         >
+          {/* v2.23.0：仅逾期图标 */}
+          <AlertCircle className="mr-1.5 h-3 w-3" />
           仅逾期
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem
@@ -145,6 +153,8 @@ export function FilterSelector({ value, onChange, className }: Props) {
             onChange(next);
           }}
         >
+          {/* v2.23.0：仅收藏图标 */}
+          <Star className="mr-1.5 h-3 w-3" />
           仅收藏
         </DropdownMenuCheckboxItem>
       </DropdownMenuContent>

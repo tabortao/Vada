@@ -8,9 +8,11 @@ import {
   Plus,
   ArrowRight,
   ChevronRight,
+  Check,
 } from "lucide-react";
 
 import { useDashboard } from "@/hooks/useDashboard";
+import { useCompleteTask } from "@/hooks/useTasks";
 import { useReportList, useReportStats } from "@/hooks/useReports";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import { TopBar } from "@/components/layout/TopBar";
@@ -63,6 +65,8 @@ import type { Report } from "@/types/report";
  */
 export function Dashboard() {
   const { data, isLoading } = useDashboard();
+  // v2.23.0：今日待办复选框 — 点击完成任务
+  const completeTask = useCompleteTask();
   // v2.3.0：阶段字典（项目总览显示用）
   const phaseLabels = useTaxonomyStore((s) => s.projectPhases);
   const today = new Date().toLocaleDateString("zh-CN", {
@@ -263,10 +267,30 @@ export function Dashboard() {
                         data-testid={`todo-row-${t.id}`}
                         className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/60"
                       >
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ background: PRIORITY_COLORS[t.priority] }}
-                        />
+                        {/* v2.23.0：复选框替代圆点 — 颜色与优先级一致，点击完成任务
+                            （stopPropagation 阻止触发 Link 跳转） */}
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={false}
+                          data-testid={`todo-checkbox-${t.id}`}
+                          title="标记完成"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            completeTask.mutate({ id: t.id, complete: true });
+                          }}
+                          className="group flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border-2 transition-colors hover:opacity-80"
+                          style={{
+                            borderColor: PRIORITY_COLORS[t.priority],
+                          }}
+                        >
+                          {/* 未完成态为空；hover 时显示淡色勾提示可点击 */}
+                          <Check
+                            className="h-2.5 w-2.5 opacity-0 transition-opacity group-hover:opacity-50"
+                            style={{ color: PRIORITY_COLORS[t.priority] }}
+                          />
+                        </button>
                         <span className="flex-1 truncate text-xs">
                           {t.title}
                         </span>

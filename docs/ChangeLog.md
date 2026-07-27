@@ -6,6 +6,54 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.23.0] - 2026-07-27
+
+### Changed（项目页按完成时间分组 + 筛选图标 + 工作台今日待办复选框）
+
+> **用户需求**：
+> 1. 任务台-项目页面中，以任务最终完成时间来确定它属于哪一周分类，而不是任务的创建时间。
+> 2. 任务台-筛选下拉菜单中，优先级、仅逾期、仅收藏左侧都需要有对应图标。
+> 3. 工作台-今日待办下方，任务的左侧圆点取消，任务左侧增加复选框，点击可以完成该任务，复选框的颜色与圆点的颜色一致（即任务紧急程度颜色一致）。
+
+#### 1. 项目页面按 completed_at 分组（[`groupByWeekProject.ts`](../src/lib/groupByWeekProject.ts)）
+
+- **场景**：用户原话「以任务最终完成时间来确定它属于哪一周分类，而不是任务的创建时间」
+- **变更**：锚定日期从 `due_date ?? started_at ?? created_at` 改为 `completed_at ?? due_date ?? started_at ?? created_at`
+  - 已完成任务按 `completed_at`（最终完成时间）归入对应周 — 回顾项目进展更直观
+  - 未完成任务回退到 `due_date → started_at → created_at`（保持原行为）
+- **影响范围**：仅影响 ProjectView（项目页面）的按周分组，不影响其他视图
+
+#### 2. 筛选下拉菜单图标（[`FilterSelector.tsx`](../src/components/features/tasks/FilterSelector.tsx)）
+
+- **场景**：用户原话「优先级、仅逾期、仅收藏左侧都需要有对应图标」
+- **变更**：
+  - 优先级项（P0/P1/P2/P3）：左侧加彩色圆点，颜色与任务优先级颜色一致（`PRIORITY_COLORS`）
+    - P0 = `#F87171`（红）、P1 = `#F59E0B`（橙）、P2 = `#5B5BD6`（蓝紫）、P3 = `#6B7280`（灰）
+  - 仅逾期：左侧加 `AlertCircle` 图标
+  - 仅收藏：左侧加 `Star` 图标
+- **效果**：筛选项视觉标识更直观，与状态项（已有圆点/emoji）风格统一
+
+#### 3. 工作台今日待办复选框（[`Dashboard.tsx`](../src/routes/Dashboard.tsx)）
+
+- **场景**：用户原话「左侧圆点取消，任务左侧增加复选框，点击可以完成该任务，复选框的颜色与圆点的颜色一致」
+- **变更**：
+  - 移除原圆点 `<span className="h-2 w-2 rounded-full" />`
+  - 改为自定义 button 复选框（`role="checkbox"`）：
+    - 边框颜色 = `PRIORITY_COLORS[t.priority]`（与原圆点颜色一致）
+    - 点击调用 `completeTask.mutate({ id: t.id, complete: true })` 完成任务
+    - `stopPropagation` 阻止触发 Link 跳转（点击复选框不跳转，点击标题仍跳转）
+  - hover 时显示淡色勾（`group-hover:opacity-50`）提示可点击
+- **新增依赖**：导入 `useCompleteTask` hook 和 `Check` 图标
+
+### Verified（验证）
+
+- `pnpm tsc -b`：0 错误 0 警告
+- `pnpm test:run`：1315/1315 通过（含 groupByWeekProject 12 项 + Dashboard 15 项 + FilterSelector 10 项）
+- `pnpm build`：Vite 生产构建成功（6.56s）
+- `cargo check`：Rust 编译通过（本次无后端改动）
+
+---
+
 ## [2.22.0] - 2026-07-27
 
 ### Changed（标签任务数与菜单重合 + 任务台列表间距进一步收紧）

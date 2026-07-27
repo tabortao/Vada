@@ -5,7 +5,10 @@
  * - 年份降序排列（今年在最上面）
  * - 同年内周数降序排列（最近的周在最上面）
  * - 同周内项目按任务数降序 + 项目名升序
- * - 锚定日期 = due_date ?? started_at ?? created_at（与 getTaskAnchorDate 一致）
+ * - 锚定日期 = completed_at ?? due_date ?? started_at ?? created_at
+ *   - v2.23.0：优先使用 completed_at（用户原话"以任务最终完成时间来确定它属于哪一周分类"）
+ *   - 已完成任务按完成时间归入对应周（回顾项目进展更直观）
+ *   - 未完成任务回退到 due_date → started_at → created_at（与 getTaskAnchorDate 一致）
  * - 收件箱任务归入「project_id = null」的特殊"项目"组（id = "_inbox"）
  * - 无锚定日期的任务归入年份 1970（兜底）——v2.6.21 起改为归入"无日期"组并置于所有年份之上
  *   （解决新建任务因无 due_date 而落到 1970 看不见的 bug，T-1072）
@@ -185,7 +188,9 @@ export function groupTasksByWeekProject(
   const noDateTasks: Task[] = [];
 
   for (const t of tasks) {
-    const anchor = getTaskAnchorDate(t);
+    // v2.23.0：优先使用 completed_at（已完成任务按完成时间归入对应周）
+    // 未完成任务回退到 getTaskAnchorDate（due_date → started_at → created_at）
+    const anchor = t.completed_at ?? getTaskAnchorDate(t);
     const yw = anchorToYearWeek(anchor);
     if (!yw) {
       noDateTasks.push(t);
