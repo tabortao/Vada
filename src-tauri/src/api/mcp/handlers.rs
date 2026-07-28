@@ -371,16 +371,17 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_returns_21_tools() {
-        // v2.18.0：21 个工具（6 项目 + 9 任务 + 5 备注 + 1 时间）
+    fn tools_list_returns_22_tools() {
+        // v2.25.0：22 个工具（7 项目 + 9 任务 + 5 备注 + 1 时间）
         // 历史变更：
         // - v2.13.3：新增 get_current_time 后 17 → 18
         // - v2.14.x：新增任务相关工具后 18 → 19
         // - v2.18.0：新增任务相关工具后 19 → 21（restore_task / purge_task 等）
+        // - v2.25.0：新增 reorder_projects 后 21 → 22
         let v = tools_list().expect("ok");
         let arr = v["tools"].as_array().expect("array");
         assert_eq!(arr.len(), ToolRegistry::default().all().len());
-        assert_eq!(arr.len(), 21, "应有 21 个工具（6 项目 + 9 任务 + 5 备注 + 1 时间）");
+        assert_eq!(arr.len(), 22, "应有 22 个工具（7 项目 + 9 任务 + 5 备注 + 1 时间）");
 
         // 第一个工具字段完整性
         let first = &arr[0];
@@ -395,6 +396,9 @@ mod tests {
             .collect();
         assert!(names.contains(&"get_current_time"),
                 "MCP tools/list 必须包含 get_current_time");
+        // v2.25.0：reorder_projects 必须在 tools 列表中
+        assert!(names.contains(&"reorder_projects"),
+                "MCP tools/list 必须包含 reorder_projects");
     }
 
     #[test]

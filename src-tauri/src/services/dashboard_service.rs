@@ -315,6 +315,8 @@ mod tests {
             folder_path: Set(std::env::temp_dir().to_string_lossy().to_string()),
             color: Set(None),
             thumbnail_path: Set(None),
+            // v2.25.0：手动排序
+            sort_order: Set(0),
         }
     }
 

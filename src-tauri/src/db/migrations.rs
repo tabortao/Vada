@@ -62,6 +62,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0018_task_sort_order.sql"),
         None,
     ),
+    // v2.25.0：项目手动排序（sort_order 字段 + 复合索引；侧边栏 + 项目页拖拽）
+    (
+        "0019_project_sort_order",
+        include_str!("../../migrations/0019_project_sort_order.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

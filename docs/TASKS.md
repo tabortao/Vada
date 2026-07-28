@@ -5552,6 +5552,75 @@ McpSection (设置 → MCP 工具 v2.13.0)
 
 ---
 
+### 阶段 45：项目拖拽排序（侧边栏 + 项目页卡片）（v2.25.0 / T-3084）
+
+> **用户原话**：「项目侧边栏及右侧的项目，需要可以拖动排序。」
+>
+> 与 v2.20.0 任务 / 标签拖拽排序同模式（@dnd-kit），保持 UI / 交互一致性。
+
+#### T-3084.1：数据库 schema 迁移
+
+- [x] **T-3084.1a**（迁移 SQL）：新增 [`migrations/0019_project_sort_order.sql`](../src-tauri/migrations/0019_project_sort_order.sql)
+  - `ALTER TABLE projects ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;`
+  - `CREATE INDEX idx_projects_sort_order ON projects(status, sort_order);`
+- [x] **T-3084.1b**（迁移注册）：[`db/migrations.rs`](../src-tauri/src/db/migrations.rs) 注册 `0019_project_sort_order` 迁移
+- [x] **T-3084.1c**（Entity）：[`db/entities/project.rs`](../src-tauri/src/db/entities/project.rs) 添加 `sort_order: i32` 字段
+
+#### T-3084.2：后端 service
+
+- [x] **T-3084.2a**（list 排序）：[`ProjectService::list`](../src-tauri/src/services/project_service.rs) 改为 `status ASC, sort_order ASC, updated_at DESC`（active 优先 + 手动顺序 + 兜底）
+- [x] **T-3084.2b**（create sort_order）：`create` 时 `sort_order = 同状态组 max(sort_order) + 1`（追加在最后）
+- [x] **T-3084.2c**（reorder）：新增 `reorder(items: Vec<ProjectReorderItem>)`，事务内逐条 UPDATE（任一 id 不存在 → 回滚 NotFound）
+- [x] **T-3084.2d**（next_sort_order_for）：新增私有方法 `next_sort_order_for(status)` 查 max+1
+- [x] **T-3084.2e**（model_to_dto）：[`db/models/project.rs`](../src-tauri/src/db/models/project.rs) `Project` DTO 添加 `sort_order` 字段
+- [x] **T-3084.2f**（ProjectReorderItem DTO）：新增 `ProjectReorderItem { id, sort_order }`
+
+#### T-3084.3：IPC / REST / CLI / MCP 端点
+
+- [x] **T-3084.3a**（IPC）：[`commands/project.rs`](../src-tauri/src/commands/project.rs) 新增 `project_reorder(items)` 命令，emit `project:updated` 事件
+- [x] **T-3084.3b**（REST）：[`api/routes/projects.rs`](../src-tauri/src/api/routes/projects.rs) 新增 `POST /api/v1/projects/reorder`（`{ items: [...] }`）
+- [x] **T-3084.3c**（CLI）：[`cli/commands/project.rs`](../src-tauri/src/cli/commands/project.rs) 新增 `Reorder { items }` 子命令（CSV 格式 `id:order,id:order,...`）
+- [x] **T-3084.3d**（MCP）：[`ai/tools/project.rs`](../src-tauri/src/ai/tools/project.rs) 新增 `reorder_projects` 工具（AI 工具总数 21 → 22）
+
+#### T-3084.4：前端
+
+- [x] **T-3084.4a**（纯函数）：新建 [`src/lib/projectReorder.ts`](../src/lib/projectReorder.ts) — `computeProjectReorderItems(oldIndex, newIndex, items)`（与 taskReorder / tagReorder 同模式）
+- [x] **T-3084.4b**（类型）：[`types/project.ts`](../src/types/project.ts) `Project` 新增 `sort_order?: number`，新增 `ProjectReorderItem` 接口
+- [x] **T-3084.4c**（Hook）：[`hooks/useProjects.ts`](../src/hooks/useProjects.ts) 新增 `useReorderProjects()` mutation
+- [x] **T-3084.4d**（侧边栏）：[`ProjectsSecondaryPanel.tsx`](../src/components/features/projects/ProjectsSecondaryPanel.tsx) — `DndContext + SortableContext` 包裹项目列表，拖拽手柄 `GripVertical` 位于名称前（hover 时显示）
+- [x] **T-3084.4e**（项目页）：[`Projects.tsx`](../src/routes/Projects.tsx) — `rectSortingStrategy` 处理 grid 拖拽，拖拽手柄 `GripVertical` 位于卡片左上角（hover 时显示），已归档项目在独立分组不参与重排
+
+#### T-3084.5：测试
+
+- [x] **T-3084.5a**（纯函数测试）：新建 [`src/lib/__tests__/projectReorder.test.ts`](../src/lib/__tests__/projectReorder.test.ts)（11 用例：基本拖动 / 末位拖动 / 单项 / 相邻交换 / 同位置 / 越界 / 空数组 / 长数组 / 纯函数性 / 接受完整 Project 类型）
+- [x] **T-3084.5b**（侧边栏测试更新）：[`ProjectsSecondaryPanel.test.tsx`](../src/components/features/projects/__tests__/ProjectsSecondaryPanel.test.tsx) 新增 5 个拖拽用例（拖拽手柄存在 / stopPropagation / cursor-grab / 0 项目时不渲染手柄 / hook mutate 暴露）
+- [x] **T-3084.5c**（项目页测试新建）：新建 [`src/routes/__tests__/Projects.test.tsx`](../src/routes/__tests__/Projects.test.tsx)（10 用例：卡片渲染手柄 / grid 标记 / 已归档不参与 / stopPropagation / hook 暴露 / Empty 状态 / 单项也能拖 / cursor-grab / 菜单独立 / 多项目手柄数）
+- [x] **T-3084.5d**（后端测试更新）：`ai/tools/mod.rs` 更新 `tools_list_returns_22_tools` 断言（22 工具）
+
+#### T-3084.6：文档同步
+
+- [x] **T-3084.6a**（ChangeLog）：`docs/ChangeLog.md` v2.25.0 段新增「项目拖拽排序：侧边栏 + 项目页卡片」子段
+- [x] **T-3084.6b**（TASKS）：`docs/TASKS.md` 新增「阶段 45」（本段）
+- [x] **T-3084.6c**（版本号一致性）：`tauri.conf.json` + `Cargo.toml` 保持 `2.25.0`（同日，规则 10）
+
+#### 总验证
+
+- [x] **T-3084.x**：
+  - `pnpm tsc -b`：✅ 0 error 0 warning
+  - `pnpm test:run`：✅ 1356/1356 通过（新增 11 + 5 + 10 = 26 个用例）
+  - `pnpm build`：✅ 7.18s
+  - `cargo check`：✅ 0 error
+  - `cargo test --lib`：✅ 473 passed 0 failed
+  - `pnpm tauri build`：✅ 7m 24s → `Vada_2.25.0_x64-setup.exe`
+
+#### 兼容性
+
+- **向后兼容**（MINOR 版本，新增功能）
+- DB schema 兼容：迁移 0019 给老项目 sort_order 填 0；`ORDER BY sort_order ASC` 同值时按 `updated_at DESC` 兜底，行为接近原 `updated_at DESC` 排序
+- API / MCP / CLI 三处均接收相同 `{ id, sort_order }[]` 入参
+
+---
+
 
 
 **文件位置**：`docs/TASKS.md`

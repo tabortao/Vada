@@ -512,6 +512,8 @@ pub fn run() {
             commands::project::project_unarchive,
             commands::project::project_delete,
             commands::project::project_progress,
+            // v2.25.0：项目拖拽排序（批量重排 sort_order）
+            commands::project::project_reorder,
             commands::task::task_list,
             commands::task::task_get,
             commands::task::task_create,

@@ -1,8 +1,10 @@
 //! 项目 IPC 命令（SeaORM 异步）
+//!
+//! v2.25.0：新增 `project_reorder`（侧边栏 + 项目页拖拽排序）。
 
-use tauri::State;
+use tauri::{Emitter, State};
 
-use crate::db::models::project::{Project, ProjectInput, ProjectProgress};
+use crate::db::models::project::{Project, ProjectInput, ProjectProgress, ProjectReorderItem};
 use crate::services::project_service::ProjectService;
 use crate::utils::error::CmdResult;
 use crate::AppState;
@@ -72,4 +74,22 @@ pub async fn project_progress(
     project_id: String,
 ) -> CmdResult<ProjectProgress> {
     service(&state).progress(&project_id).await
+}
+
+/// v2.25.0：批量重排项目（拖拽排序）
+///
+/// - 前端拖拽后用 `computeProjectReorderItems` 计算整体重排序列
+/// - service 在事务内逐条 UPDATE sort_order
+/// - 仅对 active 项目重排（已归档项目由 status 字段隔离不参与重排）
+/// - 完成后 emit `project:updated` 事件触发前端 invalidate
+#[tauri::command]
+pub async fn project_reorder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<ProjectReorderItem>,
+) -> CmdResult<()> {
+    service(&state).reorder(items).await?;
+    // emit 一个空 payload 触发前端 invalidate（与 task_reorder 一致）
+    let _ = app.emit("project:updated", &());
+    Ok(())
 }

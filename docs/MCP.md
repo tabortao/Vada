@@ -217,9 +217,9 @@ Cherry Studio 在「设置 → MCP 服务器 → 添加服务器」中：
 
 ---
 
-## 4. 工具列表（21 个）
+## 4. 工具列表（22 个）
 
-MCP 服务直接复用 Vada 内部的 21 个 AI 工具（与 Vada 自带的 AI 助理、AI 报告等功能
+MCP 服务直接复用 Vada 内部的 22 个 AI 工具（与 Vada 自带的 AI 助理、AI 报告等功能
 **共享同一份实现**），由 [`ToolRegistry::default`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/mod.rs) 暴露：
 
 | 分类 | 工具名 | 说明 |
@@ -227,6 +227,7 @@ MCP 服务直接复用 Vada 内部的 21 个 AI 工具（与 Vada 自带的 AI �
 | 项目 | `list_projects` / `get_project` | 列出 / 获取项目 |
 | 项目 | `create_project` / `update_project` | 创建 / 更新项目 |
 | 项目 | `archive_project` / `delete_project` | 归档 / 删除项目 |
+| 项目 | `reorder_projects` | **v2.25.0 新增** — 批量重排项目（侧边栏 + 项目页拖拽同步） |
 | 任务 | `list_tasks` / `get_task` | 列出 / 获取任务 |
 | 任务 | `create_task` / `update_task` | 创建 / 更新任务 |
 | 任务 | `complete_task` / `delete_task` | 完成 / 删除任务（v2.18.0：delete 为软删除，可恢复） |
@@ -237,7 +238,7 @@ MCP 服务直接复用 Vada 内部的 21 个 AI 工具（与 Vada 自带的 AI �
 | 备注 | `delete_project_note` | 删除备注 |
 | 时间 | `get_current_time` | **v2.13.3 新增** — 获取服务端当前时间（反 LLM 时间幻觉） |
 
-> **数量说明**：工具数会随 Vada 版本演进。本表为 v2.18.0 快照（19 → 21，新增 `purge_task` / `restore_task`）。
+> **数量说明**：工具数会随 Vada 版本演进。本表为 v2.25.0 快照（21 → 22，新增 `reorder_projects`）。
 > 实际数量可通过 `GET /mcp/health` 返回的 `tools_count` 字段查看，
 > 或调 `tools/list` 动态获取。
 

@@ -4,6 +4,8 @@
 //! 不重写业务逻辑。
 //!
 //! v2.9.1：所有写操作 emit `project:updated` 事件触发前端 UI 自动刷新。
+//!
+//! v2.25.0：新增 `POST /api/v1/projects/reorder` 批量重排（拖拽排序）。
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -14,7 +16,7 @@ use tauri::Emitter;
 use crate::api::error::ApiError;
 use crate::api::extractor::ApiJson;
 use crate::api::state::ApiState;
-use crate::db::models::project::{Project, ProjectInput};
+use crate::db::models::project::{Project, ProjectInput, ProjectReorderItem};
 use crate::services::project_service::ProjectService;
 
 #[derive(Debug, Deserialize, Default)]
@@ -94,4 +96,29 @@ pub async fn unarchive(
     let p = svc.archive(&id, false).await?;
     let _ = state.app.emit("project:updated", &p);
     Ok(Json(p))
+}
+
+/// v2.25.0：批量重排项目（拖拽排序）
+///
+/// `POST /api/v1/projects/reorder` → 200 OK
+///
+/// 请求体：`{ "items": [{ "id": "...", "sort_order": 0 }, ...] }`
+///
+/// - 前端拖拽后用 `computeProjectReorderItems` 计算整体重排序列
+/// - service 在事务内逐条 UPDATE sort_order
+/// - 仅对 active 项目重排（已归档项目由 status 字段隔离不参与重排）
+/// - 完成后 emit `project:updated` 事件触发前端 invalidate
+#[derive(Debug, Deserialize)]
+pub struct ReorderBody {
+    pub items: Vec<ProjectReorderItem>,
+}
+
+pub async fn reorder(
+    State(state): State<ApiState>,
+    ApiJson(body): ApiJson<ReorderBody>,
+) -> Result<StatusCode, ApiError> {
+    let svc = ProjectService::new(state.sea.clone());
+    svc.reorder(body.items).await?;
+    let _ = state.app.emit("project:updated", &());
+    Ok(StatusCode::OK)
 }

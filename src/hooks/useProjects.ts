@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
-import type { Project, ProjectInput, ProjectProgress } from "@/types/project";
+import type { Project, ProjectInput, ProjectProgress, ProjectReorderItem } from "@/types/project";
 
 /** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
 type ExtraOptions = { enabled?: boolean };
@@ -86,5 +86,24 @@ export function useProjectProgress(projectId: string | undefined) {
     queryKey: ["project-progress", projectId],
     queryFn: () => call<ProjectProgress>("project_progress", { projectId: projectId! }),
     enabled: !!projectId,
+  });
+}
+
+/**
+ * v2.25.0：批量重排项目（侧边栏 + 项目页拖拽排序）
+ *
+ * - 前端拖拽后用 `computeProjectReorderItems` 计算整体重排序列
+ * - 调用 IPC `project_reorder`（事务内逐条 UPDATE sort_order）
+ * - onSuccess 失效 `["projects"]` 让列表重新拉取（按新 sort_order 排序）
+ * - 不需要失效 `["project"]` / `["dashboard"]`（sort_order 不影响详情/仪表盘）
+ */
+export function useReorderProjects() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (items: ProjectReorderItem[]) =>
+      call<void>("project_reorder", { items }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
 }

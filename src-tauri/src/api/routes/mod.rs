@@ -46,6 +46,8 @@ pub async fn build_router(state: ApiState) -> Router {
     let protected = Router::new()
         // 项目
         .route("/api/v1/projects", get(projects::list).post(projects::create))
+        // v2.25.0：批量重排项目（POST /api/v1/projects/reorder，必须放在 :id 之前）
+        .route("/api/v1/projects/reorder", post(projects::reorder))
         .route(
             "/api/v1/projects/:id",
             get(projects::get)

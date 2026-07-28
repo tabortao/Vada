@@ -8,6 +8,7 @@
 //! - `vada project delete <id> [--yes] [--with-folder]`
 //! - `vada project archive <id>`
 //! - `vada project unarchive <id>`
+//! - `vada project reorder --items <id1:order1,id2:order2,...>` — v2.25.0：批量重排（拖拽同步）
 //!
 //! ## 数据目录解析
 //! 1. settings.data_dir（用户在 Vada 设置里改过）
@@ -24,7 +25,7 @@ use sea_orm::DatabaseConnection;
 use crate::cli::db;
 use crate::cli::error::CliError;
 use crate::cli::output::Output;
-use crate::db::models::project::{Project, ProjectInput};
+use crate::db::models::project::{Project, ProjectInput, ProjectReorderItem};
 use crate::services::project_service::ProjectService;
 use crate::services::settings_service::SettingsService;
 
@@ -57,6 +58,12 @@ pub enum ProjectAction {
     Archive { id: String },
     /// 取消归档
     Unarchive { id: String },
+    /// v2.25.0：批量重排项目（拖拽排序，CSV 格式 `id:order,id:order,...`）
+    Reorder {
+        /// 重排项，格式 `id:sort_order` 逗号分隔，如 `aaa:0,bbb:1,ccc:2`
+        #[arg(long)]
+        items: String,
+    },
 }
 
 /// project list 参数
@@ -127,6 +134,7 @@ pub async fn execute(
         } => cmd_delete(&svc, output, &id, yes, with_folder).await,
         ProjectAction::Archive { id } => cmd_archive(&svc, output, &id, true).await,
         ProjectAction::Unarchive { id } => cmd_archive(&svc, output, &id, false).await,
+        ProjectAction::Reorder { items } => cmd_reorder(&svc, output, &items).await,
     }
 }
 
@@ -233,6 +241,56 @@ async fn cmd_archive(
         ));
     }
     Ok(())
+}
+
+/// v2.25.0：project reorder（拖拽同步）
+///
+/// `--items` 解析规则：
+/// - CSV 格式：`id1:order1,id2:order2,...`
+/// - 例：`vada project reorder --items "aaaa:0,bbbb:1,cccc:2"`
+/// - 空段（如尾随逗号）会被忽略
+/// - `id` 段缺失或 `order` 非整数 → 整批拒绝
+async fn cmd_reorder(svc: &ProjectService, output: &Output, items: &str) -> Result<()> {
+    let parsed = parse_reorder_items(items)?;
+    if parsed.is_empty() {
+        return Err(CliError::Arg("--items 不能为空（至少 1 个 id:order）".into()).into());
+    }
+    let n = parsed.len();
+    svc.reorder(parsed).await.map_err(CliError::from)?;
+    if output.is_json() {
+        output.print_json(&serde_json::json!({ "ok": true, "count": n }));
+    } else {
+        output.success(&format!("已重排 {n} 个项目"));
+    }
+    Ok(())
+}
+
+/// 解析 `--items` 字符串 → `Vec<ProjectReorderItem>`
+///
+/// 失败时返回 `CliError::Arg`，CLI 层会友好提示。
+fn parse_reorder_items(items: &str) -> Result<Vec<ProjectReorderItem>> {
+    let mut out = Vec::new();
+    for seg in items.split(',') {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        let (id, order) = seg.split_once(':').ok_or_else(|| {
+            CliError::Arg(format!("--items 段 '{seg}' 缺少 ':' 分隔符（期望 'id:order'）"))
+        })?;
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(CliError::Arg(format!("--items 段 '{seg}' id 为空")).into());
+        }
+        let order: i32 = order.trim().parse().map_err(|e| {
+            CliError::Arg(format!("--items 段 '{seg}' order 解析失败: {e}（期望整数）"))
+        })?;
+        out.push(ProjectReorderItem {
+            id: id.to_string(),
+            sort_order: order,
+        });
+    }
+    Ok(out)
 }
 
 /// 把 CreateArgs → ProjectInput
@@ -389,5 +447,89 @@ mod tests {
         assert_eq!(svc.list(false, None).await.unwrap().len(), 0);
         svc.archive(&p.id, false).await.unwrap();
         assert_eq!(svc.list(false, None).await.unwrap().len(), 1);
+    }
+
+    // =================================================================
+    // v2.25.0：parse_reorder_items 单测
+    // =================================================================
+
+    #[test]
+    fn parse_reorder_items_basic() {
+        let items = parse_reorder_items("aaa:0,bbb:1,ccc:2").unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].id, "aaa");
+        assert_eq!(items[0].sort_order, 0);
+        assert_eq!(items[2].id, "ccc");
+        assert_eq!(items[2].sort_order, 2);
+    }
+
+    #[test]
+    fn parse_reorder_items_trims_whitespace() {
+        let items = parse_reorder_items(" aaa : 0 , bbb : 1 ").unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "aaa");
+        assert_eq!(items[1].sort_order, 1);
+    }
+
+    #[test]
+    fn parse_reorder_items_skips_empty_segments() {
+        // 尾随逗号 / 中间空格段都应忽略
+        let items = parse_reorder_items("aaa:0,,bbb:1,").unwrap();
+        assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn parse_reorder_items_rejects_missing_colon() {
+        let r = parse_reorder_items("aaa,bbb:1");
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn parse_reorder_items_rejects_non_integer_order() {
+        let r = parse_reorder_items("aaa:abc");
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn parse_reorder_items_rejects_empty_id() {
+        let r = parse_reorder_items(":0");
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn parse_reorder_items_empty_string_returns_empty_vec() {
+        let items = parse_reorder_items("").unwrap();
+        assert!(items.is_empty());
+    }
+
+    /// v2.25.0：CLI 端到端 reorder 验证（service 层）
+    #[tokio::test]
+    async fn cli_reorder_via_service() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db);
+        let dir = tempdir().unwrap();
+        let a = svc
+            .create(create_args_to_input(&sample("A")), dir.path())
+            .await
+            .unwrap();
+        let b = svc
+            .create(create_args_to_input(&sample("B")), dir.path())
+            .await
+            .unwrap();
+        let c = svc
+            .create(create_args_to_input(&sample("C")), dir.path())
+            .await
+            .unwrap();
+        // 反转顺序：C=0, B=1, A=2
+        let items = parse_reorder_items(&format!(
+            "{}:0,{}:1,{}:2",
+            c.id, b.id, a.id
+        ))
+        .unwrap();
+        svc.reorder(items).await.unwrap();
+        let list = svc.list(false, None).await.unwrap();
+        assert_eq!(list[0].id, c.id, "新顺序 C→B→A");
+        assert_eq!(list[1].id, b.id);
+        assert_eq!(list[2].id, a.id);
     }
 }

@@ -1,4 +1,4 @@
-//! AI 工具 — 项目管理 6 个工具
+//! AI 工具 — 项目管理 7 个工具
 //!
 //! | 工具 | 用途 | 对应 service |
 //! | --- | --- | --- |
@@ -8,15 +8,16 @@
 //! | `update_project` | 更新项目 | ProjectService::update |
 //! | `archive_project` | 归档项目 | ProjectService::archive |
 //! | `delete_project` | 删除项目 | ProjectService::delete |
+//! | `reorder_projects` | v2.25.0：批量重排（拖拽排序） | ProjectService::reorder |
 //!
-//! 写操作（create/update/delete）成功后 emit `project:updated` 事件，
+//! 写操作（create/update/delete/reorder）成功后 emit `project:updated` 事件，
 //! 触发前端 TanStack Query 刷新。
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tauri::Emitter;
 
-use crate::db::models::project::ProjectInput;
+use crate::db::models::project::{ProjectInput, ProjectReorderItem};
 use crate::services::project_service::ProjectService;
 use crate::utils::error::{AppError, CmdResult};
 
@@ -302,10 +303,64 @@ fn delete_project_tool() -> Tool {
 }
 
 // =============================================================================
+// reorder_projects (v2.25.0：拖拽排序)
+// =============================================================================
+
+/// v2.25.0：批量重排项目（拖拽同步到 AI 调用方）
+///
+/// - 接收 `items: [{ id, sort_order }, ...]` 整体重排
+/// - 在事务内逐条 UPDATE sort_order
+/// - 仅对 active 项目重排（已归档项目由 status 字段隔离不参与重排）
+/// - 完成后 emit `project:updated` 事件触发前端 invalidate
+pub struct ReorderProjects;
+
+#[async_trait]
+impl ToolHandler for ReorderProjects {
+    async fn execute(&self, ctx: &ToolContext, args: Value) -> CmdResult<ToolResult> {
+        let items: Vec<ProjectReorderItem> = serde_json::from_value(args.clone())
+            .map_err(|e| AppError::Invalid(format!("reorder_projects 参数错误: {e}")))?;
+        if items.is_empty() {
+            return Err(AppError::Invalid("reorder_projects items 不能为空".into()));
+        }
+        let n = items.len();
+        let svc = ProjectService::new(ctx.db.clone());
+        svc.reorder(items).await?;
+        let _ = ctx.app.emit("project:updated", &());
+        Ok(json!({ "ok": true, "count": n }))
+    }
+}
+
+fn reorder_projects_tool() -> Tool {
+    Tool {
+        name: "reorder_projects",
+        description: "v2.25.0：批量重排项目（拖拽排序）。接收 `items: [{ id, sort_order }, ...]`，整体重排为 0,1,2,...。\n\n**使用场景**：\n- 用户说「把 X 项目拖到第一个」「调整项目顺序」时调用\n- 必传全部 active 项目的完整顺序（不能只传变动项）\n- 已归档项目由 status 字段隔离，不参与本次重排\n\n**反幻觉**：sort_order 必须从 0 开始连续整数（如 0,1,2,3），不要传 10,20,30 这种留空隙的值（service 不会修正）。",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "description": "重排项列表，每项含 id + sort_order",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "项目 ID（UUID）"},
+                            "sort_order": {"type": "integer", "description": "目标顺序（从 0 开始的连续整数）"}
+                        },
+                        "required": ["id", "sort_order"]
+                    }
+                }
+            },
+            "required": ["items"]
+        }),
+        handler: std::sync::Arc::new(ReorderProjects),
+    }
+}
+
+// =============================================================================
 // 聚合导出
 // =============================================================================
 
-/// 全部 6 个项目工具
+/// 全部 7 个项目工具（v2.25.0：+1 reorder_projects）
 pub fn tools() -> Vec<Tool> {
     vec![
         list_projects_tool(),
@@ -314,6 +369,7 @@ pub fn tools() -> Vec<Tool> {
         update_project_tool(),
         archive_project_tool(),
         delete_project_tool(),
+        reorder_projects_tool(),
     ]
 }
 
@@ -322,8 +378,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn project_tools_count_is_6() {
-        assert_eq!(tools().len(), 6);
+    fn project_tools_count_is_7() {
+        // v2.25.0：+reorder_projects，6 → 7
+        assert_eq!(tools().len(), 7);
     }
 
     #[test]
@@ -342,5 +399,16 @@ mod tests {
         let req = tool.parameters["required"].as_array().unwrap();
         let reqs: Vec<&str> = req.iter().filter_map(|v| v.as_str()).collect();
         assert_eq!(reqs, vec!["id"]);
+    }
+
+    /// v2.25.0：reorder_projects 工具必须存在且必填 items
+    #[test]
+    fn reorder_projects_tool_exists_with_items_required() {
+        let tool = tools().into_iter().find(|t| t.name == "reorder_projects");
+        assert!(tool.is_some(), "reorder_projects 工具必须存在");
+        let tool = tool.unwrap();
+        let req = tool.parameters["required"].as_array().unwrap();
+        let reqs: Vec<&str> = req.iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(reqs, vec!["items"], "reorder_projects 必填 items");
     }
 }

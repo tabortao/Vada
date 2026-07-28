@@ -6,7 +6,7 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
-## [2.25.0] - 2026-07-27
+## [2.25.0] - 2026-07-28
 
 ### Fixed（显示主窗口快捷键误触发快速录入 + 快速录入描述重复）
 
@@ -29,6 +29,39 @@
   - **底部版权**：© 2026 T先生 · 本地优先 · MIT License
 - **测试**：新增 [AboutSection.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/AboutSection.test.tsx)（8 个用例：渲染 / 版本号加载成功 / 加载失败回退 unknown / 打开 GitHub / fallback window.open / 复制 URL / 6 条特性 / 静态展示）
 - **侧边栏**：SettingsSidebar 新增 `about` category（图标 Info），Settings.tsx 补全 import + URL 映射 + 渲染分支
+
+### Added（项目拖拽排序：侧边栏 + 项目页卡片）
+
+> **用户需求**：「项目侧边栏及右侧的项目，需要可以拖动排序。」
+
+- **数据库迁移 0019_project_sort_order.sql**：
+  - 新增 `sort_order INTEGER NOT NULL DEFAULT 0`
+  - 复合索引 `idx_projects_sort_order(status, sort_order)` 加速列表查询
+  - 老项目升级后 sort_order 全为 0（`ORDER BY sort_order ASC` 兜底按 `updated_at DESC` 排序，原行为接近）
+- **后端 service**：[`ProjectService::reorder`](file:///d:/Code/Rust/Vada/src-tauri/src/services/project_service.rs)
+  - 事务内逐条 UPDATE sort_order（任一 id 不存在 → 回滚返回 `NotFound`）
+  - 仅对 active 项目重排（已归档项目由 status 字段隔离不参与重排）
+  - list 排序改为 `status ASC, sort_order ASC, updated_at DESC`（active 优先 + 手动顺序 + 兜底）
+  - `create` 时 `sort_order = 同状态组 max(sort_order) + 1`（新建追加在最后）
+- **IPC 命令** `project_reorder`：参数 `Vec<ProjectReorderItem>`，完成后 emit `project:updated` 事件
+- **RESTful API**：`POST /api/v1/projects/reorder`（请求体 `{ items: [{ id, sort_order }] }`）
+- **CLI**：`vada project reorder --items "id1:0,id2:1,id3:2"`（CSV 格式 `id:sort_order`）
+- **MCP 工具** `reorder_projects`（v2.25.0 AI 工具总数 21 → 22）：参数 `items: [{ id, sort_order }, ...]`
+- **前端**：
+  - [`src/lib/projectReorder.ts`](file:///d:/Code/Rust/Vada/src/lib/projectReorder.ts) 纯函数 `computeProjectReorderItems(oldIndex, newIndex, items)`（与 taskReorder / tagReorder 同模式）
+  - [`useReorderProjects`](file:///d:/Code/Rust/Vada/src/hooks/useProjects.ts) React Query mutation（成功后 invalidate `["projects"]`）
+  - [`ProjectsSecondaryPanel.tsx`](file:///d:/Code/Rust/Vada/src/components/features/features/projects/ProjectsSecondaryPanel.tsx) 侧边栏：`DndContext + SortableContext` 包裹项目列表，拖拽手柄 `GripVertical` 位于名称前（hover 时显示）
+  - [`Projects.tsx`](file:///d:/Code/Rust/Vada/src/routes/Projects.tsx) 项目页：`rectSortingStrategy` 处理 grid 拖拽，拖拽手柄 `GripVertical` 位于卡片左上角（hover 时显示），仅 active 项目在 SortableContext 中，已归档项目在独立分组不参与重排
+- **测试**：
+  - [`src/lib/__tests__/projectReorder.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/projectReorder.test.ts)（11 用例：基本拖动 / 末位拖动 / 单项 / 相邻交换 / 同位置 / 越界 / 空数组 / 长数组 / 纯函数性 / 接受完整 Project 类型）
+  - [`src/components/features/projects/__tests__/ProjectsSecondaryPanel.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/projects/__tests__/ProjectsSecondaryPanel.test.tsx) 新增 5 个拖拽用例（拖拽手柄存在 / stopPropagation / cursor-grab / 0 项目时不渲染手柄 / hook mutate 暴露）
+  - [`src/routes/__tests__/Projects.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/Projects.test.tsx) 新增 10 个拖拽用例（卡片渲染手柄 / grid 标记 / 已归档不参与 / stopPropagation / hook 暴露 / Empty 状态 / 单项也能拖 / cursor-grab / 菜单独立 / 多项目手柄数）
+
+### Compatibility
+
+- DB schema 兼容：迁移后老项目 sort_order=0，`status ASC, sort_order ASC, updated_at DESC` 兜底排序（按 updated_at 降序，原行为接近）
+- API/MCP/CLI 三处均接收相同 `{ id, sort_order }[]` 入参
+- 侧边栏拖拽与项目页拖拽共用同一 IPC，互不干扰
 
 ---
 

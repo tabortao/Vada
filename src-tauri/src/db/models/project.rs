@@ -111,6 +111,12 @@ pub struct Project {
     /// - 设计上仅显示"未完成"数，避免列表被大量已完成任务淹没
     #[serde(default)]
     pub task_count: Option<i64>,
+    /// v2.25.0：手动排序值（同状态组内按升序排列）
+    ///
+    /// 拖拽后由前端 `computeProjectReorderItems` 整体重排为 0,1,2,...
+    /// 默认 list 排序：`status ASC, sort_order ASC, updated_at DESC`
+    #[serde(default)]
+    pub sort_order: i32,
 }
 
 /// 创建/更新项目输入
@@ -146,4 +152,16 @@ pub struct ProjectProgress {
     pub overdue: i64,
     pub in_progress: i64,
     pub completion_rate: f64,
+}
+
+/// v2.25.0：项目批量重排入参
+///
+/// - 前端拖拽后用 `computeProjectReorderItems` 计算整体重排序列
+/// - IPC `project_reorder` / RESTful `POST /api/v1/projects/reorder` 接收
+/// - service 在事务内逐条 UPDATE sort_order
+/// - 仅对 active 项目重排（已归档项目由 status 字段隔离，不在本次重排范围）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectReorderItem {
+    pub id: String,
+    pub sort_order: i32,
 }

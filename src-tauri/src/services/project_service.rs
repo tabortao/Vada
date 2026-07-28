@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 use sea_orm::{
     sea_query::Expr, ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait,
-    IntoActiveModel, ModelTrait, QueryFilter, QueryOrder, Set,
+    IntoActiveModel, ModelTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 
 use crate::db::entities::project::{ActiveModel, Column, Entity, Model};
-use crate::db::models::project::{Project, ProjectInput, ProjectProgress};
+use crate::db::models::project::{Project, ProjectInput, ProjectProgress, ProjectReorderItem};
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::{new_uuid, now_iso};
 
@@ -57,7 +57,12 @@ impl ProjectService {
             )));
         }
         let rows: Vec<Model> = q
+            // v2.25.0：list 排序改为 status ASC, sort_order ASC, updated_at DESC
+            //   - status ASC：active 优先于 archived（"active" < "archived"）
+            //   - sort_order ASC：用户手动排序（拖拽后由 computeProjectReorderItems 写入）
+            //   - updated_at DESC：sort_order 相同时按最近更新（兜底，兼容老数据 sort_order=0）
             .order_by_asc(Column::Status)
+            .order_by_asc(Column::SortOrder)
             .order_by_desc(Column::UpdatedAt)
             .all(self.db.as_ref())
             .await?;
@@ -126,6 +131,7 @@ impl ProjectService {
     /// 1. 生成 UUID + 计算项目文件夹路径
     /// 2. 在 `data_dir/<sanitized_name>` 下创建标准子目录
     /// 3. INSERT 默认状态 active + 计算的 folder_path
+    /// 4. v2.25.0：`sort_order = 同状态组 max(sort_order) + 1`（新建项目排在最后）
     pub async fn create(&self, input: ProjectInput, data_dir: &Path) -> CmdResult<Project> {
         let now = now_iso();
         let id = new_uuid();
@@ -136,6 +142,11 @@ impl ProjectService {
         for sub in ["资料", "任务附件", "周报", "月报", "备注", "复盘"] {
             let _ = std::fs::create_dir_all(folder_path.join(sub));
         }
+
+        // v2.25.0：新建项目 sort_order = 同状态组 max(sort_order) + 1
+        // - 仅在 active 组内追加（默认创建都是 active）
+        // - 兜底 max=-1 → 0（空表时）
+        let next_sort_order = self.next_sort_order_for("active").await?;
 
         let active = ActiveModel {
             id: Set(id.clone()),
@@ -155,6 +166,8 @@ impl ProjectService {
             color: Set(input.color),
             // v2.2.8：支持项目缩略图
             thumbnail_path: Set(input.thumbnail_path),
+            // v2.25.0：手动排序值
+            sort_order: Set(next_sort_order),
         };
         active.insert(self.db.as_ref()).await?;
         self.get(&id).await
@@ -211,6 +224,52 @@ impl ProjectService {
             let _ = std::fs::remove_dir_all(&folder_path);
         }
         Ok(())
+    }
+
+    /// v2.25.0：批量重排项目（拖拽排序）
+    ///
+    /// - 前端拖拽后用 `computeProjectReorderItems` 计算整体重排序列
+    /// - 在事务内逐条 UPDATE sort_order（任一 id 不存在 → 回滚返回 `NotFound`）
+    /// - 不修改 status（仅重排 active 状态的展示顺序，archived 项目由 status 隔离不参与重排）
+    /// - list 时 `status ASC, sort_order ASC, updated_at DESC` 反映新顺序
+    pub async fn reorder(&self, items: Vec<ProjectReorderItem>) -> CmdResult<()> {
+        let txn = self.db.begin().await?;
+        for it in items {
+            let m = Entity::find_by_id(it.id.clone())
+                .one(&txn)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("项目不存在: {}", it.id)))?;
+            let mut active: ActiveModel = m.into_active_model();
+            active.sort_order = Set(it.sort_order);
+            active.update(&txn).await?;
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
+    /// v2.25.0：查询指定状态组的下一个 sort_order（max + 1）
+    ///
+    /// - 给新创建的项目用，追加在分组尾部
+    /// - 空表 / 空组：返回 0（兜底 max=-1 + 1 = 0）
+    async fn next_sort_order_for(&self, status: &str) -> CmdResult<i32> {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        let safe_status = status.replace('\'', "''");
+        let sql = format!(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM projects WHERE status = '{safe_status}'"
+        );
+        let stmt = Statement::from_string(DbBackend::Sqlite, sql);
+        let row = self
+            .db
+            .as_ref()
+            .query_one(stmt)
+            .await?
+            .ok_or_else(|| AppError::Other("next_sort_order_for query returned no row".into()))?;
+        let next: i32 = row
+            .try_get_by::<i64, _>("next")
+            .ok()
+            .map(|v| v as i32)
+            .unwrap_or(0);
+        Ok(next)
     }
 
     /// 计算项目内任务进度
@@ -304,6 +363,8 @@ fn model_to_dto(m: Model) -> Project {
         thumbnail_path: m.thumbnail_path,
         // v2.15.0 T-3063：list 时由 service 填充，单 get 为 None
         task_count: None,
+        // v2.25.0：手动排序值（同状态组内按升序排列）
+        sort_order: m.sort_order,
     }
 }
 

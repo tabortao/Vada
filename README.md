@@ -58,7 +58,7 @@
 
 ### 🤖 AI 助理（v2.11+）
 
-- 21 个工具调用：项目 6 + 任务 9 + 备注 5 + 时间 1（`get_current_time`）
+- 22 个工具调用：项目 7 + 任务 9 + 备注 5 + 时间 1（`get_current_time`，v2.25.0 新增 `reorder_projects`）
 - 灵魂（SOUL）+ 长期记忆 + 技能系统 + 多对话
 - OpenAI 兼容协议（DeepSeek / 通义千问 / Ollama / OpenAI / ...）
 - **反 LLM 时间幻觉三层防御**（v2.13.3，详见 [§AI 助理与反幻觉](#ai-助理与反幻觉)）
@@ -400,5 +400,5 @@ cd src-tauri && cargo test && cargo clippy
 ***
 
 **项目维护人**：T先生
-**最后更新**：2026-07-27（v2.25.0）
+**最后更新**：2026-07-28（v2.25.0）
 **AI 助手约定**：见 [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md)

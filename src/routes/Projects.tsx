@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
-import { useProjects, useCreateProject, useUpdateProject, useArchiveProject, useDeleteProject } from "@/hooks/useProjects";
+import { useProjects, useCreateProject, useUpdateProject, useArchiveProject, useDeleteProject, useReorderProjects } from "@/hooks/useProjects";
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import {
   ArchiveRestore,
   ChevronRight,
   ChevronDown,
+  GripVertical,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -33,7 +34,24 @@ import { useDashboard } from "@/hooks/useDashboard";
 import { useUploadAttachment } from "@/hooks/useAttachments";
 import { Empty } from "@/components/features/common/Empty";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { cn } from "@/lib/cn";
+import { computeProjectReorderItems } from "@/lib/projectReorder";
+import { toast } from "sonner";
+import {
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  useSortable,
+  rectSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { Project, ProjectInput } from "@/types/project";
+import type { ProjectSummary } from "@/types/dashboard";
 
 export function Projects() {
   const navigate = useNavigate();
@@ -63,6 +81,27 @@ export function Projects() {
       next.has(y) ? next.delete(y) : next.add(y);
       return next;
     });
+
+  // v2.25.0：项目页卡片拖拽排序（@dnd-kit）
+  // - DndContext 包裹卡片网格，SortableContext 列出所有 active 项目 id
+  // - 拖拽结束后用 `computeProjectReorderItems` 计算整体重排序列
+  // - 调 `project_reorder` IPC 事务内逐条 UPDATE sort_order
+  // - 已归档项目不参与（status='archived'，位于独立分组，不在 SortableContext）
+  const reorderProjects = useReorderProjects();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = projects.findIndex((p) => p.id === active.id);
+    const newIndex = projects.findIndex((p) => p.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    const items = computeProjectReorderItems(oldIndex, newIndex, projects);
+    reorderProjects.mutate(items, {
+      onError: (e) => toast.error(`重排失败：${e}`),
+    });
+  };
 
   // v2.2.8：把已归档项目按归档年份分组（archived_at 年份，取不到时归 "未知"）
   const archivedByYear = useMemo(() => {
@@ -166,125 +205,50 @@ export function Projects() {
             />
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {projects.map((p) => {
-                  const progress = progressMap.get(p.id);
-                  return (
-                    <Card
-                      key={p.id}
-                      className={`group cursor-pointer transition-colors hover:border-primary/40 ${
-                        detailId === p.id ? "border-primary" : ""
-                      }`}
-                      onClick={() => navigate(`/projects/${p.id}`)}
-                    >
-                      <CardHeader className="flex-row items-start justify-between space-y-0">
-                        <div className="min-w-0 flex-1">
-                          <CardTitle className="truncate">{p.name}</CardTitle>
-                          <CardDescription className="mt-1 flex flex-wrap gap-1">
-                            <Badge variant="outline" className="text-[10px]">
-                              {typeLabels[p.type] ?? p.type}
-                            </Badge>
-                            <Badge variant="secondary" className="text-[10px]">
-                              {phaseLabels[p.phase] ?? p.phase}
-                            </Badge>
-                          </CardDescription>
-                        </div>
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7 opacity-0 group-hover:opacity-100"
-                              >
-                                <MoreHorizontal className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  setEditing(p);
-                                  setFormOpen(true);
-                                }}
-                              >
-                                <Edit2 className="mr-2 h-3.5 w-3.5" />
-                                编辑
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => archiveProject.mutate({ id: p.id, archived: true })}
-                              >
-                                <Archive className="mr-2 h-3.5 w-3.5" />
-                                归档
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={async () => {
-                                  const ok = await confirm({
-                                    title: "删除项目",
-                                    description: `确定删除项目「${p.name}」？\n\n项目文件夹将保留在磁盘上。`,
-                                    variant: "danger",
-                                    confirmText: "确认删除",
-                                  });
-                                  if (ok) {
-                                    await deleteProject.mutateAsync({ id: p.id, deleteFolder: false });
-                                  }
-                                }}
-                                className="text-destructive focus:text-destructive"
-                              >
-                                <Trash2 className="mr-2 h-3.5 w-3.5" />
-                                删除
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </CardHeader>
-                      <CardContent>
-                        {p.client && (
-                          <div className="mb-2 text-xs text-muted-foreground">
-                            客户：{p.client}
-                          </div>
-                        )}
-                        {progress && (
-                          <>
-                            <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                              <span>任务进度</span>
-                              <span className="text-mono">
-                                {progress.progress.completed}/{progress.progress.total} · {progress.progress.completion_rate.toFixed(0)}%
-                              </span>
-                            </div>
-                            <Progress value={progress.progress.completion_rate} />
-                            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                              {/* v2.15.0 T-3063：未完成任务数（高亮显示） */}
-                              {p.task_count != null && p.task_count > 0 && (
-                                <span
-                                  className="font-medium text-primary"
-                                  data-testid="project-card-task-count"
-                                >
-                                  {p.task_count} 个未完成
-                                </span>
-                              )}
-                              <span>待办 {progress.todo_count}</span>
-                              {progress.overdue_count > 0 && (
-                                <span className="text-destructive">逾期 {progress.overdue_count}</span>
-                              )}
-                              {p.end_date && <span>预计 {formatDate(p.end_date)}</span>}
-                            </div>
-                          </>
-                        )}
-                        {/* v2.15.0 T-3063：dashboard 未加载时单独显示未完成任务数 */}
-                        {!progress && p.task_count != null && p.task_count > 0 && (
-                          <div
-                            className="text-[11px] font-medium text-primary"
-                            data-testid="project-card-task-count"
-                          >
-                            {p.task_count} 个未完成任务
-                          </div>
-                        )}
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
+              {/* v2.25.0：项目卡片拖拽排序（DndContext + SortableContext）
+                  - 仅 active 项目在网格内参与排序
+                  - 拖拽手柄 GripVertical 位于卡片左上角，hover 时显示
+                  - 已归档项目在下方独立分组（不在 SortableContext 中），不参与重排 */}
+              <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+                <SortableContext
+                  items={projects.map((p) => p.id)}
+                  strategy={rectSortingStrategy}
+                >
+                  <div
+                    className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
+                    data-testid="project-card-grid"
+                  >
+                    {projects.map((p) => {
+                      const progress = progressMap.get(p.id);
+                      return (
+                        <SortableProjectCard
+                          key={p.id}
+                          project={p}
+                          progress={progress}
+                          detailId={detailId}
+                          navigate={navigate}
+                          onEdit={() => {
+                            setEditing(p);
+                            setFormOpen(true);
+                          }}
+                          onArchive={() => archiveProject.mutate({ id: p.id, archived: true })}
+                          onDelete={async () => {
+                            const ok = await confirm({
+                              title: "删除项目",
+                              description: `确定删除项目「${p.name}」？\n\n项目文件夹将保留在磁盘上。`,
+                              variant: "danger",
+                              confirmText: "确认删除",
+                            });
+                            if (ok) {
+                              await deleteProject.mutateAsync({ id: p.id, deleteFolder: false });
+                            }
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </SortableContext>
+              </DndContext>
 
               {/* v2.2.8：已归档项目按年份分组、默认折叠、显示各年数量 */}
               {archivedCount > 0 && (
@@ -360,5 +324,167 @@ export function Projects() {
         onSubmit={submit}
       />
     </>
+  );
+}
+
+/**
+ * v2.25.0：可拖拽项目卡片
+ *
+ * - useSortable 注册可拖拽节点
+ * - 拖拽手柄 GripVertical 位于卡片左上角，hover 时显示
+ * - 点击卡片（非手柄区域）仍跳转到项目详情
+ * - 「⋯」菜单与编辑/归档/删除按钮位于右上角，stopPropagation 避免误触
+ * - isDragging 时降低不透明度给视觉反馈
+ */
+interface SortableProjectCardProps {
+  project: Project;
+  progress: ProjectSummary | undefined;
+  detailId: string | undefined;
+  navigate: ReturnType<typeof useNavigate>;
+  onEdit: () => void;
+  onArchive: () => void;
+  onDelete: () => void | Promise<void>;
+}
+
+function SortableProjectCard({
+  project: p,
+  progress,
+  detailId,
+  navigate,
+  onEdit,
+  onArchive,
+  onDelete,
+}: SortableProjectCardProps) {
+  // v2.25.0：useSortable 注册可拖拽节点
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: p.id });
+
+  // v2.3.0：项目类型 / 阶段字典（用户可在「管理」中增删改）
+  const typeLabels = useTaxonomyStore((s) => s.projectTypes);
+  const phaseLabels = useTaxonomyStore((s) => s.projectPhases);
+
+  return (
+    <Card
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        ...(isDragging ? { opacity: 0.5 } : {}),
+      }}
+      className={cn(
+        "group cursor-pointer transition-colors hover:border-primary/40",
+        detailId === p.id && "border-primary",
+      )}
+      onClick={() => navigate(`/projects/${p.id}`)}
+      data-testid={`project-card-${p.id}`}
+    >
+      <CardHeader className="flex-row items-start justify-between space-y-0">
+        <div className="flex min-w-0 flex-1 items-start gap-1.5">
+          {/* v2.25.0：拖拽手柄（hover 时显示；listeners 绑定到手柄）
+              - 阻止 click 冒泡，避免点击手柄误跳转详情
+              - 与侧边栏 ProjectItem 一致：opacity-0 group-hover:opacity-100 */}
+          <button
+            type="button"
+            {...attributes}
+            {...listeners}
+            className="mt-0.5 flex h-5 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground/40 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 active:cursor-grabbing"
+            data-testid={`project-card-drag-handle-${p.id}`}
+            aria-label="拖拽排序"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <CardTitle className="truncate">{p.name}</CardTitle>
+            <CardDescription className="mt-1 flex flex-wrap gap-1">
+              <Badge variant="outline" className="text-[10px]">
+                {typeLabels[p.type] ?? p.type}
+              </Badge>
+              <Badge variant="secondary" className="text-[10px]">
+                {phaseLabels[p.phase] ?? p.phase}
+              </Badge>
+            </CardDescription>
+          </div>
+        </div>
+        <div onClick={(e) => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 opacity-0 group-hover:opacity-100"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onEdit}>
+                <Edit2 className="mr-2 h-3.5 w-3.5" />
+                编辑
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={onArchive}>
+                <Archive className="mr-2 h-3.5 w-3.5" />
+                归档
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={onDelete}
+                className="text-destructive focus:text-destructive"
+              >
+                <Trash2 className="mr-2 h-3.5 w-3.5" />
+                删除
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {p.client && (
+          <div className="mb-2 text-xs text-muted-foreground">客户：{p.client}</div>
+        )}
+        {progress && (
+          <>
+            <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+              <span>任务进度</span>
+              <span className="text-mono">
+                {progress.progress.completed}/{progress.progress.total} · {progress.progress.completion_rate.toFixed(0)}%
+              </span>
+            </div>
+            <Progress value={progress.progress.completion_rate} />
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              {/* v2.15.0 T-3063：未完成任务数（高亮显示） */}
+              {p.task_count != null && p.task_count > 0 && (
+                <span
+                  className="font-medium text-primary"
+                  data-testid="project-card-task-count"
+                >
+                  {p.task_count} 个未完成
+                </span>
+              )}
+              <span>待办 {progress.todo_count}</span>
+              {progress.overdue_count > 0 && (
+                <span className="text-destructive">逾期 {progress.overdue_count}</span>
+              )}
+              {p.end_date && <span>预计 {formatDate(p.end_date)}</span>}
+            </div>
+          </>
+        )}
+        {/* v2.15.0 T-3063：dashboard 未加载时单独显示未完成任务数 */}
+        {!progress && p.task_count != null && p.task_count > 0 && (
+          <div
+            className="text-[11px] font-medium text-primary"
+            data-testid="project-card-task-count"
+          >
+            {p.task_count} 个未完成任务
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
