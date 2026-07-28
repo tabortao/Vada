@@ -920,6 +920,43 @@ src-tauri/src/
   - 今日待办从"只读展示"变为"可交互完成"
   - 圆点视觉标识改为复选框，颜色保持优先级语义
 
+### D-147：AI 助理流式输出 — Tauri Channel + SSE + 协作式取消（v2.26.0 / T-3093）
+
+- **日期**：2026-07-28
+- **场景**：用户原话「AI 助理需要支持：流式输出，现在提问后等半天体验不好」
+- **决策**：
+  - **覆盖范围**：纯对话 + 工具调用 + reasoning 全部流式（按用户选择"全部流式"，不做部分流式）
+  - **IPC 通道**：Tauri 2.x `Channel<AiStreamEvent>`（强类型、有序、单订阅者；比 `app.emit` 全局事件更适合此场景）
+  - **SSE 解析**：自写 `parse_sse_chunk` + `StreamAccumulator`（~180 行，零额外依赖，CLAUDE.md「最小依赖」原则）
+  - **取消机制**：`tokio_util::CancellationToken` + 独立 `ai_chat_cancel` IPC 命令（协作式取消，区分"用户主动取消"与"网络错误"）
+  - **持久化策略**：仅完整 `Done` 才写入 assistant + tool 消息；`Aborted` 保留已累积内容但不入库；user 消息始终入库
+  - **Markdown 降级**：流式时 `<pre>` 原样输出（避免 marked + DOMPurify 反复解析卡顿）
+  - **工具调用可视化**：紧凑内嵌卡片（Wrench + 工具名 + 状态图标 + 耗时）
+  - **Reasoning 展示**：`<details>` 折叠面板（Brain 图标，默认折叠避免视觉噪音）
+  - **向后兼容**：旧 `ai_chat` 同步命令**完全保留**（仅作向后兼容壳），新 `ai_chat_stream` 是前端默认路径
+  - **范围隔离**：CLI / REST / MCP 路径**不改造**（这些不直接调 `ai_chat`，改造 ROI 低）
+- **备选方案（未选）**：
+  - `app.emit` 全局事件 — 缺点：多面板重复消费；事件类型用字符串易错
+  - `eventsource-stream` crate — 缺点：协议极简，自写更可控；零依赖更符合 KISS
+  - `reqwest::Response::abort()` 强制中断 — 缺点：与网络错误混在一起，无法区分"用户主动取消"与"网络故障"
+  - 取消时全量回滚 user + assistant 消息 — 缺点：用户输入丢失，体验差
+  - Markdown 始终 marked 解析 — 缺点：流式时每 chunk 反复解析，长内容卡顿
+  - 工具调用展开为内联 JSON — 缺点：抢 Assistant 文本视觉焦点
+  - reasoning 永远展开 — 缺点：视觉噪音（多数用户不关心思考过程）
+  - 改 CLI / REST / MCP 路径 — 缺点：ROI 低；这些路径调用方是人/程序，无 LLM 时间幻觉；D-147 决策明确不改造
+- **关键设计权衡**：
+  - 取消响应 vs 数据完整性：选取消响应（用户中途停生成是高频操作），代价是已生成的 tool 副作用不自动回滚
+  - 流式粒度：每 chunk 一次 setState（用户能感知），但 Markdown 降级保证 UI 不卡
+  - Channel 单订阅者：避免多面板重复消费；其他面板需要流式时再单独打开会话
+- **影响**：
+  - **依赖变更**：`reqwest` 新增 `stream` 特性；新增 `futures-util` / `tokio-util`（运行时）/ `wiremock`（dev）
+  - **IPC 接口**：`ai_chat_stream`（新）/ `ai_chat_cancel`（新）/ `ai_chat`（保留）
+  - **前端类型**：`AiStreamEvent` / `StreamMessageState` / `StreamToolBlock` / `ChatStreamSession` 新增
+  - **Store 扩展**：`useAIStore` 加 8 个流式 actions
+  - **UI 改造**：发送按钮条件渲染（流式时红色停止）；`MessageBubble` 渲染工具卡片 + reasoning 折叠面板
+  - **测试**：后端 17 个新测试（含 wiremock 集成）+ 前端 29 个新测试 = 共 46 个新测试
+  - **构建**：`pnpm tauri build` 正常，无 binary 体积显著增加（SSE 解析层 ~180 行 Rust）
+
 ---
 
 ## 八、风险与缓解

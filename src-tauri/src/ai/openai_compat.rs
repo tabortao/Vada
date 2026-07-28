@@ -2,11 +2,15 @@
 //!
 //! 支持任意 OpenAI 协议兼容的云端模型（DeepSeek / 通义千问 / 月之暗面 / 智谱等）
 
+use std::pin::Pin;
 use std::time::Duration;
 
+use futures::sink::SinkExt;
+use futures::stream::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ai::stream::{parse_sse_chunk, StreamDelta};
 use crate::db::models::settings::{AiProvider, Settings};
 use crate::utils::error::{AppError, CmdResult};
 
@@ -214,6 +218,120 @@ impl OpenAiCompat {
         Ok(ChatResult::Reply(content))
     }
 
+    /// v2.26.0 / T-3093-3：流式对话（SSE 解析）
+    ///
+    /// - 返回 `Stream<Item = Result<StreamDelta>>`：每个 delta 是单次 SSE 帧解析结果
+    /// - 首次真正写 `stream: true`（之前 `chat_with_tools` 是 `stream: false`）
+    /// - 后台 `tauri::async_runtime::spawn` 跑"发请求 + 逐 chunk 解析"
+    /// - 通过 `futures::channel::mpsc` 桥接 spawn task 与 Stream 消费者
+    /// - 调用方（`tool_runner::run_stream`）拿到每个 delta 调 `on_event` 推到前端
+    /// - 旧 `chat_with_tools` **保留**（`ai_extract_task` 等仍用同步完整 JSON）
+    ///
+    /// ## 错误处理
+    /// - 网络错误 → 流式返回 `Err`，调用方应通过 `AiStreamEvent::Error` 通知前端
+    /// - HTTP 非 2xx → 返回 `Err`（含响应体）
+    /// - SSE 帧非法 JSON → 单帧 warn + 跳过（[`parse_sse_chunk`] 内已容错）
+    pub fn chat_stream<'a>(
+        &'a self,
+        messages: &'a [ChatMessage],
+        tools: &'a [Value],
+    ) -> Pin<Box<dyn Stream<Item = Result<StreamDelta, AppError>> + Send + 'a>> {
+        let url = format!("{}/chat/completions", self.provider.base_url.trim_end_matches('/'));
+        let tools_opt: Option<&'a [Value]> = if tools.is_empty() { None } else { Some(tools) };
+        let req = ChatRequest {
+            model: &self.provider.model,
+            messages,
+            temperature: Some(0.7),
+            stream: true,
+            tools: tools_opt,
+        };
+
+        tracing::debug!(
+            "AI 流式请求: {} (model={}, tools={})",
+            url,
+            self.provider.model,
+            tools.len()
+        );
+
+        // 在 spawn 之前序列化 body：避免 `req`（借用 `&'a self`）跨 `'static` 闭包
+        // 失败时直接返回空流（不会发任何请求）
+        let body = match serde_json::to_vec(&req) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::error!("AI 流式请求体序列化失败: {e}");
+                let (tx, rx) = futures::channel::mpsc::channel::<Result<StreamDelta, AppError>>(1);
+                drop(tx); // 立即关闭 → rx.next() 立即返回 None
+                return Box::pin(rx);
+            }
+        };
+
+        // 桥接 spawn task → Stream
+        let (mut tx, rx) = futures::channel::mpsc::channel::<Result<StreamDelta, AppError>>(32);
+        let bearer = self.provider.api_key.clone();
+        let client = self.client.clone();
+
+        tauri::async_runtime::spawn(async move {
+            // 1. 发请求（body 已 owned，闭包内无借用）
+            let resp = match client
+                .post(&url)
+                .bearer_auth(&bearer)
+                .body(body)
+                .header("Content-Type", "application/json")
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = tx
+                        .send(Err(AppError::Ai(format!("AI 流式请求失败: {e}"))))
+                        .await;
+                    return;
+                }
+            };
+
+            // 2. 状态检查（非 2xx → 返回错误响应体）
+            let status = resp.status();
+            if !status.is_success() {
+                let text = resp.text().await.unwrap_or_default();
+                let err = if let Ok(parsed) = serde_json::from_str::<ApiError>(&text) {
+                    AppError::Ai(format!("AI 流式接口返回 {status}：{}", parsed.error.message))
+                } else {
+                    AppError::Ai(format!("AI 流式接口返回 {status}：{text}"))
+                };
+                let _ = tx.send(Err(err)).await;
+                return;
+            }
+
+            // 3. 逐 chunk 读 + SSE 解析
+            let mut buffer: Vec<u8> = Vec::new();
+            let mut byte_stream = resp.bytes_stream();
+            while let Some(chunk_res) = byte_stream.next().await {
+                match chunk_res {
+                    Ok(bytes) => {
+                        buffer.extend_from_slice(&bytes);
+                        let (deltas, remaining) = parse_sse_chunk(&buffer);
+                        buffer = remaining;
+                        for d in deltas {
+                            // 若消费者已 drop（前端取消），提前返回避免无谓 IO
+                            if tx.send(Ok(d)).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx
+                            .send(Err(AppError::Ai(format!("AI 流式读取失败: {e}"))))
+                            .await;
+                        return;
+                    }
+                }
+            }
+            // 流自然结束：mpsc 会在 task 退出时自动 close → rx 收到 None
+        });
+
+        Box::pin(rx)
+    }
+
     /// 测试连接
     pub async fn test(&self) -> CmdResult<String> {
         let messages = vec![ChatMessage {
@@ -243,4 +361,162 @@ pub fn build_from_settings(settings: &Settings) -> CmdResult<OpenAiCompat> {
         .ok_or_else(|| AppError::Ai(format!("未找到激活的 AI 供应商：{active_name}")))?
         .clone();
     OpenAiCompat::new(provider)
+}
+
+// ============================================================================
+// 单元测试 / wiremock 集成测试（v2.26.0 / T-3093-3）
+// ============================================================================
+//
+// - 3 个 wiremock 集成测试覆盖：成功流式 / 401 错误 / 工具调用
+// - 使用 wiremock 启动本地 HTTP mock server（无需真实网络）
+// - mock server 直接返回 OpenAI 兼容 SSE 字节流
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::StreamExt;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// 构造测试用 OpenAiCompat（base_url 指向 wiremock）
+    fn test_client(base_url: String) -> OpenAiCompat {
+        let provider = AiProvider {
+            name: "test".to_string(),
+            enabled: true,
+            base_url,
+            api_key: "test-key-123".to_string(),
+            model: "gpt-4o-mini".to_string(),
+        };
+        OpenAiCompat::new(provider).expect("构造 OpenAiCompat 应成功")
+    }
+
+    /// 拼装 SSE 响应体（按 OpenAI 协议：每个事件以 \n\n 结束）
+    fn sse_response(frames: Vec<&str>) -> String {
+        let mut s = String::new();
+        for f in frames {
+            s.push_str(f);
+            s.push_str("\n\n");
+        }
+        s.push_str("data: [DONE]\n\n");
+        s
+    }
+
+    /// 1. 成功流式：5 帧 SSE → 拼出 "Hello, world!"
+    #[tokio::test]
+    async fn chat_stream_yields_text_deltas() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sse_response(vec![
+                r#"data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}"#,
+                r#"data: {"choices":[{"delta":{"content":", "},"finish_reason":null}]}"#,
+                r#"data: {"choices":[{"delta":{"content":"world"},"finish_reason":null}]}"#,
+                r#"data: {"choices":[{"delta":{"content":"!"},"finish_reason":null}]}"#,
+                r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            ])))
+            .mount(&server)
+            .await;
+
+        let client = test_client(server.uri());
+        let messages = vec![ChatMessage::new("user", "hi")];
+        let mut stream = client.chat_stream(&messages, &[]);
+
+        let mut acc_content = String::new();
+        let mut finish = None;
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(d) => {
+                    if let Some(c) = d.content_delta {
+                        acc_content.push_str(&c);
+                    }
+                    if let Some(fr) = d.finish_reason {
+                        finish = Some(fr);
+                    }
+                }
+                Err(e) => panic!("不应有错误：{e}"),
+            }
+        }
+        assert_eq!(acc_content, "Hello, world!");
+        assert_eq!(finish.as_deref(), Some("stop"));
+    }
+
+    /// 2. 鉴权失败：401 → 第一个 delta 就是 Err
+    #[tokio::test]
+    async fn chat_stream_handles_401_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(401).set_body_string(
+                r#"{"error":{"message":"Invalid API key"}}"#,
+            ))
+            .mount(&server)
+            .await;
+
+        let client = test_client(server.uri());
+        let messages = vec![ChatMessage::new("user", "hi")];
+        let mut stream = client.chat_stream(&messages, &[]);
+
+        let first = stream.next().await.expect("应有 1 个 item");
+        assert!(first.is_err(), "401 应返回 Err");
+        let err_msg = format!("{}", first.unwrap_err());
+        assert!(err_msg.contains("401"), "错误消息应含状态码：{err_msg}");
+        assert!(err_msg.contains("Invalid API key"), "错误消息应含 API 错误体");
+        // 流结束
+        assert!(stream.next().await.is_none());
+    }
+
+    /// 3. 工具调用：1 个 tool_call 跨 3 个 delta 累积完整 args
+    ///
+    /// 为避免 raw string 边界陷阱（`"#`），用单字符增量构造 args：
+    /// frame 2 = "1", frame 3 = "2", frame 4 = "3" → 累积 = "123"
+    #[tokio::test]
+    async fn chat_stream_handles_tool_calls() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sse_response(vec![
+                r##"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_x","function":{"name":"create_task","arguments":""}}]},"finish_reason":null}]}"##,
+                r##"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1"}}]},"finish_reason":null}]}"##,
+                r##"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"2"}}]},"finish_reason":null}]}"##,
+                r##"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"3"}}]},"finish_reason":null}]}"##,
+                r##"data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"##,
+            ])))
+            .mount(&server)
+            .await;
+
+        let client = test_client(server.uri());
+        let messages = vec![ChatMessage::new("user", "create a task")];
+        let mut stream = client.chat_stream(&messages, &[]);
+
+        let mut tool_id: Option<String> = None;
+        let mut tool_name: Option<String> = None;
+        let mut tool_args = String::new();
+        let mut finish = None;
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(d) => {
+                    for tc in d.tool_calls {
+                        if let Some(id) = tc.id {
+                            tool_id = Some(id);
+                        }
+                        if let Some(name) = tc.name {
+                            tool_name = Some(name);
+                        }
+                        if let Some(args) = tc.arguments_delta {
+                            tool_args.push_str(&args);
+                        }
+                    }
+                    if let Some(fr) = d.finish_reason {
+                        finish = Some(fr);
+                    }
+                }
+                Err(e) => panic!("不应有错误：{e}"),
+            }
+        }
+        assert_eq!(tool_id.as_deref(), Some("call_x"));
+        assert_eq!(tool_name.as_deref(), Some("create_task"));
+        assert_eq!(tool_args, "123");
+        assert_eq!(finish.as_deref(), Some("tool_calls"));
+    }
 }

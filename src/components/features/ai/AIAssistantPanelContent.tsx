@@ -8,12 +8,23 @@
  * **数据流**：
  * - 当前会话 ID → useAIStore.currentConversationId
  * - 切换会话 → useConversationMessages 自动加载 → setMessages 同步
- * - 发送消息 → ai_chat(conversation_id, user_message) → 后端自动持久化
+ * - 发送消息 → useChatStream.send() → 调后端 ai_chat_stream → channel 事件逐帧更新 store
+ *
+ * **v2.26.0 / T-3093-8 改造**：
+ * - 旧 `call<ChatOutput>("ai_chat", ...)` 同步等响应 → 改为 `useChatStream.send()` 启动流式
+ * - store 改用 `useAIStore.startStream/appendDelta/...` 流式 actions（loading 内部派生）
+ * - `send()` 内部已自动推 user + 空 assistant 两条消息；前端不重复 append
+ *
+ * **v2.26.0 / T-3093-9 UI 改造**：
+ * - 发送按钮 → 流式时变为「停止」按钮（红色 Square 图标）
+ * - 消息气泡：流式时用 `<Markdown streaming>` 降级；工具块以紧凑卡片内嵌；reasoning 折叠面板
+ * - 流式期间禁用会话切换、Textarea
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Bot,
   Send,
+  Square,
   Trash2,
   User,
   Sparkles,
@@ -27,8 +38,12 @@ import {
   ListTodo,
   FileText,
   Lightbulb,
+  Wrench,
+  Brain,
+  CheckCircle2,
+  XCircle,
+  Loader2,
 } from "lucide-react";
-import { call } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,11 +57,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useAIStore } from "@/stores/feature";
+import { useAIStore, type AIMessageUI } from "@/stores/feature";
 import { useUIStore } from "@/stores/ui";
 import { useSettings } from "@/hooks/useSettings";
 import { useTasks } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
+import { useQueryClient } from "@tanstack/react-query";
 import { buildAiContext } from "@/lib/ai_context";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/cn";
@@ -58,16 +74,33 @@ import {
   useCreateConversation,
   useConversationMessages,
 } from "@/hooks/useAiConversations";
-import type { ChatOutput } from "@/types/ai";
+import { useChatStream } from "@/hooks/useChatStream";
+import type { StreamToolBlock } from "@/types/ai";
 
-interface ChatMessage {
-  role: "user" | "assistant" | "system";
-  content: string;
+/**
+ * v2.26.0 / T-3093-7：UI 消息类型别名（继承自 useAIStore）
+ *
+ * - 等价 `AIMessageUI`（{ id, role, content, streamState, toolBlocks, toolOrder, reasoning }）
+ * - 历史会话加载（`useConversationMessages` 返回的 `AiMessage[]`）需要补 `id` + `streamState: "idle"`
+ */
+type ChatMessage = AIMessageUI;
+
+/**
+ * 构造本地唯一 ID（v2.26.0 / T-3093-7）
+ *
+ * 与 `feature.ts::localId` 逻辑一致。`crypto.randomUUID()` 优先，回退 timestamp+random。
+ */
+function localId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `m_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function AIAssistantPanelContent() {
   const { data: settings } = useSettings();
-  const { messages, loading, appendMessage, setLoading, clear, currentConversationId, setCurrentConversationId, setMessages } = useAIStore();
+  // v2.26.0 / T-3093-8：从 store 解构流式状态（loading → 仍存在，store 内部由 startStream/finishStream 控制）
+  const { messages, loading, clear, currentConversationId, setCurrentConversationId, setMessages } = useAIStore();
   const { data: projects = [] } = useProjects();
   const { data: tasks = [] } = useTasks();
   // v2.11.6 T-3013：监听 AI 助理面板开关，让新对话 Dialog 居中时避开 320px 右侧面板
@@ -82,6 +115,9 @@ export function AIAssistantPanelContent() {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const createMut = useCreateConversation();
   const { data: conversations = [] } = useConversations(false);
+  // v2.26.0 / T-3093-8：流式 hook（send + cancel + isStreaming）
+  const qc = useQueryClient();
+  const { send, cancel, isStreaming } = useChatStream();
 
   /**
    * v2.11.2 T-3009：点击历史会话时加载该会话的所有消息
@@ -97,8 +133,10 @@ export function AIAssistantPanelContent() {
     const msgs: ChatMessage[] = currentMessages
       .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "system")
       .map((m) => ({
+        id: localId(),
         role: m.role as ChatMessage["role"],
         content: m.content,
+        streamState: "idle" as const,
       }));
     setMessages(msgs);
   }, [currentConversationId, currentMessages, setMessages]);
@@ -112,12 +150,13 @@ export function AIAssistantPanelContent() {
     : "新对话";
 
   // 自动滚到底部
+  // v2.26.0 / T-3093-9：监听 isStreaming 触发自动滚动（每 chunk 一次）
   useEffect(() => {
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages, loading]);
+  }, [messages, isStreaming]);
 
   /**
    * T-3022 / v2.11.11：AI 助理面板展开时自动聚焦输入框
@@ -158,24 +197,39 @@ export function AIAssistantPanelContent() {
 
   async function handleSend() {
     const text = input.trim();
-    if (!text || loading) return;
+    if (!text || isStreaming) return;
 
+    // 隐私模式 / 缺 provider 走本地错误路径（不调后端）
     if (privacyMode) {
-      appendMessage({ role: "user", content: text });
-      appendMessage({
-        role: "assistant",
-        content: "当前处于 AI 隐私模式（仅本地规则）。请到「设置 → AI 配置」中关闭隐私模式后重试。",
-      });
+      useAIStore.setState((s) => ({
+        messages: [
+          ...s.messages,
+          { id: localId(), role: "user", content: text, streamState: "idle" as const },
+          {
+            id: localId(),
+            role: "assistant",
+            content: "当前处于 AI 隐私模式（仅本地规则）。请到「设置 → AI 配置」中关闭隐私模式后重试。",
+            streamState: "idle" as const,
+          },
+        ],
+      }));
       setInput("");
       return;
     }
 
     if (!hasActiveProvider) {
-      appendMessage({ role: "user", content: text });
-      appendMessage({
-        role: "assistant",
-        content: "尚未配置激活的 AI 供应商。请到「设置 → AI 配置」中新增供应商并设为激活。",
-      });
+      useAIStore.setState((s) => ({
+        messages: [
+          ...s.messages,
+          { id: localId(), role: "user", content: text, streamState: "idle" as const },
+          {
+            id: localId(),
+            role: "assistant",
+            content: "尚未配置激活的 AI 供应商。请到「设置 → AI 配置」中新增供应商并设为激活。",
+            streamState: "idle" as const,
+          },
+        ],
+      }));
       setInput("");
       return;
     }
@@ -188,36 +242,29 @@ export function AIAssistantPanelContent() {
       setCurrentConversationId(convId);
     }
 
-    // 立即显示 user 消息（不等后端）
-    appendMessage({ role: "user", content: text });
+    // v2.26.0 / T-3093-8：构造 system prompt + 调 useChatStream.send()
+    // - send() 内部自动调 store.startStream() 推 user + 空 assistant 两条消息
+    // - send() 内部建 Channel + invoke("ai_chat_stream") + onmessage 派发到 store actions
+    // - 前端**不**再调 appendMessage
+    // - isStreaming 自动从 store.loading 派生（避免双重真相）
+    const context = buildAiContext({ projects, tasks });
+    const systemPrompt =
+      `你是 Vada AI 助理，拥有当前用户的真实项目与任务数据。\n` +
+      `当用户问及具体任务 / 项目时，优先基于以下数据回答（找不到的字段标"未知"）。\n\n` +
+      context;
     setInput("");
-    setLoading(true);
-
     try {
-      // 构建含项目 / 任务快照的 system prompt
-      const context = buildAiContext({ projects, tasks });
-      const systemPrompt =
-        `你是 Vada AI 助理，拥有当前用户的真实项目与任务数据。\n` +
-        `当用户问及具体任务 / 项目时，优先基于以下数据回答（找不到的字段标"未知"）。\n\n` +
-        context;
-      // v2.11.0 T-3005：用 conversation_id + user_message 流式调用
-      // （后端会自动从 DB 加载历史，无需前端传 messages）
-      const resp = await call<ChatOutput>("ai_chat", {
-        input: {
-          system: systemPrompt,
-          conversation_id: convId,
-          user_message: text,
-          // 不传 messages：后端从 DB 加载历史（避免前后端两份状态不一致）
-        },
+      await send({
+        system: systemPrompt,
+        conversation_id: convId,
+        user_message: text,
       });
-      appendMessage({ role: "assistant", content: resp.reply });
-    } catch (err) {
-      appendMessage({
-        role: "assistant",
-        content: `调用失败：${err instanceof Error ? err.message : String(err)}`,
-      });
-    } finally {
-      setLoading(false);
+      // v2.26.0 / T-3093-9：done 后让会话消息列表重新拉取（拿到持久化的 assistant + tool 消息）
+      qc.invalidateQueries({ queryKey: ["ai-conversation-messages", convId] });
+      qc.invalidateQueries({ queryKey: ["ai-conversation-list"] });
+    } catch {
+      // send() 失败已在 store.lastStreamError 记录 + assistant 消息 streamState=error
+      // 这里静默即可（不抛给用户额外错误，UI 已显示）
     }
   }
 
@@ -323,8 +370,8 @@ export function AIAssistantPanelContent() {
             size="icon"
             className="h-7 w-7 flex-shrink-0"
             onClick={handleNewConversation}
-            disabled={createMut.isPending}
-            title="新建对话"
+            disabled={createMut.isPending || isStreaming}
+            title={isStreaming ? "流式生成中，结束后再新建" : "新建对话"}
             data-testid="ai-new-conv"
           >
             <MessageCirclePlus className="h-3.5 w-3.5" />
@@ -414,20 +461,11 @@ export function AIAssistantPanelContent() {
             {messages.map((m, i) => (
               <MessageBubble key={i} message={m} />
             ))}
-            {loading && (
-              <div className="flex items-start gap-2">
-                <div className="mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-primary/20 text-primary">
-                  <Bot className="h-3.5 w-3.5" />
-                </div>
-                <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs">
-                  <span className="inline-flex gap-1">
-                    <Dot delay={0} />
-                    <Dot delay={150} />
-                    <Dot delay={300} />
-                  </span>
-                </div>
-              </div>
-            )}
+            {/* v2.26.0 / T-3093-9：删除三点占位动画
+             * - 旧逻辑：loading=true 时显示 "..."，等待 LLM 完整返回
+             * - 新逻辑：流式开始时 assistant 消息立即推入并实时累积文字，无需占位
+             * - 保留 isStreaming 用于 ScrollArea 自动滚到底（useEffect [isStreaming, messages] 触发）
+             */}
           </div>
         </ScrollArea>
 
@@ -441,25 +479,44 @@ export function AIAssistantPanelContent() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="输入消息，回车发送，Shift+Enter 换行。输入 / 选择技能"
+              placeholder={
+                isStreaming
+                  ? "AI 正在回复中…（回车换行，停止后可继续）"
+                  : "输入消息，回车发送，Shift+Enter 换行。输入 / 选择技能"
+              }
               // v2.11.4 T-3011：自动变高（min/max 由 useLayoutEffect 控制）
               // v2.11.5 T-3012：空态强制 40px，overflow-y 由 useLayoutEffect 控制
               // - 取消 min-h-[40px] 固定值，避免与动态 height 冲突
               // - rows={1} 仅作为初始 SSR 占位
               className="flex-1 resize-none text-xs"
               rows={1}
-              disabled={loading}
+              disabled={isStreaming}
               data-testid="ai-input"
             />
-            <Button
-              size="icon"
-              onClick={handleSend}
-              disabled={!input.trim() || loading}
-              className="h-8 w-8 flex-shrink-0"
-              title="发送"
-            >
-              <Send className="h-3.5 w-3.5" />
-            </Button>
+            {/* v2.26.0 / T-3093-9：流式时显示「停止」按钮（红色 Square），否则显示「发送」 */}
+            {isStreaming ? (
+              <Button
+                size="icon"
+                variant="destructive"
+                onClick={cancel}
+                className="h-8 w-8 flex-shrink-0"
+                title="停止生成"
+                data-testid="ai-stop"
+              >
+                <Square className="h-3.5 w-3.5" />
+              </Button>
+            ) : (
+              <Button
+                size="icon"
+                onClick={handleSend}
+                disabled={!input.trim()}
+                className="h-8 w-8 flex-shrink-0"
+                title="发送"
+                data-testid="ai-send"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </Button>
+            )}
           </div>
           {/* v2.11.5 T-3012：「/」触发技能命令面板（类似 Trae IDE） */}
           <SkillCommandPalette
@@ -542,6 +599,18 @@ function MessageBubble({ message }: { message: ChatMessage }) {
    * - 复制成功后 1.5s 显示"已复制"图标，然后恢复
    */
   const [copied, setCopied] = useState(false);
+  /**
+   * v2.26.0 / T-3093-9：reasoning 折叠面板展开状态
+   * - 默认折叠（避免视觉噪音）
+   * - 用户点 ChevronUp 展开
+   */
+  const [reasoningOpen, setReasoningOpen] = useState(false);
+  /**
+   * v2.26.0 / T-3093-9：是否流式状态（用于 Markdown 降级 + reasoning 面板懒渲染）
+   */
+  const isStreaming = message.streamState === "streaming";
+  const hasReasoning = !!message.reasoning && message.reasoning.length > 0;
+  const hasToolCalls = !!message.toolOrder && message.toolOrder.length > 0;
 
   async function handleCopy() {
     try {
@@ -575,7 +644,46 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       >
         {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
       </div>
-      <div className="relative max-w-[80%]">
+      <div className="relative max-w-[80%] space-y-2">
+        {/* v2.26.0 / T-3093-9：推理内容折叠面板（仅 assistant + 有 reasoning 时显示） */}
+        {isAssistant && hasReasoning && (
+          <details
+            open={reasoningOpen}
+            className="rounded-md border border-dashed border-border/60 bg-muted/30 text-xs"
+            data-testid="ai-msg-reasoning"
+          >
+            <summary
+              onClick={(e) => {
+                e.preventDefault();
+                setReasoningOpen((v) => !v);
+              }}
+              className="flex cursor-pointer items-center gap-1.5 px-2 py-1 text-muted-foreground select-none hover:text-foreground"
+            >
+              <Brain className="h-3 w-3 flex-shrink-0" />
+              <span className="flex-1">思考过程</span>
+              {reasoningOpen ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+            </summary>
+            <div className="border-t border-border/40 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
+              {message.reasoning}
+            </div>
+          </details>
+        )}
+
+        {/* v2.26.0 / T-3093-9：工具调用卡片（按 toolOrder 顺序渲染） */}
+        {isAssistant && hasToolCalls && (
+          <div className="space-y-1" data-testid="ai-msg-tool-blocks">
+            {message.toolOrder!.map((toolId) => {
+              const block = message.toolBlocks?.[toolId];
+              if (!block) return null;
+              return <ToolCallCard key={toolId} block={block} />;
+            })}
+          </div>
+        )}
+
         <div
           className={cn(
             "whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-xs leading-relaxed",
@@ -586,8 +694,8 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           )}
         >
           {isAssistant ? (
-            // v2.11.4 T-3011：assistant 消息用 Markdown 渲染
-            <Markdown content={message.content} />
+            // v2.26.0 / T-3093-10：流式时降级为 <pre>（避免 marked 反复解析卡顿）
+            <Markdown content={message.content} streaming={isStreaming} />
           ) : (
             message.content
           )}
@@ -614,11 +722,56 @@ function MessageBubble({ message }: { message: ChatMessage }) {
   );
 }
 
-function Dot({ delay }: { delay: number }) {
+/**
+ * 工具调用卡片（v2.26.0 / T-3093-9）
+ *
+ * 紧凑内嵌样式（不抢 Assistant 文本焦点）：
+ * - 左侧 Wrench 图标
+ * - 中间工具名 + 状态图标
+ * - 下方 args 简短预览（取 JSON.stringify 截前 60 字符）
+ * - 失败时显示 error 文案
+ */
+function ToolCallCard({ block }: { block: StreamToolBlock }) {
+  const statusIcon = (() => {
+    switch (block.status) {
+      case "accumulating":
+      case "running":
+        return <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />;
+      case "success":
+        return <CheckCircle2 className="h-3 w-3 text-green-600 dark:text-green-400" />;
+      case "failed":
+        return <XCircle className="h-3 w-3 text-red-600 dark:text-red-400" />;
+      default:
+        return <Wrench className="h-3 w-3 text-muted-foreground" />;
+    }
+  })();
+  const argsSummary = (() => {
+    const text = block.argsText || (block.args ? JSON.stringify(block.args) : "");
+    if (!text) return "";
+    return text.length > 60 ? text.slice(0, 60) + "…" : text;
+  })();
   return (
-    <span
-      className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground"
-      style={{ animationDelay: `${delay}ms` }}
-    />
+    <div
+      className="flex flex-col gap-0.5 rounded-md border border-border/60 bg-muted/30 px-2 py-1 text-[11px]"
+      data-testid={`ai-tool-card-${block.id}`}
+    >
+      <div className="flex items-center gap-1.5">
+        <Wrench className="h-3 w-3 flex-shrink-0 text-primary" />
+        <span className="font-medium">{block.name}</span>
+        <span className="flex-1" />
+        {statusIcon}
+        {block.durationMs !== undefined && (
+          <span className="text-muted-foreground">{block.durationMs}ms</span>
+        )}
+      </div>
+      {argsSummary && (
+        <div className="font-mono text-[10px] text-muted-foreground truncate" title={block.argsText}>
+          {argsSummary}
+        </div>
+      )}
+      {block.status === "failed" && block.error && (
+        <div className="text-[10px] text-red-600 dark:text-red-400">{block.error}</div>
+      )}
+    </div>
   );
 }

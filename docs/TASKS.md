@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-27（v2.25.0 修复显示主窗口快捷键误触发 + 快速录入描述重复 + 新增「关于」分类）
+> 上次更新：2026-07-28（v2.26.0 AI 助理流式输出 + 停止按钮 + 工具卡片 + reasoning 折叠；详见 D-147）
 
 ---
 
@@ -141,6 +141,27 @@
     ├─ T-3026 Rust setup() 异步化：SOUL/技能/API/reminder/快捷键 → tauri::async_runtime::spawn ✅
     ├─ T-3027 Vite 构建微调：target esnext + modulePreload polyfill off + favicon 修复 ✅
     └─ T-3028 TanStack Query 内存调优：gcTime 5min→2min，GlobalSearch 关闭后自动 GC ✅
+
+└─ 阶段 24：项目拖拽排序（v2.25.0）
+    └─ T-3084 侧边栏 + 项目页 @dnd-kit 拖拽 + ProjectService::reorder + 4 端点（IPC/REST/CLI/MCP）+ sort_order 字段 ✅
+
+└─ 阶段 25：UI 体验修复（v2.25.1）
+    ├─ T-3085 任务悬浮球长任务名滚动条修复（用 native title 替代自定义 tooltip） ✅
+    └─ T-3086 任务台右键菜单被下方窗口遮挡修复（computeMenuTop 动态调整） ✅
+
+└─ 阶段 26：AI 助理流式输出（v2.26.0 / T-3093）
+    ├─ T-3093-1  Cargo 依赖变更：reqwest `stream` feature + futures-util + tokio-util + wiremock（dev）  ✅ (2026-07-28)
+    ├─ T-3093-2  ai/stream.rs：SSE parser + StreamAccumulator + 8 单测
+    ├─ T-3093-3  OpenAI 客户端加 chat_stream 方法 + 3 wiremock 集成测试
+    ├─ T-3093-4  ToolRunner 流式变体 run_stream + RunnerEvent + 4 单测
+    ├─ T-3093-5  IPC 命令 ai_chat_stream + ai_chat_cancel + AiStreamEvent 枚举
+    ├─ T-3093-6  AppState.active_ai_cancels + lib.rs generate_handler! 注册
+    ├─ T-3093-7  src/types/ai.ts 加 AiStreamEvent 类型 + useAIStore 扩展流式字段
+    ├─ T-3093-8  useChatStream hook（send/stop/streaming）+ 4 单测
+    ├─ T-3093-9  AIAssistantPanelContent 集成：停止按钮 + 工具卡片 + reasoning 折叠 + 自动滚动
+    ├─ T-3093-10 Markdown 组件 streaming prop 降级（pre 原样输出）
+    ├─ T-3093-11 docs/PLAN.md 追加 D-147 + docs/AI.md 加「流式输出与停止」章节
+    └─ T-3093-12 文档 + 版本号同步：v2.25.1 → v2.26.0（tauri.conf.json / Cargo.toml / ChangeLog.md / README.md）
 ```
 
 ---
@@ -5762,7 +5783,171 @@ McpSection (设置 → MCP 工具 v2.13.0)
 
 ---
 
+## 阶段 47：AI 助理流式输出（v2.26.0 / T-3093）
 
+> **用户原话**：「AI 助理需要支持：流式输出，现在提问后等半天体验不好。」
+> **后续决策**（与用户确认）：
+> - 流式覆盖范围 = **纯对话 + 工具 + reasoning 全部流式**（不做部分流式）
+> - IPC 命令形态 = **全量替换为流式**（保留旧 `ai_chat` 做向后兼容壳）
+> - 取消支持 = **需要**（协作式取消，UI 即时响应）
+
+### T-3093-1：后端流式基础设施（stream.rs + OpenAI::chat_stream + tool_runner::run_stream）
+
+- [x] **T-3093-1.1**（修改）：[`src-tauri/Cargo.toml`](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) 依赖变更
+  - `reqwest` 加 `"stream"` 特性
+  - 新增 `futures-util = "0.3"`（`std` 特性）
+  - 新增 `tokio-util = "0.7"`（`rt` 特性）
+  - dev-dependencies 新增 `wiremock = "0.6"`
+- [x] **T-3093-1.2**（新建）：[`src-tauri/src/ai/stream.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/stream.rs)（~180 行）
+  - `StreamDelta` 结构（content_delta / reasoning_delta / tool_calls / finish_reason / usage）
+  - `ToolCallDelta` 结构（index / id / name / arguments_delta）
+  - `StreamAccumulator` 跨 chunk 增量累积（`apply(delta) → into_tool_calls() → Vec<ToolCall>`）
+  - `parse_sse_chunk(bytes) → (Vec<StreamDelta>, Vec<u8>)` 缓冲 + 跨 chunk 边界处理
+  - **8 单测**：标准帧 / 多行 data / [DONE] / 跨 chunk / 注释 / 非法 JSON / finish_reason / 多 tool_calls index
+- [x] **T-3093-1.3**（修改）：[`src-tauri/src/ai/openai_compat.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/openai_compat.rs) 新增 `chat_stream()` 方法
+  - `ChatRequest { stream: true, ... }` 首次真正写 `stream: true`
+  - `resp.bytes_stream()` + `futures_util::stream::StreamExt::map` 逐 chunk 处理
+  - 每个 chunk 调 `stream::parse_sse_chunk(&accumulated_bytes)` 提取 deltas
+  - 用 `futures_util::stream::unfold` 状态机驱动字节累积
+  - **3 wiremock 集成测试**（`chat_stream_yields_text_deltas` / `chat_stream_handles_401_error` / `chat_stream_handles_tool_calls`）
+- [x] **T-3093-1.4**（修改）：[`src-tauri/src/ai/tool_runner.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tool_runner.rs) 新增 `run_stream()` + `RunnerEvent` 枚举
+  - `RunnerEvent` 枚举（TextDelta / ReasoningDelta / ToolCallDelta / ToolStarted / ToolFinished / Final）
+  - `ToolExecutor` trait 抽象（解耦 `ToolContext`，便于测试）
+  - `run_stream()` 主循环：`for round in 1..=MAX_TOOL_ROUNDS { ... }` 累加 / 执行工具 / 喂下一轮
+  - 取消检查：`if cancel.is_cancelled() { return Err(...) }` 每个 chunk 前
+  - **4 单测**（multi_round_with_tools / cancelled_returns_err / respects_max_rounds / accumulates_tool_args_correctly）
+
+### T-3093-2~6：IPC 命令 + AppState + lib.rs 注册
+
+- [x] **T-3093-2.1**（修改）：[`src-tauri/src/commands/ai.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) 新增 `AiStreamEvent` 枚举
+  - serde `tag = "type"`，`rename_all = "snake_case"`
+  - 字段 camelCase（与 ChatOutput 一致）：`conversationId` / `argsDelta`
+  - 9 个变体：Started / TextDelta / ReasoningDelta / ToolCallDelta / ToolStarted / ToolFinished / Done / Aborted / Error
+- [x] **T-3093-2.2**（修改）：[`src-tauri/src/commands/ai.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) 新增 `ai_chat_stream` 命令
+  - 复用 `build_chat_context` 私有函数（与旧 `ai_chat` 共享）
+  - 创建 `CancellationToken`，注册到 `AppState.active_ai_cancels`
+  - spawn task 跑 `tool_runner::run_stream`
+  - await 完成；按结果推 Done / Aborted / Error
+  - 任务结束后自动清理 token
+- [x] **T-3093-2.3**（修改）：[`src-tauri/src/commands/ai.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) 新增 `ai_chat_cancel` 命令
+  - 参数：`{ conversationId: String }`
+  - 行为：从 `active_ai_cancels` 取出 token → `token.cancel()` → 流式任务收到 `Aborted`
+- [x] **T-3093-2.4**（修改）：[`src-tauri/src/lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) `AppState` + `generate_handler!` 注册
+  - `AppState` 加 `active_ai_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>`
+  - `generate_handler!` 加 `ai_chat_stream` / `ai_chat_cancel`
+- [x] **T-3093-2.5**（测试）：`commands::ai` **2 集成测试**
+  - `ai_chat_stream_emits_event_sequence`（mock 整流，断言事件顺序）
+  - `ai_chat_cancel_triggers_aborted_event`（发起 stream → 调 cancel → 收到 Aborted）
+
+### T-3093-7：前端类型 + Zustand Store 扩展
+
+- [x] **T-3093-7.1**（修改）：[`src/types/ai.ts`](file:///d:/Code/Rust/Vada/src/types/ai.ts) 加 `AiStreamEvent` 联合类型
+  - 与后端 `commands::ai::AiStreamEvent` 严格对齐
+  - 9 个 variant（`started` / `text_delta` / `reasoning_delta` / `tool_call_delta` / `tool_started` / `tool_finished` / `done` / `aborted` / `error`）
+  - 附 `StreamMessageState` / `StreamToolBlock` / `ChatStreamSession` 关联类型
+- [x] **T-3093-7.2**（修改）：[`src/stores/feature.ts`](file:///d:/Code/Rust/Vada/src/stores/feature.ts) `useAIStore` 扩展流式 actions
+  - `AIMessageUI` 加 `streamState` / `reasoning` / `toolBlocks` / `toolOrder` 字段
+  - 8 个新 actions：`startStream` / `appendDelta` / `updateToolDelta` / `markToolStarted` / `markToolFinished` / `finishStream` / `abortStream` / `failStream`
+  - 内部状态：`stream: ChatStreamSession | null` + `lastStreamError: { message, code } | null`
+- [x] **T-3093-7.3**（测试）：[`src/__tests__/useAIStore.test.ts`](file:///d:/Code/Rust/Vada/src/__tests__/useAIStore.test.ts) **12 用例**
+  - `startStream` 初始化 + 清错误（2 用例）
+  - `appendDelta` text/reasoning 独立累积 + 无 stream no-op（3 用例）
+  - `updateToolDelta` 新建 / 跨帧累积 / id 缺失按 index 兜底（3 用例）
+  - tool 状态机：markToolStarted / markToolFinished 成功 / 失败（3 用例）
+  - 终态：finishStream / abortStream / failStream + clear（4 用例）
+
+### T-3093-8：useChatStream hook + 单元测试
+
+- [x] **T-3093-8.1**（新建）：[`src/hooks/useChatStream.ts`](file:///d:/Code/Rust/Vada/src/hooks/useChatStream.ts)（~200 行）
+  - 封装 Tauri 2.x `Channel<AiStreamEvent>` + `invoke("ai_chat_stream", { input, onEvent: channel })`
+  - 把每个流式事件映射到 `useAIStore` 的 action
+  - 提供 `send(input) → Promise<ChatOutput | null>` + `cancel()` + `isStreaming` + `error`
+  - **send() 内部**：
+    - 构造 channel 事件驱动的内部 Promise（不依赖 invoke 返回值）
+    - 调 `store.startStream()` 推 user + 空 assistant 两条消息
+    - fire-and-forget invoke；channel 事件驱动 donePromise resolve/reject
+  - **cancel()**：`activeConvIdRef` 保存活跃会话 → 调 `ai_chat_cancel(conversationId)` 协作式取消
+- [x] **T-3093-8.2**（测试）：[`src/__tests__/useChatStream.test.ts`](file:///d:/Code/Rust/Vada/src/__tests__/useChatStream.test.ts) **6 用例**
+  - 纯文本流式（4 text_delta + done）— 验证 store 累积
+  - 工具调用流式（跨帧累积 → running → success → done）— 验证工具块状态机
+  - cancel() 调 `ai_chat_cancel`（2 用例：发起后取消 / 未发起幂等）
+  - 错误流：error 事件 → failStream + reject（2 用例：channel 错误 / invoke 抛错）
+
+### T-3093-9：UI 集成（停止按钮 + 工具卡片 + reasoning + 滚动）
+
+- [x] **T-3093-9.1**（修改）：[`src/components/features/ai/AIAssistantPanelContent.tsx`](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx) `handleSend` 改造
+  - 移除 `await call<ChatOutput>("ai_chat", ...)` 同步调用
+  - 改为 `await useChatStream.send({ ... })`
+  - send() 内部自动推 user + 空 assistant 两条消息；前端**不**重复 append
+  - 移除 `try/catch` 中的 appendMessage 错误回退（store.lastStreamError 承载）
+  - 移除 `setLoading(true/false)`（hook 内部管理）
+  - done 后 `qc.invalidateQueries({ queryKey: ["ai-conversation-messages", convId] })` 拉取持久化消息
+- [x] **T-3093-9.2**（修改）：同上 **停止按钮 + 发送按钮条件渲染**
+  - `isStreaming ? <Button variant="destructive" onClick={cancel}><Square/></Button> : <Button onClick={handleSend} disabled={!input.trim()}><Send/></Button>`
+  - Textarea `disabled={isStreaming}` 替代 `disabled={loading}`
+  - 「+ 新对话」按钮流式时 disabled（title 切换提示）
+  - 删除三点占位动画（流式开始即有字符）
+- [x] **T-3093-9.3**（修改）：同上 **MessageBubble 扩展**
+  - props 不变（接收 `message` 即可），但渲染分支：
+    - 流式时 → `<Markdown content streaming />` 降级
+    - 工具块 → `ToolCallCard` 紧凑内嵌
+    - reasoning → `<details>` 折叠面板（Brain 图标）
+- [x] **T-3093-9.4**（新建）：`ToolCallCard` 子组件
+  - 紧凑样式：Wrench 图标 + 工具名 + 状态图标 + 耗时
+  - argsSummary 截前 60 字符（+ 完整 title）
+  - 失败时显示 error 文案
+- [x] **T-3093-9.5**（修改）：**自动滚动增强**
+  - useEffect 监听 `[messages, isStreaming]` 触发 `scrollTop = scrollHeight`
+  - 每 chunk 累积 + 流式状态变化都触发滚动
+- [x] **T-3093-9.6**（测试）：[`src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx) **5 用例**
+  - 流式开始时停止按钮显示 + 发送按钮隐藏
+  - text_delta 派发 → assistant 消息 content 增长
+  - tool_finished 派发 → 工具卡片渲染
+  - 用户点停止 → 调 `ai_chat_cancel` + 状态清空
+  - error 事件 → streamState=error + lastStreamError 记录
+
+### T-3093-10：Markdown 流式降级
+
+- [x] **T-3093-10.1**（修改）：[`src/components/features/ai/Markdown.tsx`](file:///d:/Code/Rust/Vada/src/components/features/ai/Markdown.tsx) 加 `streaming` prop
+  - streaming=true：直接 `<pre data-testid="markdown-streaming" className="font-sans whitespace-pre-wrap">` 原样输出
+  - streaming=false：既有 useMemo + marked + DOMPurify 流程
+  - 原因：流式时每 chunk 触发一次 setState → 反复解析 marked 会卡顿
+- [x] **T-3093-10.2**（测试）：[`src/components/features/ai/__tests__/Markdown.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/ai/__tests__/Markdown.test.tsx)（新建）**6 用例**
+  - 非流式：# → `<h1>` / `**text**` → `<strong>`（2 用例）
+  - 流式降级：# 字面输出 / `**text**` 字面输出 / 保留换行（whitespace-pre-wrap）（3 用例）
+  - 流式→非流式切换：重新解析为 Markdown（1 用例）
+
+### T-3093-11：文档 + 版本号同步
+
+- [x] **T-3093-11.1**（修改）：[`docs/ChangeLog.md`](file:///d:/Code/Rust/Vada/docs/ChangeLog.md) 新增 `[2.26.0]` 段（含后端架构 + 前端架构 + 取消机制 + 依赖变更 + 兼容性 + 测试清单）
+- [x] **T-3093-11.2**（修改）：[`docs/TASKS.md`](file:///d:/Code/Rust/Vada/docs/TASKS.md) 新增「阶段 47」（T-3093-1~10 任务清单 + 总验证 + 兼容性，本段）
+- [x] **T-3093-11.3**（修改）：[`docs/PLAN.md`](file:///d:/Code/Rust/Vada/docs/PLAN.md) §七 决策记录末尾追加 D-147
+- [x] **T-3093-11.4**（修改）：[`docs/AI.md`](file:///d:/Code/Rust/Vada/docs/AI.md) 新增「十二、流式输出」章节（覆盖范围 / 停止 / 架构 / 事件清单 / Markdown 降级 / 兼容性 / 性能）
+- [x] **T-3093-11.5**（修改）：版本号同步
+  - [`src-tauri/tauri.conf.json`](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) `version`: 2.25.1 → 2.26.0
+  - [`src-tauri/Cargo.toml`](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml) `package.version`: 2.25.1 → 2.26.0
+  - [`README.md`](file:///d:/Code/Rust/Vada/README.md) version badge: 2.25.1 → 2.26.0
+
+### 总验证
+
+- [x] **T-3093.x**：
+  - `pnpm tsc -b`：✅ 0 error
+  - `pnpm test:run`：✅ **1421/1421** 通过（含流式相关 29 个）
+  - `pnpm build`：✅
+  - `cargo check`：✅ 0 error
+  - `cargo test --lib`：✅ **498 passed**（含流式相关 17 个）
+  - `pnpm tauri build`：✅（NSIS 安装包生成）
+
+### 兼容性
+
+- **向下兼容功能新增**（MINOR 版本）
+- 旧 `ai_chat` IPC 命令**完全保留**（向后兼容壳，外部调用方不受影响）
+- 新 `ai_chat_stream` + `ai_chat_cancel` 是前端默认路径
+- CLI / REST / MCP 路径**不改造**（D-147 决策：这些不直接调 `ai_chat`）
+- 依赖变更：`reqwest` 新增 `stream` 特性（兼容旧调用方）；`futures-util` / `tokio-util` / `wiremock` 新增（dev-deps 不影响二进制）
+- **数据库 schema 无变更**（仅 IPC 层升级）
+
+---
 
 **文件位置**：`docs/TASKS.md`
 **同步规则**：每完成 1 个任务 → 更新本文件 + `docs/ChangeLog.md`

@@ -6,6 +6,59 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.26.0] - 2026-07-28
+
+### Added（AI 助理流式输出 + 停止按钮 + 工具卡片 + reasoning 折叠）
+
+- **AI 助理流式输出（v2.26.0 / T-3093-1~7）** — LLM 每个 token 实时显示给用户
+  - **场景**：用户原话「AI 助理需要支持：流式输出，现在提问后等半天体验不好」
+  - **覆盖范围**（按用户选择"纯对话 + 工具 + reasoning 全部流式"）：
+    - **纯对话文本** — `text_delta` 事件 → 逐字符累加到 assistant 消息
+    - **工具调用** — `tool_call_delta` 跨多帧累积参数 → `tool_started` 状态 running → `tool_finished` 成功/失败 + 耗时
+    - **Reasoning 内容** — DeepSeek R1 / o1 等支持 `reasoning_content` 的模型 → 折叠面板（Brain 图标 + ChevronRight）
+  - **架构（后端）**：
+    - [src-tauri/src/ai/stream.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/stream.rs)（新建，~180 行）— SSE 解析 + `StreamAccumulator` 跨 chunk 增量累积
+    - [src-tauri/src/ai/openai_compat.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/openai_compat.rs) — 新增 `chat_stream()` 方法（`reqwest::bytes_stream` + `futures_util::Stream`）
+    - [src-tauri/src/ai/tool_runner.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tool_runner.rs) — 新增 `run_stream()` + `RunnerEvent` 枚举（`TextDelta` / `ReasoningDelta` / `ToolCallDelta` / `ToolStarted` / `ToolFinished` / `Final`）+ `ToolExecutor` trait 解耦（便于测试）
+    - [src-tauri/src/commands/ai.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) — 新增 `ai_chat_stream` + `ai_chat_cancel` 命令 + `AiStreamEvent` 联合类型（serde tag = "type"）
+    - [src-tauri/src/lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) — `AppState` 加 `active_ai_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>` + `generate_handler!` 注册
+  - **架构（前端）**：
+    - [src/types/ai.ts](file:///d:/Code/Rust/Vada/src/types/ai.ts) — 新增 `AiStreamEvent` 联合类型 + `StreamMessageState` + `StreamToolBlock` + `ChatStreamSession`
+    - [src/stores/feature.ts](file:///d:/Code/Rust/Vada/src/stores/feature.ts) — `useAIStore` 扩展流式 actions（`startStream` / `appendDelta` / `updateToolDelta` / `markToolStarted` / `markToolFinished` / `finishStream` / `abortStream` / `failStream`） + `AIMessageUI` 加 `streamState` / `reasoning` / `toolBlocks` / `toolOrder` 字段
+    - [src/hooks/useChatStream.ts](file:///d:/Code/Rust/Vada/src/hooks/useChatStream.ts)（新建，~200 行）— 封装 Tauri `Channel<AiStreamEvent>` + `invoke("ai_chat_stream")`，Promise 由 channel 事件驱动
+    - [src/components/features/ai/AIAssistantPanelContent.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/AIAssistantPanelContent.tsx) — `handleSend` 改造为 `useChatStream.send()`，按钮条件渲染（流式时红色停止 / 静态时发送），流式期间禁用 Textarea + 新建对话按钮，扩展 `MessageBubble` 渲染工具卡片 + reasoning 折叠面板
+    - [src/components/features/ai/Markdown.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/Markdown.tsx) — 新增 `streaming` prop，流式时降级为 `<pre>` 原样输出（避免 marked + DOMPurify 反复解析卡顿）
+  - **取消机制**：
+    - 独立 `ai_chat_cancel` IPC 命令（`{ conversationId: string }` 参数）
+    - 后端 `tokio_util::CancellationToken` + 协作式取消（区分"用户主动取消"与"网络错误"）
+    - 流式期间：注册到 `AppState.active_ai_cancels`；结束后（含 Done / Aborted / Error）自动清理
+    - 前端停止按钮：流式时发送按钮自动替换为红色 `Square` 图标
+    - DB 持久化策略：仅完整 `Done` 才写入 assistant + tool 消息；`Aborted` 保留已累积内容但不入库；user 消息始终入库
+  - **依赖变更**（[src-tauri/Cargo.toml](file:///d:/Code/Rust/Vada/src-tauri/Cargo.toml)）：
+    - `reqwest` 新增 `"stream"` 特性
+    - 新增 `futures-util = "0.3"`（`std` 特性）
+    - 新增 `tokio-util = "0.7"`（`rt` 特性）
+    - dev-dependencies 新增 `wiremock = "0.6"`（HTTP mock 用于 SSE 集成测试）
+  - **兼容性**：
+    - 旧 `ai_chat` 同步命令**完全保留**（向后兼容壳），任何外部调用方不受影响
+    - 新 `ai_chat_stream` 是前端默认路径（AIAssistantPanelContent 内部）
+    - CLI / REST / MCP 路径**不改造**（D-147 决策：这些不直接调 `ai_chat`）
+
+### 测试
+
+- 后端 SSE parser：[src-tauri/src/ai/stream.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/stream.rs) — **8 单测**（标准帧解析 / 多行 data 合并 / [DONE] 处理 / 跨 chunk 边界 / 注释行 / 非法 JSON 容错 / finish_reason 提取 / 多 tool_calls index 并行累积）
+- 后端 OpenAI client：[src-tauri/src/ai/openai_compat.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/openai_compat.rs) — **3 wiremock 集成测试**（chat_stream_yields_text_deltas / chat_stream_handles_401_error / chat_stream_handles_tool_calls）
+- 后端 tool runner：[src-tauri/src/ai/tool_runner.rs](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tool_runner.rs) — **4 单测**（multi_round_with_tools / cancelled_returns_err / respects_max_rounds / accumulates_tool_args_correctly）
+- 后端 commands：[src-tauri/src/commands/ai.rs](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai.rs) — **2 集成测试**（ai_chat_stream_emits_event_sequence / ai_chat_cancel_triggers_aborted_event）
+- 前端 store：[src/__tests__/useAIStore.test.ts](file:///d:/Code/Rust/Vada/src/__tests__/useAIStore.test.ts) — **12 用例**（startStream / appendDelta / updateToolDelta / tool 状态机 / 终态 / clear）
+- 前端 hook：[src/__tests__/useChatStream.test.ts](file:///d:/Code/Rust/Vada/src/__tests__/useChatStream.test.ts) — **6 用例**（纯文本流式 / 工具调用流式 / cancel / 错误流 / 未发起 cancel 幂等 / invoke 抛错兜底）
+- 前端 Markdown：[src/components/features/ai/__tests__/Markdown.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/__tests__/Markdown.test.tsx) — **6 用例**（非流式 / 流式降级 / 流式→非流式切换）
+- 前端 UI：[src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx) — **5 用例**（停止按钮显示 / text_delta 累积 / 工具卡片渲染 / 取消调 IPC / 错误事件 streamState=error）
+- 后端 cargo test --lib：✅ 498 passed（含流式相关 17 个）
+- 前端 pnpm test:run：✅ 1421/1421 通过（含流式相关 29 个）
+
+---
+
 ## [2.25.1] - 2026-07-28
 
 ### Fixed（悬浮球长任务名彻底改用球体原生 title + 显示主窗口快捷键改 toggle 行为 + 任务台右键菜单被遮挡）

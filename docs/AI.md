@@ -412,7 +412,106 @@ OpenAI Function Calling（[src-tauri/src/ai/openai_compat.rs](file:///d:/Code/Ru
 | v2.9.0 | 风险扫描 / 周报自动生成 |
 | v2.10.0 | vada-cli 独立运行 |
 | **v2.11.0** | **多对话历史 + 长期记忆 + 灵魂三件套 + 技能系统** |
+| **v2.26.0** | **流式输出（纯对话 + 工具 + reasoning 全流式 + 停止按钮）** |
 
 ---
 
-**最后更新**：2026-07-22（v2.11.0 · AI 功能完善提升）
+## 十二、流式输出（v2.26.0 / T-3093）
+
+> 适用版本：v2.26.0（2026-07-28）
+> 关联决策：D-147
+
+### 12.1 是什么
+
+LLM 的每个 token（字符）一边生成一边显示给用户，而不是等 LLM 完整返回后一次性出现。类 ChatGPT / 豆包 / Claude.ai 的逐字输出体验。
+
+### 12.2 覆盖范围
+
+- **纯对话文本**：`text_delta` 事件 → 逐字符累加到 assistant 消息
+- **工具调用**：
+  - 参数累积：`tool_call_delta`（按 index 拼接 JSON 字符串）
+  - 执行中：紧凑工具卡片显示 `Loader2` 旋转图标
+  - 成功 / 失败：绿色 ✓ / 红色 ✗ 图标 + 耗时（ms）
+- **推理内容（reasoning）**：DeepSeek R1 / o1 等支持 `reasoning_content` 的模型 → 默认折叠面板，点击展开
+
+### 12.3 停止生成
+
+流式过程中，发送按钮自动替换为红色「停止」按钮（`Square` 图标）。点击后：
+
+1. 前端调 `ai_chat_cancel(conversationId)` IPC
+2. 后端 `CancellationToken.cancel()` 触发协作式取消
+3. 下一个 `is_cancelled()` 检查点返回 `Aborted` 事件
+4. 前端 `abortStream()` action：保留已累积内容 + 状态置 `aborted`
+5. 停止按钮恢复为发送按钮
+
+**关键设计**：
+- 不调 `reqwest::abort` 等强制中断（避免误判网络错误）
+- 区分"用户主动取消"与"网络错误"两个语义
+- 取消时 DB 不会写入半截消息（仅完整 `Done` 才持久化）
+
+### 12.4 技术架构
+
+```
+[前端发送]
+  └─ useChatStream.send(input)
+       ├─ new Channel<AiStreamEvent>() + onmessage
+       ├─ invoke("ai_chat_stream", { input, onEvent: channel })
+       └─ fire-and-forget；Promise 由 channel 事件驱动
+
+[后端处理]
+  └─ commands::ai::ai_chat_stream
+       ├─ 拼 system / 加载 history / 注入 soul+memory+skill
+       ├─ 创建 CancellationToken, 注册到 AppState.active_ai_cancels
+       ├─ on_event.send(Started{...})
+       └─ tool_runner::run_stream(...)
+             └─ for round in 1..=5:
+                  ├─ client.chat_stream() → Stream<StreamDelta>
+                  │    └─ 逐 chunk: reqwest::bytes_stream + parse_sse_chunk
+                  ├─ 每 delta 调 on_event(RunnerEvent) → channel.send(AiStreamEvent)
+                  ├─ finish_reason=tool_calls → 累积完整 args → execute_one_tool
+                  └─ finish_reason=stop → 跳出循环
+```
+
+### 12.5 取消命令
+
+- 命令名：`ai_chat_cancel`
+- 参数：`{ conversationId: string }`
+- 行为：从 `AppState.active_ai_cancels` 取出 `CancellationToken` → `token.cancel()` → 已注册的流式任务收到 `Aborted` 事件
+
+### 12.6 流式事件清单
+
+| 事件 | 含义 | UI 表现 |
+|------|------|---------|
+| `started` | 流式开始（含 conversationId / model / provider） | 启动 loading 状态 |
+| `text_delta` | 主回复文本增量 | assistant 消息 content 累加 |
+| `reasoning_delta` | 推理增量 | 折叠面板 content 累加 |
+| `tool_call_delta` | 工具参数增量（按 index） | toolBlock 创建 / args 累加 |
+| `tool_started` | 工具开始执行 | toolBlock status=running |
+| `tool_finished` | 工具完成 | toolBlock status=success/failed + durationMs |
+| `done` | 正常完成（含完整 ChatOutput） | 消息 streamState=idle + 自动 invalidate 查询 |
+| `aborted` | 用户取消 | 消息 streamState=aborted（保留内容） |
+| `error` | 错误（含 code） | 消息 streamState=error + lastStreamError 记录 |
+
+### 12.7 Markdown 流式降级
+
+为避免 marked + DOMPurify 在每 chunk 反复解析时卡顿：
+
+- **流式时**：`Markdown` 组件用 `streaming=true` 走 `<pre>` 原样输出（0 解析开销）
+- **流式结束**：自动切回 `streaming=false`，下个渲染周期按 content 重新 useMemo 解析为 HTML
+
+### 12.8 兼容性
+
+- **旧 `ai_chat` 同步命令保留**：任何外部调用方（自定义脚本 / 集成）不受影响
+- **新 `ai_chat_stream` 是前端默认路径**：所有 AIAssistantPanelContent 内部调用
+- **CLI / REST / MCP 路径不改造**：这些不直接调 `ai_chat`（D-147 决策）
+
+### 12.9 性能特征
+
+- 字符延迟：单 chunk 端到端 < 100ms（本地模型）/ < 500ms（云端 API）
+- Markdown 解析：流式期间 0 解析 → CPU 占用接近 0
+- 工具卡片状态：实时刷新（每 tool_started / tool_finished 触发一次 store update）
+- 取消响应：从点击到 UI 静止 < 200ms
+
+---
+
+**最后更新**：2026-07-28（v2.26.0 · AI 助理流式输出 + 停止按钮）

@@ -1,5 +1,6 @@
 //! Vada 应用入口
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
@@ -46,6 +47,13 @@ pub struct AppState {
     /// - 用户切换设置时由 [`commands::settings::settings_update`] 回调刷新
     /// - 窗口 `CloseRequested` 事件用此缓存做 O(1) 决策，避免在窗口事件里 await DB
     pub close_action: Arc<std::sync::RwLock<String>>,
+    /// v2.26.0 / T-3093-5：活跃的 AI 流式会话取消令牌表
+    ///
+    /// - key: conversation_id（同一会话同时只允许一个流式；新发起会取消旧流式）
+    /// - value: CancellationToken，调用 `ai_chat_cancel` 时取出并 `cancel()`
+    /// - 流式任务结束后（无论 Done/Error/Aborted）从表中移除
+    /// - 协作式取消：流式循环在每轮开始 + 拉流期间 `cancel.is_cancelled()` 检查
+    pub active_ai_cancels: Arc<tokio::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
 }
 
 /// 解析快捷键字符串为 `Shortcut`（v2.7.0 / T-1100）
@@ -270,6 +278,7 @@ pub fn run() {
                 api_server: Arc::new(tokio::sync::Mutex::new(None)),
                 app: app.handle().clone(),
                 close_action: Arc::new(std::sync::RwLock::new("tray".to_string())),
+                active_ai_cancels: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             });
 
             tracing::info!("Vada 核心就绪 - 数据目录: {}", data_dir.display());
@@ -635,6 +644,10 @@ pub fn run() {
             commands::util::app_restart,
             commands::dashboard::dashboard_stats,
             commands::ai::ai_chat,
+            // v2.26.0 / T-3093-5：流式 AI chat（替代 ai_chat 的默认前端路径）
+            commands::ai::ai_chat_stream,
+            // v2.26.0 / T-3093-6：用户中途取消（停止生成）
+            commands::ai::ai_chat_cancel,
             commands::ai::ai_test_connection,
             commands::ai::ai_placeholders_list,
             // v2.11.0：列出 AI 工具（前端展示 / 调试）

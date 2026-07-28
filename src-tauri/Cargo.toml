@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.25.1"
+version = "2.26.0"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -61,7 +61,15 @@ uuid = { version = "1", features = ["v4", "serde"] }
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 chrono = { version = "0.4", features = ["serde"] }
 
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# v2.26.0 / T-3093：AI 流式输出
+# - reqwest `stream` feature 启用 `bytes_stream()`（OpenAI 兼容 SSE 流式响应）
+# - futures 完整 crate 提供 `StreamExt` / `channel::mpsc` 流式操作原语
+#   （用 `futures` 而非 `futures-util`：在 default-features=false 模式下
+#    `futures-channel` feature 不生效；`futures` 默认 features 已包含）
+# - tokio-util 提供 `CancellationToken`（用户中途点击「停止」时协作式取消流式生成）
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+futures = "0.3"
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 anyhow = "1"
@@ -109,6 +117,14 @@ windows = { version = "0.62", features = [
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+# v2.26.0 / T-3093：AI 流式输出 — 用 wiremock 启动本地 HTTP mock server，
+# 模拟 OpenAI 兼容 SSE 流式响应（无需真实网络）
+wiremock = "0.6"
+# v2.26.0 / T-3093-4：ToolRunner::run_stream 单测需用 tauri::test::mock_builder
+# 构造 mock AppHandle（实际执行工具时 ToolContext 需要 app 字段）。
+# 仅 dev build 启用，release build 不计（cargo 自动合并 dev + 主 features，
+# 但 release build 不带 dev-dependencies → 不影响打包体积）
+tauri = { version = "2", features = ["test"] }
 
 [features]
 # this feature is used for production builds or when `devUrl` points to the filesystem

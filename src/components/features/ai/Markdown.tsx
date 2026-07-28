@@ -18,9 +18,15 @@
  *
  * **样式**：内联手写 Tailwind 类（项目未装 @tailwindcss/typography 插件）
  *
+ * **v2.26.0 / T-3093-10 流式降级**：
+ * - `streaming=true` 时直接 `<pre>` 原样输出，跳过 marked + DOMPurify
+ * - 原因：流式文本频繁变动（每 chunk 一次 setState）→ 反复解析 marked 会卡顿
+ * - `<pre>` + `whitespace-pre-wrap` 保留换行 + 字体，视觉一致
+ *
  * **使用**：
  * ```tsx
  * <Markdown content={message.content} />
+ * <Markdown content={message.content} streaming />
  * ```
  */
 import { useMemo } from "react";
@@ -32,6 +38,15 @@ interface MarkdownProps {
   content: string;
   /** 自定义 className（外层 div） */
   className?: string;
+  /**
+   * v2.26.0 / T-3093-10：是否流式输出中
+   *
+   * - true：跳过 marked + DOMPurify，直接 `<pre>` 原样渲染（避免长文反复解析卡顿）
+   * - false（默认）：正常 Markdown 解析
+   *
+   * 流式结束后会自动切回 false，下一次渲染会走正常路径（按 content 重新 useMemo）。
+   */
+  streaming?: boolean;
 }
 
 // 配置 marked：开启 GFM（GitHub Flavored Markdown）+ 代码高亮占位
@@ -45,8 +60,30 @@ marked.setOptions({
  *
  * - 同步解析 + 同步清洗（marked 异步 API 复杂，此处用同步足够）
  * - 用 useMemo 避免每次渲染重新解析
+ *
+ * **v2.26.0 / T-3093-10 流式分支**：
+ * - streaming=true → 直接 `<pre>` 原样输出，0 解析开销
+ * - streaming=false → 既有 useMemo + marked + DOMPurify 流程
  */
-export function Markdown({ content, className }: MarkdownProps) {
+export function Markdown({ content, className, streaming = false }: MarkdownProps) {
+  // v2.26.0 / T-3093-10：流式降级
+  if (streaming) {
+    return (
+      <pre
+        data-testid="markdown-streaming"
+        className={[
+          "markdown-body",
+          "font-sans text-xs leading-relaxed whitespace-pre-wrap",
+          className,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        {content}
+      </pre>
+    );
+  }
+
   const html = useMemo(() => {
     if (!content) return "";
     const raw = marked.parse(content, { async: false }) as string;

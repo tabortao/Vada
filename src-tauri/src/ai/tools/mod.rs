@@ -123,6 +123,21 @@ impl ToolRegistry {
         Self { by_name, ordered }
     }
 
+    /// v2.26.0 / T-3093-4：测试用构造（传入自定义工具列表，跳过默认 22 个）
+    ///
+    /// - 生产代码统一用 `default()`（含全部 22 个 Vada 业务工具）
+    /// - 单元测试用此方法构造「纯 mock 工具」注册表，避免触发真实 DB / 写盘
+    /// - 接受 `&[Tool]`（借用）避免测试代码重复 clone
+    pub fn with_tools(tools: &[Tool]) -> Self {
+        let mut by_name = HashMap::new();
+        let mut ordered = Vec::new();
+        for t in tools {
+            by_name.insert(t.name, t.clone());
+            ordered.push(t.clone());
+        }
+        Self { by_name, ordered }
+    }
+
     /// 全部工具（OpenAI 发送顺序）
     pub fn all(&self) -> &[Tool] {
         &self.ordered
