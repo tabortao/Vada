@@ -439,3 +439,57 @@ describe("TaskContextMenu - v2.14.0 新增 4 项（T-3050）", () => {
     expect(within(menu).getByTestId("task-context-focus")).toBeInTheDocument();
   });
 });
+
+describe("TaskContextMenu - v2.25.1 / T-3086：右键菜单智能翻转（视口底部防遮挡）", () => {
+  /** Mock window.innerHeight，便于测试不同视口大小下的翻转行为 */
+  function mockViewportHeight(height: number) {
+    Object.defineProperty(window, "innerHeight", {
+      value: height,
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  it("鼠标在视口上半部 → 菜单向下展开（top = clientY）", async () => {
+    mockViewportHeight(800);
+    renderMenu();
+    const child = screen.getByTestId("child-btn");
+    fireEvent.contextMenu(child, { clientX: 100, clientY: 200 });
+    const menu = await screen.findByTestId("task-context-menu");
+    // 视口 800，鼠标 y=200，菜单 360：200 + 360 = 560 < 800 → 向下，top=200
+    expect(menu.style.top).toBe("200px");
+    expect(menu.style.left).toBe("100px");
+  });
+
+  it("鼠标在视口下半部 → 菜单向上翻转（top = clientY - menuHeight）", async () => {
+    mockViewportHeight(800);
+    renderMenu();
+    const child = screen.getByTestId("child-btn");
+    fireEvent.contextMenu(child, { clientX: 100, clientY: 700 });
+    const menu = await screen.findByTestId("task-context-menu");
+    // 视口 800，鼠标 y=700，菜单 360：700 + 360 = 1060 > 800 → 向上翻转 → 700 - 360 = 340
+    expect(menu.style.top).toBe("340px");
+    expect(menu.style.left).toBe("100px");
+  });
+
+  it("鼠标在视口最底部 → 菜单向上翻转，top 仍 ≥ 0（不被顶部遮挡）", async () => {
+    mockViewportHeight(200);
+    renderMenu();
+    const child = screen.getByTestId("child-btn");
+    fireEvent.contextMenu(child, { clientX: 100, clientY: 50 });
+    const menu = await screen.findByTestId("task-context-menu");
+    // 视口 200，鼠标 y=50，菜单 360：50 + 360 > 200 → 向上翻 → max(0, 50-360) = 0
+    expect(menu.style.top).toBe("0px");
+  });
+
+  it("菜单在边界值（clientY 恰好等于 viewport - menuHeight）→ 仍向下展开", async () => {
+    mockViewportHeight(800);
+    renderMenu();
+    const child = screen.getByTestId("child-btn");
+    // 800 - 360 = 440 是临界值
+    fireEvent.contextMenu(child, { clientX: 50, clientY: 440 });
+    const menu = await screen.findByTestId("task-context-menu");
+    // 440 + 360 = 800 = 800，spaceBelow >= menuHeight → 向下
+    expect(menu.style.top).toBe("440px");
+  });
+});

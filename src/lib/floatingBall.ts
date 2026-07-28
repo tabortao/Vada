@@ -58,3 +58,28 @@ export async function sendFloatingBallState(state: FloatingBallState): Promise<v
     // ignore
   }
 }
+
+/**
+ * 构建悬浮球原生 title（v2.25.1 / T-3088）
+ *
+ * 用户原话："悬浮球显示的'双击结束/按住拖动移动/右键菜单'就可以不受窗口大小限制，
+ *          显示在最上方，鼠标指向悬浮球的任务标题显示，是不是可以借鉴它呢。"
+ *
+ * 设计：
+ * - 浏览器原生 `title` 属性完全不受 240x240 悬浮窗窗口限制
+ * - 任务名 + 操作提示合并到 title 字符串，多行用 `\n` 分隔（浏览器原生 title 支持换行）
+ * - 任务名为空时仅显示操作提示
+ *
+ * @param taskTitle 当前正在计时的任务名（可空字符串）
+ * @returns 浏览器原生 title 字符串
+ *
+ * 边界：
+ * - taskTitle 为空/null/undefined → 返回纯操作提示
+ * - taskTitle 极长 → 原生 title 完整显示（不被窗口截断）
+ */
+export function buildBallTitle(taskTitle: string | null | undefined): string {
+  const HINT = "双击结束 / 按住拖动移动 / 右键菜单";
+  const trimmed = (taskTitle ?? "").trim();
+  if (!trimmed) return HINT;
+  return `正在计时：${trimmed}\n${HINT}`;
+}

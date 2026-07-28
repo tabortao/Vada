@@ -63,6 +63,88 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// T-3090 / v2.25.1：切换主窗口动作（纯函数，独立可单测）
+///
+/// - `ToggleAction::Hide` → 窗口可见时应隐藏（用户按下 Alt+V 时主窗口在前台）
+/// - `ToggleAction::Show` → 窗口不可见时应显示并聚焦（含最小化状态）
+///
+/// 与用户设置中的 `close_action` 无关：Alt+V 始终是 toggle，不会触发应用退出。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggleAction {
+    /// 隐藏主窗口（最小化到托盘/任务栏）
+    Hide,
+    /// 显示主窗口（含 unminimize + set_focus）
+    Show,
+}
+
+/// T-3090 / v2.25.1：根据窗口当前可见性决定 toggle 动作（纯函数）
+///
+/// - `is_visible == true` → `ToggleAction::Hide`
+/// - `is_visible == false` → `ToggleAction::Show`
+///
+/// 便于单测覆盖边界，且不依赖 Tauri 窗口句柄。
+pub fn decide_toggle_action(is_visible: bool) -> ToggleAction {
+    if is_visible {
+        ToggleAction::Hide
+    } else {
+        ToggleAction::Show
+    }
+}
+
+/// T-3092 / v2.25.1：判断全局快捷键事件是否应执行回调（纯函数）
+///
+/// **根因**：Tauri `tauri-plugin-global-shortcut` 在键盘**按下（Pressed）和释放（Released）时
+/// 都会触发** `on_shortcut` 回调。如果 handler 不区分 state，按一次 Alt+V 实际会被调用两次：
+/// - 第一次（Pressed）→ toggle show（窗口从隐藏变为可见）
+/// - 第二次（Released）→ toggle hide（窗口立刻又被隐藏）
+/// → 用户看到"按下 Alt+V，页面显示后立马又隐藏了"
+///
+/// **修复**：handler 入口处过滤，仅在 Pressed 时执行实际逻辑。
+///
+/// - `Pressed` → 返回 `true`（应处理）
+/// - `Released` → 返回 `false`（应跳过）
+pub fn should_handle_shortkey_event(state: tauri_plugin_global_shortcut::ShortcutState) -> bool {
+    use tauri_plugin_global_shortcut::ShortcutState;
+    matches!(state, ShortcutState::Pressed)
+}
+
+/// T-3090 / v2.25.1：切换主窗口可见性（Alt+V 全局快捷键）
+///
+/// 用户原话："按下显示主窗口快捷键（ALT+V），显示主窗口，再次按下显示主窗口快捷键
+///          （ALT+V），需要可以最小化到托盘，再次按下再显示主窗口。"
+///
+/// 行为（toggle）：
+/// 1. 找到 label = "main" 的窗口
+/// 2. `is_visible() == true` → `hide()`（最小化到托盘/任务栏）
+/// 3. `is_visible() == false` → `show()` + `unminimize()` + `set_focus()`（显示主窗口）
+/// 4. 任一调用失败不传播（窗口可能已存在/未创建）
+///
+/// 与 `show_main_window` 的差异：
+/// - `show_main_window`：无论窗口状态如何都强制 show（适合托盘菜单、托盘左键点击）
+/// - `toggle_main_window`：根据当前可见性切换（适合快捷键反复按下）
+///
+/// 注意：用户设置中的 `close_action`（"tray" / "exit"）不影响此行为。
+/// Alt+V 始终是"显示 ↔ 隐藏到托盘"切换，不触发应用退出。
+pub fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    // 优先用 is_visible() 判断（同时考虑 minimized 状态）
+    let visible = window.is_visible().unwrap_or(false);
+    match decide_toggle_action(visible) {
+        ToggleAction::Hide => {
+            // 窗口可见 → 隐藏（不退出，模拟"最小化到托盘"）
+            let _ = window.hide();
+        }
+        ToggleAction::Show => {
+            // 窗口不可见（含最小化）→ 显示并聚焦
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }
+}
+
 /// T-3014 / v2.11.7：初始化系统托盘插件
 ///
 /// 在 setup 阶段创建托盘图标、菜单、左右键回调。
@@ -193,5 +275,79 @@ mod tests {
         // 前后空白不影响判断
         assert_eq!(resolve_close_action("  tray  "), CloseAction::Tray);
         assert_eq!(resolve_close_action("\texit\n"), CloseAction::Exit);
+    }
+
+    // v2.25.1 / T-3090：decide_toggle_action 纯函数单测
+    // 用户原话："按下显示主窗口快捷键（ALT+V），显示主窗口，再次按下显示主窗口快捷键
+    //          （ALT+V），需要可以最小化到托盘，再次按下再显示主窗口。"
+    #[test]
+    fn decide_toggle_action_visible_hides() {
+        // 窗口可见 → 应隐藏（最小化到托盘）
+        assert_eq!(decide_toggle_action(true), ToggleAction::Hide);
+    }
+
+    #[test]
+    fn decide_toggle_action_hidden_shows() {
+        // 窗口不可见 → 应显示并聚焦
+        assert_eq!(decide_toggle_action(false), ToggleAction::Show);
+    }
+
+    #[test]
+    fn decide_toggle_action_repeated_toggle() {
+        // 反复切换：visible → Hide → 隐藏后 visible=false → Show → 可见后 visible=true → Hide ...
+        let mut v = true;
+        for _ in 0..5 {
+            let action = decide_toggle_action(v);
+            // 模拟应用动作后，窗口可见性翻转
+            v = matches!(action, ToggleAction::Show);
+        }
+        // 5 次 toggle 后，可见性翻转 5 次：true → false → true → false → true → false
+        assert!(!v);
+    }
+
+    #[test]
+    fn decide_toggle_action_minimized_treated_as_hidden() {
+        // 设计说明：Tauri is_visible() 在窗口最小化时返回 false
+        // → 用户从最小化状态按 Alt+V 应显示窗口（与 visible=false 行为一致）
+        // 这里仅验证纯函数：visible=false → Show
+        assert_eq!(decide_toggle_action(false), ToggleAction::Show);
+    }
+
+    #[test]
+    fn toggle_action_enum_equality() {
+        // enum 派生 PartialEq
+        assert_eq!(ToggleAction::Hide, ToggleAction::Hide);
+        assert_eq!(ToggleAction::Show, ToggleAction::Show);
+        assert_ne!(ToggleAction::Hide, ToggleAction::Show);
+    }
+
+    // v2.25.1 / T-3092：should_handle_shortkey_event 纯函数单测
+    // 根因：Tauri 全局快捷键按下 + 释放都会触发回调，不区分 state 会按一次触发两次
+    use tauri_plugin_global_shortcut::ShortcutState;
+    use super::should_handle_shortkey_event;
+
+    #[test]
+    fn should_handle_shortkey_event_pressed() {
+        // 按下时：应处理
+        assert!(should_handle_shortkey_event(ShortcutState::Pressed));
+    }
+
+    #[test]
+    fn should_handle_shortkey_event_released() {
+        // 释放时：应跳过（关键修复点）
+        assert!(!should_handle_shortkey_event(ShortcutState::Released));
+    }
+
+    #[test]
+    fn should_handle_shortkey_event_simulation() {
+        // 模拟一次 Alt+V 按键周期：press → release
+        // 仅 Pressed 应处理，Released 应跳过
+        let events = [ShortcutState::Pressed, ShortcutState::Released];
+        let handled_count = events
+            .iter()
+            .filter(|s| should_handle_shortkey_event(**s))
+            .count();
+        // 关键断言：一次按键周期只触发 1 次（而不是 2 次）
+        assert_eq!(handled_count, 1, "一次按键周期应只触发 1 次 handler");
     }
 }

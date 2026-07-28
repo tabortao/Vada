@@ -6,6 +6,69 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.25.1] - 2026-07-28
+
+### Fixed（悬浮球长任务名彻底改用球体原生 title + 显示主窗口快捷键改 toggle 行为 + 任务台右键菜单被遮挡）
+
+- **修复悬浮球长任务名 → 彻底改用球体原生 title，删除自定义 tooltip 元素（v2.25.1 / T-3088）**
+  - 现象：v2.25.1 上一版用 `max-w-[200px] + truncate` 截断自定义 tooltip 后，240x240 透明窗口 + webview 仍会出现滚动条
+  - 根因：自定义 div 元素无论怎么 truncate，hover 球体时仍会渲染出来撑出 240x240 窗口
+  - 用户洞察：「悬浮球显示的'双击结束/按住拖动移动/右键菜单'就可以不受窗口大小限制，显示在最上方，鼠标指向悬浮球的任务标题显示，是不是可以借鉴它呢。」
+  - 修复：
+    - **删除**自定义 tooltip 元素（`data-testid="floating-ball-task-title"`）
+    - 把"正在计时：xxx"合并到球体本身原生 `title` 属性中（`正在计时：xxx\n双击结束 / 按住拖动移动 / 右键菜单`）
+    - 浏览器原生 `title` 属性完全不受 240x240 悬浮窗窗口限制，无论任务名多长都不会出现滚动条
+    - 提取纯函数 [buildBallTitle](file:///d:/Code/Rust/Vada/src/lib/floatingBall.ts) 到 [src/lib/floatingBall.ts](file:///d:/Code/Rust/Vada/src/lib/floatingBall.ts)
+    - 任务名为空时仅显示操作提示
+- **修复「显示主窗口」快捷键改为 toggle 行为（v2.25.1 / T-3090）**
+  - 现象：v2.24.0 引入的「显示主窗口」快捷键（默认 Alt+V）只能"显示主窗口"，无法最小化到托盘；用户需要反复按 Alt+V 实现"显示 ↔ 隐藏"切换
+  - 用户原话：「按下显示主窗口快捷键（ALT+V），显示主窗口，再次按下显示主窗口快捷键（ALT+V），需要可以最小化到托盘，再次按下再显示主窗口。」
+  - 修复：
+    - 在 [system_tray.rs](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs) 新增 `toggle_main_window()` 函数（与 `show_main_window` 并存）
+    - 提取纯函数 `decide_toggle_action(is_visible: bool) -> ToggleAction`（Hide / Show），便于单测
+    - [lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) `show_window_hotkey` handler 从 `show_main_window` 切换为 `toggle_main_window`
+    - 行为：
+      - 主窗口可见 → 隐藏到托盘（不退出）
+      - 主窗口隐藏（含最小化）→ 显示 + unminimize + set_focus
+    - 与 `close_action`（"tray"/"exit"）设置无关，Alt+V 始终是 toggle
+  - 影响：托盘左键 / 托盘菜单"显示主窗口"仍走 `show_main_window`（强制 show），保持原有行为
+- **修复全局快捷键按一次触发两次（按下 + 释放）的 bug（v2.25.1 / T-3092）**
+  - 现象：v2.25.1 上一版 T-3090 修复后，用户按 Alt+V 看到「页面显示后立马又隐藏」
+  - 根因：**Tauri `tauri-plugin-global-shortcut` 在键盘**按下（Pressed）和释放（Released）时都会触发** `on_shortcut` 回调。如果 handler 不区分 state，按一次 Alt+V 实际会被调用两次：
+    - 第一次（Pressed）→ toggle show（窗口从隐藏变为可见）
+    - 第二次（Released）→ toggle hide（窗口立刻又被隐藏）
+  - 用户原话：「不对，有问题，按下 Alt+V，页面显示后立马有隐藏了，我希望的效果是按下显示主窗口，再次按下隐藏到托盘。」
+  - 修复：
+    - 在 [system_tray.rs](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs) 新增纯函数 `should_handle_shortkey_event(state: ShortcutState) -> bool`
+      - `Pressed` → `true`（应处理）
+      - `Released` → `false`（应跳过）
+    - [lib.rs](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) `show_window_hotkey` 和 `quick_add_hotkey` 两个 handler 入口处都加上 `should_handle_shortkey_event(event.state)` 过滤
+    - 行为：按一次 Alt+V 只触发 1 次（按下时），释放时跳过
+  - **同源 bug 同步修复**：`quick_add_hotkey`（Alt+F 弹快速录入窗口）也有同样问题（按一次 Alt+F 弹两次 quick-add 子窗口），一并修复
+  - 设计说明：托盘菜单/托盘左键点击不走 `on_shortcut`，不受此 bug 影响
+- **修复任务台右击下方任务时右键菜单被遮挡**
+  - 现象：任务台列表下方任务右击时，任务菜单栏仍然向下显示，被视口底部/任务列表边界遮挡，导致菜单看不到
+  - 根因：[TaskContextMenu.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskContextMenu.tsx) 用 `position: fixed` + 鼠标坐标 `pos.x, pos.y` 自定义定位，菜单顶部对齐 `pos.y` 固定向下展开，未做视口空间判断
+  - 修复：
+    - 新增纯函数 [computeMenuTop](file:///d:/Code/Rust/Vada/src/lib/contextMenuPosition.ts)（`src/lib/contextMenuPosition.ts`），根据 `clientY` + 视口高度 + 菜单估算高度智能翻转
+    - 鼠标下方空间 ≥ 菜单高度 → 向下展开（top = clientY）
+    - 鼠标下方空间 < 菜单高度 → 向上翻转（top = max(0, clientY - menuHeight)），避免菜单顶部被遮挡
+    - `TASK_CONTEXT_MENU_ESTIMATED_HEIGHT = 360`（10 项 × 32px + 2 分割线 + 容器 padding + 余量），调用方可覆盖
+    - 影响 5 个使用 TaskContextMenu 的视图（任务台列表 / 看板 / 项目 Tab / 项目详情 / 日程）
+
+### 测试
+
+- [src/lib/__tests__/floatingBall.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/floatingBall.test.ts) — 新增 10 个 `buildBallTitle` 用例
+- [src/routes/__tests__/FloatingBall.test.tsx](file:///d:/Code/Rust/Vada/src/routes/__tests__/FloatingBall.test.tsx) — 重写 T-3085 测试，3 个新用例
+- [src-tauri/src/plugins/system_tray.rs](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs) — 新增 8 个单测（5 `decide_toggle_action` + **3 `should_handle_shortkey_event`**，其中 simulation 用例断言「一次按键周期只触发 1 次 handler」关键不变式）
+- [src/lib/__tests__/contextMenuPosition.test.ts](file:///d:/Code/Rust/Vada/src/lib/__tests__/contextMenuPosition.test.ts) — 17 个用例
+- [src/components/features/tasks/__tests__/TaskContextMenu.test.tsx](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskContextMenu.test.tsx) — 新增 4 个用例
+- 后端 cargo test：plugins::system_tray **14 passed**（6 原有 + 5 `decide_toggle_action` + **3 `should_handle_shortkey_event`**）
+- 后端 cargo test --lib：**481 passed**（含 system_tray 14 个）
+- 前端 pnpm test:run：**1390/1390** 通过
+
+---
+
 ## [2.25.0] - 2026-07-28
 
 ### Fixed（显示主窗口快捷键误触发快速录入 + 快速录入描述重复）
@@ -62,6 +125,31 @@
 - DB schema 兼容：迁移后老项目 sort_order=0，`status ASC, sort_order ASC, updated_at DESC` 兜底排序（按 updated_at 降序，原行为接近）
 - API/MCP/CLI 三处均接收相同 `{ id, sort_order }[]` 入参
 - 侧边栏拖拽与项目页拖拽共用同一 IPC，互不干扰
+
+---
+
+## [2.25.1] - 2026-07-28
+
+### Fixed（悬浮球长任务名滚动条 + 任务台右键菜单被底部遮挡）
+
+- **修复悬浮球（FloatingBall）长任务名导致子窗口出现滚动条**
+  - 现象：启动专注后 hover 悬浮球，弹出"正在计时：{任务名}"tooltip；当任务名超过 ~10 个中文字符时，**240x240 子窗口周边出现水平/垂直滚动条**，体验差
+  - 根因：[`FloatingBall.tsx`](file:///d:/Code/Rust/Vada/src/routes/FloatingBall.tsx) tooltip 用 `whitespace-nowrap` 强制单行 + `absolute left-full` 球体右侧展开；悬浮球子窗口固定为 240x240（[`commands/floating_ball.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/floating_ball.rs) `inner_size(240.0, 240.0)`）；任务名过长时 tooltip 横向溢出窗口边界，OS / Tauri webview 显示滚动条
+  - 修复：tooltip 元素加 `max-w-[200px] + truncate` 限制宽度 + 单行截断；完整任务名通过 `title` 属性展示（hover 浏览器原生 tooltip 可看到完整名）；**不开新窗口**（保持悬浮球"极简计时器"定位，详细任务信息已在 [`TaskDetailPanel`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskDetailPanel.tsx) 中可访问）
+- **修复任务台（/tasks）底部任务右键菜单被视口底部遮挡**
+  - 现象：任务台列表滚动到底部，右键点击最底部的任务，菜单**向下展开**导致菜单下半部分被视口底/任务列表边界遮挡
+  - 根因：[`TaskContextMenu.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskContextMenu.tsx) 用 `position: fixed` + 鼠标坐标 `pos.x, pos.y` 自定义定位（覆盖 Radix 默认 avoidCollisions）；菜单顶部对齐 `pos.y` 向下展开，鼠标在视口下半部时菜单高度 ~340px 超出 `window.innerHeight` 底部
+  - 修复：抽出纯函数 [`computeMenuTop`](file:///d:/Code/Rust/Vada/src/lib/contextMenuPosition.ts)（鼠标下方空间 ≥ 菜单高度 → 向下展开；不足 → 向上翻转，菜单底部对齐鼠标位置；翻转后 top < 0 → 截断到 0）；影响 5 个使用 `TaskContextMenu` 的视图（任务台列表 / 看板 / 项目 Tab / 项目详情 / 日程）
+- **测试**（共新增 23 个用例）：
+  - [`src/lib/__tests__/contextMenuPosition.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/contextMenuPosition.test.ts)（17 用例：智能翻转 / 边界等号 / 翻转后 top 截断 / SSR 防御 / 菜单高度 0 / 纯函数性 / 默认参数 / 常量）
+  - [`src/routes/__tests__/FloatingBall.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/FloatingBall.test.tsx) 新增 2 用例（长任务名 → tooltip 元素带 `max-w-[200px] truncate` className + `title` 属性保留完整任务名）
+  - [`src/components/features/tasks/__tests__/TaskContextMenu.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskContextMenu.test.tsx) 新增 4 用例（mock `window.innerHeight` 后验证：上半部向下展开 / 下半部向上翻转 / 极小视口 top 截断到 0 / 临界值仍向下展开）
+
+### Compatibility
+
+- 完全向后兼容（PATCH 版本）
+- 无 API / IPC / CLI / MCP / 数据库 schema 变更
+- 纯前端 UI 修复，影响 5 个使用 `TaskContextMenu` 的视图
 
 ---
 

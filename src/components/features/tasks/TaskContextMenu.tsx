@@ -63,6 +63,8 @@ import { PRIORITY_LABELS, PRIORITY_COLORS } from "@/lib/format";
 import { buildTagTree, type TagNode } from "@/lib/tags";
 // v2.19.0：状态子菜单选项类型（由调用方 useTaskStatusOptions 传入，保持纯 UI 原则）
 import type { TaskStatusOption } from "@/hooks/useTaskStatuses";
+// v2.25.1 / T-3086：智能翻转（视口底部防遮挡）— 抽出到纯函数 lib 便于单测
+import { computeMenuTop } from "@/lib/contextMenuPosition";
 import { cn } from "@/lib/cn";
 
 interface Props {
@@ -142,10 +144,17 @@ export function TaskContextMenu({
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
 
   // children 上的右键 → 计算位置 + 打开菜单
+  // v2.25.1 / T-3086：使用 computeMenuTop 智能翻转，避免视口底部遮挡
+  // - 鼠标下方空间 ≥ 菜单高度 → 向下展开（top = clientY）
+  // - 鼠标下方空间 < 菜单高度 → 向上翻转（top = clientY - menuHeight）
+  // - 翻转后 top < 0 → 截断到 0（避免顶部遮挡）
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setPos({ x: e.clientX, y: e.clientY });
+    setPos({
+      x: e.clientX,
+      y: computeMenuTop(e.clientY),
+    });
     setOpen(true);
   }, []);
 

@@ -5621,6 +5621,147 @@ McpSection (设置 → MCP 工具 v2.13.0)
 
 ---
 
+### 阶段 46：悬浮球长任务名滚动条（彻底改用原生 title）+ 显示主窗口快捷键 toggle + 全局快捷键 Pressed 过滤 + 任务台右键菜单智能翻转（v2.25.1 / T-3085 + T-3086 + T-3088 + T-3090 + T-3092）
+
+> **用户原话**：
+> 1. 「当任务名称较长时，任务悬浮球就会显示出上下、左右的滚动条，请修复，不能显示，这样体验太差了，悬浮球周边不能显示别的，多的信息内容是不是可以新的窗口来显示？」
+> 2. 「任务台页面，任务内容较多时，右击下方的任务，出现任务菜单栏还是向下显示，导致下方窗口被遮挡看不到右键菜单了，需修复」
+> 3. 二次反馈（T-3088）：「悬浮球长任务名滚动条问题还是没有解决，依旧会显示滚动条：悬浮球显示的"双击结束/按住拖动移动/右键菜单"就可以不受窗口大小限制，显示在最上方，鼠标指向悬浮球的任务标题显示，是不是可以借鉴它呢。」
+> 4. 三次反馈（T-3090）：「设置-快捷键，按下显示主窗口快捷键（ALT+V），显示主窗口，再次按下显示主窗口快捷键（ALT+V），需要可以最小化到托盘，再次按下再显示主窗口。」
+> 5. 四次反馈（T-3092）：「不对，有问题，按下 Alt+V，页面显示后立马有隐藏了，我希望的效果是按下显示主窗口，再次按下隐藏到托盘。」
+
+#### T-3085：悬浮球 tooltip 截断修复（v2.25.1 上一版，已被 T-3088 取代）
+
+- [x] **T-3085.1a**（修改）：[`src/routes/FloatingBall.tsx`](file:///d:/Code/Rust/Vada/src/routes/FloatingBall.tsx) tooltip 元素加 `max-w-[200px] + truncate` className + `title` 属性保留完整任务名
+- [x] **T-3085.1b**（测试）：[`src/routes/__tests__/FloatingBall.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/FloatingBall.test.tsx) 新增 2 用例
+
+**结论**：T-3085 修复后用户反馈"滚动条依旧会出现"，根因是自定义 div 元素无论怎么 truncate，hover 时仍会渲染撑出 240x240 窗口。**已由 T-3088 彻底取代**。
+
+#### T-3086：任务右键菜单智能翻转
+
+- [x] **T-3086.1a**（新建纯函数）：[`src/lib/contextMenuPosition.ts`](file:///d:/Code/Rust/Vada/src/lib/contextMenuPosition.ts)
+  - `computeMenuTop(clientY, menuHeight, viewportHeight)` 纯函数
+  - 鼠标下方空间 ≥ 菜单高度 → 向下展开（top = clientY）
+  - 鼠标下方空间 < 菜单高度 → 向上翻转（top = max(0, clientY - menuHeight)）
+  - 边界：视口 0 / 菜单高 0 / 负数 → 防御性返回 clientY
+- [x] **T-3086.1b**（纯函数单测）：[`src/lib/__tests__/contextMenuPosition.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/contextMenuPosition.test.ts)（17 用例：智能翻转 / 边界等号 / 翻转后 top 截断 / SSR 防御 / 菜单高度 0 / 纯函数性 / 默认参数 / 常量）
+- [x] **T-3086.2a**（修改）：[`src/components/features/tasks/TaskContextMenu.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskContextMenu.tsx) `handleContextMenu` 引入 `computeMenuTop`，`setPos({ x, y: computeMenuTop(e.clientY) })`
+- [x] **T-3086.2b**（集成测试）：[`src/components/features/tasks/__tests__/TaskContextMenu.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/__tests__/TaskContextMenu.test.tsx) 新增 4 用例（mock `window.innerHeight` 后验证：上半部向下展开 / 下半部向上翻转 / 极小视口 top 截断到 0 / 临界值仍向下展开）
+
+**影响范围**：
+- 任务台-列表（`TaskItem`）
+- 任务台-看板（`KanbanCard`）
+- 任务台-项目 Tab（`ProjectView`）— 内部用 `TaskItem` 间接复用
+- 项目-任务（`ProjectDetail`）— 内部用 `TaskItem` 间接复用
+- 任务台-日程（`Calendar`）— 内部用 `TaskItem` 间接复用
+
+#### T-3088：悬浮球 tooltip 彻底改用球体原生 title（取代 T-3085）
+
+> **二次反馈**：「悬浮球长任务名滚动条问题还是没有解决，依旧会显示滚动条：悬浮球显示的"双击结束/按住拖动移动/右键菜单"就可以不受窗口大小限制，显示在最上方，鼠标指向悬浮球的任务标题显示，是不是可以借鉴它呢。」
+
+- [x] **T-3088.1a**（修改）：[`src/routes/FloatingBall.tsx`](file:///d:/Code/Rust/Vada/src/routes/FloatingBall.tsx) **删除**自定义 tooltip 元素（`data-testid="floating-ball-task-title"`），球体本身 `title` 改为 `buildBallTitle(state.task_title)`；移除 `group` className（不再需要 group-hover）
+- [x] **T-3088.1b**（新建/迁移纯函数）：[`src/lib/floatingBall.ts`](file:///d:/Code/Rust/Vada/src/lib/floatingBall.ts) 新增 `buildBallTitle(taskTitle)` 纯函数
+  - 任务名 trim 后为空 / null / undefined → 返回纯操作提示
+  - 否则返回 `正在计时：{taskTitle}\n双击结束 / 按住拖动移动 / 右键菜单`
+- [x] **T-3088.1c**（纯函数单测）：[`src/lib/__tests__/floatingBall.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/floatingBall.test.ts) 新增 10 用例（普通 / 长任务名 / 500 字符极长 / 空字符串 / 纯空白 / null / undefined / 两端空白 trim / 纯函数性 / emoji 特殊字符）
+- [x] **T-3088.1d**（重写组件测试）：[`src/routes/__tests__/FloatingBall.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/FloatingBall.test.tsx) 替换 T-3085 旧用例，3 个新用例：长任务名 → 球体原生 title 完整保留 + 不再渲染自定义 tooltip 元素 / 极长任务名（200+ 字符）/ 任务名为空
+
+**设计取舍**：
+- 之前 v2.18.0 起的 `group-hover` 自定义 tooltip 元素：CSS 即时显示（hover 立即可见），但 webview 始终会渲染这个 div 元素撑出 240x240 窗口
+- 新方案：完全删除自定义 div，**只**依赖浏览器原生 `title` 属性
+  - ✅ 完全不受 240x240 窗口限制，无论任务名多长都不滚动条
+  - ✅ 浏览器原生支持换行（`\n` 渲染为多行）
+  - ⚠️ 失去 group-hover 即时显示效果（hover 需等待浏览器原生 tooltip 延迟约 500ms）
+  - 结论：240x240 窗口本就是悬浮球专用，浏览器原生 tooltip 体验已经够用
+- **关键洞察**（用户反馈）：球体本身用的浏览器原生 `title` 属性从 v2.0.0 起到现在都能正常显示，**从未受 240x240 窗口限制** → 这是真正的解决方案
+
+#### T-3090：「显示主窗口」快捷键改为 toggle 行为
+
+> **三次反馈**：「设置-快捷键，按下显示主窗口快捷键（ALT+V），显示主窗口，再次按下显示主窗口快捷键（ALT+V），需要可以最小化到托盘，再次按下再显示主窗口。」
+
+- [x] **T-3090.1a**（修改）：[`src-tauri/src/plugins/system_tray.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs) 新增 `toggle_main_window()` 函数（与 `show_main_window` 并存）
+  - 行为：检查 `is_visible()` → true 时 hide（最小化到托盘），false 时 show + unminimize + set_focus
+- [x] **T-3090.1b**（新建纯函数）：`decide_toggle_action(is_visible: bool) -> ToggleAction`（Hide / Show）
+  - 便于单测覆盖边界，不依赖 Tauri 窗口句柄
+- [x] **T-3090.1c**（修改）：[`src-tauri/src/lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) `show_window_hotkey` handler 从 `show_main_window` 切换为 `toggle_main_window`
+  - log 输出改为「已注册 {s}（toggle 模式）」
+- [x] **T-3090.1d**（纯函数单测）：`decide_toggle_action` 新增 5 用例（visible→Hide / hidden→Show / 反复切换 5 次 / 最小化视作隐藏 / enum 派生 PartialEq）
+- [x] **T-3090.1e**（验证）：`cargo test --lib plugins::system_tray` 11 passed（6 原有 + 5 新增）
+
+**设计取舍**：
+- 与 `show_main_window` 并存，不替换：
+  - `show_main_window`：托盘菜单 / 托盘左键点击 → 强制 show（无论窗口状态）
+  - `toggle_main_window`：Alt+V 快捷键反复按下 → 切换可见性
+- 与 `close_action`（"tray"/"exit"）设置无关：
+  - 用户在设置中切换「关闭按钮 → 退出」后，Alt+V 仍保持 toggle（不会触发应用退出）
+  - 避免 Alt+V 误退出应用
+- 最小化状态处理：
+  - Tauri `is_visible()` 在窗口最小化时返回 `false`
+  - 用户从最小化状态按 Alt+V → 正确显示（与 hidden 同行为）
+
+#### T-3092：全局快捷键按一次触发两次（按下 + 释放）的 bug 修复
+
+> **四次反馈**：「不对，有问题，按下 Alt+V，页面显示后立马有隐藏了，我希望的效果是按下显示主窗口，再次按下隐藏到托盘。」
+
+- [x] **T-3092.1a**（新建纯函数）：[`src-tauri/src/plugins/system_tray.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/plugins/system_tray.rs) 新增 `should_handle_shortkey_event(state: ShortcutState) -> bool`
+  - `Pressed` → `true`（应处理）
+  - `Released` → `false`（应跳过）
+- [x] **T-3092.1b**（修改）：[`src-tauri/src/lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) `show_window_hotkey` handler 入口加 `should_handle_shortkey_event(event.state)` 过滤
+  - log 输出「已注册 {s}（toggle 模式，仅响应 Pressed）」
+- [x] **T-3092.1c**（同源 bug 同步修复）：`quick_add_hotkey`（Alt+F 弹快速录入窗口）也有同样问题
+  - handler 入口也加 `should_handle_shortkey_event(event.state)` 过滤
+  - 修复前：按一次 Alt+F 弹两次 quick-add 子窗口
+  - 修复后：按一次 Alt+F 只弹 1 次
+- [x] **T-3092.1d**（纯函数单测）：`should_handle_shortkey_event` 新增 3 用例
+  - `should_handle_shortkey_event_pressed` → Pressed 应处理
+  - `should_handle_shortkey_event_released` → Released 应跳过（关键修复点）
+  - `should_handle_shortkey_event_simulation` → 模拟一次按键周期（press + release），断言「只触发 1 次 handler」（关键不变式）
+- [x] **T-3092.1e**（验证）：`cargo test --lib plugins::system_tray` 14 passed（6 原有 + 5 T-3090 + 3 T-3092）
+- [x] **T-3092.1f**（验证）：`cargo test --lib` 整体 **481 passed**
+
+**根因**：
+- **Tauri `tauri-plugin-global-shortcut` 在键盘按下（Pressed）和释放（Released）时都会触发** `on_shortcut` 回调
+- 如果 handler 不区分 state，按一次 Alt+V 实际会被调用两次：
+  - 第一次（Pressed）→ toggle show
+  - 第二次（Released）→ toggle hide
+- → 用户看到"按下 Alt+V，页面显示后立马又隐藏了"
+
+**修复**：
+- handler 入口处过滤，仅在 Pressed 时执行
+- 提取为 `should_handle_shortkey_event` 纯函数便于单测
+
+**为什么 T-3090 第一版没遇到这个 bug**：
+- 之前 v2.24.0 引入的 show_window_hotkey 走 `show_main_window`（强制 show），不读 `is_visible()`
+- 按一次 Alt+V：Pressed → show_main_window（无变化），Released → show_main_window（无变化）
+- 用户感觉"按了有反应"是因为 Windows 端 `setFocus()` 副作用（托盘图标闪一下）
+- T-3090 改为 `toggle_main_window` 后，toggle 行为暴露了这个底层 bug
+
+#### T-3093：文档同步
+
+- [x] **T-3093.1a**（ChangeLog）：`docs/ChangeLog.md` v2.25.1 段增补 T-3092 描述（含根因 + 同源 bug 修复）
+- [x] **T-3093.1b**（TASKS）：`docs/TASKS.md` 阶段 46 增补 T-3092 任务清单
+
+#### 总验证
+
+- [x] **T-3093.x**：
+  - `pnpm tsc -b`：✅ 0 error
+  - `pnpm test:run`：✅ 1390/1390 通过
+  - `pnpm build`：✅（无变更，跳过）
+  - `cargo check`：✅ 0 error
+  - `cargo test --lib`：✅ 481 passed（含 system_tray 14 个）
+
+#### 兼容性
+
+- **完全向后兼容**（PATCH 版本）
+- 无 API / IPC / CLI / MCP / 数据库 schema 变更
+- 纯前端 UI + 后端系统托盘 / 全局快捷键行为修复
+  - T-3088：删除 `data-testid="floating-ball-task-title"`（若有外部代码引用会失败 → 已确认无引用）
+  - T-3090：`show_window_hotkey` 行为变更（从强制 show 改为 toggle）
+  - T-3092：`show_window_hotkey` + `quick_add_hotkey` 都加 Pressed 过滤（修复同源 bug）
+  - T-3086：影响 5 个使用 `TaskContextMenu` 的视图
+
+---
+
 
 
 **文件位置**：`docs/TASKS.md`

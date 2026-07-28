@@ -235,4 +235,84 @@ describe("FloatingBall", () => {
     // 新 session 应立即从 0 开始，而不是继承 01:41
     expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("00:00");
   });
+
+  // v2.25.1 / T-3088：长任务名 → 完全用球体原生 title，删除自定义 tooltip 元素
+  // 用户原话："悬浮球显示的'双击结束/按住拖动移动/右键菜单'就可以不受窗口大小限制，
+  //           显示在最上方，鼠标指向悬浮球的任务标题显示，是不是可以借鉴它呢。"
+  // 关键洞察：浏览器原生 title 属性完全不受 240x240 悬浮窗窗口限制（之前的 max-w +
+  //           truncate 自定义 div 仍会撑出窗口 → 滚动条）
+  it("长任务名 → 球体原生 title 包含完整任务名 + 操作提示（不被窗口截断）", async () => {
+    render(<FloatingBall />);
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+    const longTitle = "编写完整项目开发周报并提交给项目经理审阅";
+    await act(async () => {
+      listenHandler!({
+        payload: {
+          session_id: "s1",
+          mode: "pomodoro",
+          task_title: longTitle,
+          seconds: 1500,
+          total_seconds: 1500,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+
+    // 球体本身的 title 包含完整任务名 + 操作提示
+    const ball = screen.getByTestId("floating-ball");
+    const title = ball.getAttribute("title");
+    expect(title).toBe(`正在计时：${longTitle}\n双击结束 / 按住拖动移动 / 右键菜单`);
+
+    // 不再渲染自定义 tooltip 元素（避免撑出 240x240 窗口）
+    expect(screen.queryByTestId("floating-ball-task-title")).not.toBeInTheDocument();
+  });
+
+  it("极长任务名（200+ 字符）→ 球体原生 title 仍完整保留", async () => {
+    render(<FloatingBall />);
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+    // 故意拼一个 200+ 字符的超长任务名
+    const superLongTitle = "A".repeat(200);
+    await act(async () => {
+      listenHandler!({
+        payload: {
+          session_id: "s1",
+          mode: "pomodoro",
+          task_title: superLongTitle,
+          seconds: 1500,
+          total_seconds: 1500,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+
+    const ball = screen.getByTestId("floating-ball");
+    const title = ball.getAttribute("title");
+    // 原生 title 不截断、完整保留
+    expect(title).toBe(`正在计时：${superLongTitle}\n双击结束 / 按住拖动移动 / 右键菜单`);
+    expect(title!.length).toBeGreaterThan(200);
+  });
+
+  it("任务名为空 → 球体原生 title 仅显示操作提示", async () => {
+    render(<FloatingBall />);
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+    await act(async () => {
+      listenHandler!({
+        payload: {
+          session_id: "s1",
+          mode: "pomodoro",
+          task_title: "",
+          seconds: 1500,
+          total_seconds: 1500,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+
+    const ball = screen.getByTestId("floating-ball");
+    expect(ball.getAttribute("title")).toBe("双击结束 / 按住拖动移动 / 右键菜单");
+    expect(screen.queryByTestId("floating-ball-task-title")).not.toBeInTheDocument();
+  });
 });

@@ -26,7 +26,10 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Pause } from "lucide-react";
-import type { FloatingBallState } from "@/lib/floatingBall";
+import {
+  buildBallTitle,
+  type FloatingBallState,
+} from "@/lib/floatingBall";
 import type { FocusStats } from "@/types/focus";
 import { call } from "@/lib/tauri";
 import { POMODORO_MINUTES } from "@/types/focus";
@@ -351,14 +354,20 @@ export function FloatingBall() {
       data-testid="floating-ball-root"
     >
       {/* 球形悬浮球：64x64 圆，半透明，整球可拖 + 双击结束 + 右键菜单 */}
-      {/* v2.18.0：加 `group` class 让 hover tooltip 可通过 group-hover 控制 */}
+      {/* v2.25.1 / T-3088：删除自定义 tooltip 元素，借鉴球体本身原生 title 的方案
+          - 原方案：v2.18.0 起的 group-hover 自定义 tooltip 元素，max-w-[200px] + truncate
+          - 问题：240x240 透明窗口 + webview，元素仍然撑出窗口导致滚动条
+          - 新方案：把"正在计时：xxx"合并到球体本身的 title 属性中
+          - 优势：浏览器原生 title 完全不受 240x240 窗口限制，无论任务名多长都不会出现滚动条
+          - 副作用：失去 group-hover 即时显示效果（hover 后需等待浏览器原生 tooltip 延迟）
+          - 取舍：240x240 窗口本就是悬浮球专用，浏览器原生 tooltip 体验已经够用 */}
       <div
         data-testid="floating-ball"
         data-paused={state.paused ? "true" : "false"}
         onPointerDown={onPointerDown}
         onContextMenu={onContextMenu}
-        className="group relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/50 text-white transition-colors active:cursor-grabbing"
-        title="双击结束 / 按住拖动移动 / 右键菜单"
+        className="relative flex h-16 w-16 select-none cursor-grab items-center justify-center rounded-full border border-sky-300/40 bg-sky-500/50 text-white transition-colors active:cursor-grabbing"
+        title={buildBallTitle(state.task_title)}
       >
         {/* 进度环（仅 pomodoro 模式） */}
         {isPomodoro && (
@@ -375,19 +384,11 @@ export function FloatingBall() {
         {/* 内圈遮罩（让中间区域可读，保持半透明，比外圈更透以保留层级） */}
         <div className="absolute inset-[3px] rounded-full bg-sky-500/40" />
 
-        {/* v2.18.0：hover 显示正在计时的任务名（CSS hover 即时显示，无延迟）
-            - pointer-events-none：tooltip 不阻挡球体的 pointer 事件（拖动/双击/右键）
-            - opacity-0 → group-hover:opacity-100：hover 球体时显示
-            - 位置：球体右侧（left-full + ml-2），垂直居中（top-1/2 + -translate-y-1/2）
-            - 仅当 task_title 非空时渲染（启动专注但无任务时 task_title="" 不显示） */}
-        {state.task_title && (
-          <div
-            data-testid="floating-ball-task-title"
-            className="pointer-events-none absolute left-full top-1/2 z-40 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100"
-          >
-            正在计时：{state.task_title}
-          </div>
-        )}
+        {/* v2.18.0 - v2.25.1：原 hover 自定义 tooltip 元素已删除（T-3088）
+            原因：240x240 透明窗口 + webview 自定义元素始终会撑出窗口导致滚动条
+            v2.25.1 / T-3088：完全依赖球体原生 title 属性（见 buildBallTitle 纯函数）
+            - 浏览器原生 title 不会被 240x240 窗口限制
+            - 任务名 + 操作提示合并展示，hover 球体时显示 */}
 
         {/* 时间文本 */}
         <span

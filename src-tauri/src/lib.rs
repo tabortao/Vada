@@ -348,7 +348,12 @@ pub fn run() {
                             std::sync::Arc::new(app_handle_for_shortcut.clone());
                         if let Err(e) = app_handle_for_shortcut.global_shortcut().on_shortcut(
                             shortcut,
-                            move |_app, _shortcut, _event| {
+                            move |_app, _shortcut, event| {
+                                // v2.25.1 / T-3092：Tauri 全局快捷键按下 + 释放都会触发，
+                                // 仅在 Pressed 时执行，避免一次按键触发两次 quick-add 弹窗
+                                if !plugins::system_tray::should_handle_shortkey_event(event.state) {
+                                    return;
+                                }
                                 let app_handle = app_handle_for_quick_add.clone();
                                 tauri::async_runtime::spawn(async move {
                                     use tauri::Manager;
@@ -438,7 +443,12 @@ pub fn run() {
 
                 // 6.8 v2.24.0：显示主窗口全局快捷键（默认 Alt+V，独立 handler）
                 // - 与 quick_add_hotkey 区分：前者弹 quick-add 子窗口；本快捷键 show + focus 主窗口
-                // - 复用 system_tray::show_main_window（show → unminimize → set_focus 三步）
+                // - v2.25.1 / T-3090：改用 toggle_main_window，每次按 Alt+V 切换可见性
+                //   - 主窗口可见 → 隐藏到托盘（不退出，符合用户"再次按下最小化到托盘"需求）
+                //   - 主窗口隐藏 → show + unminimize + set_focus
+                // - 注意：与 close_action（"tray"/"exit"）无关，Alt+V 始终是 toggle
+                // - v2.25.1 / T-3092：⚠️ 必须过滤 ShortcutState::Pressed，否则按一次 Alt+V
+                //   会被触发两次（按下 + 释放），导致 toggle show → toggle hide，窗口"闪一下"
                 let show_window_str = state
                     .settings
                     .get()
@@ -455,13 +465,19 @@ pub fn run() {
                         let app_handle_for_closure = app_handle.clone();
                         if let Err(e) = app_handle.global_shortcut().on_shortcut(
                             shortcut,
-                            move |_app, _shortcut, _event| {
-                                plugins::system_tray::show_main_window(&app_handle_for_closure);
+                            move |_app, _shortcut, event| {
+                                // v2.25.1 / T-3092：Tauri 全局快捷键按下 + 释放都会触发，
+                                // 仅在 Pressed 时执行，避免一次按键触发两次 toggle
+                                if !plugins::system_tray::should_handle_shortkey_event(event.state) {
+                                    return;
+                                }
+                                // v2.25.1 / T-3090：toggle 行为而非强制 show
+                                plugins::system_tray::toggle_main_window(&app_handle_for_closure);
                             },
                         ) {
                             tracing::error!("show_window_hotkey: 注册失败: {e}");
                         } else {
-                            tracing::info!("show_window_hotkey: 已注册 {s}");
+                            tracing::info!("show_window_hotkey: 已注册 {s}（toggle 模式，仅响应 Pressed）");
                         }
                     }
                 } else {
