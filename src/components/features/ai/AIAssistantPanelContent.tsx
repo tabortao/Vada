@@ -120,6 +120,33 @@ export function AIAssistantPanelContent() {
   const qc = useQueryClient();
   const { send, cancel, isStreaming } = useChatStream();
 
+  // v2.26.8：持久化 currentConversationId 到 localStorage，跨页面刷新/重启恢复上次会话
+  const LAST_CONV_KEY = "vada-ai-last-conversation-id";
+  // 恢复上次会话 — 仅在 currentConversationId 为 null 时执行（首次挂载 / 页面刷新后）
+  useEffect(() => {
+    if (currentConversationId) return; // 已有会话，无需恢复
+    // 1. 先尝试从 localStorage 读取上次会话 ID
+    const savedId = window.localStorage.getItem(LAST_CONV_KEY);
+    if (savedId) {
+      setCurrentConversationId(savedId);
+      return;
+    }
+    // 2. 没有保存的 ID → 取最近一个会话（conversations 默认按 updated_at 倒序）
+    if (conversations.length > 0) {
+      setCurrentConversationId(conversations[0].id);
+    }
+    // 3. 都没有 → 保持 null，用户发消息时由后端自动创建
+  }, [currentConversationId, conversations, setCurrentConversationId]);
+
+  // 持久化 currentConversationId 到 localStorage
+  useEffect(() => {
+    if (currentConversationId) {
+      window.localStorage.setItem(LAST_CONV_KEY, currentConversationId);
+    } else {
+      window.localStorage.removeItem(LAST_CONV_KEY);
+    }
+  }, [currentConversationId]);
+
   /**
    * v2.11.2 T-3009：点击历史会话时加载该会话的所有消息
    * 监听 currentConversationId 变化 → 从后端拉取 → 同步到 store
@@ -244,23 +271,39 @@ export function AIAssistantPanelContent() {
       return;
     }
 
-    // v2.11.0 T-3005：没有当前会话 → 新建一个
-    let convId = currentConversationId;
-    if (!convId) {
-      const newConv = await createMut.mutateAsync({});
-      convId = newConv.id;
-      setCurrentConversationId(convId);
-    }
+    // v2.26.8 修复：不再预先创建会话 — 后端 ai_chat_stream 支持 conversation_id=null
+    // 自动创建会话，并通过 started 事件返回真实 conversationId。
+    // 旧逻辑 `await createMut.mutateAsync({})` 会阻塞 UI，导致用户消息和流式状态迟迟不显示。
+    // 现在：直接传 currentConversationId（可能为 null）给 send()，流式立即开始。
+    const convId = currentConversationId;
 
     // v2.26.0 / T-3093-8：构造 system prompt + 调 useChatStream.send()
     // - send() 内部自动调 store.startStream() 推 user + 空 assistant 两条消息
     // - send() 内部建 Channel + invoke("ai_chat_stream") + onmessage 派发到 store actions
     // - 前端**不**再调 appendMessage
     // - isStreaming 自动从 store.loading 派生（避免双重真相）
+    // v2.26.8：注入当前日期上下文 — 防止 AI 用训练数据时间造成幻觉
+    // 注意：后端 SYSTEM_PROMPT 的 build_system_prompt_with_date 含日期上下文，
+    // 但前端发送自定义 system 时会覆盖它，所以需要在前端补上日期
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("zh-CN", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      weekday: "long",
+    });
+    const timeStr = now.toLocaleTimeString("zh-CN", { hour12: false });
+    const isoStr = now.toISOString();
+
     const context = buildAiContext({ projects, tasks });
     let systemPrompt =
       `你是 Vada AI 助理，拥有当前用户的真实项目与任务数据。\n` +
       `当用户问及具体任务 / 项目时，优先基于以下数据回答（找不到的字段标"未知"）。\n\n` +
+      `## 📅 当前时间上下文\n` +
+      `- 服务端日期：${dateStr}\n` +
+      `- 服务端时间：${timeStr}（24h，UTC+8 / Asia/Shanghai）\n` +
+      `- ISO-8601 (UTC)：${isoStr}\n` +
+      `当用户提到「今天 / 明天 / 中午 / 晚上 / 下周一」等相对时间时，必须基于以上日期换算。切勿使用训练数据中的日期！\n\n` +
       context;
 
     // v2.26.3 / T-3096-5：多层防御 — 检测任务创建意图 → 动态在 system prompt 追加强提示
@@ -272,13 +315,20 @@ export function AIAssistantPanelContent() {
 
     setInput("");
     try {
-      await send({
+      const output = await send({
         system: systemPrompt,
         conversation_id: convId,
         user_message: text,
       });
+      // v2.26.8：从流式输出中更新 currentConversationId（首次发送时 convId 为 null，后端自动创建）
+      if (output?.conversation_id && output.conversation_id !== convId) {
+        setCurrentConversationId(output.conversation_id);
+      }
       // v2.26.0 / T-3093-9：done 后让会话消息列表重新拉取（拿到持久化的 assistant + tool 消息）
-      qc.invalidateQueries({ queryKey: ["ai-conversation-messages", convId] });
+      const finalConvId = output?.conversation_id ?? convId;
+      if (finalConvId) {
+        qc.invalidateQueries({ queryKey: ["ai-conversation-messages", finalConvId] });
+      }
       qc.invalidateQueries({ queryKey: ["ai-conversation-list"] });
     } catch {
       // send() 失败已在 store.lastStreamError 记录 + assistant 消息 streamState=error

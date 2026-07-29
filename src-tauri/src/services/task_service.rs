@@ -572,16 +572,30 @@ impl TaskService {
             .count(self.db.as_ref())
             .await? as i64;
 
+        // v2.26.7：today 计数对齐前端 filterByView 逻辑
+        // - 锚定日期 = due_date ?? started_at ?? created_at
+        // - 包含逾期任务（due_date < today）
         let today_count = TaskEntity::find()
             .filter(Expr::cust(format!(
-                "{ACTIVE_IN} AND {NOT_DELETED} AND due_date IS NOT NULL AND substr(due_date, 1, 10) = '{safe_today}'"
+                "{ACTIVE_IN} AND {NOT_DELETED} AND (\
+                    (due_date IS NOT NULL AND substr(due_date, 1, 10) = '{safe_today}') \
+                    OR (due_date IS NULL AND started_at IS NOT NULL AND substr(started_at, 1, 10) = '{safe_today}') \
+                    OR (due_date IS NULL AND started_at IS NULL AND substr(created_at, 1, 10) = '{safe_today}') \
+                    OR (due_date IS NOT NULL AND substr(due_date, 1, 10) < '{safe_today}')\
+                )"
             )))
             .count(self.db.as_ref())
             .await? as i64;
 
+        // v2.26.7：week 计数对齐前端 filterByView 逻辑
         let week_count = TaskEntity::find()
             .filter(Expr::cust(format!(
-                "{ACTIVE_IN} AND {NOT_DELETED} AND due_date IS NOT NULL AND substr(due_date, 1, 10) >= '{safe_wstart}' AND substr(due_date, 1, 10) < '{safe_wend}'"
+                "{ACTIVE_IN} AND {NOT_DELETED} AND (\
+                    (due_date IS NOT NULL AND substr(due_date, 1, 10) >= '{safe_wstart}' AND substr(due_date, 1, 10) < '{safe_wend}') \
+                    OR (due_date IS NULL AND started_at IS NOT NULL AND substr(started_at, 1, 10) >= '{safe_wstart}' AND substr(started_at, 1, 10) < '{safe_wend}') \
+                    OR (due_date IS NULL AND started_at IS NULL AND substr(created_at, 1, 10) >= '{safe_wstart}' AND substr(created_at, 1, 10) < '{safe_wend}') \
+                    OR (due_date IS NOT NULL AND substr(due_date, 1, 10) < '{safe_today}')\
+                )"
             )))
             .count(self.db.as_ref())
             .await? as i64;

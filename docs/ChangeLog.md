@@ -6,6 +6,84 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.26.8] - 2026-07-29
+
+### Fixed（工作台页面点击后立即跳回任务台）
+
+- **现象**：用户点击侧边栏「工作台」图标，页面闪一下后立即跳回任务台（default_route），无法停留在工作台
+- **根因**：[src/App.tsx](src/App.tsx#L211-L232) 的「默认启动页」useEffect 没有做「只执行一次」守卫 — 每次 pathname 变为 `/` 时都会读取 settings.default_route 并 `navigate(target, { replace: true })`，导致用户主动导航到 `/` 后被强制跳回
+- **修复**：引入 `useRef(false)` 标记 `defaultRouteApplied`，确保只在首次加载时执行一次 default_route 跳转，用户后续主动导航到 `/` 不再被拦截
+
+### Fixed（AI 助理每次打开都新建 session）
+
+- **现象**：用户点击左侧 AI 助理图标打开面板，每次都显示「新对话」，无法恢复上次的会话
+- **根因**：`useAIStore.currentConversationId` 仅存在内存中，未持久化 — 页面刷新 / 应用重启后丢失，面板重新挂载时为 null
+- **修复**（[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx#L123-L148)）：
+  - 新增 `vada-ai-last-conversation-id` localStorage 持久化 — `currentConversationId` 变化时自动写入
+  - 面板挂载时若 `currentConversationId` 为 null，按优先级恢复：① localStorage 保存的 ID → ② 最近一个会话（conversations[0]）→ ③ 保持 null（后端自动创建）
+
+### Fixed（AI 助理新会话第一条消息没有流式回复）
+
+- **现象**：新会话中发送第一条消息后，UI 迟迟不显示用户消息和流式状态，等很久才突然出现完整回复
+- **根因**：[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx) 的 `handleSend` 在发送前 `await createMut.mutateAsync({})` 预创建会话 — 这个异步 IPC 调用阻塞了整个 `handleSend`，导致 `send()`（流式启动）被推迟到会话创建完成后
+- **修复**：
+  - 移除预创建会话逻辑 — 后端 `ai_chat_stream` 已支持 `conversation_id=null`，自动创建会话并通过 `started` 事件返回真实 ID
+  - [src/hooks/useChatStream.ts](src/hooks/useChatStream.ts#L82-L98)：`started` 事件到达时同步更新 `store.currentConversationId`，确保后续操作（如 cancel / invalidate）使用正确的 ID
+  - `handleSend` 在 `done` 事件后从 `output.conversation_id` 更新 `currentConversationId` 并 invalidate 正确的 query key
+- **效果**：用户点击发送 → 立即看到用户消息气泡 + 空 assistant 气泡 → 流式立即开始（后端在后台创建会话，不阻塞 UI）
+
+### Fixed（#problems_and_diagnostics — Rust 8 个测试编译警告清零）
+
+- [src-tauri/src/ai/tool_runner.rs](src-tauri/src/ai/tool_runner.rs)：移除未使用的 `use futures::StreamExt` import
+- [src-tauri/src/ai/tool_runner.rs](src-tauri/src/ai/tool_runner.rs)：3 处 `let mut collector` 移除不必要的 `mut`
+- [src-tauri/src/ai/tool_runner.rs](src-tauri/src/ai/tool_runner.rs#L786-L788)：`into_events` 方法添加 `#[allow(dead_code)]`（测试工具方法，保留备用）
+- [src-tauri/src/commands/ai.rs](src-tauri/src/commands/ai.rs#L870-L885)：`EchoTool` struct 和 `echo_tool` function 添加 `#[allow(dead_code)]`
+- [src-tauri/src/commands/ai.rs](src-tauri/src/commands/ai.rs#L1153-L1158)：`try_next()`（已废弃）改为 `try_recv()`（futures 0.3.31+ 推荐）
+- **验证**：`cargo test` 0 警告，535/535 通过；`pnpm test:run` 1498/1498 通过
+
+---
+
+## [2.26.7] - 2026-07-29
+
+### Fixed（工作台页面 JSX 语法错误导致无法打开）
+
+- **现象**：v2.26.6 安装后，工作台页面无法打开，前端控制台报 `TS1005: ')' expected` 等编译错误
+- **根因**：[src/routes/Dashboard.tsx](src/routes/Dashboard.tsx#L106-L113)：v2.26.6 新增错误状态处理时，三元表达式 `false` 分支的 `()` 括号内包含了 **JSX 注释 `{/* ... */}` 和 `<div>` 两个兄弟表达式**，JS/TS 语法不允许括号内包含多个表达式
+- **修复**：将 JSX 注释移入外层 `<div>` 内部，使其成为 `<div>` 的合法子节点
+- **验证**：`pnpm tsc -b` ✅ 通过（此前 8 个错误全部消失）；`pnpm test:run` ✅ 1498/1498 通过
+
+### Changed（AI 助理行为优化 — 工具调用规则强化）
+
+- **问题**：AI 助理偶尔仍会口头回复「已创建任务」而不实际调用 `create_task` 等工具
+- **根因分析**：
+  1. 前端 `AIAssistantPanelContent.tsx` 发送自定义 `system` prompt 时，**覆盖了**后端 `prompts.rs` 的 `SYSTEM_PROMPT`（含 v2.26.7 工具调用铁律）
+  2. 后端虽通过 soul context 注入 AGENTS.md，但 AGENTS.md 默认内容缺少详细的工具调用规则
+  3. 前端 system prompt 缺少日期上下文，AI 无法正确换算相对时间
+- **修复 1 — AGENTS.md 默认文件强化**（[src-tauri/assets/ai_defaults/AGENTS.md](src-tauri/assets/ai_defaults/AGENTS.md)）：
+  - 新增「🛠️ 工具调用铁律」章节，包含：16 个工具速查表 + 5 条核心规则 + 3 个正确工作流示例 + 1 个反面示例
+  - 规则 1：数据操作必须调工具（严禁文字回复「已创建」而不调工具）
+  - 规则 2：查询数据必须调工具（严禁凭空编造）
+  - 规则 3：创建任务前先获取时间（`get_current_time` → 换算 ISO-8601）
+  - 规则 4：创建任务前先查项目（`list_projects` → 拿到 project_id）
+  - 规则 5：先查后改（`list_tasks` → 拿到 ID → 再操作）
+  - 保留原有报告生成规则、复盘反馈、沟通风格、拒绝执行等章节
+- **修复 2 — 前端 system prompt 注入日期上下文**（[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx#L260-L282)）：
+  - 前端 `handleSend` 构造 system prompt 时，新增 `📅 当前时间上下文` 段落
+  - 包含：服务端日期（含星期）、服务端时间（24h）、ISO-8601（UTC）
+  - 显式提示：「当用户提到相对时间时必须基于以上日期换算，切勿使用训练数据中的日期」
+- **设计说明**：
+  - 前端 system prompt 覆盖后端 SYSTEM_PROMPT 是设计使然（需要注入当前项目/任务数据上下文）
+  - AGENTS.md 作为 system prompt 的「最后防线」，通过 soul context 注入，确保工具调用规则始终存在
+  - 用户可在「设置 → AI 助理 → 行为」中编辑 AGENTS.md，自定义工具调用规则
+- **验证**：
+  - `cargo check`：✅ 通过
+  - `cargo test`：✅ 535/535 通过（lib 528 + cli 4 + api 3）
+  - `pnpm tsc -b`：✅ 通过
+  - `pnpm build`：✅ 通过
+  - `pnpm test:run`：✅ 1498/1498 通过
+
+---
+
 ## [2.26.6] - 2026-07-29
 
 ### Fixed（紧急 hotfix — AI 助理无回复真正根因：迁移 0020 未登记 + 错误被静默吞掉）
@@ -39,6 +117,25 @@
 - v2.26.5 的"无回复"症状有两层根因：① `App.tsx` 命名冲突（v2.26.5 已修）；② 迁移 0020 未登记（v2.26.6 才修）。v2.26.5 只修了第一层就发版，第二层被"错误静默吞掉"掩盖
 - **铁律强化**：迁移执行器用 `include_str!` + 硬编码数组，**不扫描文件夹**。新增迁移时"建了 .sql 文件却忘了登记"是高频错误，现已用 `all_migration_sql_files_are_registered` 回归测试从源头杜绝
 - **错误可见性原则**：任何后端错误都必须在 UI 上"看得见"。`failStream` 把错误文案写入气泡是纵深防御，避免错误被静默吞掉导致排查困难
+
+### Fixed（数据一致性修复 — 任务台侧边栏/项目计数/工作台数据）
+
+- **任务台侧边栏计数不准确**（[src-tauri/src/services/task_service.rs](src-tauri/src/services/task_service.rs#L575-L601)）：
+  - **根因**：后端 `count_by_view` 的 `today`/`week` 仅按 `due_date` 过滤，但前端 `filterByView` 使用 `due_date ?? started_at ?? created_at` 兜底 + 逾期任务归入，导致侧边栏数字与实际筛选任务数不一致
+  - **修复**：`today` 计数 SQL 扩展为锚定日期（`due_date` → `started_at` → `created_at` 兜底）+ 逾期任务（`due_date < today`）；`week` 同理
+  - **收件箱**（[src/lib/filter.ts](src/lib/filter.ts#L60-L62)）：前端 `filterByView` 新增 `status !== 'done' && status !== 'cancelled'` 过滤，仅显示未完成任务，与后端计数（`active AND inbox = 1`）对齐
+- **项目未完成任务数统计有误**（[src-tauri/src/services/project_service.rs](src-tauri/src/services/project_service.rs#L97-L102)）：
+  - **根因**：`batch_active_task_counts_by_project` 和 `progress` 查询缺少 `deleted_at IS NULL` 过滤，软删除任务仍被计入未完成数
+  - **修复**：两处 SQL 均添加 `AND deleted_at IS NULL`
+- **工作台页面数据不一致**（[src-tauri/src/services/dashboard_service.rs](src-tauri/src/services/dashboard_service.rs)）：
+  - **根因**：`stats()` 及其子查询（`today_todo`、`overdue_tasks`、`week_done`、`project_summaries`、`today_todo_list`、`recent_activities`）均缺少 `deleted_at IS NULL` 过滤，软删除任务污染工台数据
+  - **修复**：6 处查询全部添加 `deleted_at IS NULL` 过滤（`project_summaries` 的 LEFT JOIN 改为 `ON t.project_id = p.id AND t.deleted_at IS NULL`）
+- **验证**：
+  - `cargo check`：✅ 通过
+  - `cargo test`：✅ 535/535 通过（lib 528 + cli 4 + api 3）
+  - `pnpm tsc -b`：✅ 通过
+  - `pnpm build`：✅ 通过
+  - `pnpm test:run`：✅ 1498/1498 通过
 
 ---
 

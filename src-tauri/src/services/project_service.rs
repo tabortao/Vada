@@ -98,6 +98,7 @@ impl ProjectService {
                    FROM tasks \
                    WHERE project_id IS NOT NULL \
                      AND status IN ('doing','short_term','long_term') \
+                     AND deleted_at IS NULL \
                    GROUP BY project_id";
         let stmt = Statement {
             sql: sql.to_string(),
@@ -288,7 +289,7 @@ impl ProjectService {
                     SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS completed, \
                     SUM(CASE WHEN status IN ('todo','doing') AND due_date IS NOT NULL AND due_date < '{now}' THEN 1 ELSE 0 END) AS overdue, \
                     SUM(CASE WHEN status='doing' THEN 1 ELSE 0 END) AS in_progress \
-                 FROM tasks WHERE project_id = '{pid}'",
+                 FROM tasks WHERE project_id = '{pid}' AND deleted_at IS NULL",
                 now = now_iso(),
                 pid = project_id.replace('\'', "''"),
             ),

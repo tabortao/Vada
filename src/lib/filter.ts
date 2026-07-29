@@ -58,7 +58,8 @@ export function filterByView(tasks: Task[], view: TaskViewKey): Task[] {
     case "all":
       return tasks;
     case "inbox":
-      return tasks.filter((t) => t.inbox);
+      // v2.26.7：收件箱仅显示未完成（active）任务，与后端 count_by_view 对齐
+      return tasks.filter((t) => t.inbox && t.status !== "done" && t.status !== "cancelled");
     case "today":
       // 截止日期是今天 / 逾期未完成 / 无截止日期但锚定日期是今天
       return tasks.filter((t) => {

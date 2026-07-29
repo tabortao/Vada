@@ -81,6 +81,8 @@ export function useChatStream(): UseChatStreamReturn {
       switch (evt.type) {
         case "started": {
           activeConvIdRef.current = evt.conversationId;
+          // v2.26.8：同步更新 store.currentConversationId（首次发送时传 null，后端创建后通过 started 返回真实 ID）
+          useAIStore.setState({ currentConversationId: evt.conversationId });
           // store 已由 startStream 预创建空消息，started 只需更新 session 元信息
           useAIStore.setState((s) => ({
             stream: s.stream

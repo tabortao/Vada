@@ -47,7 +47,8 @@ impl DashboardService {
                  SUM(CASE WHEN ts.kind = 'active' THEN 1 ELSE 0 END), \
                  SUM(CASE WHEN ts.kind = 'completed' AND date(t.completed_at)=date('now','localtime') THEN 1 ELSE 0 END) \
              FROM tasks t \
-             JOIN task_statuses ts ON ts.value = t.status",
+             JOIN task_statuses ts ON ts.value = t.status \
+             WHERE t.deleted_at IS NULL",
         )
         .await?;
 
@@ -57,7 +58,8 @@ impl DashboardService {
             &format!(
                 "SELECT COUNT(*) FROM tasks t \
                  JOIN task_statuses ts ON ts.value = t.status \
-                 WHERE ts.kind = 'active' AND t.due_date IS NOT NULL AND t.due_date < '{now}'",
+                 WHERE ts.kind = 'active' AND t.due_date IS NOT NULL AND t.due_date < '{now}' \
+                 AND t.deleted_at IS NULL",
                 now = now.replace('\'', "''")
             ),
         )
@@ -68,7 +70,8 @@ impl DashboardService {
             &self.db,
             "SELECT COUNT(*) FROM tasks t \
              JOIN task_statuses ts ON ts.value = t.status \
-             WHERE ts.kind = 'completed' AND t.completed_at >= date('now','localtime','-7 days')",
+             WHERE ts.kind = 'completed' AND t.completed_at >= date('now','localtime','-7 days') \
+             AND t.deleted_at IS NULL",
         )
         .await?;
 
@@ -101,7 +104,7 @@ impl DashboardService {
                     SUM(CASE WHEN ts.kind = 'active' AND t.due_date IS NOT NULL AND t.due_date < '{now}' THEN 1 ELSE 0 END) AS overdue, \
                     SUM(CASE WHEN ts.kind = 'active' AND date(t.due_date)=date('now','localtime') THEN 1 ELSE 0 END) AS week_tasks \
              FROM projects p \
-             LEFT JOIN tasks t ON t.project_id = p.id \
+             LEFT JOIN tasks t ON t.project_id = p.id AND t.deleted_at IS NULL \
              LEFT JOIN task_statuses ts ON ts.value = t.status \
              WHERE p.status='active' \
              GROUP BY p.id \
@@ -123,7 +126,7 @@ impl DashboardService {
                    FROM tasks t \
                    LEFT JOIN projects p ON p.id = t.project_id \
                    JOIN task_statuses ts ON ts.value = t.status \
-                   WHERE ts.kind = 'active' \
+                   WHERE ts.kind = 'active' AND t.deleted_at IS NULL \
                    ORDER BY (t.due_date IS NULL) ASC, t.due_date ASC, t.priority ASC \
                    LIMIT 8";
         let stmt = Statement::from_string(DbBackend::Sqlite, sql);
@@ -148,6 +151,7 @@ impl DashboardService {
                    FROM tasks t \
                    LEFT JOIN projects p ON p.id = t.project_id \
                    JOIN task_statuses ts ON ts.value = t.status \
+                   WHERE t.deleted_at IS NULL \
                    ORDER BY t.updated_at DESC \
                    LIMIT 10";
         let stmt = Statement::from_string(DbBackend::Sqlite, sql);

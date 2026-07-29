@@ -868,6 +868,7 @@ mod tests {
     }
 
     /// mock echo 工具
+    #[allow(dead_code)]
     struct EchoTool;
     #[async_trait]
     impl ToolHandler for EchoTool {
@@ -880,6 +881,7 @@ mod tests {
         }
     }
 
+    #[allow(dead_code)]
     fn echo_tool() -> Tool {
         Tool {
             name: "echo",
@@ -1150,7 +1152,8 @@ mod tests {
 
         // 4. 验证 RunnerEvent 序列
         let mut events = Vec::new();
-        while let Some(evt) = rx.try_next().ok().flatten() {
+        // v2.26.8：try_next 已废弃，改用 try_recv（futures 0.3.31+ 推荐）
+        while let Ok(evt) = rx.try_recv() {
             events.push(evt);
         }
 

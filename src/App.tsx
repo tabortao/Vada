@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
@@ -208,8 +208,12 @@ function App() {
   // - 子窗口（/quick-add /floating-ball /reminder-popup /snooze-popup）由 Tauri 独立 WebviewUrl 加载，
   //   加载时 pathname 是子窗口的 URL（如 "/quick-add"），守卫不触发
   // - `replace: true` 避免在历史栈里塞一个 "/"（影响前进后退）
+  // - v2.26.8 修复：用 ref 保证只执行一次，避免用户点击「工作台」导航到 "/" 后被强制跳回 default_route
+  const defaultRouteApplied = useRef(false);
   useEffect(() => {
+    if (defaultRouteApplied.current) return;
     if (window.location.pathname !== "/") return;
+    defaultRouteApplied.current = true;
     (async () => {
       try {
         const s = await call<SettingsPayload>("settings_get");

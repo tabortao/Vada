@@ -64,7 +64,7 @@ import type { Report } from "@/types/report";
  * ```
  */
 export function Dashboard() {
-  const { data, isLoading } = useDashboard();
+  const { data, isLoading, error } = useDashboard();
   // v2.23.0：今日待办复选框 — 点击完成任务
   const completeTask = useCompleteTask();
   // v2.3.0：阶段字典（项目总览显示用）
@@ -93,17 +93,28 @@ export function Dashboard() {
   return (
     <>
       <TopBar title="工作台" subtitle={today} />
-      {/*
-        v2.6.19 关键修复：去掉外层 ScrollArea。
-        - v2.6.18 及之前用 <ScrollArea className="flex-1"> 包裹整页 → 滚动条出现，整页 1300+px 高
-        - 新版：flex flex-1 flex-col 直接撑满剩余高度；中间 grid 用 min-h-0 flex-1 接管空间
-        - 子 Card 内部用 ScrollArea 接管局部滚动（如项目总览 / 今日待办）
-       */}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div
-          className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4"
-          data-testid="dashboard-root"
-        >
+      {/* v2.26.7：错误状态 — 防止查询失败时页面静默空白 */}
+      {error ? (
+        <div className="flex flex-1 items-center justify-center" data-testid="dashboard-error">
+          <div className="text-center">
+            <div className="text-sm font-medium text-destructive">工作台加载失败</div>
+            <div className="mt-1 text-xs text-muted-foreground">
+              {(error as Error)?.message ?? "请检查数据库连接后重试"}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/*
+            v2.6.19 关键修复：去掉外层 ScrollArea。
+            - v2.6.18 及之前用 <ScrollArea className="flex-1"> 包裹整页 → 滚动条出现，整页 1300+px 高
+            - 新版：flex flex-1 flex-col 直接撑满剩余高度；中间 grid 用 min-h-0 flex-1 接管空间
+            - 子 Card 内部用 ScrollArea 接管局部滚动（如项目总览 / 今日待办）
+          */}
+          <div
+            className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4"
+            data-testid="dashboard-root"
+          >
           {/* 1. 4 个 StatCard（全部可点击） */}
           <div
             className="grid grid-cols-2 gap-3 md:grid-cols-4"
@@ -325,9 +336,10 @@ export function Dashboard() {
             data-testid="dashboard-energy"
           >
             <EnergyPanel compact />
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

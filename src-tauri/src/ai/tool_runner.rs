@@ -655,7 +655,6 @@ mod tests {
         use crate::ai::tools::{Tool, ToolContext, ToolHandler};
         use crate::db::models::settings::AiProvider;
         use async_trait::async_trait;
-        use futures::StreamExt;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -785,6 +784,7 @@ mod tests {
                 })
             }
             /// 取出累积的事件（消费 Arc，调用后 collector 失效）
+            #[allow(dead_code)]
             fn into_events(self) -> Vec<RunnerEvent> {
                 std::sync::Arc::try_unwrap(self.events)
                     .map(|m| m.into_inner().unwrap())
@@ -822,7 +822,7 @@ mod tests {
             let client = Arc::new(test_client(server.uri()));
             let executor = echo_executor();
 
-            let mut collector = EventCollector::new();
+            let collector = EventCollector::new();
             let cancel = CancellationToken::new();
             let output = run_stream(
                 client,
@@ -928,7 +928,7 @@ mod tests {
             let client = Arc::new(test_client(server.uri()));
             let executor = empty_executor();
 
-            let mut collector = EventCollector::new();
+            let collector = EventCollector::new();
             let cancel = CancellationToken::new();
             let result = run_stream(
                 client,
@@ -987,7 +987,7 @@ mod tests {
             let client = Arc::new(test_client(server.uri()));
             let executor = echo_executor();
 
-            let mut collector = EventCollector::new();
+            let collector = EventCollector::new();
             let cancel = CancellationToken::new();
             let output = run_stream(
                 client,
