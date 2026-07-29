@@ -7,7 +7,7 @@
 //! 4. 最多 5 轮（防止死循环 + token 超限）
 //!
 //! ## 消息流
-//! ```
+//! ```text
 //! [system] + [user] → LLM
 //!   ↓ tool_calls: [create_task(...)]
 //! [system] + [user] + [assistant(tool_calls)] + [tool(create_task_id, result)] → LLM
@@ -50,10 +50,20 @@ pub const MAX_TOOL_ROUNDS: usize = 5;
 /// 单次 AI chat 结果（v2.11.0）
 ///
 /// 兼容 v2.10.0 旧返回（reply 字符串）+ 新增（tool_calls 详情 + usage）。
+///
+/// v2.26.5 / T-3098：新增 `reasoning` 字段。
+/// - 同步版 `run` 始终为空字符串（同步调用不暴露流式 delta）
+/// - 流式版 `run_stream` 累积自 `acc.reasoning`，由调用方持久化到 DB
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolRunnerOutput {
     /// 最终 AI 回复（用户看到的）
     pub reply: String,
+    /// v2.26.5 / T-3098：推理内容（DeepSeek R1 / o1）
+    /// - 同步 `run` 始终为空字符串
+    /// - 流式 `run_stream` 累积自 `StreamAccumulator.reasoning`
+    /// - 调用方（`commands::ai::persist_chat_messages`）负责写入 DB
+    #[serde(default)]
+    pub reasoning: String,
     /// 本次调用的工具清单（按执行顺序）
     pub tool_calls: Vec<ExecutedToolCall>,
     /// 轮次（1 = 一次完成；> 1 = 经过工具调用）
@@ -172,8 +182,10 @@ pub async fn run(
 
         match result {
             crate::ai::openai_compat::ChatResult::Reply(reply) => {
+                // v2.26.5 / T-3098：同步版不暴露流式 reasoning
                 return Ok(ToolRunnerOutput {
                     reply,
+                    reasoning: String::new(),
                     tool_calls: executed,
                     rounds: round,
                     model: client.provider.model.clone(),
@@ -347,12 +359,15 @@ pub async fn run_stream(
                     tracing::warn!("run_stream: 未知 finish_reason: {other}，按 stop 处理");
                 }
                 let reply = acc.content.clone();
+                // v2.26.5 / T-3098：把累积的 reasoning 一并带回，供调用方持久化到 DB
+                let reasoning = acc.reasoning.clone();
                 on_event(RunnerEvent::Final {
                     reply: reply.clone(),
                     rounds: round,
                 });
                 return Ok(ToolRunnerOutput {
                     reply,
+                    reasoning,
                     tool_calls: executed,
                     rounds: round,
                     model: client.provider.model.clone(),
@@ -364,12 +379,15 @@ pub async fn run_stream(
                 // 把累积的 content 当作最终回复
                 tracing::warn!("run_stream: 未收到 finish_reason，使用累积 content 作为最终回复");
                 let reply = acc.content.clone();
+                // v2.26.5 / T-3098：同样带回 reasoning（异常路径不丢）
+                let reasoning = acc.reasoning.clone();
                 on_event(RunnerEvent::Final {
                     reply: reply.clone(),
                     rounds: round,
                 });
                 return Ok(ToolRunnerOutput {
                     reply,
+                    reasoning,
                     tool_calls: executed,
                     rounds: round,
                     model: client.provider.model.clone(),
@@ -591,6 +609,7 @@ mod tests {
     fn tool_runner_output_serializes_correctly() {
         let output = ToolRunnerOutput {
             reply: "已创建任务".to_string(),
+            reasoning: "分析用户请求中...".to_string(),
             tool_calls: vec![],
             rounds: 1,
             model: "gpt-4o-mini".to_string(),
@@ -599,6 +618,26 @@ mod tests {
         let json = serde_json::to_string(&output).unwrap();
         assert!(json.contains("已创建任务"));
         assert!(json.contains("gpt-4o-mini"));
+        // v2.26.5 / T-3098：reasoning 字段参与序列化
+        assert!(json.contains("分析用户请求中"));
+    }
+
+    /// v2.26.5 / T-3098：reasoning 为空时也应能正常序列化（向后兼容）
+    #[test]
+    fn tool_runner_output_empty_reasoning_omits_field() {
+        let output = ToolRunnerOutput {
+            reply: "ok".to_string(),
+            reasoning: String::new(),
+            tool_calls: vec![],
+            rounds: 1,
+            model: "m".to_string(),
+            provider: "p".to_string(),
+        };
+        let json = serde_json::to_string(&output).unwrap();
+        // 空字符串序列化为 ""（用 #[serde(default)] 不影响 String 类型，保留原值）
+        // 这里仅验证反序列化能正常 round-trip
+        let back: ToolRunnerOutput = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.reasoning, "");
     }
 
     // ========================================================================

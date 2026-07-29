@@ -388,6 +388,9 @@ async fn build_chat_context(state: &AppState, input: &ChatInput) -> CmdResult<Ch
 ///
 /// `ai_chat` 和 `ai_chat_stream` 共用。tool_calls 暂不单独持久化（DB schema 已有
 /// `tool_calls` 字段但暂未在 chat flow 中回填，留待 T-3093-10 之后迭代）。
+///
+/// v2.26.5 / T-3098：assistant 消息持久化时把 `output.reasoning` 一并写入，
+/// 解决「流式结束 / 刷新页面 / 切换会话后 reasoning 丢失」和「新对话第一轮看不到 reasoning」。
 async fn persist_chat_messages(
     state: &AppState,
     conversation_id: &str,
@@ -406,10 +409,18 @@ async fn persist_chat_messages(
                     tool_calls: None,
                     tool_call_id: None,
                     skill_trigger: skill_trigger.map(|s| s.to_string()),
+                    // v2.26.5 / T-3098：user 消息无 reasoning
+                    reasoning: None,
                 },
             )
             .await;
     }
+    // v2.26.5 / T-3098：assistant 消息持久化 reasoning（None 表示 LLM 未生成或同步版）
+    let persisted_reasoning: Option<String> = if output.reasoning.is_empty() {
+        None
+    } else {
+        Some(output.reasoning.clone())
+    };
     let _ = conv_svc
         .append_message(
             conversation_id,
@@ -419,6 +430,7 @@ async fn persist_chat_messages(
                 tool_calls: None,
                 tool_call_id: None,
                 skill_trigger: None,
+                reasoning: persisted_reasoning,
             },
         )
         .await;
@@ -447,8 +459,10 @@ pub async fn ai_chat(state: State<'_, AppState>, input: ChatInput) -> CmdResult<
         .await?
     } else {
         let reply = ctx.client.chat(ctx.messages.clone()).await?;
+        // v2.26.5 / T-3098：非工具调用路径无流式 reasoning
         ToolRunnerOutput {
             reply,
+            reasoning: String::new(),
             tool_calls: vec![],
             rounds: 1,
             model: ctx.client.provider.model.clone(),

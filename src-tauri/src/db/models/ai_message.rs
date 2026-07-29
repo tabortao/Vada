@@ -93,6 +93,10 @@ pub struct Message {
     #[serde(default)]
     pub tool_calls: Option<Vec<ToolCall>>,
     pub tool_call_id: Option<String>,
+    /// v2.26.5 / T-3098：推理内容（仅 assistant；DeepSeek R1 / o1）
+    /// NULL = 无 reasoning 或 LLM 未生成
+    #[serde(default)]
+    pub reasoning: Option<String>,
     pub skill_trigger: Option<String>,
     pub created_at: String,
 }
@@ -106,6 +110,9 @@ pub struct MessageInput {
     pub tool_calls: Option<Vec<ToolCall>>,
     #[serde(default)]
     pub tool_call_id: Option<String>,
+    /// v2.26.5 / T-3098：推理内容（仅 assistant 消息使用）
+    #[serde(default)]
+    pub reasoning: Option<String>,
     #[serde(default)]
     pub skill_trigger: Option<String>,
 }

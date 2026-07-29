@@ -64,6 +64,7 @@ import { useTasks } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import { useQueryClient } from "@tanstack/react-query";
 import { buildAiContext } from "@/lib/ai_context";
+import { detectTaskCreateIntent, buildTaskCreateIntentReminder } from "@/lib/ai_intent";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/cn";
 import { AIConversationList } from "./AIConversationList";
@@ -136,6 +137,8 @@ export function AIAssistantPanelContent() {
         id: localId(),
         role: m.role as ChatMessage["role"],
         content: m.content,
+        // v2.26.5 / T-3098：从 DB 加载 reasoning（修复刷新页面 / 切换会话后 reasoning 丢失）
+        reasoning: m.reasoning ?? "",
         streamState: "idle" as const,
       }));
     setMessages(msgs);
@@ -150,11 +153,18 @@ export function AIAssistantPanelContent() {
     : "新对话";
 
   // 自动滚到底部
-  // v2.26.0 / T-3093-9：监听 isStreaming 触发自动滚动（每 chunk 一次）
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
+  // v2.26.1 / T-3094-2：修复 Radix ScrollArea viewport 错位 bug
+  // - 旧：scrollRef 指向内层 div，scrollTop=scrollHeight 无效
+  // - 新：closest('[data-radix-scroll-area-viewport]') 拿真实 viewport
+  // - useLayoutEffect 在 DOM 同步后立即执行，避免流式 chunk 间出现「未滚到底」闪烁
+  useLayoutEffect(() => {
+    const inner = scrollRef.current;
+    if (!inner) return;
+    const viewport = inner.closest(
+      '[data-radix-scroll-area-viewport]'
+    ) as HTMLElement | null;
+    if (viewport) {
+      viewport.scrollTop = viewport.scrollHeight;
     }
   }, [messages, isStreaming]);
 
@@ -248,10 +258,18 @@ export function AIAssistantPanelContent() {
     // - 前端**不**再调 appendMessage
     // - isStreaming 自动从 store.loading 派生（避免双重真相）
     const context = buildAiContext({ projects, tasks });
-    const systemPrompt =
+    let systemPrompt =
       `你是 Vada AI 助理，拥有当前用户的真实项目与任务数据。\n` +
       `当用户问及具体任务 / 项目时，优先基于以下数据回答（找不到的字段标"未知"）。\n\n` +
       context;
+
+    // v2.26.3 / T-3096-5：多层防御 — 检测任务创建意图 → 动态在 system prompt 追加强提示
+    // 为什么不修改 user_message？避免污染对话历史 / 上下文缓存
+    // 为什么不在 system prompt 写死？静态 system prompt 易被长 context 稀释，动态追加更显著
+    if (detectTaskCreateIntent(text)) {
+      systemPrompt += buildTaskCreateIntentReminder();
+    }
+
     setInput("");
     try {
       await send({
@@ -601,14 +619,71 @@ function MessageBubble({ message }: { message: ChatMessage }) {
   const [copied, setCopied] = useState(false);
   /**
    * v2.26.0 / T-3093-9：reasoning 折叠面板展开状态
-   * - 默认折叠（避免视觉噪音）
-   * - 用户点 ChevronUp 展开
+   * - 默认**折叠**（节省对话纵向空间）
+   * - summary 始终可见（"思考过程 ▼"），用户可点击展开
+   * - 流式期间会自动展开，结束后自动折叠回默认（见下方 useEffect）
    */
   const [reasoningOpen, setReasoningOpen] = useState(false);
+  /**
+   * v2.26.5 / T-3098：reasoning 边沿触发（流式期间展开 / 结束后**自动折叠**）
+   *
+   * 用户反馈 #1：「每次会话结束后，思考过程就自动消失了，UI界面看不到"思考过程"折叠」
+   * - 之前版本 v2.26.0~v2.26.4 都有 "思考过程" 折叠面板，但因 reasoning 未持久化到 DB，
+   *   刷新页面 / 切换会话 / 流式结束后就被空值覆盖，前端看起来"消失"了
+   * - v2.26.5 修复：reasoning 持久化到 DB + section 始终**渲染**（按 hasReasoning 判断），
+   *   流式结束后 section 可见但**自动折叠**为 summary
+   *
+   * 行为契约：
+   * - prev === undefined：首次渲染（消息初始为 streaming）→ 展开
+   * - curr === "streaming" && prev !== "streaming"：从非 streaming 进入 streaming → 展开
+   * - prev === "streaming" && curr !== "streaming"：流式刚结束 → **自动折叠**为 summary
+   *   - 用户可手动点击 summary 重新展开
+   *   - 历史消息始终默认折叠（省空间）
+   *
+   * ## 设计历史
+   * - v2.26.0 / T-3093-9 初版：默认折叠，无自动展开/折叠
+   * - v2.26.1 / T-3094-3：默认折叠 + 边沿触发（展开 + 折叠）— 用户反馈"看不到"
+   * - v2.26.2 / T-3095-1：默认展开 + 移除自动折叠 — 用户反馈"太占空间"
+   * - v2.26.3 / T-3096-2：回归 v2.26.1 设计（默认折叠 + 边沿触发）— 用户又反馈"看不到"
+   * - v2.26.4 / T-3097-1：混合方案（流式结束保持状态）— 用户反馈"看起来消失"
+   * - v2.26.5 / T-3098：**最终方案**（持久化 + 流式结束自动折叠 + section 始终可见）
+   *   - 根因：v2.26.0~v2.26.4 的 reasoning **未持久化**到 DB，refetch 后被空值覆盖
+   *   - 修复：DB 列 + 写入 + 读出 + section 始终按 `hasReasoning` 渲染（折叠/展开）
+   */
+  const prevStreamStateRef = useRef<ChatMessage["streamState"] | undefined>(undefined);
+  useEffect(() => {
+    const prev = prevStreamStateRef.current;
+    const curr = message.streamState;
+    // v2.26.5 / T-3098：边沿触发（流式期间展开 / 结束后自动折叠）
+    // - prev === undefined → 首次渲染（消息初始为 streaming）→ 展开
+    // - curr === "streaming" && prev !== "streaming"：从非 streaming 进入 streaming → 展开
+    // - prev === "streaming" && curr !== "streaming"：流式刚结束 → 自动折叠
+    //   （reasoning 已持久化到 DB，section 仍可见为折叠状态 + summary，
+    //    用户点击可展开，回应用户"希望折叠"反馈）
+    if (curr === "streaming" && prev !== "streaming") {
+      setReasoningOpen(true);
+    } else if (prev === "streaming" && curr !== "streaming") {
+      setReasoningOpen(false);
+    }
+    prevStreamStateRef.current = curr;
+  }, [message.streamState]);
   /**
    * v2.26.0 / T-3093-9：是否流式状态（用于 Markdown 降级 + reasoning 面板懒渲染）
    */
   const isStreaming = message.streamState === "streaming";
+  /**
+   * v2.26.6 / T-3099：错误状态（用于气泡红色样式 + testid）
+   *
+   * 背景：v2.26.5 的"无回复"症状根因是迁移 0020 未登记 → 后端 build_chat_context
+   * 报错 → ai_chat_stream 返回 Err → 前端 failStream 把 assistant 气泡 content 置空
+   * （错误被静默吞掉）→ 用户看到空气泡 = "无回复"。
+   *
+   * v2.26.6 修复：
+   * - failStream 把错误文案写入 assistant.content（见 feature.ts）
+   * - 这里给 error 气泡加红色边框/背景 + `data-testid="ai-msg-error"`
+   * - 确保任何后端错误都"看得见"，而非静默空气泡
+   */
+  const isError = message.streamState === "error";
   const hasReasoning = !!message.reasoning && message.reasoning.length > 0;
   const hasToolCalls = !!message.toolOrder && message.toolOrder.length > 0;
 
@@ -645,7 +720,8 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
       </div>
       <div className="relative max-w-[80%] space-y-2">
-        {/* v2.26.0 / T-3093-9：推理内容折叠面板（仅 assistant + 有 reasoning 时显示） */}
+        {/* v2.26.0 / T-3093-9：推理内容折叠面板（仅 assistant + 有 reasoning 时显示）
+            v2.26.3 / T-3096-2：summary 强化（显示字数 + 「查看/收起」文案）— 让用户清楚知道有思考内容可看 */}
         {isAssistant && hasReasoning && (
           <details
             open={reasoningOpen}
@@ -660,7 +736,13 @@ function MessageBubble({ message }: { message: ChatMessage }) {
               className="flex cursor-pointer items-center gap-1.5 px-2 py-1 text-muted-foreground select-none hover:text-foreground"
             >
               <Brain className="h-3 w-3 flex-shrink-0" />
-              <span className="flex-1">思考过程</span>
+              <span className="flex-1">
+                思考过程
+                {/* v2.26.3 / T-3096-2：让用户清楚知道有内容可看 */}
+                <span className="ml-1.5 text-[10px] opacity-70">
+                  {reasoningOpen ? "（收起）" : `（查看 · ${message.reasoning!.length} 字）`}
+                </span>
+              </span>
               {reasoningOpen ? (
                 <ChevronDown className="h-3 w-3" />
               ) : (
@@ -691,7 +773,11 @@ function MessageBubble({ message }: { message: ChatMessage }) {
             // v2.11.4 T-3011：assistant 消息默认无 whitespace-pre-wrap（让 Markdown 排版生效）
             // user 消息保持原样（用户输入的就是纯文本）
             isAssistant && "whitespace-normal",
+            // v2.26.6 / T-3099：错误状态红色样式（让错误"看得见"，不再静默空气泡）
+            isError &&
+              "border-red-500/60 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300",
           )}
+          data-testid={isError ? "ai-msg-error" : undefined}
         >
           {isAssistant ? (
             // v2.26.0 / T-3093-10：流式时降级为 <pre>（避免 marked 反复解析卡顿）

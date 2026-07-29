@@ -146,6 +146,15 @@ export interface AiMessage {
   content: string;
   tool_calls: ToolCall[] | null;
   tool_call_id: string | null;
+  /**
+   * v2.26.5 / T-3098：推理内容（DeepSeek R1 / o1 等模型）
+   * - 仅 assistant 消息有值
+   * - `null` = LLM 未生成 reasoning 或同步版（非流式）调用
+   * - 前端从 DB 加载消息时拿到此字段，渲染「思考过程」折叠面板
+   * - 流式期间由 `ChatStreamSession.reasoning` 实时累积（内存），流式结束后
+   *   通过 `append_message` 持久化到 DB
+   */
+  reasoning: string | null;
   skill_trigger: string | null;
   created_at: string;
 }
@@ -155,6 +164,8 @@ export interface AiMessageInput {
   content: string;
   tool_calls?: ToolCall[] | null;
   tool_call_id?: string | null;
+  /** v2.26.5 / T-3098：推理内容（仅 assistant 消息使用） */
+  reasoning?: string | null;
   skill_trigger?: string | null;
 }
 

@@ -33,6 +33,10 @@ pub struct Model {
     /// 工具调用 ID（仅 role=tool 时有值）
     pub tool_call_id: Option<String>,
 
+    /// v2.26.5 / T-3098：推理内容（DeepSeek R1 / o1）
+    /// 仅 assistant 消息有值；流式期间累积自 `reasoning_delta`，流式结束持久化
+    pub reasoning: Option<String>,
+
     /// 技能触发词（仅 user 消息）
     pub skill_trigger: Option<String>,
 

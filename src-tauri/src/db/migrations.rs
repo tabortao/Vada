@@ -68,6 +68,18 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0019_project_sort_order.sql"),
         None,
     ),
+    // v2.26.5 / T-3098：AI 助理 reasoning 持久化（ai_messages 新增 reasoning 列）
+    //
+    // ⚠️ v2.26.6 hotfix 根因：v2.26.5 建了 .sql 文件但**忘了**在此数组登记 →
+    // 迁移从未执行 → DB 缺 reasoning 列 → SeaORM 实体的 SELECT reasoning 失败 →
+    // load_history_for_chat 报错 → ai_chat_stream 返回 Err → 前端 failStream 把
+    // assistant 气泡置空（错误被静默吞掉）→ 用户"发送消息后无回复"。
+    // v2.26.6 补登记 + 加 `all_migration_sql_files_are_registered` 回归测试。
+    (
+        "0020_ai_message_reasoning",
+        include_str!("../../migrations/0020_ai_message_reasoning.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";
@@ -237,6 +249,74 @@ mod tests {
             [],
         )
         .expect("project_id 为 NULL 时应可插入");
+    }
+
+    /// v2.26.6 回归测试：migrations/ 文件夹下**每个** `.sql` 文件都必须登记在
+    /// `MIGRATIONS` 数组里。
+    ///
+    /// ## 背景（v2.26.6 hotfix 根因）
+    /// v2.26.5 新增了 `0020_ai_message_reasoning.sql`（ALTER TABLE ai_messages
+    /// ADD COLUMN reasoning TEXT），但**忘了**在 `MIGRATIONS` 数组里登记 → 迁移
+    /// 从未执行 → DB 缺 `reasoning` 列 → SeaORM 实体（已含 `reasoning` 字段）
+    /// 的 `SELECT ... reasoning ...` 在 prepare 阶段失败 → `load_history_for_chat`
+    /// 报错 → `build_chat_context` 返回 Err → `ai_chat_stream` 返回 Err → 前端
+    /// `.catch` → `failStream` 把 assistant 气泡置空（错误被静默吞掉）→ 用户看到
+    /// "发送消息后无回复"。
+    ///
+    /// ## 为什么需要这个测试
+    /// 迁移执行器**不扫描文件夹**，而是用 `include_str!` + 硬编码数组。新增迁移
+    /// 时极易"建了 .sql 文件却忘了登记"。本测试扫描文件夹与数组对齐，从源头杜绝。
+    #[test]
+    fn all_migration_sql_files_are_registered() {
+        use std::fs;
+
+        // migrations 文件夹相对于本文件的位置：src/db/migrations.rs → ../../migrations
+        let migrations_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("migrations");
+
+        let mut sql_files: Vec<String> = fs::read_dir(&migrations_dir)
+            .unwrap_or_else(|e| panic!("读取 migrations 文件夹失败 {}: {e}", migrations_dir.display()))
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("sql") {
+                    // 取文件名去掉 .sql 后缀（与 MIGRATIONS 里的 name 格式一致）
+                    // file_stem() → &OsStr → to_str() → &str → to_string() → String
+                    let stem = path.file_stem()?.to_str()?.to_string();
+                    Some(stem)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        sql_files.sort();
+
+        let registered: std::collections::HashSet<&str> =
+            super::MIGRATIONS.iter().map(|(name, _, _)| *name).collect();
+
+        let unregistered: Vec<&String> = sql_files
+            .iter()
+            .filter(|f| !registered.contains(f.as_str()))
+            .collect();
+
+        assert!(
+            unregistered.is_empty(),
+            "以下迁移 .sql 文件存在于文件夹但未登记在 MIGRATIONS 数组（迁移不会被执行！）：{:?}\n\
+             修复：在 src-tauri/src/db/migrations.rs 的 MIGRATIONS 数组里追加 (\"{}\", include_str!(\"../../migrations/{}.sql\"), None)",
+            unregistered,
+            unregistered.first().map(|s| s.as_str()).unwrap_or(""),
+            unregistered.first().map(|s| s.as_str()).unwrap_or("")
+        );
+    }
+
+    /// v2.26.6 回归测试：0020 迁移必须在数组里（直接断言，作为上例的兜底）
+    #[test]
+    fn migration_0020_ai_message_reasoning_is_registered() {
+        let registered: Vec<&str> = super::MIGRATIONS.iter().map(|(n, _, _)| *n).collect();
+        assert!(
+            registered.contains(&"0020_ai_message_reasoning"),
+            "0020_ai_message_reasoning 必须登记在 MIGRATIONS 数组（v2.26.6 hotfix）"
+        );
     }
 
     /// T-1028 回归测试：0007 迁移必须把老 reports.content_md 写到 ${data_dir}/reports/legacy/${id}.md

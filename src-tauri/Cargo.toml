@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.26.0"
+version = "2.26.6"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"

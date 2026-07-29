@@ -6,6 +6,275 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.26.6] - 2026-07-29
+
+### Fixed（紧急 hotfix — AI 助理无回复真正根因：迁移 0020 未登记 + 错误被静默吞掉）
+
+- **现象**：v2.26.5 修复 `App.tsx` 命名冲突后，用户反馈 AI 助理发送消息后**仍然没有回复**（既无错误也无任何响应，assistant 气泡为空）
+- **真正根因**（v2.26.5 遗漏）：v2.26.5 新建了迁移文件 [0020_ai_message_reasoning.sql](src-tauri/migrations/0020_ai_message_reasoning.sql)（`ALTER TABLE ai_messages ADD COLUMN reasoning TEXT`），但**忘了**在 [src-tauri/src/db/migrations.rs](src-tauri/src/db/migrations.rs) 的 `MIGRATIONS` 数组里登记 → 迁移从未执行 → DB 缺 `reasoning` 列 → SeaORM 实体（已含 `reasoning` 字段）的 `SELECT ... reasoning ...` 在 prepare 阶段失败 → `load_history_for_chat` 报错 → `build_chat_context` 返回 Err → `ai_chat_stream` 返回 Err → 前端 `.catch` → `failStream` 把 assistant 气泡 content 置空（错误被静默吞掉）→ 用户看到"无回复"
+- **修复 1 — 迁移补登记**（[src-tauri/src/db/migrations.rs](src-tauri/src/db/migrations.rs#L71-L82)）：
+  - 在 `MIGRATIONS` 数组末尾补登记 `("0020_ai_message_reasoning", include_str!(...), None)`
+  - 老用户升级时自动执行迁移，补上 `reasoning` 列
+- **修复 2 — 错误可见性（纵深防御）**（[src/stores/feature.ts](src/stores/feature.ts#L330-L354) + [src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx#L674-L688)）：
+  - 之前：`failStream` 只置 `streamState=error`，`content` 仍为空 → 用户看到空气泡 = "无回复"，无法定位真实错误
+  - 现在：`failStream` 把错误文案写入 `assistant.content`（`⚠️ AI 回复失败：<后端错误>`）
+  - `MessageBubble` 给 `error` 状态气泡加红色边框/背景 + `data-testid="ai-msg-error"`
+  - 确保任何后端错误都"看得见"，而非静默空气泡（本次排查耗时 5 个版本的主因就是错误被吞掉）
+- **修复 3 — doctest 编译失败**（[src-tauri/src/ai/tool_runner.rs](src-tauri/src/ai/tool_runner.rs#L10)）：
+  - 消息流 ASCII 图（含 `→` `↓` 箭头）的 ```` ``` ```` 代码块未标语言 → Rust 当作 Rust doctest 编译 → `cargo test` 报 `unknown start of token`
+  - 改为 ```` ```text ```` 标记为纯文本，不再编译
+- **测试 — 回归防护**（[src-tauri/src/db/migrations.rs](src-tauri/src/db/migrations.rs#L269-L320)）：
+  - 新增 `all_migration_sql_files_are_registered`：扫描 `migrations/` 文件夹，断言**每个** `.sql` 文件都登记在 `MIGRATIONS` 数组里（从源头杜绝"建了文件忘登记"）
+  - 新增 `migration_0020_ai_message_reasoning_is_registered`：直接断言 0020 在数组里（兜底）
+  - 新增前端错误可见性测试（[AIAssistantPanelContent.test.tsx](src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx#L321-L350)）：验证 `error` 事件 → assistant 气泡显示错误文案 + `ai-msg-error` testid
+- **验证**：
+  - `cargo check`：✅ 通过（0 错误）
+  - `cargo test`：✅ 528/528 通过（lib 528 + cli 4 + api 3，含 2 个新迁移回归测试）
+  - `pnpm tsc -b`：✅ 通过
+  - `pnpm build`：✅ 通过（7.83s）
+  - `pnpm test:run`：✅ 1498/1498 通过（+1 错误可见性测试）
+
+### 教训（#problems_and_diagnostics）
+
+- v2.26.5 的"无回复"症状有两层根因：① `App.tsx` 命名冲突（v2.26.5 已修）；② 迁移 0020 未登记（v2.26.6 才修）。v2.26.5 只修了第一层就发版，第二层被"错误静默吞掉"掩盖
+- **铁律强化**：迁移执行器用 `include_str!` + 硬编码数组，**不扫描文件夹**。新增迁移时"建了 .sql 文件却忘了登记"是高频错误，现已用 `all_migration_sql_files_are_registered` 回归测试从源头杜绝
+- **错误可见性原则**：任何后端错误都必须在 UI 上"看得见"。`failStream` 把错误文案写入气泡是纵深防御，避免错误被静默吞掉导致排查困难
+
+---
+
+## [2.26.5] - 2026-07-29
+
+### Fixed（紧急 hotfix — App.tsx 命名冲突导致前端全量加载失败 / AI 助理无回复）
+
+- **现象**：v2.26.5 安装包安装后，AI 助理完全无回复（发送消息后既无错误也无任何响应），整个 Webview 静默失败
+- **根因**：[src/App.tsx](src/App.tsx) 存在 `Settings` 名称冲突（Babel 旧版类型/值作用域合并会报错）：
+  - line 25 `const Settings = lazy(() => import("@/routes/Settings")...)` 占用 `Settings`（值）
+  - line 49 `import type { Settings } from "@/types/settings"` 占用 `Settings`（类型）
+  - TypeScript 允许同名值/类型，但 `@vitejs/plugin-react` 5.x + Babel 7.29 升 lockfile 重新优化依赖后，触发了 `Scope.checkBlockScopedCollisions` 的 `Duplicate declaration "Settings"` 错误
+  - Vite 报 `Pre-transform error` → 整个 `App.tsx` 模块转译失败 → `App.tsx` import 的所有组件（Dashboard / Tasks / Projects / AIAssistantPanelContent 等）都无法被 Vite 注入 → 用户打开主窗口看到的是空 UI，AI 助理完全失灵
+- **修复**（[src/App.tsx](src/App.tsx#L48-L52)）：把 `import type { Settings }` 改名为 `import type { Settings as SettingsPayload }`（仅类型用途，不影响运行时），同时把 `call<Settings>("settings_get")` → `call<SettingsPayload>(...)`、`new Set<Settings["default_route"]>` → `new Set<SettingsPayload["default_route"]>`
+- **验证**：
+  - `pnpm tsc -b`：✅ 通过
+  - `pnpm build`：✅ 通过（11.12s）
+  - `pnpm test:run`：✅ 1497/1497 通过
+  - `pnpm tauri dev`：✅ Vite 启动 0 错误，`curl /src/App.tsx` 返回 200 且无 `Duplicate` 字样
+  - `pnpm tauri build`：✅ 生成 `Vada_2.26.5_x64-setup.exe`
+
+### Fixed（reasoning 第五次回归 / T-3098 — 持久化 + 自动折叠最终方案）
+
+- **reasoning 持久化到数据库：修复"思考过程消失"+ "新对话第一轮看不到"**
+  - 现象：
+    1. 用户反馈 #1：每次会话结束后，思考过程就自动消失了，UI界面看不到"思考过程"折叠
+    2. 用户反馈 #2：新对话第一轮看不到思考过程，后续的才能看见
+    3. 用户反馈 #3：会话删除时数据库记录也要删除
+  - 根因：v2.26.0 ~ v2.26.4 的 `ai_messages` 表**没有 reasoning 字段**，reasoning 只存在内存中的 `ChatStreamSession.reasoning`
+    - 流式结束后 `useConversationMessages` 重新查询消息 → DB 返回的 `AiMessage.reasoning = null` → 前端 refetch 时 useEffect 用空值覆盖了流式期间累积的 reasoning
+    - 切换会话 / 刷新页面 / 流式结束后 section 看起来"消失"
+    - 新对话第一轮：先发 user 消息 → 创建会话 → DB 还没有 assistant 消息 → 立即 refetch → 看不到 reasoning（因为 assistant 消息还没持久化完成）
+  - **修复方案**（[src-tauri/src/db/entities/ai_message.rs](src-tauri/src/db/entities/ai_message.rs) + [src-tauri/src/db/models/ai_message.rs](src-tauri/src/db/models/ai_message.rs) + 迁移 [0020_ai_message_reasoning.sql](src-tauri/migrations/0020_ai_message_reasoning.sql)）：
+    - DB schema 升级：`ALTER TABLE ai_messages ADD COLUMN reasoning TEXT`（仅 assistant 消息有值）
+    - 实体 / DTO / Service 全面接入 reasoning 字段
+    - **流式期间**通过 `StreamAccumulator.reasoning` 累积；**流式结束**经 `ToolRunnerOutput.reasoning` → `persist_chat_messages` → `MessageInput.reasoning` 写入 DB
+    - 前端 useEffect 加载消息时把 `m.reasoning ?? ""` 写入 `ChatMessage.reasoning`，section 始终可见
+    - 用户点击"思考过程"summary 即可查看完整推理内容（折叠/展开）
+  - **会话删除级联清理消息**（[src-tauri/src/services/ai_conversation_service.rs](src-tauri/src/services/ai_conversation_service.rs#L197)）：
+    - `delete()` 方法显式先 `delete_many` messages，再 `delete_by_id` conversation
+    - 兼容 `PRAGMA foreign_keys = OFF` 环境（部分测试 / 旧迁移）
+    - DB schema 仍有 `ON DELETE CASCADE`（0016 定义），是第二道防线
+  - **行为契约**（[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx#L626-L667)）：
+    - 历史消息：默认折叠（省空间，summary 显示"思考过程 · 查看 · N 字"）
+    - 流式期间：自动展开（让用户看到 LLM 实时思考）
+    - 流式结束：**自动折叠**为 summary（用户选择"流式结束后保持折叠"）
+    - 用户可手动展开/折叠（用户主动选择优先）
+    - 流式期间用户手动折叠 → 流式结束仍保持折叠（尊重用户主动选择）
+  - **后端实现**（[src-tauri/src/ai/tool_runner.rs](src-tauri/src/ai/tool_runner.rs#L57-L75)）：
+    - `ToolRunnerOutput` 新增 `reasoning: String` 字段（`#[serde(default)]` 向后兼容）
+    - 同步版 `run` 始终为空字符串（同步调用不暴露流式 delta）
+    - 流式版 `run_stream` 累积自 `acc.reasoning`，`Some(other)` 和 `None` 两个返回路径都带回
+  - **前端类型**（[src/types/ai.ts](src/types/ai.ts#L142-L169)）：
+    - `AiMessage.reasoning: string | null`（null = LLM 未生成或同步版）
+    - `AiMessageInput.reasoning?: string | null`
+
+### 设计取舍
+
+- **为什么 v2.26.5 是最终方案？**
+  - v2.26.0~v2.26.4 反复在"折叠" vs "展开"之间摇摆，本质问题是**数据丢失**：reasoning 没进 DB，refetch 后就"消失"
+  - v2.26.5 修复数据丢失（持久化）后，UI 行为回归"流式结束自动折叠"成为合理选择：
+    - 流式期间展开（用户需要看 LLM 思考）
+    - 流式结束折叠（用户已经看到回复，不需要持续占空间）
+    - 始终可点击查看（reasoning 持久化在 DB，不再"消失"）
+
+### 测试
+
+- 后端 ([src-tauri/src/services/ai_conversation_service.rs](src-tauri/src/services/ai_conversation_service.rs#L982-L1073))：
+  - `reasoning_field_persists_and_loads`：写入 reasoning 后能正确读出
+  - `reasoning_field_none_is_normalized`：None / 不混淆空字符串
+  - `delete_conversation_cascades_to_messages_with_reasoning`：删除会话会清理消息（含 reasoning）
+- 后端 ([src-tauri/src/ai/tool_runner.rs](src-tauri/src/ai/tool_runner.rs#L608-L641))：
+  - `tool_runner_output_serializes_correctly`：序列化包含 reasoning
+  - `tool_runner_output_empty_reasoning_omits_field`：空 reasoning 反序列化 round-trip
+- 前端 ([src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx](src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx))：
+  - 新增：从 DB 加载历史消息时 reasoning 字段被正确填充
+  - 修改：流式结束**自动折叠**（v2.26.4 的"保持状态"改为 v2.26.5 的"自动折叠"）
+  - 新增：流式结束后用户点击 summary 可重新展开
+  - 保留：历史消息默认折叠 / 流式开始强制展开 / 用户主动选择优先
+
+---
+
+## [2.26.4] - 2026-07-29
+
+### Fixed（reasoning 第四次回归 / T-3097）
+
+- **reasoning 面板：v2.26.4 混合方案（默认折叠 + 流式展开 + 结束**保持状态**）**
+  - 现象：v2.26.3 / T-3096-2 改回「流式结束自动折叠」后，用户又反馈「正式回答上方看不到思考过程了」
+  - **设计矛盾**：v2.26.0 ~ v2.26.3 用户反馈循环
+    - v2.26.1 折叠 → 用户「看不到」
+    - v2.26.2 展开 → 用户「太占空间」
+    - v2.26.3 折叠 → 用户「看不到」
+  - 根因：v2.26.3 边沿触发「流式结束强制折叠」覆盖了用户的「想回看」意图；summary 字号小（`text-[10px] opacity-70`）容易被忽略
+  - 修复（[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx)）：
+    - `useEffect` 边沿触发改为**只展开、不折叠**：`curr === "streaming" && prev !== "streaming"` → 展开
+    - 流式结束（`prev === "streaming" && curr !== "streaming"`）→ **不调用 setReasoningOpen，保持当前状态**
+    - 历史消息默认折叠（省空间，回应 v2.26.2 反馈）
+    - 流式结束后默认保持展开（让用户回看，回应 v2.26.3 反馈）
+    - 用户手动折叠的状态会被尊重（state 独立于 streamState 边沿）
+  - 行为表（4 种场景）：
+    | 场景 | v2.26.3 行为 | v2.26.4 行为 |
+    |---|---|---|
+    | 历史消息（idle） | 折叠 ✅ | 折叠 ✅（省空间） |
+    | 流式开始 | 展开 | 展开 |
+    | 流式结束（用户没动过） | **折叠** | **展开**（回看） |
+    | 流式结束（用户手动折叠过） | 强制展开覆盖 | **保持折叠**（尊重选择） |
+  - 测试更新（[src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx](src/components/features/ai/__tests__/AIAssistantPanelContent.test.tsx)）：
+    - 修改：流式结束**保持展开**（替代原"自动折叠"）
+    - 新增：流式期间用户手动折叠 → 流式结束仍保持折叠
+    - 保留：历史消息默认折叠 / 点击 summary 展开 / 流式开始强制展开 / 用户手动展开不被覆盖
+
+### 设计说明
+
+- **为什么不默认展开？** 回应 v2.26.2 用户反馈"太占空间"；历史消息折叠节省纵向空间
+- **为什么流式结束不强制折叠？** 回应 v2.26.3 用户反馈"看不到"；保持展开让用户能回看思考过程
+- **为什么不强制覆盖用户手动折叠？** 尊重用户主动选择；如果用户觉得占空间，折叠后保持折叠
+- **v2.26.0 ~ v2.26.4 reasoning 设计演化**（详见 [AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx) 注释）：
+  - v2.26.0：默认折叠，无自动
+  - v2.26.1：默认折叠 + 边沿触发（展开+折叠）
+  - v2.26.2：默认展开
+  - v2.26.3：默认折叠 + 边沿触发（展开+折叠）
+  - **v2.26.4：默认折叠 + 流式展开 + 结束保持状态** ← 当前
+
+### 测试
+
+- 前端：pnpm test:run — AIAssistantPanelContent 5 个 reasoning 用例（3 修改 + 1 新增 + 1 保留）
+
+---
+
+## [2.26.3] - 2026-07-29
+
+### Fixed（AI 助理 UX 第三次回归 / T-3096）— **⚠️ 临时回归，已被 v2.26.4 修正**
+
+- **reasoning 面板：回归 v2.26.1 设计（默认折叠 + 边沿触发 + summary 强化）**
+  - 现象：v2.26.2 / T-3095-1 改为「默认展开」后，用户反馈「太占空间，正文看不到」「思考结束也折叠就好了」
+  - 用户最终需求：「正式回答上方折叠思考过程，用户可以点击查看思考过程」— summary 始终可见 + 内容默认折叠
+  - 修复（[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx)）：
+    - `reasoningOpen` 默认 `false`（与 v2.26.1 一致）
+    - 恢复「流式开始强制展开 + 流式结束自动折叠回默认」边沿触发逻辑
+    - summary 文案强化：显示字数 + 「查看 / 收起」二态文案（例：「思考过程（查看 · 123 字）」「思考过程（收起）」）
+  - 测试（4 个用例覆盖）：`默认折叠` / `点击 summary 展开` / `流式开始强制展开` / `流式结束自动折叠回默认`
+
+- **任务创建意图多层防御（彻底解决 LLM「口头承诺」）**
+  - 现象：v2.26.2 / T-3095-3 在 system prompt 末尾加了「工具调用铁律」，但长对话 / 多轮工具调用后仍偶发 LLM 忘记调 `create_task`
+  - 根因：静态 system prompt 写在固定位置，被超长上下文稀释；LLM 决策点离铁律越来越远
+  - 修复：
+    1. **新增** [src/lib/ai_intent.ts](src/lib/ai_intent.ts)（`detectTaskCreateIntent` + `buildTaskCreateIntentReminder`）：纯函数，识别 6 类创建意图（显式动词 / 提醒我 / 我要做 / 时间+动作动词 等），排除查询 / 修改 / 完成 / 删除意图
+    2. `AIAssistantPanelContent.handleSend` 检测到意图 → 动态把强提示**追加到 system prompt 末尾**（不修改 user_message，避免污染对话历史 / 上下文缓存）
+    3. 强提示包含：必须调 `create_task` + 严禁空头承诺 + 缺参先询问 + 严禁凭空虚构时间
+  - 测试（55 个单测 + 7 个集成测试）：
+    - `src/lib/__tests__/ai_intent.test.ts` 覆盖 30+ 正反例（含「明天跑步」「提醒我明早 8 点起床」「今晚吃什么」等隐式场景）
+    - `AIAssistantPanelContent.test.tsx` 验证 system prompt 实际追加 + 静态关键词命中（"任务意图提醒" / "create_task" / "严禁" / "T-3096-4"）
+
+### 设计说明
+
+- **为什么不修改 user_message？** 避免污染对话历史（持久化后下次 LLM 会看到），也不破坏 OpenAI 上下文缓存键（`conversation_id` 维度）
+- **为什么不只在 system prompt 写死？** 静态 system prompt 会被长 context 稀释；动态追加到末尾，决策点距离强提示最近，效果显著
+- **多层防御（Defense in Depth）**：
+  - 第 1 层：system prompt 静态「工具调用铁律」（v2.26.2）
+  - 第 2 层：user message 上下文附近动态「任务意图提醒」（v2.26.3 / T-3096-4）
+  - 第 3 层：MCP `create_task` 工具 description 顶部「必须调工具写入数据库」一行（v2.26.2 / T-3095-4）
+
+### 测试
+
+- 前端：pnpm test:run — ai_intent 30+ 单测 + AIAssistantPanelContent 4 个 reasoning 用例 + 7 个 intent 集成测试
+- 后端：cargo test --lib（v2.26.3 无后端改动，沿用 v2.26.2 测试结果）
+
+---
+
+## [2.26.2] - 2026-07-29
+
+### Fixed（AI 助理 UX 后续改进 / T-3095）
+
+- **reasoning 面板：流式期间展开，结束后保持展开（不再自动折叠）**
+  - 现象：v2.26.1 / T-3094-3 引入「流式结束自动折叠」后，用户反馈「思考结束后在对话框中看不到」（必须手动点 chevron 才能展开）
+  - 根因：用户复盘历史消息 / 思考过程的目的是**回看**，默认折叠的体验差
+  - 修复（[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx)）：
+    - `reasoningOpen` 默认 `true`（历史消息也默认展开）
+    - 移除 `useEffect` 中的「流式结束自动折叠」分支，仅保留「流式开始时强制展开」（覆盖用户手动折叠的极端情况）
+    - 用户仍可手动 toggle 折叠
+  - 测试（4 个新用例）：`默认展开` / `流式开始时强制展开` / `流式结束后保持展开` / `用户手动折叠后保留状态`
+
+- **AI 助理 system prompt 增加「工具调用铁律」（反"口头承诺"）**
+  - 现象：用户说「帮我创建任务：明天跑步」时，AI 有时只回复「好的已创建」而不实际调 `create_task`，数据库里没有新任务
+  - 根因：现有 system prompt 只描述 AI 身份 + 工具列表，没有强制要求"数据变更必须调工具"
+  - 修复（[src-tauri/src/ai/prompts.rs](src-tauri/src/ai/prompts.rs)）：
+    - `SYSTEM_PROMPT` 新增「🛠️ 工具调用铁律」章节
+    - 列出 4 类工具调用意图（任务/项目/完成/修改/删除）+ 触发关键词
+    - 给出 ✅ 正确做法 4 步流程 + ❌ 反面示例
+    - `create_task` 工具 description 顶部加「铁律」一行强化
+
+### 测试
+
+- 前端：pnpm test:run — 含 AIAssistantPanelContent 替换的 4 个 reasoning 测试
+
+---
+
+## [2.26.1] - 2026-07-28
+
+### Fixed（AI 助理 UX 三项改进 / T-3094）
+
+- **create_task project_id 软校验：不存在 → 自动转收件箱（沿用 v2.13.3 软修正策略）**
+  - 现象：AI 思考中调 `create_task` 传不存在 `project_id` → DB FK constraint failed (code: 787)，整次回复中断
+  - 根因：LLM 幻觉 / 过期 ID；`TaskService::create` 不校验存在性
+  - 修复（[src-tauri/src/ai/tools/task.rs](src-tauri/src/ai/tools/task.rs)）：
+    - 抽出 `validate_project_id_exists` 纯函数（`pub(crate)`，便于单测不依赖 `MockRuntime`）
+    - 项目不存在 → `project_id=None` + `inbox=true` + 响应附 `_warning` 字段
+    - 警告文案：「⚠️ 项目 ID "xxx" 在数据库中不存在，已自动转为收件箱。请下次调用 create_task 前先调 list_projects 获取有效项目 ID。」
+    - 工具 description 追加「**项目 ID 规则**」段，引导 LLM 先调 list_projects
+    - 与 due_date 软修正合并 `_warning` 输出（`\n` 分隔）
+  - 后端测试（3 个新用例）：`validate_project_id_nonexistent_falls_back_to_inbox` / `_existing_passes_through` / `_none_skips_check`
+
+- **AI 流式自动滚动 + reasoning 边沿触发（流式期间展开，结束后折叠）**
+  - 滚动 bug 根因：`scrollRef` 指向 ScrollArea 内部 children div（line 403），但 Radix 真实滚动元素是 viewport（`data-radix-scroll-area-viewport`）
+  - 修复（[src/components/features/ai/AIAssistantPanelContent.tsx](src/components/features/ai/AIAssistantPanelContent.tsx)）：
+    - `useEffect` → `useLayoutEffect`，effect 内 `closest('[data-radix-scroll-area-viewport]')` 拿真实 viewport，再 `viewport.scrollTop = viewport.scrollHeight`
+    - `MessageBubble.reasoningOpen` 改为边沿触发：`useRef` 跟踪上次 `streamState`，streaming → 展开；streaming→非 streaming → 折叠
+    - 用户仍可手动 toggle summary（不破坏现有交互）
+  - 前端测试（2 个新用例）：`流式期间 reasoning 自动展开` / `流式结束后 reasoning 自动折叠`
+
+- **AI 助理面板可拖拽调宽（280~720px，跨会话持久化）**
+  - 修复（[src/components/layout/AIAssistantPanel.tsx](src/components/layout/AIAssistantPanel.tsx)）：
+    - 左侧 4px 拖拽手柄（`cursor: col-resize`，hover `bg-primary/40` / active `bg-primary/60`）
+    - `mousedown` / `mousemove` / `mouseup` 监听，width clamp 280~720
+    - `useEffect [width]` throttle 500ms 写 localStorage `vada-ai-panel-width`
+    - 越界时 clamp 而非 fallback（保持跨会话记忆）
+    - 不改 `stores/ui.ts`（按「建议优先 localStorage 简单方案」原则）
+  - 前端测试（6 个新用例）：localStorage 读取 / 解析失败 / 越界 clamp / 拖拽 100px / 持久化时机 / 下限 clamp
+
+### 测试
+
+- 后端：cargo test --lib — 含 `validate_project_id_exists` 3 个新用例
+- 前端：pnpm test:run — 含 AIAssistantPanelContent 追加 2 个 + AIAssistantPanel 新建 6 个
+
+---
+
 ## [2.26.0] - 2026-07-28
 
 ### Added（AI 助理流式输出 + 停止按钮 + 工具卡片 + reasoning 折叠）

@@ -1,0 +1,23 @@
+-- v2.26.5 / T-3098：AI 助理 reasoning 持久化
+--
+-- 背景：
+-- - v2.26.0 ~ v2.26.4 reasoning 仅存内存，流式结束后 / 刷新页面 / 切换会话再回来
+--   全部丢失（前端 refetch 时 useEffect 用空 reasoning 覆盖）
+-- - 用户反馈 #1：看不到"思考过程"折叠（其实是数据丢失）
+-- - 用户反馈 #2：新对话第一轮看不到（refetch 覆盖了流式期间累积的 reasoning）
+--
+-- 设计：
+-- - 新增 `reasoning TEXT` 列（可空，NULL = 无 reasoning）
+-- - 仅 assistant 消息有值（user / tool 消息 reasoning 始终 NULL）
+-- - 不重建索引（reasoning 不参与查询条件 / 排序）
+--
+-- 兼容性：
+-- - ALTER TABLE ADD COLUMN 在 SQLite 上是元数据操作
+-- - 已有数据 reasoning = NULL → 前端 `hasReasoning = false` → section 不渲染（无内容）
+-- - 新生成的 assistant 消息会自动写入 reasoning（来自 ToolRunnerOutput.reasoning）
+--
+-- 级联删除：
+-- - ai_messages.conversation_id 已有 ON DELETE CASCADE FK（0016 定义）
+-- - 删除会话时数据库记录自动删除（用户反馈 #3 已确认无需新增）
+
+ALTER TABLE ai_messages ADD COLUMN reasoning TEXT;

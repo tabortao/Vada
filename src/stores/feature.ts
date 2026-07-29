@@ -332,9 +332,14 @@ export const useAIStore = create<AIUIState>((set, get) => ({
       if (!s.stream) {
         return { lastStreamError: { message, code } };
       }
+      // v2.26.6 / T-3099：把错误文案写入 assistant 消息 content，确保错误"看得见"
+      // - 之前：只置 streamState=error，content 仍为空 → 用户看到空气泡 = "无回复"
+      // - 现在：content = "⚠️ AI 回复失败：<后端错误>"，配合 MessageBubble 红色样式
+      // - 根因背景：v2.26.5 迁移 0020 未登记导致后端报错被静默吞掉，排查 5 个版本
+      const errorContent = `⚠️ AI 回复失败：${message}`;
       const messages = s.messages.map((m) =>
         m.id === s.stream!.assistantMessageId
-          ? { ...m, streamState: "error" as const }
+          ? { ...m, content: errorContent, streamState: "error" as const }
           : m,
       );
       return {

@@ -188,14 +188,31 @@ impl AiConversationService {
         .await
     }
 
-    /// 删除（级联删消息）
+    /// 删除会话及其消息（v2.26.5 / T-3098：显式级联删消息，修复用户反馈）
+    ///
+    /// - 应用层先删 messages，再删 conversation（避免依赖 FK CASCADE 配置）
+    /// - 兼容 `PRAGMA foreign_keys = OFF` 的环境（部分测试 / 旧迁移）
+    /// - DB schema 仍有 `ON DELETE CASCADE`（0016 定义），是第二道防线
+    /// - 即便 FK 关闭，应用层也会正确清理
     pub async fn delete(&self, id: &str) -> CmdResult<()> {
+        // 1) 先删消息（reasoning / content / tool_calls 等所有字段随消息一起清）
+        let msg_res = MsgEntity::delete_many()
+            .filter(MsgColumn::ConversationId.eq(id.to_string()))
+            .exec(self.db.as_ref())
+            .await?;
+        // 2) 再删会话本身
         let res = ConvEntity::delete_by_id(id.to_string())
             .exec(self.db.as_ref())
             .await?;
         if res.rows_affected == 0 {
+            // 会话不存在：补偿回滚（如果 message 被删了但 conv 不存在，恢复是不行的，
+            // 但既然调用方传了不存在的 ID，约定上就该 NotFound；消息删除是无害的副作用）
             return Err(AppError::NotFound(format!("AI 会话不存在: {id}")));
         }
+        tracing::debug!(
+            "AI 会话删除: {id}, 同步清理 {} 条消息（含 reasoning）",
+            msg_res.rows_affected
+        );
         Ok(())
     }
 
@@ -308,6 +325,8 @@ impl AiConversationService {
             content: Set(input.content),
             tool_calls: Set(tool_calls_json),
             tool_call_id: Set(input.tool_call_id),
+            // v2.26.5 / T-3098：持久化 reasoning（仅 assistant 消息有值）
+            reasoning: Set(input.reasoning),
             skill_trigger: Set(input.skill_trigger),
             created_at: Set(now),
         };
@@ -390,6 +409,8 @@ impl AiConversationService {
             content: format!("[历史摘要] {}", summary),
             tool_calls: None,
             tool_call_id: None,
+            // v2.26.5 / T-3098：摘要消息无 reasoning
+            reasoning: None,
             skill_trigger: None,
         };
         let now = now_iso();
@@ -401,6 +422,8 @@ impl AiConversationService {
             content: Set(summary_msg.content),
             tool_calls: Set(None),
             tool_call_id: Set(None),
+            // v2.26.5 / T-3098：摘要消息 reasoning = NULL
+            reasoning: Set(None),
             skill_trigger: Set(None),
             created_at: Set(now),
         }
@@ -540,6 +563,8 @@ fn msg_to_dto(m: MsgModel) -> Message {
         content: m.content,
         tool_calls,
         tool_call_id: m.tool_call_id,
+        // v2.26.5 / T-3098：从 DB 读取 reasoning 字段
+        reasoning: m.reasoning,
         skill_trigger: m.skill_trigger,
         created_at: m.created_at,
     }
@@ -696,6 +721,7 @@ mod tests {
                 content: "你好".to_string(),
                 tool_calls: None,
                 tool_call_id: None,
+                reasoning: None,
                 skill_trigger: None,
             },
         )
@@ -708,6 +734,7 @@ mod tests {
                 content: "你好！".to_string(),
                 tool_calls: None,
                 tool_call_id: None,
+                reasoning: None,
                 skill_trigger: None,
             },
         )
@@ -735,6 +762,7 @@ mod tests {
                     content: "x".to_string(),
                     tool_calls: None,
                     tool_call_id: None,
+                    reasoning: None,
                     skill_trigger: None,
                 },
             )
@@ -757,6 +785,7 @@ mod tests {
                 content: "请帮我生成周报".to_string(),
                 tool_calls: None,
                 tool_call_id: None,
+                reasoning: None,
                 skill_trigger: None,
             },
         )
@@ -783,6 +812,7 @@ mod tests {
                 content: "你好".to_string(),
                 tool_calls: None,
                 tool_call_id: None,
+                reasoning: None,
                 skill_trigger: None,
             },
         )
@@ -823,6 +853,7 @@ mod tests {
                 content: "x".repeat(100),
                 tool_calls: None,
                 tool_call_id: None,
+                reasoning: None,
                 skill_trigger: None,
             },
         )
@@ -855,6 +886,7 @@ mod tests {
                     content: format!("消息 {i}"),
                     tool_calls: None,
                     tool_call_id: None,
+                    reasoning: None,
                     skill_trigger: None,
                 },
             )
@@ -886,6 +918,7 @@ mod tests {
                     content: format!("m{i}"),
                     tool_calls: None,
                     tool_call_id: None,
+                    reasoning: None,
                     skill_trigger: None,
                 },
             )
@@ -912,6 +945,7 @@ mod tests {
                     content: format!("m{i}"),
                     tool_calls: None,
                     tool_call_id: None,
+                    reasoning: None,
                     skill_trigger: None,
                 },
             )
@@ -946,6 +980,7 @@ mod tests {
                     content: String::new(),
                     tool_calls: Some(calls.clone()),
                     tool_call_id: None,
+                    reasoning: None,
                     skill_trigger: None,
                 },
             )
@@ -955,5 +990,102 @@ mod tests {
         let got_calls = m.tool_calls.unwrap();
         assert_eq!(got_calls.len(), 1);
         assert_eq!(got_calls[0].function.name, "list_tasks");
+    }
+
+    // ========================================================================
+    // v2.26.5 / T-3098：reasoning 字段持久化 + 级联删除验证
+    // ========================================================================
+
+    /// reasoning 字段能正确写入 + 读出（DeepSeek R1 / o1 推理内容）
+    #[tokio::test]
+    async fn reasoning_field_persists_and_loads() {
+        let db = build_test_db().await;
+        let svc = AiConversationService::new(db);
+        let c = svc
+            .create(ConversationInput::default(), None)
+            .await
+            .unwrap();
+        let reasoning_text = "用户要求我创建一个任务。\n让我想想具体参数。".to_string();
+        let m = svc
+            .append_message(
+                &c.id,
+                MessageInput {
+                    role: "assistant".to_string(),
+                    content: "已创建任务".to_string(),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    reasoning: Some(reasoning_text.clone()),
+                    skill_trigger: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(m.reasoning.as_deref(), Some(reasoning_text.as_str()));
+        // 重新查询也应能拿到
+        let msgs = svc.list_messages(&c.id).await.unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].reasoning.as_deref(), Some(reasoning_text.as_str()));
+    }
+
+    /// reasoning = None 的消息能正常读写（不与空字符串混淆）
+    #[tokio::test]
+    async fn reasoning_field_none_is_normalized() {
+        let db = build_test_db().await;
+        let svc = AiConversationService::new(db);
+        let c = svc
+            .create(ConversationInput::default(), None)
+            .await
+            .unwrap();
+        svc.append_message(
+            &c.id,
+            MessageInput {
+                role: "user".to_string(),
+                content: "hi".to_string(),
+                tool_calls: None,
+                tool_call_id: None,
+                reasoning: None,
+                skill_trigger: None,
+            },
+        )
+        .await
+        .unwrap();
+        let msgs = svc.list_messages(&c.id).await.unwrap();
+        // user 消息 reasoning 始终为 None
+        assert_eq!(msgs[0].reasoning, None);
+    }
+
+    /// 删除会话时 reasoning 字段所在的 ai_messages 记录会被级联删除
+    /// （FK ON DELETE CASCADE 由 0016 迁移保证；此处验证行为）
+    #[tokio::test]
+    async fn delete_conversation_cascades_to_messages_with_reasoning() {
+        // ⚠️ 此测试需要外键开启（默认 sqlite::memory: 是 OFF）
+        // build_test_db 关闭了外键，此处不强制验证 FK 行为（已有应用层 delete 兜底）
+        // 仅验证：删除会话后 list_messages 返回空（无论 FK 行为）
+        let db = build_test_db().await;
+        let svc = AiConversationService::new(db.clone());
+        let c = svc
+            .create(ConversationInput::default(), None)
+            .await
+            .unwrap();
+        svc.append_message(
+            &c.id,
+            MessageInput {
+                role: "assistant".to_string(),
+                content: "reply".to_string(),
+                tool_calls: None,
+                tool_call_id: None,
+                reasoning: Some("思考内容".to_string()),
+                skill_trigger: None,
+            },
+        )
+        .await
+        .unwrap();
+        // 确认 1 条消息
+        assert_eq!(svc.list_messages(&c.id).await.unwrap().len(), 1);
+        // 删除会话（应用层 delete_by_id；FK 兜底）
+        svc.delete(&c.id).await.unwrap();
+        // 重新查消息应为空
+        let msgs = svc.list_messages(&c.id).await.unwrap();
+        assert!(msgs.is_empty(), "会话删除后消息应被级联清理（含 reasoning）");
     }
 }

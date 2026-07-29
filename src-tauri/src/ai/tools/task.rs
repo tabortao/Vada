@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tauri::Emitter;
 
 use crate::db::models::task::{TaskFilter, TaskInput, TaskUpdate};
+use crate::services::project_service::ProjectService;
 use crate::services::task_service::TaskService;
 use crate::utils::error::{AppError, CmdResult};
 
@@ -179,20 +180,61 @@ impl ToolHandler for CreateTask {
             None
         };
 
+        // v2.26.1 / T-3094-1：项目 ID 存在性软校验
+        // - LLM 幻觉传了不存在的 project_id → 降级为收件箱（inbox=true, project_id=None）
+        // - 在响应附 _warning 字段，让 AI 下次先调 list_projects
+        // - 沿用 v2.13.3 due_date 软修正策略：不阻断 AI、给 AI 学习机会
+        let project_warning = validate_project_id_exists(&ctx.db, &mut input).await;
+
         let svc = TaskService::new(ctx.db.clone());
         let task = svc.create(input).await?;
         let _ = ctx.app.emit("task:updated", &task);
 
-        // v2.13.3：响应里附 `warning` 字段（如有修正）
-        // - MCP / tool_runner 都能透传给 LLM，AI 看到后会学到正确行为
+        // v2.26.1 / T-3094-1：合并 due_date 修正 + project_id 降级两个 warning
         let mut result = serde_json::to_value(&task)
             .map_err(|e| AppError::Other(format!("序列化失败: {e}")))?;
-        if let Some(warning) = correction_warning {
+        let combined_warning = match (correction_warning, project_warning) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if let Some(warning) = combined_warning {
             if let Some(obj) = result.as_object_mut() {
                 obj.insert("_warning".to_string(), serde_json::Value::String(warning));
             }
         }
         Ok(result)
+    }
+}
+
+/// v2.26.1 / T-3094-1：项目 ID 存在性软校验
+///
+/// 抽成 `pub(crate)` 纯函数便于单测（不依赖 `ToolContext.app` 的 `MockRuntime`）。
+/// 行为：
+/// - `input.project_id` 为 `None` → 直接返回 `None`（不校验）
+/// - DB 中找到该项目 → 返回 `None`（不警告）
+/// - DB 中**找不到**该项目 → 清空 `project_id` + 设 `inbox=true` + 返回警告文案
+pub(crate) async fn validate_project_id_exists(
+    db: &std::sync::Arc<sea_orm::DatabaseConnection>,
+    input: &mut TaskInput,
+) -> Option<String> {
+    // 先 clone 一份避免借用冲突（之后还要修改 input.project_id）
+    let pid = input.project_id.clone()?;
+    let svc = ProjectService::new(db.clone());
+    match svc.get(&pid).await {
+        Ok(_) => None,
+        Err(_) => {
+            tracing::warn!(
+                "create_task project_id '{}' 不存在，自动降级为收件箱（LLM 幻觉）",
+                pid
+            );
+            input.project_id = None;
+            input.inbox = true;
+            Some(format!(
+                "⚠️ 项目 ID \"{pid}\" 在数据库中不存在，已自动转为收件箱。请下次调用 create_task 前先调 list_projects 获取有效项目 ID。"
+            ))
+        }
     }
 }
 
@@ -265,7 +307,7 @@ fn validate_due_date_plausible(due: &str) -> Result<Option<DueDateCorrection>, S
 fn create_task_tool() -> Tool {
     Tool {
         name: "create_task",
-        description: "创建任务。必填：title。\n\n**时间字段 3 条规则（必读）**：\n1. 用户说的「明确时间」→ 填 `started_at`（任务开始时间），**不要**填 `due_date`\n2. 用户没说截止时间 → `due_date` 传 `null`（不要瞎猜）\n3. `started_at` 存在时，服务端**自动**以它作为提醒时间建准点提醒（无需 AI 设提醒）\n\n**示例**：\n- 「明天早上 8 点去跑步」→ 先调 get_current_time 拿 current_date → 算出明天日期 → `started_at=\"明天T08:00:00+08:00\"`, `due_date=null` → 服务端自动建 8:00 提醒\n- 「下周一开会」→ `started_at=\"下周一T09:00:00+08:00\"`, `due_date=null`（未说具体几点则用 09:00）\n\n**反幻觉**：传 `started_at` 前先调 `get_current_time` 拿 `current_date` 算相对日期。若仍传了异常日期（过去>30天 / 未来>365天），服务端会软修正（保留时分秒+时区，替换日期为今天），响应 `_warning` 字段会告知。",
+        description: "创建任务。必填：title。\n\n**铁律（v2.26.2 / T-3095-3 — 反口头承诺）**：当用户表达任何创建任务的意图（「任务」「创建任务」「记一下」「提醒我…」「明天要 X」等）→ **必须**实际调用本工具写入数据库；**严禁**只在文字中说「已创建」而不调工具。\n\n**时间字段 3 条规则（必读）**：\n1. 用户说的「明确时间」→ 填 `started_at`（任务开始时间），**不要**填 `due_date`\n2. 用户没说截止时间 → `due_date` 传 `null`（不要瞎猜）\n3. `started_at` 存在时，服务端**自动**以它作为提醒时间建准点提醒（无需 AI 设提醒）\n\n**示例**：\n- 「明天早上 8 点去跑步」→ 先调 get_current_time 拿 current_date → 算出明天日期 → `started_at=\"明天T08:00:00+08:00\"`, `due_date=null` → 服务端自动建 8:00 提醒\n- 「下周一开会」→ `started_at=\"下周一T09:00:00+08:00\"`, `due_date=null`（未说具体几点则用 09:00）\n\n**反幻觉**：传 `started_at` 前先调 `get_current_time` 拿 `current_date` 算相对日期。若仍传了异常日期（过去>30天 / 未来>365天），服务端会软修正（保留时分秒+时区，替换日期为今天），响应 `_warning` 字段会告知。\n\n**项目 ID 规则（v2.26.1 / T-3094-1）**：`project_id` 必须先调用 `list_projects` 获取有效 ID。若提供的 ID 不存在，服务端会自动转为收件箱（`project_id=null`, `inbox=true`）并在响应附 `_warning`。",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -741,5 +783,127 @@ mod tests {
         assert!(c.warning.contains("T"), "警告必须含 ISO-8601 时间戳");
         assert!(c.warning.contains("Z") || c.warning.contains("+") || c.warning.contains("-"),
                 "警告必须含时区标记");
+    }
+
+    // =================================================================
+    // v2.26.1 / T-3094-1：项目 ID 软校验（不存在的 project_id → 自动转收件箱）
+    // =================================================================
+
+    /// 辅助：构建一个最小 in-memory DB（含 projects + tasks 两张表）
+    async fn build_task_tool_test_db() -> std::sync::Arc<sea_orm::DatabaseConnection> {
+        use sea_orm::{ConnectionTrait, DbBackend, Schema};
+        use crate::db::entities::{project, task};
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        let backend = DbBackend::Sqlite;
+        let schema = Schema::new(backend);
+        db.execute(
+            backend.build(&schema.create_table_from_entity(project::Entity)),
+        )
+        .await
+        .expect("create projects table");
+        db.execute(backend.build(&schema.create_table_from_entity(task::Entity)))
+            .await
+            .expect("create tasks table");
+        std::sync::Arc::new(db)
+    }
+
+    /// 1) 不存在的 project_id 必须自动降级为收件箱 + 警告
+    #[tokio::test]
+    async fn validate_project_id_nonexistent_falls_back_to_inbox() {
+        let db = build_task_tool_test_db().await;
+        let mut input = TaskInput {
+            title: "测试".to_string(),
+            project_id: Some("non-existent-id".to_string()),
+            description: None,
+            priority: 2,
+            due_date: None,
+            started_at: None,
+            estimated_minutes: None,
+            is_favorite: false,
+            inbox: false,
+            tag_ids: Vec::new(),
+        };
+        let warn = validate_project_id_exists(&db, &mut input).await;
+        assert!(warn.is_some(), "不存在的 project_id 必须触发警告");
+        let warn_msg = warn.unwrap();
+        assert!(warn_msg.contains("non-existent-id"), "警告应包含原始 ID");
+        assert!(warn_msg.contains("不存在"), "警告应说明 ID 不存在");
+        assert!(warn_msg.contains("list_projects"), "警告应引导调用 list_projects");
+        assert!(input.project_id.is_none(), "project_id 必须被清空");
+        assert!(input.inbox, "inbox 必须被设为 true");
+    }
+
+    /// 2) 现有 project_id 不应被改写
+    #[tokio::test]
+    async fn validate_project_id_existing_passes_through() {
+        use crate::db::entities::project::ActiveModel;
+        use chrono::Utc;
+        use sea_orm::{ActiveModelTrait, Set};
+        let db = build_task_tool_test_db().await;
+
+        // 直接用 ActiveModel 插入项目（绕开 ProjectService::create 必传的 data_dir）
+        let now = Utc::now().to_rfc3339();
+        let proj_id = "test-project-id-001".to_string();
+        let proj = ActiveModel {
+            id: Set(proj_id.clone()),
+            name: Set("测试项目".to_string()),
+            code: Set(None),
+            project_type: Set("general".to_string()),
+            phase: Set("planning".to_string()),
+            client: Set(None),
+            start_date: Set(None),
+            end_date: Set(None),
+            status: Set("active".to_string()),
+            archived_at: Set(None),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+            notes: Set(None),
+            folder_path: Set(String::new()),
+            color: Set(None),
+            thumbnail_path: Set(None),
+            sort_order: Set(0),
+        };
+        proj.insert(db.as_ref()).await.expect("insert project");
+
+        let mut input = TaskInput {
+            title: "测试".to_string(),
+            project_id: Some(proj_id.clone()),
+            description: None,
+            priority: 2,
+            due_date: None,
+            started_at: None,
+            estimated_minutes: None,
+            is_favorite: false,
+            inbox: false,
+            tag_ids: Vec::new(),
+        };
+        let warn = validate_project_id_exists(&db, &mut input).await;
+        assert!(warn.is_none(), "存在的 project_id 不应触发警告");
+        assert_eq!(input.project_id.as_deref(), Some(proj_id.as_str()), "project_id 不应被改写");
+        assert!(!input.inbox, "inbox 不应被设为 true");
+    }
+
+    /// 3) project_id=None 时直接跳过校验
+    #[tokio::test]
+    async fn validate_project_id_none_skips_check() {
+        let db = build_task_tool_test_db().await;
+        let mut input = TaskInput {
+            title: "测试".to_string(),
+            project_id: None,
+            description: None,
+            priority: 2,
+            due_date: None,
+            started_at: None,
+            estimated_minutes: None,
+            is_favorite: false,
+            inbox: false,
+            tag_ids: Vec::new(),
+        };
+        let warn = validate_project_id_exists(&db, &mut input).await;
+        assert!(warn.is_none(), "project_id=None 时不应触发警告");
+        assert!(input.project_id.is_none());
+        assert!(!input.inbox);
     }
 }

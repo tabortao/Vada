@@ -46,10 +46,13 @@ import { ConfirmHost } from "@/components/ui/ConfirmDialog";
 import { call } from "@/lib/tauri";
 import type { DueReminder } from "@/types/reminder";
 // v2.24.0：默认启动页（读 settings.default_route 后 navigate）
-import type { Settings } from "@/types/settings";
+// 注意：不能直接 import type { Settings }，因为上面第 25 行已用 `const Settings = lazy(...)`
+// 占据了这个名字（Babel 旧版类型/值作用域合并时会报 Duplicate declaration）。
+// 这里用别名 `SettingsPayload` 规避冲突，仅作类型用途。
+import type { Settings as SettingsPayload } from "@/types/settings";
 
 /** v2.24.0：默认启动页白名单（与 Settings.default_route 类型一致） */
-const DEFAULT_ROUTE_ALLOWED = new Set<Settings["default_route"]>([
+const DEFAULT_ROUTE_ALLOWED = new Set<SettingsPayload["default_route"]>([
   "/",
   "/tasks",
   "/projects",
@@ -209,7 +212,7 @@ function App() {
     if (window.location.pathname !== "/") return;
     (async () => {
       try {
-        const s = await call<Settings>("settings_get");
+        const s = await call<SettingsPayload>("settings_get");
         const target = s.default_route ?? "/";
         if (DEFAULT_ROUTE_ALLOWED.has(target) && target !== "/") {
           // eslint-disable-next-line no-console

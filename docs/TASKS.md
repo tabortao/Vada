@@ -3,7 +3,7 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-28（v2.26.0 AI 助理流式输出 + 停止按钮 + 工具卡片 + reasoning 折叠；详见 D-147）
+> 上次更新：2026-07-29（v2.26.6 AI 助理无回复根因 hotfix / T-3099；详见 ChangeLog）
 
 ---
 
@@ -162,6 +162,54 @@
     ├─ T-3093-10 Markdown 组件 streaming prop 降级（pre 原样输出）
     ├─ T-3093-11 docs/PLAN.md 追加 D-147 + docs/AI.md 加「流式输出与停止」章节
     └─ T-3093-12 文档 + 版本号同步：v2.25.1 → v2.26.0（tauri.conf.json / Cargo.toml / ChangeLog.md / README.md）
+
+└─ 阶段 48：AI 助理 UX 微改进（v2.26.1 / T-3094）
+   ├─ T-3094-1 create_task project_id 软校验（沿用 v2.13.3 due_date 策略 + 抽 validate_project_id_exists 纯函数 + 3 单测）
+   ├─ T-3094-2 流式自动滚动修复（closest('[data-radix-scroll-area-viewport]') + useLayoutEffect）
+   ├─ T-3094-3 reasoning 边沿触发（流式期间展开 / 结束后自动折叠 + 2 单测）
+   └─ T-3094-4 AI 助理面板可拖拽调宽（280~720px + localStorage 持久化 + 6 单测）
+
+└─ 阶段 49：AI 助理 UX 后续改进（v2.26.2 / T-3095）
+   ├─ T-3095-1 reasoning 默认展开 + 流式结束后保持展开（移除 v2.26.1 的自动折叠 + 4 单测）
+   ├─ T-3095-2 reasoning 边沿触发测试更新（原「自动折叠」改为「保持展开」）
+   ├─ T-3095-3 AI 助理 system prompt 增加「工具调用铁律」（反口头承诺 + 任务/项目/完成/修改/删除 4 类）
+   └─ T-3095-4 create_task 工具 description 强化「必须调工具写入数据库」一行
+
+└─ 阶段 50：AI 助理 UX 第三次回归（v2.26.3 / T-3096）
+   ├─ T-3096-1 需求确认：用户最终需求「正式回答上方折叠思考过程，用户可点击查看」+ 反 LLM 口头承诺加强
+   ├─ T-3096-2 reasoning 回归 v2.26.1 设计：默认折叠 + 边沿触发（流式展开 / 结束折叠）+ summary 强化（显示字数 + 查看/收起 二态文案）
+   ├─ T-3096-3 新建 src/lib/ai_intent.ts：`detectTaskCreateIntent` + `buildTaskCreateIntentReminder`（纯函数，无副作用）
+   ├─ T-3096-4 AIAssistantPanelContent.handleSend 集成：检测到意图 → 动态在 system prompt 追加「任务意图提醒」（不修改 user_message）
+   ├─ T-3096-5 测试：src/lib/__tests__/ai_intent.test.ts（30+ 正反例）+ AIAssistantPanelContent.test.tsx 4 个 reasoning 用例 + 7 个 intent 集成测试
+   ├─ T-3096-6 设计与文档：保持 system prompt 静态「工具调用铁律」（v2.26.2）+ user message 附近动态「任务意图提醒」（v2.26.3 新增第 2 层防御）
+   ├─ T-3096-7 文档同步 + 版本号升级 2.26.2 → 2.26.3（tauri.conf.json / Cargo.toml / ChangeLog.md / README.md / TASKS.md）
+   └─ T-3096-8 完整验证 + 打包（pnpm tsc + test + cargo check + test + tauri build → Vada_2.26.3_x64-setup.exe）
+
+└─ 阶段 51：reasoning 第四次回归（v2.26.4 / T-3097）
+   ├─ T-3097-1 根因定位：v2.26.3 / T-3096-2 useEffect「流式结束强制折叠」覆盖了用户「想回看」意图；summary 字号小易忽略
+   ├─ T-3097-2 方案设计：混合方案（默认折叠 + 流式展开 + 结束**保持状态** + summary 强化）；用户手动折叠被尊重
+   ├─ T-3097-3 useEffect 边沿触发改写：`if (curr === "streaming" && prev !== "streaming") setReasoningOpen(true)`；移除"流式结束自动折叠"分支
+   ├─ T-3097-4 注释更新：设计历史（v2.26.0~v2.26.4 五次演化）
+   ├─ T-3097-5 测试更新：3 用例修改 + 1 用例新增（流式结束保持状态 / 用户手动折叠后保持折叠 / 保留其他）
+   ├─ T-3097-6 文档同步 + 版本号升级 2.26.3 → 2.26.4（tauri.conf.json / Cargo.toml / ChangeLog.md / README.md / TASKS.md）
+   └─ T-3097-7 完整验证 + 打包（pnpm tsc + test + cargo check + tauri build → Vada_2.26.4_x64-setup.exe）
+
+└─ 阶段 52：reasoning 第五次回归最终方案（v2.26.5 / T-3098）✅
+   ├─ T-3098-1 根因定位：reasoning 未持久化到 DB → refetch 时空值覆盖流式累积内容
+   ├─ T-3098-2 DB schema 升级：迁移 0020 `ALTER TABLE ai_messages ADD COLUMN reasoning TEXT`
+   ├─ T-3098-3 实体/DTO/Service 接入 reasoning 字段；流式结束写入 DB
+   ├─ T-3098-4 前端加载消息时填充 reasoning；section 始终可见；流式结束自动折叠
+   ├─ T-3098-5 会话删除级联清理消息（delete_many messages + delete conversation）
+   └─ T-3098-6 App.tsx 命名冲突紧急修复（Settings 类型重命名）+ 验证打包
+
+└─ 阶段 53：AI 助理无回复真正根因 hotfix（v2.26.6 / T-3099）✅
+   ├─ T-3099-1 根因定位：迁移 0020 建了 .sql 文件但未登记在 MIGRATIONS 数组 → 迁移未执行 → DB 缺 reasoning 列 → SeaORM SELECT 失败 → ai_chat_stream 返回 Err → 前端 failStream 静默吞错 → "无回复"
+   ├─ T-3099-2 迁移补登记：MIGRATIONS 数组追加 0020_ai_message_reasoning
+   ├─ T-3099-3 回归测试：all_migration_sql_files_are_registered（扫描文件夹断言全部登记）+ migration_0020_is_registered（兜底）
+   ├─ T-3099-4 错误可见性纵深防御：failStream 把错误文案写入 assistant.content + MessageBubble error 红色样式 + ai-msg-error testid
+   ├─ T-3099-5 doctest 修复：tool_runner.rs 消息流 ASCII 图 ``` → ```text
+   ├─ T-3099-6 前端错误可见性测试 + 文档同步 + 版本号 2.26.5 → 2.26.6
+   └─ T-3099-7 完整验证 + 打包（cargo check/test + tsc + build + test:run + tauri build → Vada_2.26.6_x64-setup.exe）
 ```
 
 ---
