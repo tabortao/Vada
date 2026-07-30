@@ -3,7 +3,24 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-30（v2.27.0 任务台列表自定义分组 / T-3100；详见 ChangeLog）
+> 上次更新：2026-07-30（v2.27.1 修复任务台右键置顶无效 / T-3101；详见 ChangeLog）
+
+---
+
+## T-3101 / v2.27.1：修复任务台右键「置顶」无效 ✅
+
+- **需求**：任务台列表右键点击「置顶」后，任务没有排到列表顶部，UI 顺序不变
+- **根因**：
+  - 前端 `src/lib/sort.ts` 的 `sortTasks` 4 种排序模式完全忽略 `is_favorite` 字段
+  - 后端 `task_service.rs::list` 仅按 `sort_order + created_at` 排序，未处理 `is_favorite`
+  - `TaskItem.tsx:134` 历史注释「T-1058 — 后端排序保证真生效」为过时错误描述
+- **修复**（`src/lib/sort.ts`）：
+  - 新增 `compareTasks(a, b, key, dir)` 组合比较器：先比 `is_favorite`（降序），再比 `sortKey`
+  - `sortTasks` 改为单次 `[...tasks].sort((a, b) => compareTasks(...))`
+  - 关键：必须用单一组合 comparator，不能"先分区再 sortBy*"两阶段（会被 sortBy* 内部 comparator 覆盖）
+- **测试**：`src/lib/__tests__/sort.test.ts` 新增 8 个单测（4 种 sortKey × 置顶/非置顶 + 纯函数不变性）
+- **影响范围**：仅前端纯函数，不动后端 ORDER BY；4 个 `sortBy*` 工具函数保留不变
+- **完成时间**：2026-07-30
 
 ---
 

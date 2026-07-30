@@ -6,6 +6,25 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.27.1] - 2026-07-30
+
+### Fixed（任务台右键「置顶」无效）
+
+- **现象**：任务台列表中，右键点击「置顶」后任务没有排到列表顶部，UI 顺序完全不变
+- **根因**：
+  - 前端 [src/lib/sort.ts](src/lib/sort.ts) 的 `sortTasks` 4 种排序模式（manual / due_date / priority / created_at）**完全忽略 `is_favorite` 字段**，即使数据库写入成功，前端排序也不会把置顶任务移到顶部
+  - 后端 [src-tauri/src/services/task_service.rs](src-tauri/src/services/task_service.rs) 的 `list` 函数仅按 `sort_order ASC, created_at ASC` 排序，同样未处理 `is_favorite`
+  - [src/components/features/tasks/TaskItem.tsx](src/components/features/tasks/TaskItem.tsx#L134) 历史注释「T-1058 — 后端排序保证真生效」为过时错误描述，误导排查方向
+- **修复**（[src/lib/sort.ts](src/lib/sort.ts)）：
+  - 新增 `compareTasks(a, b, key, dir)` 组合比较器：**先比 `is_favorite`（降序，置顶在前），再比 `sortKey`**
+  - `sortTasks` 改为 `[...tasks].sort((a, b) => compareTasks(a, b, key, dir))` 单次排序
+  - **关键设计**：必须用单一组合 comparator，不能用"先分区再 sortBy*"两阶段方案——`sortBy*` 内部 comparator 返回非 0 时会覆盖 `is_favorite` 分区（如 `sort_order=0` 的非置顶任务会被排到置顶任务之前）
+- **分组语义**：`groupByTasks` 在 `sortTasks` 之后执行，因此每个分组内置顶任务仍排在该组最前（不跨组置顶），符合"组内置顶"语义
+- **测试**：[src/lib/__tests__/sort.test.ts](src/lib/__tests__/sort.test.ts) 新增 8 个单测覆盖 4 种 sortKey × 置顶/非置顶组合，含纯函数不变性验证；前端全套 1519 测试通过
+- **影响范围**：仅前端纯函数，不动后端 ORDER BY（避免影响 CLI / API / MCP 路径），4 个 `sortBy*` 工具函数保留不变（语义清晰、测试已覆盖）
+
+---
+
 ## [2.27.0] - 2026-07-30
 
 ### Added（任务台列表自定义分组）

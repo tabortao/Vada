@@ -154,3 +154,98 @@ describe("sortTasks (通用入口)", () => {
     expect(result[0].id).toBe("b");
   });
 });
+
+/**
+ * v2.27.1 T-3101：置顶任务（is_favorite=true）优先排序
+ *
+ * 背景：用户反馈"任务台右键置顶后，任务没有排到顶部"。
+ * 根因：sortTasks 完全忽略 is_favorite 字段，即使数据库写入成功 UI 也不变。
+ * 修复：sortTasks 入口先按 is_favorite 降序分区，再按 sortKey 排序。
+ *
+ * 设计要点：
+ * - 置顶任务（is_favorite=true）始终排在非置顶任务之前
+ * - 同 is_favorite 等级内仍按 sortKey 排序（manual/due_date/priority/created_at）
+ * - 不破坏分组语义（组内最前，不跨组）
+ */
+describe("sortTasks (is_favorite 置顶优先)", () => {
+  it("置顶任务排在非置顶任务之前（manual 排序）", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: false, sort_order: 0 }),
+      makeTask({ id: "b", is_favorite: true, sort_order: 10 }),
+      makeTask({ id: "c", is_favorite: false, sort_order: 1 }),
+    ];
+    const result = sortTasks(list, "manual", "asc");
+    // b 置顶 → 第一；a/c 同 is_favorite=false → 按 sort_order 升序
+    expect(result.map((t) => t.id)).toEqual(["b", "a", "c"]);
+  });
+
+  it("置顶任务排在非置顶任务之前（due_date 排序）", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: false, due_date: "2026-07-01" }),
+      makeTask({ id: "b", is_favorite: true, due_date: "2026-07-10" }),
+      makeTask({ id: "c", is_favorite: false, due_date: "2026-07-05" }),
+    ];
+    const result = sortTasks(list, "due_date", "asc");
+    // b 置顶 → 第一（即使 due_date 最晚）；a/c 按 due_date 升序
+    expect(result.map((t) => t.id)).toEqual(["b", "a", "c"]);
+  });
+
+  it("置顶任务排在非置顶任务之前（priority 排序）", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: false, priority: 0 }), // P0
+      makeTask({ id: "b", is_favorite: true, priority: 3 }),  // P3
+    ];
+    const result = sortTasks(list, "priority", "asc");
+    // b 置顶 → 第一（即使优先级最低）；a 第二
+    expect(result.map((t) => t.id)).toEqual(["b", "a"]);
+  });
+
+  it("置顶任务排在非置顶任务之前（created_at 排序）", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: false, created_at: "2026-07-01T00:00:00Z" }),
+      makeTask({ id: "b", is_favorite: true, created_at: "2026-07-05T00:00:00Z" }),
+    ];
+    const result = sortTasks(list, "created_at", "desc");
+    // b 置顶 → 第一（即使创建时间不是最新）；a 第二
+    expect(result.map((t) => t.id)).toEqual(["b", "a"]);
+  });
+
+  it("多个置顶任务之间仍按 sortKey 排序", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: true, sort_order: 5 }),
+      makeTask({ id: "b", is_favorite: true, sort_order: 1 }),
+      makeTask({ id: "c", is_favorite: false, sort_order: 0 }),
+    ];
+    const result = sortTasks(list, "manual", "asc");
+    // 置顶组内按 sort_order：b(1) < a(5)；c 非置顶 → 最后
+    expect(result.map((t) => t.id)).toEqual(["b", "a", "c"]);
+  });
+
+  it("全部置顶时退化为正常 sortKey 排序", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: true, sort_order: 5 }),
+      makeTask({ id: "b", is_favorite: true, sort_order: 1 }),
+    ];
+    const result = sortTasks(list, "manual", "asc");
+    expect(result.map((t) => t.id)).toEqual(["b", "a"]);
+  });
+
+  it("全部未置顶时退化为正常 sortKey 排序", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: false, sort_order: 5 }),
+      makeTask({ id: "b", is_favorite: false, sort_order: 1 }),
+    ];
+    const result = sortTasks(list, "manual", "asc");
+    expect(result.map((t) => t.id)).toEqual(["b", "a"]);
+  });
+
+  it("不修改入参数组（纯函数）", () => {
+    const list: Task[] = [
+      makeTask({ id: "a", is_favorite: false, sort_order: 0 }),
+      makeTask({ id: "b", is_favorite: true, sort_order: 1 }),
+    ];
+    const original = [...list];
+    sortTasks(list, "manual", "asc");
+    expect(list).toEqual(original);
+  });
+});

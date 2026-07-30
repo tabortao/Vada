@@ -131,7 +131,14 @@ export function TaskItem({
     isDragging,
   } = useSortable({ id: task.id, disabled: !draggable });
 
-  /** 置顶回调：切换 is_favorite（T-1058 — 后端排序保证真生效） */
+  /**
+   * 置顶回调：切换 is_favorite
+   *
+   * v2.27.1 T-3101：UI 排序由前端 sortTasks 保证（is_favorite 优先分区）。
+   * 历史注释"T-1058 — 后端排序保证真生效"为过时错误描述——后端 task_service::list
+   * 仅按 sort_order + created_at 排序，从未处理 is_favorite；真正的置顶排序
+   * 在前端 sort.ts 的 compareTasks 组合比较器中完成。
+   */
   const handlePin = useCallback(() => {
     updateTask.mutate({ id: task.id, input: { is_favorite: !task.is_favorite } });
   }, [task.id, task.is_favorite, updateTask]);
