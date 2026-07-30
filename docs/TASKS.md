@@ -3,7 +3,21 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-29（v2.26.6 AI 助理无回复根因 hotfix / T-3099；详见 ChangeLog）
+> 上次更新：2026-07-30（v2.27.0 任务台列表自定义分组 / T-3100；详见 ChangeLog）
+
+---
+
+## T-3100 / v2.27.0：任务台列表自定义分组 ✅
+
+- **需求**：取消任务台列表默认按项目分组，新增分组下拉（无分组/项目/状态/优先级），记住用户选择，默认无分组
+- **实现**：
+  - 后端 `Settings.task_list_group_by` 字段（JSON blob，serde default "none"，无需 migration）+ 2 个 Rust 测试
+  - 前端纯函数 `src/lib/groupBy.ts` `groupByTasks()`（4 模式）+ 13 个单测
+  - UI 组件 `src/components/features/tasks/GroupSelector.tsx`（镜像 SortSelector 风格）
+  - `src/routes/Tasks.tsx` 集成：读 settings 初始化 + 切换时持久化 + 列表渲染分支（none=扁平，其它=分组 header）
+  - 抽取 `renderTaskList` 内联函数消除 TaskItem props 重复
+- **作用域**：仅列表视图模式显示分组选择器（看板/项目视图保留各自组织方式）
+- **完成时间**：2026-07-30
 
 ---
 

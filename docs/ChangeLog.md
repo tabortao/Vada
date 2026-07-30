@@ -6,6 +6,22 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.27.0] - 2026-07-30
+
+### Added（任务台列表自定义分组）
+
+- **功能**：任务台列表视图新增「分组选择器」下拉，支持 4 种分组维度：
+  - `无分组`（默认）：扁平列表，取消原先硬编码的「按项目分组」
+  - `按项目`：收件箱置顶，其余按项目名升序（等价于原默认行为）
+  - `按状态`：按任务状态字典顺序分组（待办/进行中/短期/长期/已完成/已取消），空桶自动过滤
+  - `按优先级`：按 P0→P3 顺序分组，空桶自动过滤
+- **持久化**：用户选择的分组方式写入 `Settings.task_list_group_by`，跨会话记忆，下次打开任务台默认显示上一次的分组
+- **作用域**：分组选择器仅在「列表」视图模式显示；看板视图（按状态分列）与项目视图（按项目分组）保留各自原有组织方式，避免冗余
+- **DnD 兼容**：`无分组`模式下整个列表共用一个 DndContext；其它模式下每个分组独立 DndContext，保持「同组内拖拽」语义不变
+- **后端**：[src-tauri/src/db/models/settings.rs](src-tauri/src/db/models/settings.rs) 新增 `task_list_group_by: String` 字段，`#[serde(default = "default_task_list_group_by")]` 兜底旧数据为 `"none"`，**无需 DB migration**（Settings 为 JSON blob 存储，与 `default_route` / `close_action` 同模式）
+- **前端纯函数**：新增 [src/lib/groupBy.ts](src/lib/groupBy.ts) `groupByTasks()`（4 种模式）+ [src/lib/__tests__/groupBy.test.ts](src/lib/__tests__/groupBy.test.ts) 13 个单测；抽取并取代 [src/routes/Tasks.tsx](src/routes/Tasks.tsx) 原内联的 `groupByProject`
+- **UI 组件**：新增 [src/components/features/tasks/GroupSelector.tsx](src/components/features/tasks/GroupSelector.tsx)，镜像 `SortSelector` 的 DropdownMenu 风格
+
 ## [2.26.8] - 2026-07-29
 
 ### Fixed（工作台页面点击后立即跳回任务台）

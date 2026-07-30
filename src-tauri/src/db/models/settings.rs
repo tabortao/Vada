@@ -207,6 +207,19 @@ pub struct Settings {
     /// 旧 DB 缺字段 → `default_show_window_hotkey` 兜底为 Some("Alt+V")
     #[serde(default = "default_show_window_hotkey")]
     pub show_window_hotkey: Option<String>,
+    /// v2.27.0：任务台列表视图的分组方式
+    ///
+    /// 取值："none" | "project" | "status" | "priority"
+    /// - `none`     无分组（扁平列表，默认）
+    /// - `project`  按项目分组（收件箱置顶，其余按名升序）
+    /// - `status`   按任务状态分组（按状态字典顺序）
+    /// - `priority` 按优先级分组（P0→P3）
+    ///
+    /// 由前端 Tasks 页面写入（用户切换 GroupSelector 时持久化）；
+    /// 后端仅做存储，不校验取值（前端类型守卫已限定）。
+    /// 旧 DB 缺字段 → `default_task_list_group_by` 兜底为 "none"
+    #[serde(default = "default_task_list_group_by")]
+    pub task_list_group_by: String,
 }
 
 /// T-3033 / v2.13.0：MCP 端点配置
@@ -281,6 +294,14 @@ fn default_show_window_hotkey() -> Option<String> {
     Some("Alt+V".to_string())
 }
 
+/// v2.27.0：任务台列表视图默认分组方式（"none" = 无分组，扁平列表）
+///
+/// 旧 settings JSON 缺该字段时由 `#[serde(default = "default_task_list_group_by")]` 兜底为 "none"。
+/// 用户在前端 GroupSelector 切换后由 settings_update 持久化覆盖。
+fn default_task_list_group_by() -> String {
+    "none".to_string()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -329,6 +350,8 @@ impl Default for Settings {
             autostart_enabled: false,
             // v2.24.0：显示主窗口的全局快捷键（默认 Alt+V，None = 禁用）
             show_window_hotkey: Some("Alt+V".to_string()),
+            // v2.27.0：任务台列表视图分组方式（默认 "none" 无分组）
+            task_list_group_by: "none".to_string(),
         }
     }
 }

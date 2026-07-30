@@ -11,6 +11,7 @@ import { TaskItem } from "@/components/features/tasks/TaskItem";
 import { TaskFormDialog } from "@/components/features/tasks/TaskFormDialog";
 import { SortSelector } from "@/components/features/tasks/SortSelector";
 import { FilterSelector } from "@/components/features/tasks/FilterSelector";
+import { GroupSelector } from "@/components/features/tasks/GroupSelector";
 import { KanbanView } from "@/components/features/tasks/KanbanView";
 import { ProjectView } from "@/components/features/tasks/ProjectView";
 import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
@@ -22,12 +23,15 @@ import { ListChecks, Timer } from "lucide-react";
 import type { Task, TaskFilter } from "@/types/task";
 import { sortTasks, type SortKey, type SortOrder } from "@/lib/sort";
 import { filterByExtra, filterByView, type TaskExtraFilter } from "@/lib/filter";
+import { groupByTasks, type TaskGroupKey } from "@/lib/groupBy";
 // v2.19.0：buildFilter 需要 TagNode 层级结构以展开一级标签 → [primary, ...child_ids]
 import type { TagNode } from "@/lib/tags";
 import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+// v2.27.0：分组方式持久化到 settings.task_list_group_by
+import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
 // v2.11.4 T-3011：AI 助理打开时，看板自动隐藏「已完成」列
 import { useUIStore } from "@/stores/ui";
 // v2.20.0：任务拖拽排序（@dnd-kit）
@@ -72,6 +76,24 @@ export function Tasks() {
     () => setSortKey("manual"),
   );
   const [viewMode, setViewMode] = useState<ViewMode>("list");
+  // v2.27.0：任务台列表分组方式（持久化到 settings.task_list_group_by，默认 "none"）
+  const [groupBy, setGroupBy] = useState<TaskGroupKey>("none");
+  const { data: settings } = useSettings();
+  const updateSettings = useUpdateSettings();
+  // settings 加载后同步到本地状态（仅当值合法时覆盖，避免脏数据覆盖默认值）
+  useEffect(() => {
+    const v = settings?.task_list_group_by;
+    if (v === "none" || v === "project" || v === "status" || v === "priority") {
+      setGroupBy(v);
+    }
+  }, [settings?.task_list_group_by]);
+  /** 切换分组方式：本地立即更新 + 异步持久化到 settings */
+  const handleGroupChange = (next: TaskGroupKey) => {
+    setGroupBy(next);
+    if (settings) {
+      updateSettings.mutate({ ...settings, task_list_group_by: next });
+    }
+  };
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   // v2.8.1：detailTaskId 优先用 useState 内部状态；URL ?task=:id 写入作为初始值（搜索跳转）
@@ -171,13 +193,16 @@ export function Tasks() {
 
   // 任务状态字典（v2.6.20：用 statusMap 查 kind，不再硬编码 status value）
   const statusMap = useTaskStatusMap();
+  // v2.27.0：状态选项（按 sort_order 升序）— 供 groupByTasks(status) 分组用
+  const statusOptions = useTaskStatusOptions();
   // v2.6.27 T-1079 第十一次迭代：移除 useTags / selectedTag（仅服务于"标签已筛选"提示条）
   // v2.11.4 T-3011：AI 助理打开时，看板自动隐藏「已完成」列
   const aiPanelOpen = useUIStore((s) => s.aiPanelOpen);
 
   // 分离活跃 / 已完成 / 已取消三组任务（v2.6.20：kind 由状态字典动态判定）
   const { active: activeSorted, done: completedSorted, cancelled: cancelledSorted } = splitTasks(sortedTasks, statusMap);
-  const groups = groupByProject(activeSorted, projects);
+  // v2.27.0：按用户选择的维度分组活跃任务（none/project/status/priority）
+  const groups = groupByTasks(activeSorted, groupBy, { projects, statusOptions });
 
   const handleEdit = (taskId: string) => {
     const t = tasks.find((x) => x.id === taskId);
@@ -207,6 +232,43 @@ export function Tasks() {
     ? projectMap.get(detailTask.project_id)?.name
     : "收件箱";
 
+  // v2.27.0：渲染可拖拽任务列表（DndContext + SortableContext + TaskItem）
+  // 抽出为内联函数避免「无分组扁平列表」与「分组列表」两处重复大段 TaskItem props。
+  // 以函数形式调用（非组件）→ 不产生新组件实例，避免拖拽时重新挂载丢状态。
+  const renderTaskList = (list: Task[]) => (
+    <DndContext
+      sensors={taskDndSensors}
+      onDragEnd={(e) => handleTaskDragEnd(e, list)}
+    >
+      <SortableContext
+        items={list.map((t) => t.id)}
+        strategy={verticalListSortingStrategy}
+      >
+        <div className="space-y-1">
+          {list.map((t) => (
+            <TaskItem
+              key={t.id}
+              task={t}
+              projectName={projectName(t.project_id) ?? undefined}
+              onComplete={() =>
+                completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+              }
+              onEdit={() => {
+                setEditingTask(t);
+                setDialogOpen(true);
+              }}
+              onDelete={() => handleDelete(t)}
+              onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
+              onOpenDetail={handleOpenDetail}
+              projects={projects}
+              draggable
+            />
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
+  );
+
   return (
     <>
       <TopBar
@@ -224,6 +286,9 @@ export function Tasks() {
           view === "completed" || view === "trash" ? null : (
             <div className="flex items-center gap-2">
               <ViewSwitcher value={viewMode} onChange={setViewMode} />
+              {viewMode === "list" && (
+                <GroupSelector value={groupBy} onChange={handleGroupChange} />
+              )}
               <SortSelector
                 value={{ key: sortKey, order: sortOrder }}
                 onChange={(v) => {
@@ -343,49 +408,21 @@ export function Tasks() {
                 />
               ) : (
                 <div className="space-y-4">
-                  {groups.map((g) => (
-                    <div key={g.projectId ?? "_inbox"}>
-                      <div className="sticky top-0 z-10 mb-2 flex items-center gap-2 border-b border-border bg-background/95 py-1.5 backdrop-blur">
-                        <span className="text-sm font-medium">{g.projectName}</span>
-                        <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
+                  {/* v2.27.0：groupBy=none → 扁平列表（无分组 header，单个 DndContext）；
+                      否则按 groups 渲染（每组 sticky header + 独立 DndContext，同组内拖拽） */}
+                  {groupBy === "none" ? (
+                    renderTaskList(activeSorted)
+                  ) : (
+                    groups.map((g) => (
+                      <div key={g.key}>
+                        <div className="sticky top-0 z-10 mb-2 flex items-center gap-2 border-b border-border bg-background/95 py-1.5 backdrop-blur">
+                          <span className="text-sm font-medium">{g.label}</span>
+                          <span className="text-xs text-muted-foreground">{g.tasks.length}</span>
+                        </div>
+                        {renderTaskList(g.tasks)}
                       </div>
-                      {/* v2.20.0：每个 project group 一个独立 DndContext（仅同分组内拖拽）
-                          - DndContext + SortableContext 包裹任务列表
-                          - handleTaskDragEnd 接收 g.tasks 计算重排序列
-                          - TaskItem draggable 启用拖拽手柄 */}
-                      <DndContext
-                        sensors={taskDndSensors}
-                        onDragEnd={(e) => handleTaskDragEnd(e, g.tasks)}
-                      >
-                        <SortableContext
-                          items={g.tasks.map((t) => t.id)}
-                          strategy={verticalListSortingStrategy}
-                        >
-                          <div className="space-y-1">
-                            {g.tasks.map((t) => (
-                              <TaskItem
-                                key={t.id}
-                                task={t}
-                                projectName={projectName(t.project_id) ?? undefined}
-                                onComplete={() =>
-                                  completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                                }
-                                onEdit={() => {
-                                  setEditingTask(t);
-                                  setDialogOpen(true);
-                                }}
-                                onDelete={() => handleDelete(t)}
-                                onMove={(projectId) => moveTask.mutate({ id: t.id, projectId })}
-                                onOpenDetail={handleOpenDetail}
-                                projects={projects}
-                                draggable
-                              />
-                            ))}
-                          </div>
-                        </SortableContext>
-                      </DndContext>
-                    </div>
-                  ))}
+                    ))
+                  )}
 
                   {/* 已完成任务折叠区：默认展开 */}
                   {completedSorted.length > 0 && (
@@ -550,29 +587,6 @@ function buildFilter(
   }
   // today / week / all：不传后端 filter，前端 filterByView 处理
   return f;
-}
-
-function groupByProject(tasks: Task[], projects: { id: string; name: string }[]) {
-  const map = new Map<string | null, Task[]>();
-  for (const t of tasks) {
-    const k = t.project_id;
-    if (!map.has(k)) map.set(k, []);
-    map.get(k)!.push(t);
-  }
-  const groups: { projectId: string | null; projectName: string; tasks: Task[] }[] = [];
-  for (const [k, list] of map) {
-    const projectName =
-      k == null
-        ? "收件箱"
-        : projects.find((p) => p.id === k)?.name ?? "已删除项目";
-    groups.push({ projectId: k, projectName, tasks: list });
-  }
-  groups.sort((a, b) => {
-    if (a.projectId == null) return -1;
-    if (b.projectId == null) return 1;
-    return a.projectName.localeCompare(b.projectName);
-  });
-  return groups;
 }
 
 /**

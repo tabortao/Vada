@@ -64,6 +64,17 @@ export interface Settings {
   autostart_enabled: boolean;
   /** v2.24.0：显示主窗口的全局快捷键，null = 禁用 */
   show_window_hotkey: string | null;
+  /** v2.27.0：任务台列表视图分组方式
+   *
+   * 取值："none" | "project" | "status" | "priority"
+   * - `none`     无分组（扁平列表，默认）
+   * - `project`  按项目分组（收件箱置顶）
+   * - `status`   按状态分组（按状态字典顺序）
+   * - `priority` 按优先级分组（P0→P3）
+   *
+   * 由用户在任务台 GroupSelector 切换后持久化；旧 DB 缺字段时后端 serde 默认 "none"。
+   */
+  task_list_group_by: string;
 }
 
 export interface BackupHistoryEntry {

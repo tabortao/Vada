@@ -558,4 +558,22 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.close_action, "tray");
     }
+
+    // =================================================================
+    // v2.27.0：task_list_group_by 字段 serde 默认值
+    // =================================================================
+
+    #[test]
+    fn task_list_group_by_serde_default_is_none() {
+        // 旧 settings JSON 缺 task_list_group_by 字段 → 自动 fallback 到 "none"
+        let legacy = "{\"data_dir\":\"D:/VadaData\",\"ai_providers\":[],\"active_ai\":null,\"ai_privacy_mode\":false,\"report_schedule\":{\"weekly_cron\":\"\",\"monthly_cron\":\"\"},\"report_templates\":{\"weekly\":\"\",\"monthly\":\"\",\"yearly\":\"\"},\"theme\":\"dark\",\"accent_color\":\"#5B5BD6\",\"notification_enabled\":true,\"auto_backup\":{\"enabled\":false,\"cron\":\"\",\"keep_count\":7},\"pomodoro_default_minutes\":25}";
+        let s: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(s.task_list_group_by, "none");
+    }
+
+    #[test]
+    fn task_list_group_by_default_impl_is_none() {
+        let s = Settings::default();
+        assert_eq!(s.task_list_group_by, "none");
+    }
 }

@@ -1,8 +1,6 @@
-# AGENTS.md — Vada 项目 AI 编程助手指南
+# CLAUDE.md — Vada 项目 AI 编程助手指南
 
 > 你是 AI 编程助手，在本仓库（Vada）内协助完成开发任务。首要目标是 **按计划稳定推进、保持改动可验证**。
->
-> 本文件与 [`CLAUDE.md`](./CLAUDE.md) **保持完全一致**——任何修改两个文件都要同步更新。
 
 ---
 
@@ -93,36 +91,12 @@
 - **今日所有修改合并到同一版本号下**（避免一天内多次发版）。
 - **示例**：M1 完成后发布 `0.1.0`；M2 功能集完成后发布 `0.2.0`；同日内后续修复可归属为 `0.2.1`。项目当前实际版本号以 `tauri.conf.json` 与 `Cargo.toml` 中记录的值为准。
 
----
 
-## v2.13+ 关键规则
+### 11. 同步修改原则
 
-### 11. 反 LLM 时间幻觉（v2.13.3 起，业界共识三层防御）
+- 修改如果对API、MCP、CLI有影响，必须同步修改API、MCP、CLI，并同步更新 `docs/API.md`、`docs/MCP.md`、`docs/CLI.md`。
 
-- **问题**：LLM 用训练数据时间做"今天"判断，导致 `create_task` 截止时间严重错误（典型：`2023-10-01T12:00:00+08:00`）
-- **三层防御**（任一通道失效，另一通道兜底）：
-  1. **System Prompt 注入**：[`build_system_prompt_with_date`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs) — Vada 内部 AI 助理
-  2. **`get_current_time` 工具**：[`ai/tools/time.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/time.rs) — 第三方 MCP 客户端
-  3. **服务端软自动修正**：[`ai/tools/task.rs::validate_due_date_plausible`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/tools/task.rs) — 保留时分秒+时区，替换日期；附 `_warning` 字段
-- **绝不再硬拒绝**（v2.13.2 教训：硬拒绝 → AI retry 浪费 round-trip + 用户体验差）
-- **任何新增 AI 工具**涉及时间字段，**必须**引用 `get_current_time` 的设计（[Omi #4841](https://github.com/BasedHardware/omi/issues/4841) / [Squad #960](https://github.com/bradygaster/squad/issues/960) / [Ansvisor #136](https://github.com/ansvisor/ansvisor/issues/136) / [Hermes #49407](https://github.com/NousResearch/hermes-agent/issues/49407)）
-
-### 12. CLI / RESTful API 不参与反幻觉
-
-- **CLI**（[`vada-cli`](file:///d:/Code/Rust/Vada/src-tauri/src/bin/vada.rs)）：调用方是人 / 脚本，**没有 LLM 时间幻觉** — 时间由调用方负责，不加 `get_current_time` 工具
-- **RESTful API**（[`/api/v1/*`](file:///d:/Code/Rust/Vada/src-tauri/src/api/routes)）：调用方是程序（HTTP 客户端），时间由调用方负责
-- **MCP**（[`/mcp`](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs)）：调用方是 LLM，**才需要** `get_current_time` 工具
-- **新增端点 / 子命令时**先判断：调用方是 LLM 还是人 / 程序？前者才需要时间相关工具
-
-### 13. MCP 与 RESTful 共端口 + 共享 Token（D-013）
-
-- **MCP 端点**：`http://127.0.0.1:1421/mcp`（**共用** RESTful API 端口 1421）
-- **鉴权**：复用 `Settings.api.tokens`（MCP 不单独管 Token）
-- **失败模式**：MCP / API 任意一个开关变化都要"立即重启"生效（重启由用户手动触发）
-- **CORS**：MCP 路由独立配置（不影响 RESTful API）；**默认关闭**，由用户主动开启
-- 详细规范见 [`docs/MCP.md`](./docs/MCP.md) + [`docs/API.md`](./docs/API.md)
-
-### 14. README 维护规则
+### 12. README 维护规则
 
 - **README.md 是项目门面** — 修改 `docs/PLAN.md` 决策 / `docs/ChangeLog.md` 新版本 / `docs/TASKS.md` 新增模块时，**必须同步检查 README 引用是否过期**
 - **README 中的版本号 / 工具数量 / 路由数量等数字**必须与代码一致（`grep` 验证）
@@ -208,7 +182,7 @@ vada/
 │       ├── db/                   # 数据库（entities / models / migrations）
 │       ├── ai/                   # AI 模块（prompts / tools / tool_runner）
 │       │   ├── prompts.rs        # 系统提示（含 build_system_prompt_with_date）
-│       │   └── tools/            # 18 个 AI 工具（6 项目 + 6 任务 + 5 备注 + 1 时间）
+│       │   └── tools/            # 21 个 AI 工具（6 项目 + 9 任务 + 5 备注 + 1 时间）
 │       ├── api/                  # RESTful API + MCP 路由
 │       │   ├── routes/           # 7 资源路由 + health
 │       │   └── mcp/              # MCP handler / protocol / error

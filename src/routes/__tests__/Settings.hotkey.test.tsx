@@ -134,6 +134,8 @@ const DEFAULT_SETTINGS: SettingsType = {
   autostart_enabled: false,
   // v2.24.0：显示主窗口的全局快捷键
   show_window_hotkey: "Alt+V",
+  // v2.27.0：任务台列表分组方式（测试中不验证，仅补字段以通过类型检查）
+  task_list_group_by: "none",
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {
