@@ -49,12 +49,17 @@ vi.mock("@/lib/tauri", () => ({
   call: (cmd: string, args?: Record<string, unknown>) => mockCall(cmd, args),
 }));
 
+// v2.28.0 T-3102：mock 支持 selector 模式（ThemedNavIcon 用 useUIStore((s) => s.theme)）
 vi.mock("@/stores/ui", () => ({
-  useUIStore: () => ({
-    aiPanelOpen: mockAiPanelOpen,
-    toggleAiPanel: mockToggleAiPanel,
-    openGlobalSearch: mockOpenGlobalSearch,
-  }),
+  useUIStore: (selector?: (s: Record<string, unknown>) => unknown) => {
+    const state = {
+      theme: "dark",
+      aiPanelOpen: mockAiPanelOpen,
+      toggleAiPanel: mockToggleAiPanel,
+      openGlobalSearch: mockOpenGlobalSearch,
+    };
+    return selector ? selector(state) : state;
+  },
 }));
 
 vi.mock("@/hooks/useSettings", () => ({

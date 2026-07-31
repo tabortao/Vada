@@ -32,6 +32,8 @@ import {
   Settings,
   LogOut,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { IconName } from "animal-island-ui";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
 import { call } from "@/lib/tauri";
@@ -45,20 +47,26 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+// v2.28.0 T-3102：动森主题图标包装组件
+import { ThemedNavIcon } from "@/components/ui/ThemedNavIcon";
 
 // T-3016 / v2.11.9：无用户头像时的 fallback logo
 // - 源文件：src-tauri/icons/64x64.png（与系统托盘 / 应用安装包同源）
 // - 与 v2.11.8 顶部 logo 复用同一份资源（现在仅作为头像 fallback）
 const FALLBACK_AVATAR_URL = "/icons/vada-logo.png";
 
-const items = [
-  { to: "/", icon: LayoutDashboard, label: "工作台" },
-  { to: "/tasks", icon: CheckSquare, label: "任务台" },
-  { to: "/projects", icon: Folder, label: "项目" },
-  { to: "/calendar", icon: Calendar, label: "日历" },
+// v2.28.0 T-3102：主导航项 + 动森图标映射
+// - animalIcon：动森主题下显示的彩色图标（icon-xxx 来自 animal-island-ui）
+// - 未映射 animalIcon 的项在动森主题下仍显示原 lucide 图标
+// 映射参考：docs/Reference/ThinkFlow/CLAUDE.md 的 Icon 用法表
+const items: { to: string; icon: LucideIcon; label: string; animalIcon?: IconName }[] = [
+  { to: "/", icon: LayoutDashboard, label: "工作台", animalIcon: "icon-map" },
+  { to: "/tasks", icon: CheckSquare, label: "任务台", animalIcon: "icon-variant" },
+  { to: "/projects", icon: Folder, label: "项目", animalIcon: "icon-design" },
+  { to: "/calendar", icon: Calendar, label: "日历", animalIcon: "icon-critterpedia" },
   // v2.6.17：取消"资料库"页面入口（功能合并到项目文件夹 + 全局搜索）
-  { to: "/review", icon: Brain, label: "复盘" },
-  { to: "/reports", icon: FileText, label: "报告" },
+  { to: "/review", icon: Brain, label: "复盘", animalIcon: "icon-camera" },
+  { to: "/reports", icon: FileText, label: "报告", animalIcon: "icon-miles" },
 ];
 
 export function PrimaryNav() {
@@ -146,7 +154,6 @@ export function PrimaryNav() {
       {/* 主导航图标 */}
       <nav className="flex flex-1 flex-col items-center gap-1">
         {items.map((it) => {
-          const Icon = it.icon;
           return (
             <NavLink
               key={it.to}
@@ -163,14 +170,19 @@ export function PrimaryNav() {
                 )
               }
             >
-              <Icon className="h-5 w-5" />
+              <ThemedNavIcon
+                LucideIcon={it.icon}
+                animalIconName={it.animalIcon}
+                size={20}
+              />
             </NavLink>
           );
         })}
       </nav>
 
       {/* T-3016 / v2.11.9：底部工具区（原「设置头像」已迁移到顶部菜单）
-          - AI 助理 → 搜索（Ctrl+K） */}
+          - AI 助理 → 搜索（Ctrl+K）
+          - v2.28.0 T-3102：动森主题下用 icon-chat / icon-helicopter 替换 */}
       <div className="mt-2 flex w-full flex-col items-center gap-1">
         {/* AI 助理（点击切换右侧 AI 侧栏） */}
         <button
@@ -185,7 +197,7 @@ export function PrimaryNav() {
             aiPanelOpen && "bg-sidebar-accent text-sidebar-foreground"
           )}
         >
-          <Bot className="h-4 w-4" />
+          <ThemedNavIcon LucideIcon={Bot} animalIconName="icon-chat" size={16} />
         </button>
 
         {/* 全局搜索（Ctrl+K） */}
@@ -199,7 +211,7 @@ export function PrimaryNav() {
             "hover:bg-sidebar-accent hover:text-sidebar-foreground",
           )}
         >
-          <Search className="h-4 w-4" />
+          <ThemedNavIcon LucideIcon={Search} animalIconName="icon-helicopter" size={16} />
         </button>
       </div>
     </aside>

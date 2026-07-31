@@ -15,6 +15,8 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Inbox, Calendar as CalendarIcon, CalendarDays, ListTodo, PlayCircle, Plus, CheckCheck, Trash2 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { IconName } from "animal-island-ui";
 import {
   DndContext,
   PointerSensor,
@@ -31,19 +33,23 @@ import { TagTreeItem } from "@/components/features/tasks/TagTreeItem";
 import { TagManageDialog } from "@/components/features/tags/TagManageDialog";
 import { computeTagReorderItems } from "@/lib/tagReorder";
 import type { TagNode } from "@/lib/tags";
+// v2.28.0 T-3102：动森主题图标包装组件
+import { ThemedNavIcon } from "@/components/ui/ThemedNavIcon";
 
-const items: { key: TaskViewKey; label: string; icon: typeof ListTodo; countKey: "all" | "today" | "inbox" | "week" | "doing" }[] = [
-  { key: "all", label: "全部任务", icon: ListTodo, countKey: "all" },
-  { key: "today", label: "今天", icon: CalendarIcon, countKey: "today" },
-  { key: "inbox", label: "收件箱", icon: Inbox, countKey: "inbox" },
+// v2.28.0 T-3102：视图项 + 动森图标映射
+// - animalIcon：动森主题下显示的彩色图标；未映射的项（本周 / 垃圾桶）保持 lucide
+const items: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: IconName; countKey: "all" | "today" | "inbox" | "week" | "doing" }[] = [
+  { key: "all", label: "全部任务", icon: ListTodo, animalIcon: "icon-variant", countKey: "all" },
+  { key: "today", label: "今天", icon: CalendarIcon, animalIcon: "icon-critterpedia", countKey: "today" },
+  { key: "inbox", label: "收件箱", icon: Inbox, animalIcon: "icon-shopping", countKey: "inbox" },
   { key: "week", label: "本周", icon: CalendarDays, countKey: "week" },
-  { key: "doing", label: "进行中", icon: PlayCircle, countKey: "doing" },
+  { key: "doing", label: "进行中", icon: PlayCircle, animalIcon: "icon-miles", countKey: "doing" },
 ];
 
 /** v2.18.0：底部系统视图（已完成 / 垃圾桶），与上方主视图分区分隔
  * v2.18.1：去掉计数徽章（学习滴答清单：已完成/垃圾桶不显示数字） */
-const bottomItems: { key: TaskViewKey; label: string; icon: typeof ListTodo }[] = [
-  { key: "completed", label: "已完成", icon: CheckCheck },
+const bottomItems: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: IconName }[] = [
+  { key: "completed", label: "已完成", icon: CheckCheck, animalIcon: "icon-camera" },
   { key: "trash", label: "垃圾桶", icon: Trash2 },
 ];
 
@@ -78,7 +84,6 @@ export function TasksSecondaryPanel() {
       <div className="flex-1 overflow-y-auto px-2">
         {/* ===== 视图项 ===== */}
         {items.map((it) => {
-          const Icon = it.icon;
           // v2.16.0 T-3064：从 counts 取该视图数量
           const count = counts?.[it.countKey] ?? 0;
           return (
@@ -90,7 +95,7 @@ export function TasksSecondaryPanel() {
                 view === it.key && "bg-primary/15 text-primary",
               )}
             >
-              <Icon className="h-4 w-4" />
+              <ThemedNavIcon LucideIcon={it.icon} animalIconName={it.animalIcon} size={16} />
               <span className="flex-1 text-left">{it.label}</span>
               {/* v2.16.0 T-3064：数量徽章（0 时隐藏，避免噪音） */}
               {count > 0 && (
@@ -163,7 +168,6 @@ export function TasksSecondaryPanel() {
       <div className="border-t border-border px-2 py-2" data-testid="bottom-system-views">
         <div className="space-y-0.5">
           {bottomItems.map((it) => {
-            const Icon = it.icon;
             return (
               <button
                 key={it.key}
@@ -174,7 +178,7 @@ export function TasksSecondaryPanel() {
                 )}
                 data-testid={`view-btn-${it.key}`}
               >
-                <Icon className="h-4 w-4" />
+                <ThemedNavIcon LucideIcon={it.icon} animalIconName={it.animalIcon} size={16} />
                 <span className="flex-1 text-left">{it.label}</span>
               </button>
             );

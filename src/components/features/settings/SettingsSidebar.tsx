@@ -40,8 +40,12 @@ import {
   SlidersHorizontal,
   Info,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { IconName } from "animal-island-ui";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/cn";
+// v2.28.0 T-3102：动森主题图标包装组件
+import { ThemedNavIcon } from "@/components/ui/ThemedNavIcon";
 
 export type SettingsCategory =
   | "general"
@@ -59,27 +63,32 @@ export type SettingsCategory =
   | "mcp"
   | "about";
 
+// v2.28.0 T-3102：分类项 + 动森图标映射
+// - animalIcon：动森主题下显示的彩色图标；未映射的分类（快捷键/通知/CLI 工具）保持 lucide
+// - 动森只有 10 个图标，14 个分类必然有重复（如 icon-chat 用于 AI配置+AI助理，icon-miles 用于数据备份+专注计时）
+//   语义上可接受：active 状态仍由背景色 + 文字色区分
 const CATEGORIES: Array<{
   value: SettingsCategory;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: LucideIcon;
+  animalIcon?: IconName;
 }> = [
-  { value: "general", label: "通用", icon: SlidersHorizontal },
-  { value: "personal", label: "个人资料", icon: UserCircle },
-  { value: "data-backup", label: "数据与备份", icon: Database },
-  { value: "ai", label: "AI 配置", icon: Sparkles },
-  { value: "task-status", label: "任务状态", icon: ListChecks },
-  { value: "focus", label: "专注计时", icon: Timer },
+  { value: "general", label: "通用", icon: SlidersHorizontal, animalIcon: "icon-design" },
+  { value: "personal", label: "个人资料", icon: UserCircle, animalIcon: "icon-shopping" },
+  { value: "data-backup", label: "数据与备份", icon: Database, animalIcon: "icon-miles" },
+  { value: "ai", label: "AI 配置", icon: Sparkles, animalIcon: "icon-chat" },
+  { value: "task-status", label: "任务状态", icon: ListChecks, animalIcon: "icon-variant" },
+  { value: "focus", label: "专注计时", icon: Timer, animalIcon: "icon-miles" },
   { value: "hotkey", label: "快捷键", icon: Keyboard },
   { value: "notification", label: "通知", icon: Bell },
-  { value: "appearance", label: "外观", icon: Palette },
-  { value: "api", label: "API 接入", icon: Plug },
+  { value: "appearance", label: "外观", icon: Palette, animalIcon: "icon-camera" },
+  { value: "api", label: "API 接入", icon: Plug, animalIcon: "icon-helicopter" },
   { value: "cli", label: "CLI 工具", icon: Terminal },
-  { value: "ai-assistant", label: "AI 助理", icon: Bot },
+  { value: "ai-assistant", label: "AI 助理", icon: Bot, animalIcon: "icon-chat" },
   // T-3033 / v2.13.0：MCP 端点（用 Cable 图标，区别于 Plug 表示"对接 / 协议层"）
-  { value: "mcp", label: "MCP 工具", icon: Cable },
+  { value: "mcp", label: "MCP 工具", icon: Cable, animalIcon: "icon-helicopter" },
   // v2.25.0：关于页面（项目版本 + GitHub 地址）
-  { value: "about", label: "关于", icon: Info },
+  { value: "about", label: "关于", icon: Info, animalIcon: "icon-critterpedia" },
 ];
 
 interface Props {
@@ -96,7 +105,6 @@ export function SettingsSidebar({ value, onChange }: Props) {
       <ScrollArea className="flex-1">
         <nav className="space-y-1 p-3">
           {CATEGORIES.map((c) => {
-            const Icon = c.icon;
             const active = c.value === value;
             return (
               <button
@@ -110,11 +118,11 @@ export function SettingsSidebar({ value, onChange }: Props) {
                     : "text-foreground/80 hover:bg-secondary"
                 )}
               >
-                <Icon
-                  className={cn(
-                    "h-4 w-4",
-                    active ? "text-primary" : "text-muted-foreground"
-                  )}
+                <ThemedNavIcon
+                  LucideIcon={c.icon}
+                  animalIconName={c.animalIcon}
+                  size={16}
+                  className={cn(!active && "text-muted-foreground")}
                 />
                 <span>{c.label}</span>
               </button>

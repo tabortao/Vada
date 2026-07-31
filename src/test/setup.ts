@@ -13,6 +13,10 @@ afterEach(() => {
   cleanup();
 });
 
+// v2.28.2：已移除 animal-island-ui Icon 的全局 mock
+// 原因：ThemedNavIcon 改用 <img> 直接渲染 SVG，不再导入 animal-island-ui 的 Icon 组件，
+// 因此无需 mock。如未来重新引入 animal-island-ui 组件，需在此恢复 mock。
+
 // Radix UI ScrollArea 在 useLayoutEffect 里读取 ResizeObserver，
 // jsdom 不提供全局 ResizeObserver，所以 mock 一下空实现。
 if (typeof globalThis.ResizeObserver === "undefined") {

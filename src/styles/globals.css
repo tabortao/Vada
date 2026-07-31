@@ -683,3 +683,163 @@
     margin: 0.6rem 0;
   }
 }
+
+/* =============================================================================
+ * v2.28.0 T-3102：动森风格主题（animal-island）
+ *
+ * 设计参考：docs/Reference/ThinkFlow（基于 animal-island-ui 组件库的动森风格）
+ * - 暖色调：暖白底 + 暖棕字 + 奶油卡片 + 青绿主色 + 浅蓝选中态
+ * - 大圆角：--radius 提升到 1rem（16px），更圆润可爱
+ * - 圆润字体：Nunito + Noto Sans SC + Zen Maru Gothic（圆润无衬线）
+ * - 自定义光标：cursor-sm（默认）/ pointer（按钮）/ text（输入框）
+ *
+ * 色值来源：docs/Reference/ThinkFlow/thinkflow/src/index.css 的 @theme inline
+ * （已从 #RRGGBB 转为 HSL，以适配 Tailwind v3 的 hsl(var(--xxx)) 机制）
+ *
+ * 启用方式：html 元素添加 .theme-animal-island 类（由 applyThemeClass 控制）
+ * 此类会覆盖 :root 与 .dark 的所有 CSS 变量，并注入光标与字体
+ * ============================================================================= */
+.theme-animal-island {
+  /* 基础色（暖白底 + 暖棕字） */
+  --background: 60 36% 96%;
+  --foreground: 34 27% 35%;
+
+  --card: 50 60% 92%;
+  --card-foreground: 34 27% 35%;
+
+  --popover: 50 60% 92%;
+  --popover-foreground: 34 27% 35%;
+
+  /* 主色：青绿（动森标志色） */
+  --primary: 175 78% 44%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 40 44% 89%;
+  --secondary-foreground: 34 27% 35%;
+
+  --muted: 40 44% 89%;
+  --muted-foreground: 37 15% 56%;
+
+  /* 选中态：浅蓝（动森常用的高亮色） */
+  --accent: 220 47% 81%;
+  --accent-foreground: 34 27% 35%;
+
+  --destructive: 0 68% 62%;
+  --destructive-foreground: 0 0% 100%;
+
+  --success: 158 64% 40%;
+  --success-foreground: 0 0% 100%;
+
+  --warning: 38 92% 50%;
+  --warning-foreground: 34 27% 35%;
+
+  --border: 41 24% 69%;
+  --input: 41 24% 69%;
+  --ring: 175 78% 44%;
+
+  /* 窄导航栏：动森主题用奶油底 + 暖棕字 */
+  --sidebar: 50 60% 92%;
+  --sidebar-foreground: 34 27% 35%;
+  --sidebar-accent: 40 44% 89%;
+  --sidebar-border: 41 24% 69%;
+
+  /* 任务台看板四状态主题色（动森暖色变体） */
+  --status-todo: 215 14% 55%;
+  --status-todo-bg: 50 50% 90%;
+  --status-todo-border: 41 24% 75%;
+  --status-doing: 175 78% 44%;
+  --status-doing-bg: 175 30% 90%;
+  --status-doing-border: 175 40% 70%;
+  --status-done: 152 14% 48%;
+  --status-done-bg: 152 20% 90%;
+  --status-done-border: 152 24% 72%;
+  --status-cancelled: 350 14% 55%;
+  --status-cancelled-bg: 350 15% 92%;
+  --status-cancelled-border: 350 18% 78%;
+
+  /* 大圆角（动森风格核心特征：圆润可爱） */
+  --radius: 1rem;
+}
+
+/* 动森主题：全局光标 + 圆润字体
+ * - 默认光标：cursor-sm.png（小箭头）
+ * - 指针光标：pointer.png（手型，用于按钮/链接）
+ * - 文本光标：text.png（I 型，用于输入框）
+ * - 字体：Nunito（圆润无衬线英文）+ Noto Sans SC（中文）+ Zen Maru Gothic（日文圆润）
+ *   项目未安装 @fontsource 包，回退到系统中文字体，不阻塞渲染 */
+.theme-animal-island,
+.theme-animal-island body {
+  cursor: url("/cursors/cursor-sm.png") 2 0, auto;
+  font-family: "Nunito", "Noto Sans SC", "Zen Maru Gothic", ui-sans-serif,
+    system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+}
+
+.theme-animal-island a,
+.theme-animal-island button,
+.theme-animal-island [role="button"],
+.theme-animal-island .cursor-pointer,
+.theme-animal-island [data-radix-collection-item] {
+  cursor: url("/cursors/pointer.png") 2 0, pointer;
+}
+
+.theme-animal-island input,
+.theme-animal-island textarea,
+.theme-animal-island [contenteditable="true"],
+.theme-animal-island .cursor-text {
+  cursor: url("/cursors/text.png") 2 0, text;
+}
+
+/* 动森主题：滚动条配色调整为木色系 */
+.theme-animal-island ::-webkit-scrollbar-thumb {
+  background: hsl(41 24% 69%);
+  border-radius: 8px;
+}
+.theme-animal-island ::-webkit-scrollbar-thumb:hover {
+  background: hsl(37 15% 56%);
+}
+
+/* =============================================================================
+ * v2.28.0 T-3102 修复：动森图标样式（绕过 sideEffects:false 的 tree-shake）
+ *
+ * 问题：animal-island-ui 的 package.json 设置了 "sideEffects": false，
+ * 生产构建时 Vite/Rollup 会 tree-shake 掉 Icon 组件的 CSS module（icon.module.css），
+ * 导致图标的 background-image 样式丢失，图标不可见。
+ *
+ * 解决：在此全局 CSS 中手动定义图标样式，SVG 文件复制到 public/animal-icons/
+ * （Vite 原样复制到 dist/），用绝对路径 /animal-icons/xxx.svg 引用。
+ *
+ * className 必须与 icon.module.less.js 中硬编码的完全一致（带 hash 后缀），
+ * 否则 Icon 组件渲染的 span className 不会匹配这些规则。
+ * =============================================================================
+ */
+
+/* 基础样式：所有动森图标的通用 display + background 行为 */
+.animal-icon-wUFR- {
+  display: inline-block;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+}
+
+/* 10 个具名图标的 background-image（绝对路径，不依赖 node_modules 相对路径） */
+.animal-icon-miles-oVFnM { background-image: url("/animal-icons/icon-miles.svg"); }
+.animal-icon-camera-W9x4U { background-image: url("/animal-icons/icon-camera.svg"); }
+.animal-icon-chat-dfYOk { background-image: url("/animal-icons/icon-chat.svg"); }
+.animal-icon-critterpedia-vDPSY { background-image: url("/animal-icons/icon-critterpedia.svg"); }
+.animal-icon-design-8gBms { background-image: url("/animal-icons/icon-design.svg"); }
+.animal-icon-diy-AwPHs { background-image: url("/animal-icons/icon-diy.svg"); }
+.animal-icon-helicopter-w6ZL6 { background-image: url("/animal-icons/icon-helicopter.svg"); }
+.animal-icon-map-ogQk4 { background-image: url("/animal-icons/icon-map.svg"); }
+.animal-icon-shopping-TSh2U { background-image: url("/animal-icons/icon-shopping.svg"); }
+.animal-icon-variant-E6wqy { background-image: url("/animal-icons/icon-variant.svg"); }
+
+/* bounce 动画（Icon 组件 bounce=true 时触发） */
+.animal-icon-bounce-1MvWH:hover {
+  animation: animal-iconBounce-Q1e3X 0.3s ease-in-out forwards;
+}
+@keyframes animal-iconBounce-Q1e3X {
+  0% { transform: scale(1) rotate(0); }
+  50% { transform: scale(1.2) rotate(-5deg); }
+  to { transform: scale(1.1) rotate(-4deg); }
+}

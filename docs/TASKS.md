@@ -3,7 +3,27 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-30（v2.27.1 修复任务台右键置顶无效 / T-3101；详见 ChangeLog）
+> 上次更新：2026-07-31（v2.28.0 新增动森风格主题 / T-3102；详见 ChangeLog）
+
+---
+
+## T-3102 / v2.28.0：动森风格主题（animal-island）✅
+
+- **需求**：参考 docs/Reference/ThinkFlow 的 UI 设计，为项目增加 animal-island-ui（动森风格）主题，现有主题保留，增加一套新风格，图标也使用动森图标
+- **实现**：
+  - `src/styles/globals.css` 新增 `.theme-animal-island` CSS 块（暖色调 HSL 变量 + 大圆角 1rem + 自定义光标 + 圆润字体）
+  - `src/stores/ui.ts` 扩展 `Theme` 类型（新增 `"animal-island"`）+ `applyThemeClass` 处理动森主题类（不与 .dark 叠加）
+  - 新增 `src/components/ui/ThemedNavIcon.tsx` 包装组件：根据当前主题决定渲染 lucide 图标还是 animal-island-ui 的动森 Icon
+  - 接入 `PrimaryNav` / `TasksSecondaryPanel` / `SettingsSidebar` 三个侧栏（10 个动森图标映射到导航项）
+  - `AppearanceSection` 主题选择从 3 列改为 2×2 网格，新增「动森风格」第 4 选项 + 说明文案
+  - Icon 组件用子路径导入 `animal-island-ui/es/components/Icon/Icon`（避免整库加载触发 Drawer 等组件的 react-dom 解析问题）
+  - `src/types/animal-island-ui-subpath.d.ts` 模块声明（子路径无 types 映射，手动补全）
+  - `src/test/setup.ts` 全局 mock Icon 子路径（vitest 无法解析 .module.css）
+  - 光标文件：`public/cursors/` 新增 arrow.png / cursor-sm.png / pointer.png / text.png（源自 ThinkFlow 参考）
+- **图标映射**：主导航 8 项 + 任务台侧栏 5 项 + 设置侧栏 11 项映射到动森图标（未映射项保留 lucide）
+- **依赖**：新增 `animal-island-ui@^1.4.0` + `classnames@^2.5.1`（peer dep react>=17，兼容 React 18）
+- **测试**：新增 3 个测试文件（ui.test.ts 9 个 + ThemedNavIcon.test.tsx 8 个 + AppearanceSection.test.tsx 6 个 = 23 个新测试）；前端全套 1542 测试通过（1 个 Calendar 月末日期敏感测试预存失败）
+- **完成时间**：2026-07-31
 
 ---
 

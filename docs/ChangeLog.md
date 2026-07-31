@@ -6,6 +6,78 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.28.2] - 2026-07-31
+
+### Fixed（动森主题图标不可见 — 彻底修复）
+
+- **现象**：动森风格主题下，主导航栏（工作台 / 任务台 / 项目等）、设置侧边栏、任务台侧边栏的动森彩色图标看不见
+- **根因**：
+  - v2.28.0 用 animal-island-ui 的 `Icon` 组件渲染动森图标，该组件通过 CSS module（`icon.module.css`）的 `background-image` 显示 SVG
+  - animal-island-ui 的 `package.json` 设置了 `"sideEffects": false`，生产构建时 Vite/Rollup 会 tree-shake 掉 `icon.module.css`，导致 `background-image` 样式丢失
+  - v2.28.1 尝试在 [globals.css](src/styles/globals.css) 手动补图标样式 + 复制 SVG 到 `public/animal-icons/`，但仍受 CSS 优先级 / 加载顺序影响，在 Tauri WebView2 中图标仍不可见
+- **修复**（[src/components/ui/ThemedNavIcon.tsx](src/components/ui/ThemedNavIcon.tsx)）：
+  - **改用 `<img>` 标签直接渲染 SVG**，替代 animal-island-ui 的 `Icon` 组件
+  - 新增 `ANIMAL_ICON_SRC` 映射表（10 个图标名 → `/animal-icons/xxx.svg` 绝对路径）
+  - 动森主题下渲染 `<img src="/animal-icons/icon-map.svg" width={size} height={size} style={{objectFit: "contain"}}>`，不依赖 CSS `background-image`
+  - 移除 `import { Icon as AnimalIcon } from "animal-island-ui/es/components/Icon/Icon"` 子路径导入（保留 `import type { IconName }` 用于类型）
+- **优势**：
+  - `<img>` 直接引用 SVG 文件，不受 `sideEffects: false` tree-shake 影响
+  - 不依赖 CSS `background-image`，不受 CSS 优先级 / 加载顺序影响
+  - 开发模式 + 生产模式都稳定可见
+  - 代码更简洁，无需在 globals.css 维护图标样式（保留作为历史参考，不再被使用）
+- **测试更新**（[src/components/ui/\_\_tests\_\_/ThemedNavIcon.test.tsx](src/components/ui/__tests__/ThemedNavIcon.test.tsx)）：
+  - 断言从 `span[class*='animal-icon']` 改为 `img[src*='animal-icons']`
+  - 新增 `aria-hidden` + `alt=""` 可访问性断言（装饰性图标）
+  - 9 个测试全部通过
+- **清理**：[src/test/setup.ts](src/test/setup.ts) 移除 `animal-island-ui/es/components/Icon/Icon` 的全局 mock（不再需要）
+- **影响范围**：仅 ThemedNavIcon 组件 + 测试 + setup.ts，不动其他侧边栏组件（PrimaryNav / TasksSecondaryPanel / SettingsSidebar 的图标映射不变）
+
+---
+
+## [2.28.1] - 2026-07-31
+
+### Fixed（动森图标 CSS module 被 tree-shake — 部分修复，已被 2.28.2 取代）
+
+- **现象**：生产构建（`pnpm tauri build`）后，动森主题的彩色图标不可见
+- **根因**：animal-island-ui 的 `"sideEffects": false` 导致 `icon.module.css` 被 tree-shake
+- **修复**（已被 v2.28.2 取代）：
+  - 复制 10 个动森图标 SVG 到 `public/animal-icons/`（去掉 hash 后缀）
+  - 在 [globals.css](src/styles/globals.css) 手动定义 `.animal-icon-*` 样式 + `background-image: url("/animal-icons/xxx.svg")`
+  - 该方案在部分环境下仍受 CSS 优先级影响，v2.28.2 改用 `<img>` 标签彻底解决
+
+---
+
+## [2.28.0] - 2026-07-31
+
+### Added（动森风格主题 animal-island）
+
+- **功能**：新增第 4 套主题「动森风格」（animal-island），参考 [docs/Reference/ThinkFlow](docs/Reference/ThinkFlow) 的 UI 设计，基于 [animal-island-ui](https://github.com/guokaigdg/animal-island-ui) 组件库实现
+- **配色**（暖色调，源自 ThinkFlow 的 `@theme inline`）：
+  - 背景：暖白 `#f8f8f0` + 前景：暖棕 `#725d42`
+  - 卡片：奶油色 `rgb(247,243,223)` + 主色：青绿 `#19c8b9`
+  - 选中态：浅蓝 `#B7C6E5` + 边框：木色 `#c4b89e`
+- **视觉特征**：
+  - 大圆角：`--radius` 从 `0.5rem` 提升到 `1rem`（16px），更圆润可爱
+  - 圆润字体：Nunito + Noto Sans SC + Zen Maru Gothic（回退到系统中文字体）
+  - 自定义光标：`cursor-sm.png`（默认）/ `pointer.png`（按钮/链接）/ `text.png`（输入框），光标文件位于 `public/cursors/`
+  - 动森图标：主导航 + 任务台侧栏 + 设置侧栏的图标在动森主题下切换为 animal-island-ui 的彩色 SVG 图标
+- **图标映射**（10 个动森图标 → Vada 导航）：
+  - 主导航：工作台→icon-map, 任务台→icon-variant, 项目→icon-design, 日历→icon-critterpedia, 复盘→icon-camera, 报告→icon-miles, AI助理→icon-chat, 搜索→icon-helicopter
+  - 任务台侧栏：全部→icon-variant, 今天→icon-critterpedia, 收件箱→icon-shopping, 进行中→icon-miles, 已完成→icon-camera
+  - 设置侧栏：通用→icon-design, 个人资料→icon-shopping, 数据备份→icon-miles, AI配置→icon-chat, 任务状态→icon-variant, 专注计时→icon-miles, 外观→icon-camera, API接入→icon-helicopter, AI助理→icon-chat, MCP工具→icon-helicopter, 关于→icon-critterpedia
+- **技术实现**：
+  - 新增 [src/styles/globals.css](src/styles/globals.css) `.theme-animal-island` CSS 块（HSL 变量 + 光标 + 字体）
+  - 扩展 [src/stores/ui.ts](src/stores/ui.ts) `Theme` 类型（新增 `"animal-island"`）+ `applyThemeClass` 处理动森主题类
+  - 新增 [src/components/ui/ThemedNavIcon.tsx](src/components/ui/ThemedNavIcon.tsx) 包装组件：根据当前主题决定渲染 lucide 图标还是动森 Icon
+  - 接入 [PrimaryNav](src/components/layout/PrimaryNav.tsx) / [TasksSecondaryPanel](src/components/features/tasks/TasksSecondaryPanel.tsx) / [SettingsSidebar](src/components/features/settings/SettingsSidebar.tsx) 三个侧栏
+  - [AppearanceSection](src/components/features/settings/AppearanceSection.tsx) 主题选择从 3 列改为 2×2 网格，新增「动森风格」第 4 选项
+  - Icon 组件用子路径导入 `animal-island-ui/es/components/Icon/Icon`（避免整库加载触发 Drawer 等组件的 react-dom 解析问题）
+- **依赖**：新增 `animal-island-ui@^1.4.0` + `classnames@^2.5.1`（peer dep react>=17，兼容本项目 React 18）
+- **测试**：新增 3 个测试文件（[ui.test.ts](src/stores/__tests__/ui.test.ts) 9 个 + [ThemedNavIcon.test.tsx](src/components/ui/__tests__/ThemedNavIcon.test.tsx) 8 个 + [AppearanceSection.test.tsx](src/components/features/settings/__tests__/AppearanceSection.test.tsx) 6 个 = 23 个新测试）；[src/test/setup.ts](src/test/setup.ts) 全局 mock Icon 子路径（vitest 无法解析 .module.css）；前端全套 1542 测试通过（1 个 Calendar 月末日期敏感测试预存失败，与本次改动无关）
+- **现有主题保留**：浅色 / 深色 / 跟随系统 三套原主题完全保留，动森主题作为独立的第 4 选项叠加
+
+---
+
 ## [2.27.1] - 2026-07-30
 
 ### Fixed（任务台右键「置顶」无效）

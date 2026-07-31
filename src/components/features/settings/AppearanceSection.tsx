@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import type { Theme } from "@/stores/ui";
 
 const ACCENT_PRESETS = [
   { name: "蓝紫", value: "#5B5BD6" },
@@ -23,8 +24,9 @@ const ACCENT_PRESETS = [
 ];
 
 interface Props {
-  theme: "light" | "dark" | "system";
-  onThemeChange: (t: "light" | "dark" | "system") => void;
+  /** v2.28.0 T-3102：theme 类型扩展为包含 animal-island */
+  theme: Theme;
+  onThemeChange: (t: Theme) => void;
   accentColor: string;
   onAccentChange: (v: string) => void;
   /** T-3014 / v2.11.7：主窗口「关闭」按钮行为 */
@@ -78,11 +80,15 @@ export function AppearanceSection({
       <CardContent className="space-y-4">
         <div>
           <Label className="text-xs">主题</Label>
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {(["light", "dark", "system"] as const).map((t) => (
+          {/* v2.28.0 T-3102：新增「动森风格」第 4 主题选项
+           * - grid-cols-2 两行两列，每个按钮宽度足够显示中文
+           * - 动森主题：暖色调 + 大圆角 + 自定义光标 + 动森图标 */}
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {(["light", "dark", "system", "animal-island"] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => onThemeChange(t)}
+                data-testid={`theme-option-${t}`}
                 className={cn(
                   "rounded-md border px-3 py-2 text-xs transition-colors",
                   theme === t
@@ -90,10 +96,19 @@ export function AppearanceSection({
                     : "border-border bg-card hover:bg-secondary"
                 )}
               >
-                {t === "light" ? "浅色" : t === "dark" ? "深色" : "跟随系统"}
+                {t === "light"
+                  ? "浅色"
+                  : t === "dark"
+                  ? "深色"
+                  : t === "system"
+                  ? "跟随系统"
+                  : "动森风格"}
               </button>
             ))}
           </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            动森风格：暖色调 + 圆润字体 + 自定义光标 + 动森图标
+          </p>
         </div>
         <Separator />
         <div>
