@@ -23,6 +23,21 @@ const ACCENT_PRESETS = [
   { name: "珊瑚红", value: "#F87171" },
 ];
 
+/** v2.28.4：8 套主题的中文显示名映射
+ * - light/dark/system：基础三套
+ * - animal-island：动森风格（暖色 + 圆角 + 自定义光标 + 动森图标）
+ * - morandi-sage/morandi-mist/warm-almond/soft-bean：v2.28.4 新增 4 套低饱和护眼亮色主题 */
+const THEME_LABELS: Record<Theme, string> = {
+  light: "浅色",
+  dark: "深色",
+  system: "跟随系统",
+  "animal-island": "动森风格",
+  "morandi-sage": "莫兰迪·灰绿",
+  "morandi-mist": "莫兰迪·雾蓝",
+  "warm-almond": "温暖杏仁黄",
+  "soft-bean": "柔和豆沙绿",
+};
+
 interface Props {
   /** v2.28.0 T-3102：theme 类型扩展为包含 animal-island */
   theme: Theme;
@@ -81,10 +96,21 @@ export function AppearanceSection({
         <div>
           <Label className="text-xs">主题</Label>
           {/* v2.28.0 T-3102：新增「动森风格」第 4 主题选项
-           * - grid-cols-2 两行两列，每个按钮宽度足够显示中文
-           * - 动森主题：暖色调 + 大圆角 + 自定义光标 + 动森图标 */}
+           * v2.28.4：新增 4 套莫兰迪/暖色主题（莫兰迪·灰绿 / 莫兰迪·雾蓝 / 温暖杏仁黄 / 柔和豆沙绿）
+           * - grid-cols-2 两列布局，8 个按钮排成 4 行，按钮宽度足够显示 5 字中文
+           * - 动森主题：暖色调 + 大圆角 + 自定义光标 + 动森图标
+           * - 莫兰迪/暖色主题：低饱和护眼配色，仅覆盖 CSS 变量，用 lucide 图标 */}
           <div className="mt-2 grid grid-cols-2 gap-2">
-            {(["light", "dark", "system", "animal-island"] as const).map((t) => (
+            {([
+              "light",
+              "dark",
+              "system",
+              "animal-island",
+              "morandi-sage",
+              "morandi-mist",
+              "warm-almond",
+              "soft-bean",
+            ] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => onThemeChange(t)}
@@ -96,18 +122,12 @@ export function AppearanceSection({
                     : "border-border bg-card hover:bg-secondary"
                 )}
               >
-                {t === "light"
-                  ? "浅色"
-                  : t === "dark"
-                  ? "深色"
-                  : t === "system"
-                  ? "跟随系统"
-                  : "动森风格"}
+                {THEME_LABELS[t]}
               </button>
             ))}
           </div>
           <p className="mt-1 text-[11px] text-muted-foreground">
-            动森风格：暖色调 + 圆润字体 + 自定义光标 + 动森图标
+            动森风格：暖色调 + 圆润字体 + 自定义光标 + 动森图标；莫兰迪/暖色：低饱和护眼配色
           </p>
         </div>
         <Separator />

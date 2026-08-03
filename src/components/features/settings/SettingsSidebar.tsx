@@ -65,8 +65,14 @@ export type SettingsCategory =
 
 // v2.28.0 T-3102：分类项 + 动森图标映射
 // v2.28.3：补全快捷键 / 通知 / CLI 工具的动森图标映射（全部 14 项均有映射）
-// - 动森只有 10 个图标，14 个分类必然有重复（如 icon-chat 用于 AI配置+AI助理+通知）
-//   语义上可接受：active 状态仍由背景色 + 文字色区分
+// v2.28.4：去重优化 — 动森只有 10 个图标，14 个分类无法全不重复
+//   策略：用满 10 个图标，仅保留 4 组"语义相近"的合并重复（每组 2 项），达到 14-10=4 下限
+//   - design      → 通用 + CLI 工具（工具/配置类）
+//   - chat        → AI 配置 + AI 助理（AI 类）
+//   - helicopter  → API 接入 + MCP 工具（集成/接口类）
+//   - critterpedia→ 通知 + 关于（信息查看类）
+//   其余 6 个图标（shopping/miles/variant/diy/map/camera）各独占一项，无重复
+//   active 状态仍由背景色 + 文字色区分，不影响识别
 const CATEGORIES: Array<{
   value: SettingsCategory;
   label: string;
@@ -78,12 +84,12 @@ const CATEGORIES: Array<{
   { value: "data-backup", label: "数据与备份", icon: Database, animalIcon: "icon-miles" },
   { value: "ai", label: "AI 配置", icon: Sparkles, animalIcon: "icon-chat" },
   { value: "task-status", label: "任务状态", icon: ListChecks, animalIcon: "icon-variant" },
-  { value: "focus", label: "专注计时", icon: Timer, animalIcon: "icon-miles" },
-  { value: "hotkey", label: "快捷键", icon: Keyboard, animalIcon: "icon-diy" },
-  { value: "notification", label: "通知", icon: Bell, animalIcon: "icon-chat" },
+  { value: "focus", label: "专注计时", icon: Timer, animalIcon: "icon-diy" },
+  { value: "hotkey", label: "快捷键", icon: Keyboard, animalIcon: "icon-map" },
+  { value: "notification", label: "通知", icon: Bell, animalIcon: "icon-critterpedia" },
   { value: "appearance", label: "外观", icon: Palette, animalIcon: "icon-camera" },
   { value: "api", label: "API 接入", icon: Plug, animalIcon: "icon-helicopter" },
-  { value: "cli", label: "CLI 工具", icon: Terminal, animalIcon: "icon-diy" },
+  { value: "cli", label: "CLI 工具", icon: Terminal, animalIcon: "icon-design" },
   { value: "ai-assistant", label: "AI 助理", icon: Bot, animalIcon: "icon-chat" },
   // T-3033 / v2.13.0：MCP 端点（用 Cable 图标，区别于 Plug 表示"对接 / 协议层"）
   { value: "mcp", label: "MCP 工具", icon: Cable, animalIcon: "icon-helicopter" },

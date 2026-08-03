@@ -38,7 +38,8 @@ import { ThemedNavIcon } from "@/components/ui/ThemedNavIcon";
 
 // v2.28.0 T-3102：视图项 + 动森图标映射
 // v2.28.3：补全"本周"和"垃圾桶"的动森图标映射
-// - animalIcon：动森主题下显示的彩色图标；垃圾桶用 icon-diy（工具/清理语义）
+// v2.28.4：去重 — 任务台侧栏 7 项使用 7 个不同图标（variant/critterpedia/shopping/diy/miles/camera/design）
+//   - 本周→icon-diy，垃圾桶→icon-design（原和本周重复 icon-diy，现拆分）
 const items: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: IconName; countKey: "all" | "today" | "inbox" | "week" | "doing" }[] = [
   { key: "all", label: "全部任务", icon: ListTodo, animalIcon: "icon-variant", countKey: "all" },
   { key: "today", label: "今天", icon: CalendarIcon, animalIcon: "icon-critterpedia", countKey: "today" },
@@ -51,7 +52,7 @@ const items: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: I
  * v2.18.1：去掉计数徽章（学习滴答清单：已完成/垃圾桶不显示数字） */
 const bottomItems: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: IconName }[] = [
   { key: "completed", label: "已完成", icon: CheckCheck, animalIcon: "icon-camera" },
-  { key: "trash", label: "垃圾桶", icon: Trash2, animalIcon: "icon-diy" },
+  { key: "trash", label: "垃圾桶", icon: Trash2, animalIcon: "icon-design" },
 ];
 
 export function TasksSecondaryPanel() {

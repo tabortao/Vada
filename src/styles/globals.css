@@ -803,6 +803,153 @@
 }
 
 /* =============================================================================
+ * v2.28.4 新增 4 套亮色系主题（莫兰迪 / 暖色系列）
+ *
+ * 设计理念：低饱和、柔和、护眼的亮色系配色，覆盖核心 CSS 变量
+ * - 不覆盖 destructive/success/warning/status：复用 :root 默认值
+ * - 不覆盖光标 / 字体 / 圆角：复用 :root 默认（--radius 0.5rem，系统字体）
+ * - 与动森主题独立：ThemedNavIcon 仅在 animal-island 渲染动森图标，
+ *   这 4 套主题下仍用 lucide 单色图标
+ * - 启用方式：html 元素添加 .theme-xxx 类（由 applyThemeClass + THEME_CLASS_MAP 控制）
+ * ============================================================================= */
+
+/* 莫兰迪·灰绿（morandi-sage）：低饱和灰绿，宁静
+ * 配色：浅灰绿底 + 深灰绿字 + 灰绿主色 + 莫兰迪粉强调 */
+.theme-morandi-sage {
+  --background: 120 10% 94%;
+  --foreground: 140 8% 26%;
+
+  --card: 120 8% 96%;
+  --card-foreground: 140 8% 26%;
+
+  --popover: 120 8% 96%;
+  --popover-foreground: 140 8% 26%;
+
+  --primary: 150 16% 48%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 120 8% 90%;
+  --secondary-foreground: 140 8% 26%;
+
+  --muted: 120 8% 90%;
+  --muted-foreground: 140 6% 45%;
+
+  --accent: 350 12% 75%;
+  --accent-foreground: 140 8% 26%;
+
+  --border: 120 6% 84%;
+  --input: 120 6% 84%;
+  --ring: 150 16% 48%;
+
+  --sidebar: 120 8% 96%;
+  --sidebar-foreground: 140 8% 26%;
+  --sidebar-accent: 120 8% 92%;
+  --sidebar-border: 120 6% 84%;
+}
+
+/* 莫兰迪·雾蓝（morandi-mist）：低饱和雾蓝，清爽
+ * 配色：浅雾蓝底 + 深雾蓝字 + 雾蓝主色 + 莫兰迪赭强调 */
+.theme-morandi-mist {
+  --background: 210 12% 94%;
+  --foreground: 215 14% 26%;
+
+  --card: 210 10% 96%;
+  --card-foreground: 215 14% 26%;
+
+  --popover: 210 10% 96%;
+  --popover-foreground: 215 14% 26%;
+
+  --primary: 205 22% 52%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 210 10% 90%;
+  --secondary-foreground: 215 14% 26%;
+
+  --muted: 210 10% 90%;
+  --muted-foreground: 215 10% 45%;
+
+  --accent: 35 18% 70%;
+  --accent-foreground: 30 15% 26%;
+
+  --border: 210 8% 84%;
+  --input: 210 8% 84%;
+  --ring: 205 22% 52%;
+
+  --sidebar: 210 10% 96%;
+  --sidebar-foreground: 215 14% 26%;
+  --sidebar-accent: 210 10% 92%;
+  --sidebar-border: 210 8% 84%;
+}
+
+/* 温暖杏仁黄（warm-almond）：暖杏仁黄，温暖
+ * 配色：杏仁白底 + 暖棕字 + 杏仁橙主色 + 暖红强调 */
+.theme-warm-almond {
+  --background: 40 28% 94%;
+  --foreground: 32 20% 30%;
+
+  --card: 40 24% 96%;
+  --card-foreground: 32 20% 30%;
+
+  --popover: 40 24% 96%;
+  --popover-foreground: 32 20% 30%;
+
+  --primary: 28 60% 52%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 40 20% 90%;
+  --secondary-foreground: 32 20% 30%;
+
+  --muted: 40 20% 90%;
+  --muted-foreground: 35 12% 45%;
+
+  --accent: 8 30% 65%;
+  --accent-foreground: 30 20% 30%;
+
+  --border: 38 16% 84%;
+  --input: 38 16% 84%;
+  --ring: 28 60% 52%;
+
+  --sidebar: 40 24% 96%;
+  --sidebar-foreground: 32 20% 30%;
+  --sidebar-accent: 40 20% 92%;
+  --sidebar-border: 38 16% 84%;
+}
+
+/* 柔和豆沙绿（soft-bean）：柔和豆沙绿，温柔
+ * 配色：豆沙白底 + 豆沙深字 + 豆沙绿主色 + 豆沙粉强调 */
+.theme-soft-bean {
+  --background: 95 14% 93%;
+  --foreground: 110 12% 28%;
+
+  --card: 95 12% 95%;
+  --card-foreground: 110 12% 28%;
+
+  --popover: 95 12% 95%;
+  --popover-foreground: 110 12% 28%;
+
+  --primary: 105 22% 50%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 95 12% 89%;
+  --secondary-foreground: 110 12% 28%;
+
+  --muted: 95 12% 89%;
+  --muted-foreground: 105 8% 45%;
+
+  --accent: 345 16% 72%;
+  --accent-foreground: 110 12% 28%;
+
+  --border: 95 10% 84%;
+  --input: 95 10% 84%;
+  --ring: 105 22% 50%;
+
+  --sidebar: 95 12% 95%;
+  --sidebar-foreground: 110 12% 28%;
+  --sidebar-accent: 95 12% 91%;
+  --sidebar-border: 95 10% 84%;
+}
+
+/* =============================================================================
  * v2.28.0 T-3102 修复：动森图标样式（绕过 sideEffects:false 的 tree-shake）
  *
  * 问题：animal-island-ui 的 package.json 设置了 "sideEffects": false，

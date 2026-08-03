@@ -6,6 +6,35 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.28.4] - 2026-08-03
+
+### Added（外观新增 4 套莫兰迪/暖色主题）
+
+- **功能**：设置 → 外观 → 主题，新增 4 套低饱和护眼亮色主题
+  - **莫兰迪·灰绿**（morandi-sage）：低饱和灰绿，宁静
+  - **莫兰迪·雾蓝**（morandi-mist）：低饱和雾蓝，清爽
+  - **温暖杏仁黄**（warm-almond）：暖杏仁黄，温暖
+  - **柔和豆沙绿**（soft-bean）：柔和豆沙绿，温柔
+- **设计**：每套主题仅覆盖核心 CSS 变量（background/foreground/card/primary/secondary/muted/accent/border/sidebar），不覆盖 destructive/success/warning/status（复用 :root 默认），无自定义光标/字体/圆角，使用 lucide 图标（与动森主题独立）
+- **实现**：
+  - [src/stores/ui.ts](src/stores/ui.ts)：`Theme` 类型扩展 4 个值；抽出 `THEME_CLASS_MAP` 主题→class 映射表；`applyThemeClass` 通用化为遍历移除所有自定义主题类 + 添加当前主题类
+  - [src/styles/globals.css](src/styles/globals.css)：新增 4 个 `.theme-xxx` CSS 块（莫兰迪灰绿/雾蓝 + 杏仁黄 + 豆沙绿）
+  - [src/components/features/settings/AppearanceSection.tsx](src/components/features/settings/AppearanceSection.tsx)：主题选择从 4 个扩展到 8 个（grid-cols-2 两列四行），抽出 `THEME_LABELS` 中文显示名映射
+- **测试**：[ui.test.ts](src/stores/__tests__/ui.test.ts) 新增 7 个测试（4 套新主题类切换 + 跨主题切换清理）；[AppearanceSection.test.tsx](src/components/features/settings/__tests__/AppearanceSection.test.tsx) 新增 2 个测试（8 主题渲染 + 点击新主题）；共 33 个相关测试全通过
+
+### Fixed（动森主题图标去重）
+
+- **现象**：动森主题下多个侧栏图标重复（用户反馈"图标不要重复"）
+- **根因**：动森图标库仅 10 个图标，但主导航(8)+用户菜单(2)+任务台侧栏(7)+设置侧栏(14)=31 个位置，v2.28.3 补全图标时多处复用 icon-diy/icon-chat 等导致同一侧栏内出现重复
+- **策略**：物理限制无法全局不重复，改为"每个独立侧栏/菜单内部不重复"，跨侧栏重复不可避免（图标库容量所限）
+- **修复**：
+  - [PrimaryNav](src/components/layout/PrimaryNav.tsx) 用户菜单：设置→icon-diy、退出登录→icon-shopping（用主导航未占用的图标，实现"主导航+用户菜单"10 项不重复）
+  - [TasksSecondaryPanel](src/components/features/tasks/TasksSecondaryPanel.tsx) 任务台侧栏：垃圾桶从 icon-diy 改为 icon-design（原与"本周"重复，现 7 项 7 图标全不同）
+  - [SettingsSidebar](src/components/features/settings/SettingsSidebar.tsx) 设置侧栏 14 项重新分配：用满 10 个图标，仅保留 4 组"语义相近"的合并重复（design→通用+CLI、chat→AI配置+AI助理、helicopter→API接入+MCP、critterpedia→通知+关于），达到 14-10=4 重复下限
+- **影响范围**：仅动森主题（animal-island）下的图标映射，不影响其他主题
+
+---
+
 ## [2.28.3] - 2026-08-03
 
 ### Fixed（动森主题体验优化 — 光标 / 图标映射 / 护眼配色）
