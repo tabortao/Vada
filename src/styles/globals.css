@@ -700,25 +700,26 @@
  * 此类会覆盖 :root 与 .dark 的所有 CSS 变量，并注入光标与字体
  * ============================================================================= */
 .theme-animal-island {
-  /* 基础色（暖白底 + 暖棕字） */
-  --background: 60 36% 96%;
+  /* 基础色（暖白底 + 暖棕字）
+   * v2.28.3：降低亮度（96%→90%），更护眼，减少长时间使用疲劳 */
+  --background: 60 30% 90%;
   --foreground: 34 27% 35%;
 
-  --card: 50 60% 92%;
+  --card: 50 50% 86%;
   --card-foreground: 34 27% 35%;
 
-  --popover: 50 60% 92%;
+  --popover: 50 50% 86%;
   --popover-foreground: 34 27% 35%;
 
   /* 主色：青绿（动森标志色） */
   --primary: 175 78% 44%;
   --primary-foreground: 0 0% 100%;
 
-  --secondary: 40 44% 89%;
+  --secondary: 40 40% 84%;
   --secondary-foreground: 34 27% 35%;
 
-  --muted: 40 44% 89%;
-  --muted-foreground: 37 15% 56%;
+  --muted: 40 40% 84%;
+  --muted-foreground: 37 15% 52%;
 
   /* 选中态：浅蓝（动森常用的高亮色） */
   --accent: 220 47% 81%;
@@ -762,14 +763,16 @@
 }
 
 /* 动森主题：全局光标 + 圆润字体
- * - 默认光标：cursor-sm.png（小箭头）
- * - 指针光标：pointer.png（手型，用于按钮/链接）
- * - 文本光标：text.png（I 型，用于输入框）
+ * v2.28.3：光标从 24x24 放大到 36x36（cursor-md / pointer-md / text-md），
+ *          热点坐标从 (2,0) 调整为 (3,0)，解决"光标太小点不中复选框"问题
+ * - 默认光标：cursor-md.png（中号箭头，36x36）
+ * - 指针光标：pointer-md.png（手型，用于按钮/链接，36x36）
+ * - 文本光标：text-md.png（I 型，用于输入框，36x36）
  * - 字体：Nunito（圆润无衬线英文）+ Noto Sans SC（中文）+ Zen Maru Gothic（日文圆润）
  *   项目未安装 @fontsource 包，回退到系统中文字体，不阻塞渲染 */
 .theme-animal-island,
 .theme-animal-island body {
-  cursor: url("/cursors/cursor-sm.png") 2 0, auto;
+  cursor: url("/cursors/cursor-md.png") 3 0, auto;
   font-family: "Nunito", "Noto Sans SC", "Zen Maru Gothic", ui-sans-serif,
     system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", sans-serif;
@@ -780,14 +783,14 @@
 .theme-animal-island [role="button"],
 .theme-animal-island .cursor-pointer,
 .theme-animal-island [data-radix-collection-item] {
-  cursor: url("/cursors/pointer.png") 2 0, pointer;
+  cursor: url("/cursors/pointer-md.png") 3 0, pointer;
 }
 
 .theme-animal-island input,
 .theme-animal-island textarea,
 .theme-animal-island [contenteditable="true"],
 .theme-animal-island .cursor-text {
-  cursor: url("/cursors/text.png") 2 0, text;
+  cursor: url("/cursors/text-md.png") 3 0, text;
 }
 
 /* 动森主题：滚动条配色调整为木色系 */

@@ -37,12 +37,13 @@ import type { TagNode } from "@/lib/tags";
 import { ThemedNavIcon } from "@/components/ui/ThemedNavIcon";
 
 // v2.28.0 T-3102：视图项 + 动森图标映射
-// - animalIcon：动森主题下显示的彩色图标；未映射的项（本周 / 垃圾桶）保持 lucide
+// v2.28.3：补全"本周"和"垃圾桶"的动森图标映射
+// - animalIcon：动森主题下显示的彩色图标；垃圾桶用 icon-diy（工具/清理语义）
 const items: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: IconName; countKey: "all" | "today" | "inbox" | "week" | "doing" }[] = [
   { key: "all", label: "全部任务", icon: ListTodo, animalIcon: "icon-variant", countKey: "all" },
   { key: "today", label: "今天", icon: CalendarIcon, animalIcon: "icon-critterpedia", countKey: "today" },
   { key: "inbox", label: "收件箱", icon: Inbox, animalIcon: "icon-shopping", countKey: "inbox" },
-  { key: "week", label: "本周", icon: CalendarDays, countKey: "week" },
+  { key: "week", label: "本周", icon: CalendarDays, animalIcon: "icon-diy", countKey: "week" },
   { key: "doing", label: "进行中", icon: PlayCircle, animalIcon: "icon-miles", countKey: "doing" },
 ];
 
@@ -50,7 +51,7 @@ const items: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: I
  * v2.18.1：去掉计数徽章（学习滴答清单：已完成/垃圾桶不显示数字） */
 const bottomItems: { key: TaskViewKey; label: string; icon: LucideIcon; animalIcon?: IconName }[] = [
   { key: "completed", label: "已完成", icon: CheckCheck, animalIcon: "icon-camera" },
-  { key: "trash", label: "垃圾桶", icon: Trash2 },
+  { key: "trash", label: "垃圾桶", icon: Trash2, animalIcon: "icon-diy" },
 ];
 
 export function TasksSecondaryPanel() {

@@ -6,6 +6,31 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.28.3] - 2026-08-03
+
+### Fixed（动森主题体验优化 — 光标 / 图标映射 / 护眼配色）
+
+- **现象**（用户反馈 3 项）：
+  1. 动森主题下鼠标光标太小，难以点中任务复选框
+  2. 任务台侧边栏「本周」、用户菜单「设置 / 退出登录」、设置侧边栏「快捷键 / 通知 / CLI 工具」仍显示 lucide 单色图标，未切换为动森彩色图标
+  3. 动森主题主区域暖白色偏浅，长时间使用不够护眼
+- **修复 1：光标放大**（[src/styles/globals.css](src/styles/globals.css) + `public/cursors/`）：
+  - 将光标图片从 24×24 放大到 36×36，新增 `cursor-md.png` / `pointer-md.png` / `text-md.png`（保留原 `-sm` 版本不删，避免破坏历史引用）
+  - `.theme-animal-island` 光标 URL 切换到 `-md` 版本，热点坐标从 `(2, 0)` 调整为 `(3, 0)`，保持指针尖端对齐
+  - 解决"光标太小点不中复选框"问题，点击精度显著提升
+- **修复 2：图标映射补全**（三处侧栏 + 用户菜单）：
+  - [TasksSecondaryPanel](src/components/features/tasks/TasksSecondaryPanel.tsx)：任务台侧栏「本周」→ `icon-diy`、「垃圾桶」→ `icon-diy`
+  - [SettingsSidebar](src/components/features/settings/SettingsSidebar.tsx)：设置侧栏「快捷键」→ `icon-diy`、「通知」→ `icon-chat`、「CLI 工具」→ `icon-diy`
+  - [PrimaryNav](src/components/layout/PrimaryNav.tsx)：用户菜单「设置」→ `icon-design`、「退出登录」→ `icon-helicopter`，均改用 `ThemedNavIcon` 包装（替换原 lucide 直渲染）
+- **修复 3：背景色护眼调整**（[src/styles/globals.css](src/styles/globals.css)）：
+  - `--background` 亮度从 `96%` 降到 `90%`（HSL: `60 36% 96%` → `60 30% 90%`）
+  - `--card` / `--popover` 从 `88%` 降到 `86%`，`--secondary` / `--muted` 从 `88%` 降到 `84%`
+  - 降低长时间使用的视觉疲劳，保持暖白基调不变
+- **影响范围**：仅动森主题（`.theme-animal-island`），不影响浅色 / 深色 / 跟随系统三套主题
+- **验证**：`pnpm tsc -b` + `pnpm test:run`（ThemedNavIcon 9 测试全通过）+ `pnpm build` + `cargo check` 全部通过；随后 `pnpm tauri build` 生成 `Vada_2.28.3_x64-setup.exe`
+
+---
+
 ## [2.28.2] - 2026-07-31
 
 ### Fixed（动森主题图标不可见 — 彻底修复）

@@ -136,7 +136,8 @@ export function PrimaryNav() {
             data-testid="nav-menu-settings"
             onSelect={() => navigate("/settings")}
           >
-            <Settings className="mr-2 h-3.5 w-3.5" />
+            {/* v2.28.3：设置图标改用 ThemedNavIcon，动森主题下显示 icon-design */}
+            <ThemedNavIcon LucideIcon={Settings} animalIconName="icon-design" size={14} className="mr-2" />
             设置
           </DropdownMenuItem>
           <DropdownMenuSeparator />
@@ -145,7 +146,8 @@ export function PrimaryNav() {
             className="text-destructive focus:text-destructive"
             onSelect={handleSignOut}
           >
-            <LogOut className="mr-2 h-3.5 w-3.5" />
+            {/* v2.28.3：退出登录图标改用 ThemedNavIcon，动森主题下显示 icon-helicopter */}
+            <ThemedNavIcon LucideIcon={LogOut} animalIconName="icon-helicopter" size={14} className="mr-2" />
             退出登录
           </DropdownMenuItem>
         </DropdownMenuContent>
