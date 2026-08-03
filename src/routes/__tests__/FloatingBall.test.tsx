@@ -192,6 +192,127 @@ describe("FloatingBall", () => {
     });
   });
 
+  // v2.28.4：暂停时冻结当前显示值到 state.seconds，恢复后从该值继续
+  // 回归测试——第一轮修复 setTick(0) 导致 displaySec 回跳到初始值：
+  //   pomodoro 从 25:00 重新倒 / free 从 00:00 重新计
+  it("v2.28.4：暂停冻结当前显示值，恢复后继续（pomodoro 不回跳 25:00）", async () => {
+    render(<FloatingBall />);
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+    // 推送 pomodoro 运行态：seconds=1500（25:00）
+    await act(async () => {
+      listenHandler!({
+        payload: {
+          session_id: "s1",
+          mode: "pomodoro",
+          task_title: "Task",
+          seconds: 1500,
+          total_seconds: 1500,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("25:00");
+
+    // 等 1.1 秒让 tick 增到 1 → 显示 24:59（1500-1=1499）
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1100));
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("24:59");
+
+    // 暂停
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
+    fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("focus_pause", { id: "s1" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 暂停后应冻结在 24:59，而非回跳到 25:00（第一轮 bug 的现象）
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("24:59");
+
+    // 再等 1 秒确认 tick 已停止（仍为 24:59）
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1100));
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("24:59");
+
+    // 恢复
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
+    fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("focus_resume", { id: "s1" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 恢复后从 24:59 继续倒计时，而非从 25:00 重新开始
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("24:59");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1100));
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("24:58");
+  });
+
+  it("v2.28.4：暂停冻结当前显示值，恢复后继续（free 不回跳 00:00）", async () => {
+    render(<FloatingBall />);
+    await waitFor(() => expect(listenHandler).not.toBeNull());
+    // 推送 free 运行态：seconds=0（00:00）
+    await act(async () => {
+      listenHandler!({
+        payload: {
+          session_id: "s1",
+          mode: "free",
+          task_title: "Task",
+          seconds: 0,
+          total_seconds: 0,
+          running: true,
+          paused: false,
+        },
+      });
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("00:00");
+
+    // 等 1.1 秒让 tick 增到 1 → 显示 00:01（0+1=1）
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1100));
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("00:01");
+
+    // 暂停
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
+    fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("focus_pause", { id: "s1" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 暂停后应冻结在 00:01，而非回跳到 00:00（第一轮 bug 的现象）
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("00:01");
+
+    // 恢复
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
+    fireEvent.click(screen.getByTestId("floating-ball-menu-toggle-pause"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("focus_resume", { id: "s1" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 恢复后从 00:01 继续正计时，而非从 00:00 重新开始
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("00:01");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1100));
+    });
+    expect(screen.getByTestId("floating-ball-time")).toHaveTextContent("00:02");
+  });
+
   it("切换 session_id 时重置 tick，避免新 session 接着旧时间显示（v2.2.7）", async () => {
     render(<FloatingBall />);
     await waitFor(() => expect(listenHandler).not.toBeNull());

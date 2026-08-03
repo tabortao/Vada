@@ -58,7 +58,31 @@
   - 恢复 → `setState({ paused: false, running: true })` + `setTick(0)`，避免用旧 tick 值导致 pomodoro 倒计时 `displaySec` 错算
   - `session_id` 守卫避免竞态期间切换 session 造成串扰
 - **影响范围**：仅悬浮球子窗口的暂停/恢复交互；后端 `focus_pause` / `focus_resume` 逻辑不变
-- **验证**：[FloatingBall.test.tsx](src/routes/__tests__/FloatingBall.test.tsx) 13 个测试全通过
+- **验证**：[FloatingBall.test.tsx](src/routes/__tests__/FloatingBall.test.tsx) 暂停/恢复 IPC 调用测试通过
+
+### Fixed（悬浮球暂停后恢复计时重置 — 第二轮修复）
+
+- **现象**：第一轮修复后，暂停→恢复时番茄倒计时重新从 25:00 开始、自由计时从 00:00 重新计（用户反馈"需要记住暂停时的时间，继续进行计时"）
+- **根因**：第一轮修复在暂停/恢复时 `setTick(0)`，但 `state.seconds` 一直是初始值（pomodoro=1500 即 25:00，free=0 即 00:00）。悬浮球运行期间无人推送 `state.seconds` 更新（主窗口 TaskDetailPanel 关闭时，悬浮球自靠本地 tick 计数：`displaySec = seconds ∓ tick`）。`tick` 归零后 `displaySec` 回跳到 `state.seconds` 初始值
+- **修复**（[src/routes/FloatingBall.tsx](src/routes/FloatingBall.tsx) `handleTogglePause`）：暂停前先把当前显示值 `curDisplay` 冻结到 `state.seconds`，再 `setTick(0)`：
+  - `curDisplay` 计算公式与 render 一致：`!running ? baseSec : isPomodoro ? max(0, baseSec - tick) : baseSec + tick`
+  - 暂停 → `seconds = curDisplay`（冻结当前显示值），`running=false`，`tick=0` → 显示冻结在 `curDisplay`
+  - 恢复 → `seconds = curDisplay`（保持冻结值），`running=true`，`tick=0` → 从 `curDisplay` 继续计
+- **验证**：新增 2 个回归测试（pomodoro 不回跳 25:00 + free 不回跳 00:00），FloatingBall 共 15 个测试全通过
+
+### Changed（悬浮球颜色主题适配）
+
+- **现象**：悬浮球使用硬编码 `bg-sky-500/50` + `text-white`，在所有主题下都是天蓝色，与主题不协调（用户反馈"悬浮球的颜色需要与主题适配"）
+- **修复**（[src/routes/FloatingBall.tsx](src/routes/FloatingBall.tsx)）：全部改用主题 CSS 变量
+  - 球体背景 `bg-sky-500/50` → `bg-primary/60`
+  - 边框 `border-sky-300/40` → `border-primary/40`
+  - 内圈遮罩 `bg-sky-500/40` → `bg-primary/50`
+  - 时间文字 `text-white` → `text-primary-foreground`
+  - 暂停遮罩 `bg-sky-700/40` → `bg-primary/70`
+  - 暂停图标 `text-white` → `text-primary-foreground`
+  - 加载态「等待中」同步改为 `bg-primary/60` + `text-primary-foreground`
+  - 进度环 `rgba(255,255,255,0.55)` 保持白色（在任何 primary 上都有良好对比度）
+- **原理**：悬浮球子窗口加载同一 `main.tsx` 入口，启动时执行 `applyThemeClass(useUIStore.getState().theme)`，主题 CSS 变量在子窗口可用
 
 ### Added（任务台置顶任务图标）
 
