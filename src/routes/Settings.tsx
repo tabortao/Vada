@@ -137,7 +137,7 @@ export function Settings() {
         {/* 右侧主内容区 */}
         <ScrollArea className="flex-1">
           <div
-            className="mx-auto max-w-3xl space-y-4 p-6"
+            className="mx-auto max-w-6xl space-y-4 p-6"
             data-testid="settings-content"
           >
             {category === "general" && (

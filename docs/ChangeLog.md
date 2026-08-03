@@ -33,6 +33,22 @@
   - [SettingsSidebar](src/components/features/settings/SettingsSidebar.tsx) 设置侧栏 14 项重新分配：用满 10 个图标，仅保留 4 组"语义相近"的合并重复（design→通用+CLI、chat→AI配置+AI助理、helicopter→API接入+MCP、critterpedia→通知+关于），达到 14-10=4 重复下限
 - **影响范围**：仅动森主题（animal-island）下的图标映射，不影响其他主题
 
+### Fixed（设置页面主区域两侧空白过多）
+
+- **现象**：设置页面主内容区用 `max-w-3xl`（768px）限制宽度并居中，大屏下两侧出现大量空白（用户反馈"两侧空白太多"）
+- **修复**：[src/routes/Settings.tsx](src/routes/Settings.tsx) 主内容容器 `max-w-3xl` → `max-w-6xl`（1152px），内容区加宽 384px，两侧空白显著减少
+- **影响范围**：仅设置页面主区域，不影响侧边栏（200px）与 TopBar
+
+### Changed（4 套主题背景色按用户指定 RGB 修订）
+
+- **背景**：v2.28.4 首版 4 套主题背景色为 AI 推测值，用户给出精确 RGB 后修订
+- **修订**（[src/styles/globals.css](src/styles/globals.css)）：
+  - 莫兰迪·灰绿：背景 → rgb(238,240,233) = HSL `77 19% 93%`
+  - 莫兰迪·雾蓝：背景 → rgb(228,230,229) = HSL `150 4% 90%`
+  - 温暖杏仁黄：背景 → rgb(244,240,230) = HSL `43 39% 93%`
+  - 柔和豆沙绿：背景 → rgb(237,239,230) = HSL `73 22% 92%`
+- **联动调整**：每套主题的 card/popover/secondary/muted/border/input/sidebar 系列按新背景亮度重新推导（card 亮 2%、secondary/muted 暗 4%），保持视觉层次；primary/accent/ring/foreground 保持不变（用户未要求改主色）
+
 ---
 
 ## [2.28.3] - 2026-08-03
