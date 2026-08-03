@@ -202,7 +202,16 @@ export function FloatingBall() {
     setMenu((m) => (m.open ? { open: false, mounted: m.mounted } : m));
   }
 
-  /** 切换暂停状态（右键菜单触发） */
+  /** 切换暂停状态（右键菜单触发）
+   *
+   * v2.28.4 修复：用户反馈"点击暂停计时，不起作用，还在计时"。
+   * 根因——focus_pause / focus_resume IPC 命令仅更新后端数据库，对悬浮球的状态
+   * 推送依赖主窗口的 `floating-ball:state` 事件，存在网络/事件循环延迟；在推送
+   * 到达前 state.running 仍为 true，tick 每秒继续累加，视觉上计时未停。
+   * 修复——IPC 调用成功后立即本地更新 state（paused/running）并重置 tick：
+   * - running=false → 上方 tick useEffect 清理 interval，停止累加
+   * - setTick(0) → 避免 resume 后用旧 tick 值导致 displaySec 错算（pomodoro 倒计时）
+   * - session_id 守卫避免竞态期间切换 session 造成串扰 */
   async function handleTogglePause() {
     closeMenu();
     const cur = stateRef.current;
@@ -210,8 +219,20 @@ export function FloatingBall() {
     try {
       if (cur.paused) {
         await call("focus_resume", { id: cur.session_id });
+        setState((prev) =>
+          prev && prev.session_id === cur.session_id
+            ? { ...prev, paused: false, running: true }
+            : prev,
+        );
+        setTick(0);
       } else {
         await call("focus_pause", { id: cur.session_id });
+        setState((prev) =>
+          prev && prev.session_id === cur.session_id
+            ? { ...prev, paused: true, running: false }
+            : prev,
+        );
+        setTick(0);
       }
     } catch {
       // ignore

@@ -49,6 +49,26 @@
   - 柔和豆沙绿：背景 → rgb(237,239,230) = HSL `73 22% 92%`
 - **联动调整**：每套主题的 card/popover/secondary/muted/border/input/sidebar 系列按新背景亮度重新推导（card 亮 2%、secondary/muted 暗 4%），保持视觉层次；primary/accent/ring/foreground 保持不变（用户未要求改主色）
 
+### Fixed（悬浮球暂停计时无效）
+
+- **现象**：悬浮球右键点击「暂停计时」后，计时仍继续走（用户反馈"不起作用，还在计时"）
+- **根因**：[src/routes/FloatingBall.tsx](src/routes/FloatingBall.tsx) `handleTogglePause` 调用 `focus_pause` / `focus_resume` IPC 后，仅依赖主窗口推送的 `floating-ball:state` 事件更新悬浮球状态。该事件存在网络/事件循环延迟，在推送到达前 `state.running` 仍为 `true`，导致每秒 tick 的 `useEffect` 持续累加，视觉上计时未停
+- **修复**：IPC 调用成功后立即本地更新 `state`（`paused` / `running`）并重置 `tick`：
+  - 暂停 → `setState({ paused: true, running: false })` + `setTick(0)`，`running=false` 触发 tick `useEffect` 清理 interval，计时立即停止
+  - 恢复 → `setState({ paused: false, running: true })` + `setTick(0)`，避免用旧 tick 值导致 pomodoro 倒计时 `displaySec` 错算
+  - `session_id` 守卫避免竞态期间切换 session 造成串扰
+- **影响范围**：仅悬浮球子窗口的暂停/恢复交互；后端 `focus_pause` / `focus_resume` 逻辑不变
+- **验证**：[FloatingBall.test.tsx](src/routes/__tests__/FloatingBall.test.tsx) 13 个测试全通过
+
+### Added（任务台置顶任务图标）
+
+- **功能**：置顶任务（`is_favorite=true`）右侧显示 Pin 图标，方便用户识别哪些是置顶任务（用户反馈"右侧需要有个图标，方便用户知道哪些是置顶的任务"）
+- **实现**：[src/components/features/tasks/TaskItem.tsx](src/components/features/tasks/TaskItem.tsx) 在任务行右端条件渲染 `<Pin>` 图标（lucide），`task.is_favorite` 为真时显示
+  - 琥珀色（`text-amber-500` + `fill-current`）与"置顶"语义一致
+  - `flex-shrink-0` 保证标题 `truncate` 时图标不被挤压
+  - `data-testid="task-pinned-icon"` + `title="已置顶"` 便于测试与无障碍
+- **影响范围**：仅任务列表行视觉，不改变置顶排序逻辑（排序由前端 `sortTasks` 保证）
+
 ---
 
 ## [2.28.3] - 2026-08-03

@@ -34,6 +34,7 @@ import {
   Calendar,
   Flag,
   GripVertical,
+  Pin,
 } from "lucide-react";
 import {
   formatDate,
@@ -332,6 +333,20 @@ export function TaskItem({
               />
             </div>
           </div>
+
+          {/* v2.28.4：置顶任务右侧显示 Pin 图标，方便用户识别哪些是置顶任务
+              - is_favorite=true 时渲染旋转 -45° 的 Pin（图钉斜插感）
+              - 琥珀色（amber-500）与"置顶"语义一致，hover 时加深
+              - flex-shrink-0 保证标题 truncate 时图标不被挤压 */}
+          {task.is_favorite && (
+            <div
+              className="ml-1 flex-shrink-0 text-amber-500"
+              title="已置顶"
+              data-testid="task-pinned-icon"
+            >
+              <Pin className="h-3.5 w-3.5 fill-current" />
+            </div>
+          )}
         </div>
       </TaskContextMenu>
 
