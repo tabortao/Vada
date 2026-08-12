@@ -576,4 +576,36 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.task_list_group_by, "none");
     }
+
+    // =================================================================
+    // v2.28.5：task_list_sort_key / task_list_sort_dir 字段 serde 默认值
+    // =================================================================
+
+    #[test]
+    fn task_list_sort_key_serde_default_is_manual() {
+        // 旧 settings JSON 缺 task_list_sort_key 字段 → 自动 fallback 到 "manual"
+        let legacy = "{\"data_dir\":\"D:/VadaData\",\"ai_providers\":[],\"active_ai\":null,\"ai_privacy_mode\":false,\"report_schedule\":{\"weekly_cron\":\"\",\"monthly_cron\":\"\"},\"report_templates\":{\"weekly\":\"\",\"monthly\":\"\",\"yearly\":\"\"},\"theme\":\"dark\",\"accent_color\":\"#5B5BD6\",\"notification_enabled\":true,\"auto_backup\":{\"enabled\":false,\"cron\":\"\",\"keep_count\":7},\"pomodoro_default_minutes\":25}";
+        let s: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(s.task_list_sort_key, "manual");
+    }
+
+    #[test]
+    fn task_list_sort_key_default_impl_is_manual() {
+        let s = Settings::default();
+        assert_eq!(s.task_list_sort_key, "manual");
+    }
+
+    #[test]
+    fn task_list_sort_dir_serde_default_is_desc() {
+        // 旧 settings JSON 缺 task_list_sort_dir 字段 → 自动 fallback 到 "desc"
+        let legacy = "{\"data_dir\":\"D:/VadaData\",\"ai_providers\":[],\"active_ai\":null,\"ai_privacy_mode\":false,\"report_schedule\":{\"weekly_cron\":\"\",\"monthly_cron\":\"\"},\"report_templates\":{\"weekly\":\"\",\"monthly\":\"\",\"yearly\":\"\"},\"theme\":\"dark\",\"accent_color\":\"#5B5BD6\",\"notification_enabled\":true,\"auto_backup\":{\"enabled\":false,\"cron\":\"\",\"keep_count\":7},\"pomodoro_default_minutes\":25}";
+        let s: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(s.task_list_sort_dir, "desc");
+    }
+
+    #[test]
+    fn task_list_sort_dir_default_impl_is_desc() {
+        let s = Settings::default();
+        assert_eq!(s.task_list_sort_dir, "desc");
+    }
 }

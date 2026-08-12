@@ -75,6 +75,27 @@ export interface Settings {
    * 由用户在任务台 GroupSelector 切换后持久化；旧 DB 缺字段时后端 serde 默认 "none"。
    */
   task_list_group_by: string;
+  /** v2.28.5：任务台列表视图排序键
+   *
+   * 取值与前端 `SortKey` 对齐："manual" | "due_date" | "priority" | "created_at"
+   * - `manual`     按 sort_order 字段排序（默认，配合拖拽）
+   * - `due_date`   按截止日期排序
+   * - `priority`   按优先级排序
+   * - `created_at` 按创建时间排序
+   *
+   * 由用户在任务台 SortSelector 切换后持久化；旧 DB 缺字段时后端 serde 默认 "manual"。
+   */
+  task_list_sort_key: string;
+  /** v2.28.5：任务台列表视图排序方向
+   *
+   * 取值与前端 `SortOrder` 对齐："asc" | "desc"
+   * - `asc`  升序
+   * - `desc` 降序（默认；配合 manual 时新建任务 sort_order=max+1 排最前）
+   *
+   * 默认 desc 设计：新建任务出现在列表最上方（置顶任务除外）。
+   * 旧 DB 缺字段时后端 serde 默认 "desc"。
+   */
+  task_list_sort_dir: string;
 }
 
 export interface BackupHistoryEntry {

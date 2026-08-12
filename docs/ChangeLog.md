@@ -6,6 +6,72 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.28.5] - 2026-08-12
+
+### Changed（任务台排序方式持久化 + 默认手动降序）
+
+- **需求**：用户反馈"新建的任务需要在最上方（置顶除外），排序方式默认为手动降序。需要记住用户设置的排序方式，下次打开软件仍是上次的排序方式"
+- **背景**：旧版默认排序为 `manual + asc`（手动升序），新建任务 `sort_order = max+1`（最大），升序下排到最后，与用户"新建任务在最上方"期望相反；且排序方式未持久化，重启后回默认
+- **实现**：
+  - 后端 [Settings](src-tauri/src/db/models/settings.rs) 新增两个字段（v2.28.5）：
+    - `task_list_sort_key: String`（默认 `"manual"`，serde 兼容旧 JSON）
+    - `task_list_sort_dir: String`（默认 `"desc"`，serde 兼容旧 JSON）
+    - 新增 `default_task_list_sort_key` / `default_task_list_sort_dir` 兜底函数 + `Default for Settings` 同步
+  - 前端 [src/types/settings.ts](src/types/settings.ts) `Settings` interface 同步新增两个必填字段
+  - 前端 [src/routes/Tasks.tsx](src/routes/Tasks.tsx) 排序持久化（镜像 group_by 模式）：
+    - 默认值 `sortKey="manual"` / `sortOrder="desc"`（原为 `"asc"`）
+    - `useEffect` 从 `settings.task_list_sort_key` / `task_list_sort_dir` 同步到本地状态（仅合法值覆盖，防脏数据）
+    - `handleSortChange` 本地立即更新 + 异步 `updateSettings.mutate` 持久化
+    - `SortSelector` `onChange` 改用 `handleSortChange`（原为内联 setSortKey/setSortOrder）
+- **默认 desc 的设计依据**：新建任务 `sort_order = max+1`（最大），manual 降序下 `sort_order` 最大者排最前，因此新建任务自然出现在列表最上方；置顶任务（`is_favorite=true`）仍优先于一切（`sortTasks` 先按 `is_favorite` 降序再按 sortKey）
+- **影响范围**：仅任务台列表视图；看板/项目视图不受影响（各自有独立组织方式）
+
+### Fixed（拖拽排序兼容降序方向）
+
+- **现象**：默认排序改为 `manual + desc` 后，拖拽重排若仍按升序分配 `sort_order`（第 0 项=0），降序渲染下被拖到顶部的任务反而排到最后
+- **根因**：[src/lib/taskReorder.ts](src/lib/taskReorder.ts) `computeTaskReorderItems` 固定按 `0,1,2,...` 升序分配 `sort_order`，未考虑当前排序方向；用户期望"拖到哪就显示在哪"，因此分配方向必须与渲染方向一致
+- **修复**：
+  - `computeTaskReorderItems` 新增 `order: SortOrder` 参数（默认 `"asc"`，向后兼容）：
+    - `asc`：第 i 项 → `sort_order = i`（数组顺序 = 升序渲染顺序）
+    - `desc`：第 i 项 → `sort_order = n-1-i`（数组顺序 = 降序渲染顺序）
+    - 抽出 `assignSortOrders` 私有函数消除分配逻辑重复
+  - [src/hooks/useTaskDnd.ts](src/hooks/useTaskDnd.ts) `useTaskDnd` 新增 `getSortOrder?: () => SortOrder` 回调参数，`handleDragEnd` 调用 `computeTaskReorderItems` 时传入当前 `sortOrder`
+  - [src/routes/Tasks.tsx](src/routes/Tasks.tsx) 调用 `useTaskDnd` 时传入 `() => sortOrder`
+- **向后兼容**：`order` 参数默认 `"asc"`，`getSortOrder` 可选，旧调用方无需改动
+- **测试**：
+  - [taskReorder.test.ts](src/lib/__tests__/taskReorder.test.ts) 新增 8 个测试（desc 拖到顶/底/相邻/同位置/单项/越界/默认 asc/连续性），共 18 个测试全通过
+  - [sort.test.ts](src/lib/__tests__/sort.test.ts) 新增 4 个测试（非置顶新建任务排最前 + 置顶优先 + 置顶组内降序 + 混合场景），共 25 个测试全通过
+  - [settings.rs](src-tauri/src/commands/settings.rs) 新增 4 个 Rust 测试（serde 兼容旧 JSON + Default impl，sort_key/sort_dir 各 2 个），共 36 个 settings 测试全通过
+  - [Settings.hotkey.test.tsx](src/routes/__tests__/Settings.hotkey.test.tsx) `DEFAULT_SETTINGS` mock 补 `task_list_sort_key` / `task_list_sort_dir` 字段以通过类型检查
+
+### Fixed（周报预览模式滚动无法查看完整报告）
+
+- **现象**：报告中心选中周报后，"预览"模式下滚动查看时无法看到完整报告（内容被截断，滚不到底部）。用户多轮反馈"还是无法滚动下拉查看"
+- **诊断方法**：用独立测试 HTML 复现 ReportViewer 完整高度链路 + 浏览器 DevTools 实测各层 `offsetHeight`，定位到高度链路断点
+- **根因**：[src/routes/Reports.tsx](src/routes/Reports.tsx) 高度链路中**多处 flex 容器缺少 `min-h-0`**，导致 flex item 默认 `min-height: auto`（= 内容高度），被 ReportViewer 的长 Markdown 内容撑爆，超过视口高度后被外层 `overflow-hidden` 裁掉；ScrollArea 的 `flex-1` 因父级高度 = 内容高度（而非视口高度）而失效，无法触发滚动
+  - 实测数据：窗口高 876px，AppShell 子容器（有 `min-h-0`）= 828px ✓，但其子层 L171（缺 `min-h-0`）= 1391px ❌（被内容撑大），逐层向下 Tabs/TabsContent/grid 全部 = 1259~1311px ❌
+  - 缺 `min-h-0` 的位置：
+    1. [Reports.tsx:171](src/routes/Reports.tsx) 主内容容器 `<div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4">`（`flex-1` 但无 `min-h-0`）
+    2. [Reports.tsx:172](src/routes/Reports.tsx) `<Tabs className="flex flex-1 flex-col">`（`flex-1` 但无 `min-h-0`）
+    3. [Reports.tsx:218](src/routes/Reports.tsx) `<TabsContent>` 已有 `data-[state=active]:min-h-0`（前轮已修，保持）
+- **修复**（两轮合并）：
+  - **第一轮**（min-h-0 链路补全）：
+    - Reports.tsx L171：`flex-1` → `min-h-0 flex-1`
+    - Reports.tsx L172 Tabs：`flex flex-1 flex-col` → `flex min-h-0 flex-1 flex-col`
+    - Reports.tsx L218/L323 TabsContent：加 `data-[state=active]:min-h-0`
+  - **第二轮**（ScrollArea → 原生 div，根因修复）：
+    - [ReportViewer.tsx](src/components/features/reports/ReportViewer.tsx) 预览模式的 `<ScrollArea>` 替换为原生 `<div className="min-h-0 flex-1 overflow-y-auto">`
+    - **原因**：Radix ScrollArea 的 Viewport 用 `h-full`（百分比高度），在多层 flex 嵌套中存在时序解析问题——即使 min-h-0 链路完整，Viewport 的 `h-full` 仍可能解析为 Root 的 content-height 而非 flex 分配的 height，导致滚动条不触发
+    - 改用原生 `overflow-y-auto`：滚动行为完全由浏览器原生处理，不依赖 `h-full` 解析，在任意 flex 链路下都能正确触发滚动（与 Tasks/Settings 等页面一致）
+    - 移除未使用的 `ScrollArea` import（避免 lint 警告）
+    - 新增 `data-testid="viewer-preview-scroll"` 用于滚动容器测试定位
+- **依据**：ChangeLog v2.5.7 / T-1044 已确立"flex 布局的高度传递要逐级声明：父 `flex h-full` → 子 `flex-1`（min-h-0）→ 孙 `h-full`；**任何一环漏掉 `min-h-0` 都会让 ScrollArea 撑爆父容器**"。本次第一轮修 min-h-0 链路，第二轮直接去掉 ScrollArea 改原生滚动，彻底规避 Radix Viewport `h-full` 解析问题
+- **教训**：① 静态代码审查难以发现 `min-h-0` 缺失（className 看起来"有 flex-1"就以为高度正确），必须用 DevTools 实测各层 `offsetHeight` 才能定位断点；② Radix ScrollArea 在深层 flex 嵌套中不可靠，预览/编辑类需要稳定滚动的场景优先用原生 `overflow-y-auto`
+- **影响范围**：报告中心所有 Tab（周/月/年/模板管理）的右栏 ReportViewer 预览/编辑滚动；不影响 ReportHistoryPanel（左栏本就有 `min-h-0` 且内容较短）
+- **验证**：[ReportViewer.test.tsx](src/components/features/reports/__tests__/ReportViewer.test.tsx) 8 个测试 + [Reports.test.tsx](src/routes/__tests__/Reports.test.tsx) 12 个测试全通过；`npx tsc -b` 通过
+
+---
+
 ## [2.28.4] - 2026-08-03
 
 ### Added（外观新增 4 套莫兰迪/暖色主题）

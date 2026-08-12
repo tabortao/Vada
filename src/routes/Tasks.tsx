@@ -68,12 +68,13 @@ export function Tasks() {
   };
 
   const [extra, setExtra] = useState<TaskExtraFilter>({});
-  // v2.20.0：默认排序改为 manual（学习滴答清单，配合拖拽排序）
+  // v2.28.5：默认排序改为 manual + desc（新建任务 sort_order=max+1 排最前，置顶除外）
   const [sortKey, setSortKey] = useState<SortKey>("manual");
-  const [sortOrder, setSortOrder] = useState<SortOrder>("asc");
+  const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
   // v2.20.0：任务拖拽排序（拖拽时自动切换到 manual 排序）
   const { sensors: taskDndSensors, handleDragEnd: handleTaskDragEnd } = useTaskDnd(
     () => setSortKey("manual"),
+    () => sortOrder,
   );
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   // v2.27.0：任务台列表分组方式（持久化到 settings.task_list_group_by，默认 "none"）
@@ -92,6 +93,30 @@ export function Tasks() {
     setGroupBy(next);
     if (settings) {
       updateSettings.mutate({ ...settings, task_list_group_by: next });
+    }
+  };
+  // v2.28.5：排序方式持久化到 settings.task_list_sort_key / task_list_sort_dir
+  // settings 加载后同步到本地状态（仅当值合法时覆盖，避免脏数据覆盖默认值）
+  useEffect(() => {
+    const k = settings?.task_list_sort_key;
+    if (k === "manual" || k === "due_date" || k === "priority" || k === "created_at") {
+      setSortKey(k);
+    }
+    const d = settings?.task_list_sort_dir;
+    if (d === "asc" || d === "desc") {
+      setSortOrder(d);
+    }
+  }, [settings?.task_list_sort_key, settings?.task_list_sort_dir]);
+  /** 切换排序方式：本地立即更新 + 异步持久化到 settings */
+  const handleSortChange = (next: { key: SortKey; order: SortOrder }) => {
+    setSortKey(next.key);
+    setSortOrder(next.order);
+    if (settings) {
+      updateSettings.mutate({
+        ...settings,
+        task_list_sort_key: next.key,
+        task_list_sort_dir: next.order,
+      });
     }
   };
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -291,10 +316,7 @@ export function Tasks() {
               )}
               <SortSelector
                 value={{ key: sortKey, order: sortOrder }}
-                onChange={(v) => {
-                  setSortKey(v.key);
-                  setSortOrder(v.order);
-                }}
+                onChange={handleSortChange}
               />
               <FilterSelector value={extra} onChange={setExtra} />
             </div>

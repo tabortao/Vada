@@ -3,7 +3,43 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-07-31（v2.28.0 新增动森风格主题 / T-3102；详见 ChangeLog）
+> 上次更新：2026-08-12（v2.28.5 任务台排序持久化 + 周报预览滚动修复；详见 ChangeLog）
+
+---
+
+## T-3103 / v2.28.5：任务台排序持久化 + 周报预览滚动修复 ✅
+
+### 子任务 A：任务台排序方式持久化 + 默认手动降序
+
+- **需求**：新建任务需要在最上方（置顶除外），排序方式默认为"手动降序"；记住用户排序偏好，重启后仍保持
+- **实现**：
+  - 后端 [Settings](src-tauri/src/db/models/settings.rs) 新增 `task_list_sort_key`（默认 `"manual"`）+ `task_list_sort_dir`（默认 `"desc"`）字段，serde 兼容旧 JSON
+  - 前端 [src/types/settings.ts](src/types/settings.ts) `Settings` interface 同步新增字段
+  - 前端 [src/routes/Tasks.tsx](src/routes/Tasks.tsx) 默认 `manual+desc` + `useEffect` 同步 settings + `handleSortChange` 持久化（镜像 group_by 模式）
+- **完成时间**：2026-08-12
+
+### 子任务 B：拖拽排序兼容降序方向
+
+- **需求**：默认改为 desc 后，拖拽重排需保证"拖到哪就显示在哪"
+- **根因**：`computeTaskReorderItems` 固定按 `0,1,2,...` 升序分配 sort_order，desc 渲染下顺序反转
+- **修复**：
+  - [src/lib/taskReorder.ts](src/lib/taskReorder.ts) `computeTaskReorderItems` 新增 `order: SortOrder` 参数，desc 时反向分配（第 i 项 → `n-1-i`）；抽出 `assignSortOrders` 消除重复
+  - [src/hooks/useTaskDnd.ts](src/hooks/useTaskDnd.ts) `useTaskDnd` 新增 `getSortOrder` 回调，传给 `computeTaskReorderItems`
+  - [src/routes/Tasks.tsx](src/routes/Tasks.tsx) 调用 `useTaskDnd` 时传 `() => sortOrder`
+- **测试**：taskReorder.test.ts +8 个 desc 测试 / sort.test.ts +4 个 manual+desc 测试 / settings.rs +4 个 Rust 测试 / Settings.hotkey.test.tsx mock 补字段
+- **完成时间**：2026-08-12
+
+### 子任务 C：周报预览模式滚动无法查看完整报告
+
+- **需求**：报告中心周报"预览"模式滚动查看时无法看到完整报告
+- **诊断**：用独立测试 HTML + 浏览器 DevTools 实测各层 offsetHeight，定位高度链路断点
+- **根因**：[src/routes/Reports.tsx](src/routes/Reports.tsx) 高度链路三处 flex 容器缺 `min-h-0`（L171 主内容容器、L172 Tabs、L218/L323 TabsContent），flex item 默认 `min-height: auto`（内容高度），被长 Markdown 内容撑爆超过视口，被外层 overflow-hidden 裁掉；ScrollArea 的 flex-1 因父级高度=内容高度而失效，无法滚动
+- **修复**：
+  - Reports.tsx L171/L172/TabsContent（周月年+模板管理）加 `min-h-0` / `data-[state=active]:min-h-0`
+  - ReportViewer.tsx 主体区 ScrollArea `h-full` → `min-h-0 flex-1`（D-137 标准模式，与 ReportHistoryPanel 对齐）
+- **教训**：静态审查难发现 min-h-0 缺失，须用 DevTools 实测 offsetHeight 定位断点
+- **测试**：ReportViewer 8 个 + ReportPreview 11 个测试全通过；tsc + build 通过
+- **完成时间**：2026-08-12
 
 ---
 

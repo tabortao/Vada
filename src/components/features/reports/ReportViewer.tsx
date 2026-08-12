@@ -28,7 +28,6 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ReportPreview } from "./ReportPreview";
@@ -322,28 +321,51 @@ export function ReportViewer({
             </div>
           </div>
 
-          {/* 主体：预览 / 编辑 — 接管剩余高度 */}
-          <div className="min-h-0 flex-1 overflow-hidden">
+          {/* 主体：预览 / 编辑 — 接管剩余高度
+           *
+           * v2.28.6 修复：预览模式改用原生 `div + overflow-y-auto` 替代 ScrollArea。
+           * 根因：Radix ScrollArea 的 Viewport 用 `h-full`（百分比高度），在多层 flex
+           * 嵌套中存在时序解析问题——当内容超过 Viewport 高度时，Viewport 的 `h-full`
+           * 解析为 Root 的 content-height（而非 flex 分配的 height），导致滚动条不触发，
+           * 用户反馈"预览模式下无法滚动下拉查看完整报告"。
+           * 改为原生 `overflow-y-auto`：滚动行为完全由浏览器原生处理，不依赖 `h-full`
+           * 解析，在任意 flex 链路下都能正确触发滚动（与 Tasks/Settings 等页面一致）。
+           *
+           * 高度链路（自上而下，每层都必须有 `min-h-0`）：
+           * - Reports.tsx L170 `flex min-h-0 flex-1 flex-col`
+           * - Reports.tsx L171 `flex min-h-0 flex-1 flex-col`（v2.28.6 补 min-h-0）
+           * - Reports.tsx L172 Tabs `flex min-h-0 flex-1 flex-col`（v2.28.6 补 min-h-0）
+           * - TabsContent `data-[state=active]:min-h-0 data-[state=active]:flex-1`
+           * - grid `min-h-0 flex-1` → 右栏 `flex min-h-0 flex-col` → L279 `flex min-h-0 flex-1 flex-col`
+           * - Card `flex h-full min-h-0 flex-col overflow-hidden`
+           * - CardContent `flex min-h-0 flex-1 flex-col`
+           * - 本 div `flex min-h-0 flex-1 flex-col overflow-hidden`
+           * - 预览 div `min-h-0 flex-1 overflow-y-auto`（原生滚动）
+           */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {isLoading ? (
               <div
-                className="flex h-full items-center justify-center text-[11px] text-muted-foreground"
+                className="flex min-h-0 flex-1 items-center justify-center text-[11px] text-muted-foreground"
                 data-testid="viewer-loading"
               >
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 加载中…
               </div>
             ) : mode === "preview" ? (
-              <ScrollArea className="h-full rounded-md border border-border/40 bg-background/30">
+              <div
+                className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border/40 bg-background/30"
+                data-testid="viewer-preview-scroll"
+              >
                 <div className="px-8 py-6" data-testid="viewer-preview">
                   <ReportPreview content={content} embedded />
                 </div>
-              </ScrollArea>
+              </div>
             ) : (
               <Textarea
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 placeholder="在此编辑 Markdown…"
-                className="h-full w-full resize-none rounded-md border border-border/40 bg-background/30 p-4 font-mono text-[12px] leading-relaxed focus-visible:ring-1 focus-visible:ring-primary/40"
+                className="min-h-0 flex-1 w-full resize-none rounded-md border border-border/40 bg-background/30 p-4 font-mono text-[12px] leading-relaxed focus-visible:ring-1 focus-visible:ring-primary/40"
                 data-testid="viewer-textarea"
               />
             )}

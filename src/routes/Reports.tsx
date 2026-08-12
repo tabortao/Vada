@@ -168,11 +168,11 @@ export function Reports() {
        * 工作；左/右两栏的滚动由各自的 ScrollArea 接管。
        */}
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4">
+        <div className="mx-auto flex w-full max-w-7xl min-h-0 flex-1 flex-col gap-3 p-4">
           <Tabs
             value={activeTab}
             onValueChange={(v) => handleTabChange(v as ReportTab)}
-            className="flex flex-1 flex-col"
+            className="flex min-h-0 flex-1 flex-col"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <TabsList
@@ -218,7 +218,7 @@ export function Reports() {
               <TabsContent
                 key={t}
                 value={t}
-                className="vada-fade-in mt-3 outline-none data-[state=active]:flex data-[state=active]:flex-1 data-[state=active]:flex-col"
+                className="vada-fade-in mt-3 outline-none data-[state=active]:flex data-[state=active]:min-h-0 data-[state=active]:flex-1 data-[state=active]:flex-col"
                 data-testid={`report-tab-content-${t}`}
               >
                 <div
@@ -320,7 +320,7 @@ export function Reports() {
             {/* 模板管理 Tab（v2.5.8 / 任务 38：同样用条件 flex 类） */}
             <TabsContent
               value="templates"
-              className="vada-fade-in mt-3 outline-none data-[state=active]:flex data-[state=active]:flex-1 data-[state=active]:flex-col"
+              className="vada-fade-in mt-3 outline-none data-[state=active]:flex data-[state=active]:min-h-0 data-[state=active]:flex-1 data-[state=active]:flex-col"
               data-testid="report-tab-content-templates"
             >
               {/* v2.5.6 / T-1039：把 useReportPlaceholders() 拉到的占位符列表传下去 */}

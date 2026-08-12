@@ -136,6 +136,9 @@ const DEFAULT_SETTINGS: SettingsType = {
   show_window_hotkey: "Alt+V",
   // v2.27.0：任务台列表分组方式（测试中不验证，仅补字段以通过类型检查）
   task_list_group_by: "none",
+  // v2.28.5：任务台列表排序方式（测试中不验证，仅补字段以通过类型检查）
+  task_list_sort_key: "manual",
+  task_list_sort_dir: "desc",
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

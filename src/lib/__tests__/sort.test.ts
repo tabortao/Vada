@@ -249,3 +249,65 @@ describe("sortTasks (is_favorite 置顶优先)", () => {
     expect(list).toEqual(original);
   });
 });
+
+/**
+ * v2.28.5：manual + desc 默认排序 — 新建任务排最前（置顶除外）
+ *
+ * 背景：用户反馈"新建的任务需要在最上方（置顶除外），排序方式默认为手动降序"。
+ * 设计：新建任务 sort_order = max+1（最大），manual 降序下 sort_order 最大者排最前，
+ *       因此新建任务自然出现在列表最上方；置顶任务（is_favorite=true）仍优先于一切。
+ *
+ * 验证点：
+ * 1. 非置顶任务中，sort_order 最大者（新建任务）排最前
+ * 2. 置顶任务仍排在所有非置顶任务之前
+ * 3. 置顶任务之间也按 sort_order 降序
+ */
+describe("sortTasks (v2.28.5 manual+desc 新建任务排最前)", () => {
+  it("非置顶任务：sort_order 最大者（新建任务）排最前", () => {
+    // 模拟：旧任务 sort_order=0,1,2；新建任务 sort_order=3（max+1）
+    const list: Task[] = [
+      makeTask({ id: "old1", is_favorite: false, sort_order: 0 }),
+      makeTask({ id: "old2", is_favorite: false, sort_order: 1 }),
+      makeTask({ id: "old3", is_favorite: false, sort_order: 2 }),
+      makeTask({ id: "new", is_favorite: false, sort_order: 3 }),
+    ];
+    const result = sortTasks(list, "manual", "desc");
+    // 降序：new(3) > old3(2) > old2(1) > old1(0)
+    expect(result.map((t) => t.id)).toEqual(["new", "old3", "old2", "old1"]);
+  });
+
+  it("置顶任务仍优先于新建的非置顶任务", () => {
+    // 置顶任务 sort_order=0（最小），新建任务 sort_order=99（最大）
+    const list: Task[] = [
+      makeTask({ id: "pinned", is_favorite: true, sort_order: 0 }),
+      makeTask({ id: "new", is_favorite: false, sort_order: 99 }),
+    ];
+    const result = sortTasks(list, "manual", "desc");
+    // pinned 置顶 → 第一；new 非置顶 → 第二（尽管 sort_order 最大）
+    expect(result.map((t) => t.id)).toEqual(["pinned", "new"]);
+  });
+
+  it("置顶任务之间按 sort_order 降序", () => {
+    const list: Task[] = [
+      makeTask({ id: "pin1", is_favorite: true, sort_order: 1 }),
+      makeTask({ id: "pin2", is_favorite: true, sort_order: 5 }),
+      makeTask({ id: "new", is_favorite: false, sort_order: 100 }),
+    ];
+    const result = sortTasks(list, "manual", "desc");
+    // 置顶组内降序：pin2(5) > pin1(1)；new 非置顶 → 最后
+    expect(result.map((t) => t.id)).toEqual(["pin2", "pin1", "new"]);
+  });
+
+  it("混合场景：置顶 + 新建 + 旧任务，顺序正确", () => {
+    const list: Task[] = [
+      makeTask({ id: "old1", is_favorite: false, sort_order: 0 }),
+      makeTask({ id: "pin", is_favorite: true, sort_order: 3 }),
+      makeTask({ id: "old2", is_favorite: false, sort_order: 5 }),
+      makeTask({ id: "new", is_favorite: false, sort_order: 10 }),
+    ];
+    const result = sortTasks(list, "manual", "desc");
+    // 置顶组：pin(3)
+    // 非置顶组降序：new(10) > old2(5) > old1(0)
+    expect(result.map((t) => t.id)).toEqual(["pin", "new", "old2", "old1"]);
+  });
+});

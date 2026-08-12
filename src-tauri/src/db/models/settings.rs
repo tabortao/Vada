@@ -220,6 +220,31 @@ pub struct Settings {
     /// 旧 DB 缺字段 → `default_task_list_group_by` 兜底为 "none"
     #[serde(default = "default_task_list_group_by")]
     pub task_list_group_by: String,
+    /// v2.28.5：任务台列表视图的排序键
+    ///
+    /// 取值与前端 `SortKey` 对齐："manual" | "due_date" | "priority" | "created_at"
+    /// - `manual`     按 sort_order 字段排序（默认，配合拖拽）
+    /// - `due_date`   按截止日期排序
+    /// - `priority`   按优先级排序
+    /// - `created_at` 按创建时间排序
+    ///
+    /// 由前端 Tasks 页面 SortSelector 切换后持久化；
+    /// 后端仅做存储，不校验取值（前端类型守卫已限定）。
+    /// 旧 DB 缺字段 → `default_task_list_sort_key` 兜底为 "manual"
+    #[serde(default = "default_task_list_sort_key")]
+    pub task_list_sort_key: String,
+    /// v2.28.5：任务台列表视图的排序方向
+    ///
+    /// 取值与前端 `SortOrder` 对齐："asc" | "desc"
+    /// - `asc`  升序
+    /// - `desc` 降序（默认；配合 manual 时新建任务 sort_order=max+1 排最前）
+    ///
+    /// 设计：默认 desc 是为了让新建任务（sort_order=max+1）在 manual 排序下
+    /// 出现在列表最上方（置顶任务除外），符合用户"新建任务在最上方"的期望。
+    ///
+    /// 旧 DB 缺字段 → `default_task_list_sort_dir` 兜底为 "desc"
+    #[serde(default = "default_task_list_sort_dir")]
+    pub task_list_sort_dir: String,
 }
 
 /// T-3033 / v2.13.0：MCP 端点配置
@@ -302,6 +327,24 @@ fn default_task_list_group_by() -> String {
     "none".to_string()
 }
 
+/// v2.28.5：任务台列表视图默认排序键（"manual" = 按 sort_order 字段排序）
+///
+/// 旧 settings JSON 缺该字段时由 `#[serde(default = "default_task_list_sort_key")]` 兜底为 "manual"。
+/// 用户在前端 SortSelector 切换后由 settings_update 持久化覆盖。
+fn default_task_list_sort_key() -> String {
+    "manual".to_string()
+}
+
+/// v2.28.5：任务台列表视图默认排序方向（"desc" = 降序）
+///
+/// 默认 desc 的设计：新建任务 sort_order = max+1（最大），manual 降序下排最前
+/// （置顶任务除外），符合"新建任务在最上方"的用户期望。
+///
+/// 旧 settings JSON 缺该字段时由 `#[serde(default = "default_task_list_sort_dir")]` 兜底为 "desc"。
+fn default_task_list_sort_dir() -> String {
+    "desc".to_string()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -352,6 +395,10 @@ impl Default for Settings {
             show_window_hotkey: Some("Alt+V".to_string()),
             // v2.27.0：任务台列表视图分组方式（默认 "none" 无分组）
             task_list_group_by: "none".to_string(),
+            // v2.28.5：任务台列表视图排序键（默认 "manual" 按 sort_order 排序）
+            task_list_sort_key: "manual".to_string(),
+            // v2.28.5：任务台列表视图排序方向（默认 "desc"，新建任务排最前）
+            task_list_sort_dir: "desc".to_string(),
         }
     }
 }
