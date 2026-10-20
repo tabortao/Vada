@@ -2,12 +2,12 @@
 
 use tauri::State;
 
-use crate::db::models::report::{
+use vada_core::db::models::report::{
     Report, ReportAggregate, ReportAggregateInput, ReportAiInput, ReportContent, ReportFilter, ReportInput,
     ReportRenderInput, ReportStats, ReportUpdateInput,
 };
-use crate::services::report_service::ReportService;
-use crate::utils::error::CmdResult;
+use vada_core::services::report_service::ReportService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 /// 创建报告
@@ -80,8 +80,8 @@ pub async fn report_stats(state: State<'_, AppState>) -> CmdResult<ReportStats> 
 
 /// 列出可用占位符（前端编辑器面板用）
 #[tauri::command]
-pub fn report_placeholders_list() -> CmdResult<Vec<crate::ai::placeholders::Placeholder>> {
-    Ok(crate::ai::placeholders::available_placeholders())
+pub fn report_placeholders_list() -> CmdResult<Vec<vada_core::ai::placeholders::Placeholder>> {
+    Ok(vada_core::ai::placeholders::available_placeholders())
 }
 
 /// 按周期自动汇总数据（T-1027 / v2.4.0）

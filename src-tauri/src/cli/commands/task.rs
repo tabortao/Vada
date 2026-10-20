@@ -41,8 +41,8 @@ use sea_orm::DatabaseConnection;
 
 use crate::cli::error::CliError;
 use crate::cli::output::Output;
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
-use crate::services::task_service::TaskService;
+use vada_core::db::models::task::{Task, TaskFilter, TaskInput, TaskUpdate, TaskViewCounts};
+use vada_core::services::task_service::TaskService;
 
 /// task 子命令动作
 #[derive(Subcommand, Debug)]
@@ -537,9 +537,9 @@ fn priority_label(p: i32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::{project, task, task_status, task_tag};
+    use vada_core::db::entities::{project, task, task_status, task_tag};
     use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, Schema, Set};
-    use crate::utils::id::{new_uuid, now_iso};
+    use vada_core::utils::id::{new_uuid, now_iso};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();

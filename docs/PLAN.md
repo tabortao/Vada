@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-07-27（v2.23.0 项目页按完成时间分组 + 筛选图标 + 工作台今日待办复选框；详见 D-144 / D-145 / D-146）
+> 上次更新：2026-10-20（feature/gpui：GPUI 原生桌面端八页面 + 导航外壳完成，D-148）
 
 ---
 
@@ -37,6 +37,7 @@
 | T-1008 | —      | 详情面板重构 + 专注启动器 + 桌面悬浮球 + 番茄钟设置 + 附件预览/系统打开 | 100% | ✅ 完成（v1.4.0） |
 | T-1009 | —      | 详情面板悬浮球接管 + 暂停 / 恢复 + 附件重命名 + identifier 修复 | 100% | ✅ 完成（v1.5.0） |
 | **M-ContextMenu** | **—** | **任务右键菜单 4 项增强（学习滴答清单桌面端设计）** | **100%** | **✅ 全部完成（v2.14.0，T-3050~T-3056）** |
+| **M-GPUI** | **—** | **GPUI 原生桌面端（八页面 + 导航外壳）** | **100%** | **✅ 完成（feature/gpui，2026-10-20；系统集成待后续）** |
 
 **总体进度**：M0+M1+M1.5+M2+M3+M-Enhance+M4-B (T-1004)+T-1008+T-1009+M6 (RESTful API)+M-AI-Enhance+M-MCP+M-ContextMenu 完成（**60/60 任务**），**项目完成度约 100%**。
 
@@ -956,6 +957,30 @@ src-tauri/src/
   - **UI 改造**：发送按钮条件渲染（流式时红色停止）；`MessageBubble` 渲染工具卡片 + reasoning 折叠面板
   - **测试**：后端 17 个新测试（含 wiremock 集成）+ 前端 29 个新测试 = 共 46 个新测试
   - **构建**：`pnpm tauri build` 正常，无 binary 体积显著增加（SSE 解析层 ~180 行 Rust）
+
+---
+
+### D-148：GPUI 原生桌面端全页面重写（feature/gpui / 2026-10-20）
+
+- **日期**：2026-10-20
+- **场景**：用户要求"继续完成项目 gpui 版，所有页面都需要 gpui 实现，不再使用 tauri"
+- **决策**：
+  - **架构**：workspace 拆分 `vada-core`（业务核心）+ `vada-api`（Axum/MCP）+ `src-tauri`（旧壳，保留）+ `vada-gpui`（GPUI 新壳）；GPUI 页面直调 `vada-core` services（无 IPC，D-E）
+  - **异步**：所有 DB / service 调用经 `VadaRuntime` 派发到 tokio 工作线程，完成后回主线程 `cx.notify()`（`spawn_db` / `spawn_db_result`），渲染线程不阻塞
+  - **页面范围**：仪表盘 / 项目列表 / 项目详情 / 任务台 / 日历 / 报告 / 复盘 / 设置，共 8 页 + 左侧导航外壳；悬浮球 / 快捷录入 / 提醒弹窗 / 托盘 / 全局快捷键等系统集成留待后续批次
+  - **状态**：单例页面实体常驻 `AppShell`，`NavState` GPUI Entity 驱动切换；页面通过 `cx.observe(&nav)` 在激活时懒加载，切页不丢状态
+  - **主题**：启动时读取 Settings 的 `theme` / `accent_color` / `default_route` 并应用；GPUI 仅支持 light/dark/system（gpui-component 限制），accent 映射主题 primary 系列
+  - **设置页**：读写 Settings 全量字段 + 任务状态字典 + AI 供应商 + 一键备份（复用 `vada_core::backup::zipper`）并记录备份历史；开机自启在 Windows 走注册表 Run 项
+  - **版本**：分支不 bump，`workspace.package.version = 2.28.5`（D-F）
+- **备选方案（未选）**：
+  - 继续维护 Tauri IPC 适配层 — 缺点：序列化开销 + 双壳维护成本
+  - 把业务逻辑迁回 `src-tauri` — 缺点：`vada-core` 已零 Tauri 依赖，无需回迁
+  - 第三方主题（animal-island / morandi）同步迁移 — 缺点：gpui-component 仅 Light/Dark 主题，先按品牌色映射，后续再评估
+- **影响**：
+  - 新增 `crates/vada-gpui`（应用状态 / 导航 / 外壳 / 8 页面 + 共享 UI 构件 / 计划工具 / 任务表单）
+  - 旧 Tauri 壳与 React 前端不受影响，main 线仍可 `pnpm tauri build`
+  - 数据库 schema 无变更；Settings 字段完全复用
+  - `cargo check --workspace` 0 警告；`cargo test --workspace` 全绿（详见 TASKS.md 阶段 48）
 
 ---
 

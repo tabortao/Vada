@@ -65,13 +65,13 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::AppState;
-use crate::ai::openai_compat::{build_from_settings, ChatMessage};
-use crate::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
+use vada_core::ai::openai_compat::{build_from_settings, ChatMessage};
+use vada_core::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
 use crate::commands::ai_extract::{parse_extracted_task, ExtractedTask};
-use crate::db::models::task::{TaskInput, TaskUpdate};
-use crate::services::task_service::TaskService;
-use crate::utils::error::{AppError, CmdResult};
-use crate::utils::id::now_iso;
+use vada_core::db::models::task::{TaskInput, TaskUpdate};
+use vada_core::services::task_service::TaskService;
+use vada_core::utils::error::{AppError, CmdResult};
+use vada_core::utils::id::now_iso;
 
 // =====================================================================
 // 常量

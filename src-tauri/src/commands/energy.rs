@@ -2,11 +2,11 @@
 
 use tauri::State;
 
-use crate::db::models::energy_record::{
+use vada_core::db::models::energy_record::{
     EnergyFilter, EnergyRecord, EnergyRecordInput, EnergyStats,
 };
-use crate::services::energy_service::EnergyService;
-use crate::utils::error::CmdResult;
+use vada_core::services::energy_service::EnergyService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 /// 创建能量记录

@@ -13,8 +13,8 @@
 
 use tauri::State;
 
-use crate::services::ai_skill_service::{AiSkillService, SkillContent, SkillMeta, SkillTrigger};
-use crate::utils::error::CmdResult;
+use vada_core::services::ai_skill_service::{AiSkillService, SkillContent, SkillMeta, SkillTrigger};
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service<'a>(state: &'a State<'_, AppState>) -> AiSkillService {
@@ -86,7 +86,7 @@ pub async fn ai_skill_open_dir(state: State<'_, AppState>) -> CmdResult<()> {
         Command::new("explorer")
             .arg(&path_str)
             .spawn()
-            .map_err(|e| crate::utils::error::AppError::Other(format!("打开目录失败: {e}")))?;
+            .map_err(|e| vada_core::utils::error::AppError::Other(format!("打开目录失败: {e}")))?;
     }
 
     #[cfg(target_os = "macos")]
@@ -94,7 +94,7 @@ pub async fn ai_skill_open_dir(state: State<'_, AppState>) -> CmdResult<()> {
         Command::new("open")
             .arg(&path_str)
             .spawn()
-            .map_err(|e| crate::utils::error::AppError::Other(format!("打开目录失败: {e}")))?;
+            .map_err(|e| vada_core::utils::error::AppError::Other(format!("打开目录失败: {e}")))?;
     }
 
     #[cfg(target_os = "linux")]
@@ -102,7 +102,7 @@ pub async fn ai_skill_open_dir(state: State<'_, AppState>) -> CmdResult<()> {
         Command::new("xdg-open")
             .arg(&path_str)
             .spawn()
-            .map_err(|e| crate::utils::error::AppError::Other(format!("打开目录失败: {e}")))?;
+            .map_err(|e| vada_core::utils::error::AppError::Other(format!("打开目录失败: {e}")))?;
     }
 
     Ok(())

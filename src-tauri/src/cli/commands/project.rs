@@ -25,9 +25,9 @@ use sea_orm::DatabaseConnection;
 use crate::cli::db;
 use crate::cli::error::CliError;
 use crate::cli::output::Output;
-use crate::db::models::project::{Project, ProjectInput, ProjectReorderItem};
-use crate::services::project_service::ProjectService;
-use crate::services::settings_service::SettingsService;
+use vada_core::db::models::project::{Project, ProjectInput, ProjectReorderItem};
+use vada_core::services::project_service::ProjectService;
+use vada_core::services::settings_service::SettingsService;
 
 /// project 子命令动作
 #[derive(Subcommand, Debug)]
@@ -378,7 +378,7 @@ fn print_project_object(_output: &Output, p: &Project) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::{project, task};
+    use vada_core::db::entities::{project, task};
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
     use tempfile::tempdir;
 

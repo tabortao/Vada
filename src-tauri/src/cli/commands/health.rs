@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use crate::cli::output::Output;
 use crate::cli::{db, error::CliError};
-use crate::services::settings_service::SettingsService;
+use vada_core::services::settings_service::SettingsService;
 
 /// 各资源表的行数
 #[derive(Debug, Clone, Serialize)]

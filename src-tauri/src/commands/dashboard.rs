@@ -2,9 +2,9 @@
 
 use tauri::State;
 
-use crate::db::models::common::DashboardStats;
-use crate::services::dashboard_service::DashboardService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::common::DashboardStats;
+use vada_core::services::dashboard_service::DashboardService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 #[tauri::command]

@@ -4,9 +4,9 @@
 
 use tauri::State;
 
-use crate::db::models::tag::{Tag, TagInput, TagReorderItem, TagUpdate};
-use crate::services::tag_service::TagService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::tag::{Tag, TagInput, TagReorderItem, TagUpdate};
+use vada_core::services::tag_service::TagService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> TagService {

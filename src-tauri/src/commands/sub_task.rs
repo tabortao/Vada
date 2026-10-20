@@ -2,9 +2,9 @@
 
 use tauri::State;
 
-use crate::db::models::sub_task::{SubTask, SubTaskInput, SubTaskUpdate};
-use crate::services::sub_task_service::SubTaskService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::sub_task::{SubTask, SubTaskInput, SubTaskUpdate};
+use vada_core::services::sub_task_service::SubTaskService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> SubTaskService {

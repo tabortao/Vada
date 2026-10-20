@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use crate::utils::error::AppError;
+use vada_core::utils::error::AppError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {

@@ -32,9 +32,9 @@
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::ai::openai_compat::{build_from_settings, ChatMessage};
-use crate::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
-use crate::utils::error::{AppError, CmdResult};
+use vada_core::ai::openai_compat::{build_from_settings, ChatMessage};
+use vada_core::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
+use vada_core::utils::error::{AppError, CmdResult};
 use crate::AppState;
 
 /// AI 解析结果（v2.7.8 / T-1100 扩展）

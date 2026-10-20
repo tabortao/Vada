@@ -8,9 +8,9 @@
 
 use tauri::{Emitter, State};
 
-use crate::db::models::task::{Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts};
-use crate::services::task_service::TaskService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::task::{Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts};
+use vada_core::services::task_service::TaskService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> TaskService {

@@ -6084,5 +6084,36 @@ McpSection (设置 → MCP 工具 v2.13.0)
 
 ---
 
+## 阶段 48：GPUI 原生桌面端全页面（feature/gpui / 2026-10-20）
+
+> 目标：用 GPUI（Rust 原生）替换 Tauri + React 桌面壳，全部主页面落地；
+> 旧 Tauri 壳与 main 分支保持无损（决策 D-148）。
+
+### 基础与页面
+
+- [x] **T-3094-1**（重构）：workspace 拆分 `vada-core` / `vada-api` / `vada-gpui` / `src-tauri`；业务层零 Tauri 依赖，异步统一 `VadaRuntime`
+- [x] **T-3094-2**（新建）：`crates/vada-gpui` 入口 / AppState（rusqlite 池 + SeaORM + SettingsService + data_dir）/ `spawn_db` 派发 / NavState / AppShell
+- [x] **T-3094-3**（页面）：仪表盘、项目列表、项目详情（任务 / 备注 / 收款 / 复盘标签页）、任务台（视图 / 快捷新增 / 编辑 / 删除 / 回收站）
+- [x] **T-3094-4**（页面）：日历（月 / 周 / 年 / 日程）、报告（模板生成 / 编辑 / 定稿 / 删除）、复盘（日 / 周 / 月 / 年 + 历史）
+- [x] **T-3094-5**（页面）：设置（通用 / 数据与备份 / AI 配置 / 任务状态 / 专注计时 / 快捷键 / 通知 / 外观 / API 接入 / MCP 工具 / 关于）
+- [x] **T-3094-6**（功能）：启动恢复主题 / 强调色 / 默认启动页；设置变更即时应用并持久化；一键备份 + 备份历史；Windows 开机自启
+- [x] **T-3094-7**（修复）：项目类型 / 阶段徽章对比度、设置页任务状态上下移动边界、主入口默认路由接线
+- [x] **T-3094-8**（验证）：`cargo check --workspace` 0 警告；`cargo test --workspace` 全绿；`cargo run -p vada-gpui` 逐页渲染验证
+
+### 后续批次（未包含）
+
+- [ ] 悬浮球 / 快捷录入 / 提醒弹窗 / 托盘 / 全局快捷键 / 单实例
+- [ ] AI 助理页与流式对话（GPUI）
+- [ ] 页面按 500 行铁律拆分（settings / project_detail / reports / tasks / projects / review / calendar）
+
+### 验证结果
+
+- `cargo check -p vada-gpui`：✅ 0 error / 0 warning
+- `cargo check --workspace`：✅ 0 error / 0 warning
+- `cargo test --workspace`：✅ 全绿（exit 0）
+- 运行验证：✅ 启动按 `default_route` 进入任务台；仪表盘 / 项目 / 任务台 / 日历 / 报告 / 复盘 / 设置均渲染真实数据；设置-外观浅色 / 深色主题即时切换
+
+---
+
 **文件位置**：`docs/TASKS.md`
 **同步规则**：每完成 1 个任务 → 更新本文件 + `docs/ChangeLog.md`

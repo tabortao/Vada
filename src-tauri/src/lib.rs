@@ -6,24 +6,25 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
-mod ai;
-mod api;
-mod backup;
 mod commands;
-mod db;
 mod plugins;
-mod services;
-mod utils;
 
 // v2.10.0：CLI 模块（Tauri Sidecar 二进制专用，主程序不用）
 // - 模块在 lib 中 pub 暴露，src/bin/vada.rs 通过 `use vada_lib::cli` 访问
 // - 内部不依赖 Tauri（仅 HTTP 客户端调本地 API）
 pub mod cli;
 
-use db::DbPool;
+// GPUI 重写分支 / 2026-10-20 workspace 化：业务模块拆出本 crate
+// - db / services / backup / utils / ai → crates/vada-core（零 Tauri 依赖，GPUI 版复用）
+// - api → crates/vada-api（axum RESTful + MCP）
+// 以模块短名引入，保持函数体内 `db::init_pool` 等既有路径不变
+use vada_core::{backup, db, services, utils};
+use vada_core::db::DbPool;
+use vada_core::services::reminder_service::ReminderService;
+use vada_core::services::settings_service::SettingsService;
+use vada_api::{ApiServer, ApiState};
+
 use sea_orm::DatabaseConnection;
-use services::reminder_service::ReminderService;
-use services::settings_service::SettingsService;
 
 pub struct AppState {
     /// 旧 rusqlite 连接池（settings / 渐进式迁移中的表仍在用）
@@ -34,13 +35,27 @@ pub struct AppState {
     /// v2.5.0：应用数据目录（v2.5.8：全局报告落盘于 ${data_dir}/报告/{周报|月报|年报|临时}/）
     pub data_dir: PathBuf,
     /// v2.9.0：RESTful API 服务（None = 禁用 / 启动失败）
-    pub api_server: Arc<tokio::sync::Mutex<Option<crate::api::ApiServer>>>,
+    pub api_server: Arc<tokio::sync::Mutex<Option<ApiServer>>>,
     /// v2.9.1：Tauri AppHandle 引用，用于 API 层在写操作后 emit 事件触发前端刷新
     ///
     /// 背景：之前 API 写操作只改 DB 不 emit 事件，导致 API 用户创建/更新/删除任务后
     /// 前端 UI 不刷新。`task:updated` 事件可被 App.tsx 监听并 invalidate TanStack Query。
     /// 必须用 AppHandle 而不是 EventName 字符串以保证事件名常量化和未来可扩展。
+    /// **GPUI 分支注意**：业务层请改用下方 `sink` 字段（EventSink 抽象），
+    /// 本字段仅供 Tauri 壳层（托盘 / 窗口 / 快捷键）直接使用。
     pub app: AppHandle,
+    /// GPUI 重写分支 / 2026-10-20：UI 事件通知抽象（Tauri 实现见 [`TauriEventSink`]）。
+    /// 业务层（ai tools / api routes）写操作后通过它通知 UI 刷新，
+    /// 不再直接持有 AppHandle —— 使业务层可脱离 Tauri 编译（GPUI 版复用）。
+    pub sink: Arc<dyn utils::event_sink::EventSink>,
+    /// GPUI 重写分支 / 2026-10-20（决策 D-C）：业务统一异步运行时。
+    ///
+    /// - SeaORM 连接、axum API server、后台轮询（reminder 等）全部挂载本 runtime，
+    ///   不再用 `tauri::async_runtime`（GPUI 版没有 Tauri 运行时）
+    /// - 规避 sqlx-sqlite 跨 tokio runtime 的兼容性问题：连接创建与 poll 必须同源
+    /// - Tauri commands（同步）用 `state.runtime.block_on(service_call(...))`
+    /// - GPUI 页面用 `cx.spawn` 内 `block_on`（阶段 5 落地）
+    pub runtime: Arc<utils::runtime::VadaRuntime>,
     /// T-3014 / v2.11.7：缓存主窗口「关闭」按钮行为（"tray" | "exit"）
     ///
     /// - 在 setup 末尾从 settings 同步读一次初始化（默认 "tray"）
@@ -54,6 +69,43 @@ pub struct AppState {
     /// - 流式任务结束后（无论 Done/Error/Aborted）从表中移除
     /// - 协作式取消：流式循环在每轮开始 + 拉流期间 `cancel.is_cancelled()` 检查
     pub active_ai_cancels: Arc<tokio::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
+}
+
+/// Tauri 版 [`utils::event_sink::EventSink`] 实现（GPUI 重写分支 / 2026-10-20）
+///
+/// 包装 `AppHandle`，把业务层事件原样转发为 Tauri 事件
+/// （前端 App.tsx 监听后 invalidate TanStack Query）。
+/// GPUI 版将提供同名 trait 的独立实现，业务层零改动。
+pub struct TauriEventSink(pub AppHandle);
+
+impl utils::event_sink::EventSink for TauriEventSink {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        use tauri::Emitter;
+        let _ = self.0.emit(event, payload);
+    }
+}
+
+/// 解析数据目录（Tauri 壳层版；无 Tauri 依赖的兜底见 `vada_core::utils::paths`）
+///
+/// 优先级：用户在 settings 中设置的 data_dir → `%APPDATA%/Vada`（兜底走 core 纯函数）
+///
+/// 变更历史：T-3017 / v2.11.10 起不再用 `app_local_data_dir()` 兜底；
+/// GPUI 重写分支 / 2026-10-20 workspace 化时从 `utils::paths` 挪入壳层
+/// （core 不依赖 Tauri，带 AppHandle 的签名只能留在本 crate）。
+fn resolve_data_dir(app: &AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    // 尝试从已初始化的 settings 读取（用户在设置页选过的目录优先级最高）
+    // 说明：setup 早期（AppState 注入前）try_state 返回 None，直接走兜底路径；
+    // 此后再次调用（如设置页）AppState 已就绪，settings 读取挂 VadaRuntime（决策 D-C）
+    if let Some(state) = app.try_state::<AppState>() {
+        let cfg = state.runtime.block_on(state.settings.get());
+        if let Ok(cfg) = cfg {
+            if let Some(dir) = cfg.data_dir {
+                return Ok(PathBuf::from(dir));
+            }
+        }
+    }
+
+    utils::paths::resolve_data_dir_fallback()
 }
 
 /// 解析快捷键字符串为 `Shortcut`（v2.7.0 / T-1100）
@@ -237,8 +289,15 @@ pub fn run() {
             //   → 前端 React mount 调 getCurrentWindow().show() 几乎无感
             // =================================================================
 
+            // 0. GPUI 重写分支 / 2026-10-20（决策 D-C）：构建业务统一运行时。
+            //    必须在任何 SeaORM 初始化之前构建——连接创建与 poll 必须同源 runtime。
+            let runtime = Arc::new(utils::runtime::VadaRuntime::new());
+            // UI 事件通知（Tauri 实现）：业务层通过它 emit 刷新事件，不直接持 AppHandle
+            let sink: Arc<dyn utils::event_sink::EventSink> =
+                Arc::new(TauriEventSink(app.handle().clone()));
+
             // 1. 解析数据目录
-            let data_dir = utils::paths::resolve_data_dir(app.handle())?;
+            let data_dir = resolve_data_dir(app.handle())?;
             std::fs::create_dir_all(&data_dir).ok();
 
             // 1.5 T-3032 / v2.12.2：检查待恢复标记，在 init_pool 之前完成文件替换
@@ -257,15 +316,15 @@ pub fn run() {
             let pool = db::init_pool(&db_path).expect("数据库初始化失败");
             db::migrations::run(&pool, &data_dir).expect("数据库迁移失败");
 
-            // 3. 初始化 SeaORM 异步连接
-            let sea = tauri::async_runtime::block_on(async {
+            // 3. 初始化 SeaORM 异步连接（GPUI 分支：挂 VadaRuntime，见决策 D-C）
+            let sea = runtime.block_on(async {
                 db::init_sea(&db_path).await.expect("SeaORM 初始化失败")
             });
             let sea_poll = sea.clone(); // 克隆一份给后台轮询使用
 
             // 4. 初始化设置（首屏 settings.get() 强依赖）
             let settings_service = Arc::new(SettingsService::new(Arc::new(sea.clone()), data_dir.clone()));
-            tauri::async_runtime::block_on(async {
+            runtime.block_on(async {
                 settings_service.bootstrap().await.expect("设置初始化失败");
             });
 
@@ -277,6 +336,8 @@ pub fn run() {
                 data_dir: data_dir.clone(),
                 api_server: Arc::new(tokio::sync::Mutex::new(None)),
                 app: app.handle().clone(),
+                sink: sink.clone(),
+                runtime: runtime.clone(),
                 close_action: Arc::new(std::sync::RwLock::new("tray".to_string())),
                 active_ai_cancels: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             });
@@ -285,12 +346,16 @@ pub fn run() {
 
             // =================================================================
             // 6. 后台异步初始化（不影响首屏显示）
-            //    全部用 tauri::async_runtime::spawn 派发到 Tokio 运行时
+            //    全部用 VadaRuntime 派发到业务 Tokio 运行时（GPUI 分支 / D-C）
             //    任一任务失败仅 tracing::warn，不阻塞主流程
             // =================================================================
             let app_handle = app.handle().clone();
             let data_dir_for_bg = data_dir.clone();
-            tauri::async_runtime::spawn(async move {
+            // GPUI 分支（决策 D-C）：后台任务统一挂 VadaRuntime（SeaORM 同源 poll）
+            let runtime_for_bg = runtime.clone();
+            // async 块内部还需继续 spawn（reminder / 快捷键），先 clone 避免与 move 捕获冲突
+            let rt_inner = runtime_for_bg.clone();
+            runtime_for_bg.spawn(async move {
                 // 6.1 SOUL 三件套 bootstrap（v2.11.0）
                 use services::ai_soul_service::AiSoulService;
                 let soul_svc = AiSoulService::new(&data_dir_for_bg);
@@ -315,7 +380,7 @@ pub fn run() {
 
                 // 6.4 后台任务提醒轮询（每 30 秒检查一次到期提醒）
                 let app_handle_for_reminder = app_handle.clone();
-                tauri::async_runtime::spawn(async move {
+                rt_inner.spawn(async move {
                     let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
                     // 跳过首次立即触发（给应用启动留缓冲）
                     interval.tick().await;
@@ -355,6 +420,8 @@ pub fn run() {
                         // 每次调用 .clone() 出一个新 handle 给 spawn 的异步任务
                         let app_handle_for_quick_add =
                             std::sync::Arc::new(app_handle_for_shortcut.clone());
+                        // GPUI 分支（D-C）：快捷键任务也挂 VadaRuntime（内部读 settings/SeaORM）
+                        let runtime_for_quick_add = rt_inner.clone();
                         if let Err(e) = app_handle_for_shortcut.global_shortcut().on_shortcut(
                             shortcut,
                             move |_app, _shortcut, event| {
@@ -364,7 +431,8 @@ pub fn run() {
                                     return;
                                 }
                                 let app_handle = app_handle_for_quick_add.clone();
-                                tauri::async_runtime::spawn(async move {
+                                let runtime = runtime_for_quick_add.clone();
+                                runtime.spawn(async move {
                                     use tauri::Manager;
                                     let state = app_handle.state::<AppState>();
                                     // 检查用户是否禁用了快捷键（与启动时一致；这里兜底）
@@ -500,16 +568,16 @@ pub fn run() {
                 // T-3033 / v2.13.0：同时读取 mcp 配置，写入 ApiState.mcp_config
                 let mcp_cfg = s.as_ref().map(|s| s.mcp.clone()).unwrap_or_default();
                 if api_cfg.enabled {
-                    let mut api_state = crate::api::ApiState::from_app_state(
+                    let mut api_state = ApiState::from_app_state(
                         state.db.clone(),
                         state.sea.clone(),
                         state.settings.clone(),
                         state.data_dir.clone(),
-                        state.app.clone(),
+                        state.sink.clone(),
                     );
                     // 同步写入 mcp 配置
                     api_state.mcp_config = std::sync::Arc::new(mcp_cfg);
-                    match crate::api::ApiServer::start(api_state, api_cfg).await {
+                    match ApiServer::start(api_state, api_cfg).await {
                         Ok(server) => {
                             let mut guard = state.api_server.lock().await;
                             *guard = Some(server);

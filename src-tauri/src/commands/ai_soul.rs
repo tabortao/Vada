@@ -8,8 +8,8 @@
 use std::process::Command;
 use tauri::State;
 
-use crate::services::ai_soul_service::{AiSoulService, SoulKind};
-use crate::utils::error::CmdResult;
+use vada_core::services::ai_soul_service::{AiSoulService, SoulKind};
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service<'a>(state: &'a State<'_, AppState>) -> AiSoulService {
@@ -65,7 +65,7 @@ pub async fn ai_soul_open_in_editor(
         Command::new("cmd")
             .args(["/C", "start", "", &path.to_string_lossy()])
             .spawn()
-            .map_err(|e| crate::utils::error::AppError::Other(format!("打开文件失败: {e}")))?;
+            .map_err(|e| vada_core::utils::error::AppError::Other(format!("打开文件失败: {e}")))?;
     }
 
     #[cfg(target_os = "macos")]
@@ -73,7 +73,7 @@ pub async fn ai_soul_open_in_editor(
         Command::new("open")
             .arg(&path)
             .spawn()
-            .map_err(|e| crate::utils::error::AppError::Other(format!("打开文件失败: {e}")))?;
+            .map_err(|e| vada_core::utils::error::AppError::Other(format!("打开文件失败: {e}")))?;
     }
 
     #[cfg(target_os = "linux")]
@@ -81,7 +81,7 @@ pub async fn ai_soul_open_in_editor(
         Command::new("xdg-open")
             .arg(&path)
             .spawn()
-            .map_err(|e| crate::utils::error::AppError::Other(format!("打开文件失败: {e}")))?;
+            .map_err(|e| vada_core::utils::error::AppError::Other(format!("打开文件失败: {e}")))?;
     }
 
     Ok(())

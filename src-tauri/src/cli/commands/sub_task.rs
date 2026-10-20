@@ -15,8 +15,8 @@ use sea_orm::DatabaseConnection;
 
 use crate::cli::error::CliError;
 use crate::cli::output::Output;
-use crate::db::models::sub_task::{SubTask, SubTaskInput, SubTaskUpdate};
-use crate::services::sub_task_service::SubTaskService;
+use vada_core::db::models::sub_task::{SubTask, SubTaskInput, SubTaskUpdate};
+use vada_core::services::sub_task_service::SubTaskService;
 
 /// sub_task 子命令动作
 #[derive(Subcommand, Debug)]
@@ -190,9 +190,9 @@ fn print_sub_tasks(output: &Output, items: &[SubTask]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::{project, sub_task as sub_task_entity, task};
+    use vada_core::db::entities::{project, sub_task as sub_task_entity, task};
     use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, Schema, Set};
-    use crate::utils::id::{new_uuid, now_iso};
+    use vada_core::utils::id::{new_uuid, now_iso};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();

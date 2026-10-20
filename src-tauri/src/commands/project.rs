@@ -4,9 +4,9 @@
 
 use tauri::{Emitter, State};
 
-use crate::db::models::project::{Project, ProjectInput, ProjectProgress, ProjectReorderItem};
-use crate::services::project_service::ProjectService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::project::{Project, ProjectInput, ProjectProgress, ProjectReorderItem};
+use vada_core::services::project_service::ProjectService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> ProjectService {

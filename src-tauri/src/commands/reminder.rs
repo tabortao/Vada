@@ -9,9 +9,9 @@
 
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use crate::db::models::reminder::{DueReminder, ReminderInput, ReminderSnoozeInput, TaskReminder};
-use crate::services::reminder_service::ReminderService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::reminder::{DueReminder, ReminderInput, ReminderSnoozeInput, TaskReminder};
+use vada_core::services::reminder_service::ReminderService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 const POPUP_LABEL: &str = "reminder-popup";
@@ -179,7 +179,7 @@ pub async fn reminder_show(
 
     // 延时显示窗口 + 发送数据（等 webview 就绪）
     let app_clone = app.clone();
-    let now = crate::utils::id::now_iso();
+    let now = vada_core::utils::id::now_iso();
     let tid = task_id.clone();
     let stid = sub_task_id.clone();
     let icon = app_icon_data_url;

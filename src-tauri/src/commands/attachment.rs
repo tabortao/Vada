@@ -2,9 +2,9 @@
 
 use tauri::State;
 
-use crate::db::models::attachment::{Attachment, AttachmentFilter, AttachmentUploadInput};
-use crate::services::attachment_service::AttachmentService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::attachment::{Attachment, AttachmentFilter, AttachmentUploadInput};
+use vada_core::services::attachment_service::AttachmentService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 /// 上传附件（从 source_path 复制到项目子目录）

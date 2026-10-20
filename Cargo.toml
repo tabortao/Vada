@@ -1,0 +1,36 @@
+[workspace]
+# GPUI 重写分支 / 2026-10-20 workspace 化
+# - vada-core：业务核心（db / services / ai / backup / utils），零 Tauri 依赖
+# - vada-api ：axum RESTful API + MCP
+# - vada     ：Tauri 壳（src-tauri；commands IPC 适配 + 托盘 / 快捷键 / 窗口 / CLI）
+# - vada-gpui：GPUI 版 UI（阶段 4 新增）
+resolver = "2"
+members = ["crates/vada-core", "crates/vada-api", "crates/vada-gpui", "src-tauri"]
+
+# 版本统一继承（决策 D-F：维持 2.28.5，GPUI 分支不 bump）
+[workspace.package]
+version = "2.28.5"
+edition = "2021"
+rust-version = "1.77"
+
+# 生产构建参数（原 src-tauri/Cargo.toml 的 [profile.release] 上移：
+# Cargo 要求 profile 只能定义在 workspace 根）
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+# GPUI 开发期运行性能（GPUI Kit 官方建议，crates.io/gpui-kit docs/installation）：
+# 框架依赖以 opt-level 3 编译，应用代码保持 Debug 编译速度不变
+[profile.dev.package]
+gpui-pre = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+gpui-kit = { opt-level = 3 }
+gpui-kit-assets = { opt-level = 3 }
+gpui-pre-macros = { opt-level = 3 }
+gpui-pre-platform = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }

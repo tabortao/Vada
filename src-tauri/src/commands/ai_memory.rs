@@ -12,12 +12,12 @@
 
 use tauri::State;
 
-use crate::db::models::ai_memory::{
+use vada_core::db::models::ai_memory::{
     AiMemory, AiMemoryFilter, AiMemoryInput, AiMemoryKindStats, AiMemoryPromptItem,
     AiMemoryUpdate, MEMORY_KINDS, MEMORY_SOURCES,
 };
-use crate::services::ai_memory_service::{AiMemoryService, MAX_INJECT_CHARS, MAX_INJECT_COUNT};
-use crate::utils::error::CmdResult;
+use vada_core::services::ai_memory_service::{AiMemoryService, MAX_INJECT_CHARS, MAX_INJECT_COUNT};
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> AiMemoryService {

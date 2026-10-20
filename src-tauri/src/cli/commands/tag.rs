@@ -15,8 +15,8 @@ use sea_orm::DatabaseConnection;
 
 use crate::cli::error::CliError;
 use crate::cli::output::Output;
-use crate::db::models::tag::{Tag, TagInput, TagUpdate};
-use crate::services::tag_service::TagService;
+use vada_core::db::models::tag::{Tag, TagInput, TagUpdate};
+use vada_core::services::tag_service::TagService;
 
 /// tag 子命令动作
 #[derive(Subcommand, Debug)]
@@ -182,7 +182,7 @@ fn print_tags(output: &Output, tags: &[Tag]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::tag;
+    use vada_core::db::entities::tag;
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {

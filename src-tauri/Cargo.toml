@@ -1,17 +1,14 @@
 [package]
 name = "vada"
-version = "2.28.5"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
-edition = "2021"
-rust-version = "1.77"
-
-# v2.10.0：显式指定默认 bin = "vada"（src/main.rs 主程序）
-# - src/main.rs  → Tauri 主程序 Vada.exe（默认）
-# - src/bin/vada.rs → vada-cli（Sidecar，独立运行）
-# - 不指定 default-run 时，多 bin 项目 cargo run / tauri build 会报
-#   "failed to find main binary" 错误
 default-run = "vada"
+
+# GPUI 重写分支 / 2026-10-20 workspace 化：
+# version / edition / rust-version 继承 workspace 根（决策 D-F：维持 2.28.5）
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "vada_lib"
@@ -20,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # v2.10.0：CLI 二进制（Tauri Sidecar 打包）
 # - Cargo bin 名为 "vada-cli"（避免与默认 vada 主 bin 冲突）
 # - 构建产物在 target/release/vada-cli.exe
-# - 由 scripts/stage-cli.js 重命名为 vada-<target-triple>.exe 供 Tauri externalBin 引用
+# - 由 tauri.conf.json externalBin 引用打包
 # - 安装后用户调用 `vada ...`（Vada.exe 是 Tauri 主程序）
 [[bin]]
 name = "vada-cli"
@@ -30,6 +27,12 @@ path = "src/bin/vada.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# 业务核心与 API 层已拆出（成员见根 Cargo.toml）：
+# - crates/vada-core：db / services / ai / backup / utils（零 Tauri 依赖）
+# - crates/vada-api ：axum RESTful API + MCP
+vada-core = { path = "../crates/vada-core" }
+vada-api = { path = "../crates/vada-api" }
+
 # protocol-asset：启用 asset protocol，配合 tauri.conf.json 的
 # app.security.assetProtocol.scope= ["**"] 允许 convertFileSrc 读取任意本地路径
 # （如项目自定义目录 D:\Projects\...），用于附件图片缩略图预览
@@ -51,60 +54,36 @@ tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-rusqlite = { version = "0.32", features = ["bundled"] }
-r2d2 = "0.8"
-r2d2_sqlite = "0.25"
+# lib.rs AppState.sea / cli 直连 DB（SeaORM 异步连接）
 sea-orm = { version = "1.1", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros", "chrono"] }
+
+# lib.rs 后台任务 / AppState 互斥锁 / commands 异步
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+# commands/ai.rs：流式取消令牌
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+
+# cli / bin/vada.rs
+anyhow = "1"
+# commands/settings.rs：临时目录名时间戳
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+# commands（quick_add / ai_extract / ai）/ cli：任务提醒时间、消息时间戳
+chrono = { version = "0.4", features = ["serde"] }
+# cli/db.rs：连接标识 UUID / 默认数据目录解析
+uuid = { version = "1", features = ["v4", "serde"] }
+dirs = "5"
+# cli/error.rs：CliError 定义
+thiserror = "1"
+# commands/ai.rs：流式 / mock 工具执行器
+futures = "0.3"
 async-trait = "0.1"
 
-uuid = { version = "1", features = ["v4", "serde"] }
-time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
-chrono = { version = "0.4", features = ["serde"] }
-
-# v2.26.0 / T-3093：AI 流式输出
-# - reqwest `stream` feature 启用 `bytes_stream()`（OpenAI 兼容 SSE 流式响应）
-# - futures 完整 crate 提供 `StreamExt` / `channel::mpsc` 流式操作原语
-#   （用 `futures` 而非 `futures-util`：在 default-features=false 模式下
-#    `futures-channel` feature 不生效；`futures` 默认 features 已包含）
-# - tokio-util 提供 `CancellationToken`（用户中途点击「停止」时协作式取消流式生成）
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
-futures = "0.3"
-tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-
-anyhow = "1"
-thiserror = "1"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-appender = "0.2"
-
-once_cell = "1"
-dirs = "5"
-
-# v2.9.0：RESTful API（axum + tower）
-# - axum 0.7 与 tokio 1 完美匹配；关闭 http2 减小编译体积
-# - tower-http::trace 复用项目 tracing 体系
-# v2.13.0：MCP 服务（Streamable HTTP 跨域）
-# - tower-http::cors 提供跨域支持（手机远程 / 浏览器客户端）
-axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio", "query"] }
-tower = "0.5"
-tower-http = { version = "0.6", features = ["trace", "cors"] }
-
-zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # v2.10.0：CLI 专属依赖（仅 vada-cli bin 使用，不影响主二进制）
-# - clap 4 derive + wrap_help + env：与 DIDA CLI 的 commander 风格对齐
-#   - derive：#[derive(Parser)] 派生参数结构
-#   - wrap_help：长 help 自动换行（Windows Terminal 友好）
-#   - env：#[arg(env = "VAR")] 支持环境变量回退
-# - comfy-table 7：人类可读表格输出
 clap = { version = "4", features = ["derive", "wrap_help", "env"] }
 comfy-table = "7"
 
-# v2.17.0 / 阶段 35：Pull 模式抓取桌面选中文本
-# - SendInput 模拟 Ctrl+C 把当前选中文本复制到剪贴板
-# - OpenClipboard/GetClipboardData/SetClipboardData 备份/恢复原剪贴板
-# - 仅 Windows 平台启用（Vada 当前仅打包 Windows NSIS）
+# v2.17.0 / 阶段 35：Pull 模式抓取桌面选中文本（commands/util.rs，仅 Windows）
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -115,25 +94,14 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
-tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
-# v2.26.0 / T-3093：AI 流式输出 — 用 wiremock 启动本地 HTTP mock server，
-# 模拟 OpenAI 兼容 SSE 流式响应（无需真实网络）
+# tests/api_integration.rs：tower::ServiceExt::oneshot 模拟 axum 请求
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio"] }
+tower = "0.5"
+# commands/ai.rs（mock 流式 AI 响应）/ quick_add、cli 测试（临时目录）
 wiremock = "0.6"
-# v2.26.0 / T-3093-4：ToolRunner::run_stream 单测需用 tauri::test::mock_builder
-# 构造 mock AppHandle（实际执行工具时 ToolContext 需要 app 字段）。
-# 仅 dev build 启用，release build 不计（cargo 自动合并 dev + 主 features，
-# 但 release build 不带 dev-dependencies → 不影响打包体积）
-tauri = { version = "2", features = ["test"] }
+tempfile = "3"
 
 [features]
 # this feature is used for production builds or when `devUrl` points to the filesystem
 # DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
-
-[profile.release]
-panic = "abort"
-codegen-units = 1
-lto = true
-opt-level = "s"
-strip = true

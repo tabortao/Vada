@@ -9,9 +9,9 @@
 
 use tauri::State;
 
-use crate::db::models::task_status::{TaskStatus, TaskStatusInput};
-use crate::services::task_status_service::TaskStatusService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::task_status::{TaskStatus, TaskStatusInput};
+use vada_core::services::task_status_service::TaskStatusService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> TaskStatusService {

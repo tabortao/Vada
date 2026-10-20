@@ -2,9 +2,9 @@
 
 use tauri::{AppHandle, Emitter, State};
 
-use crate::db::models::focus_session::{FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput};
-use crate::services::focus_service::FocusService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::focus_session::{FocusFilter, FocusSession, FocusStartInput, FocusStats, FocusStopInput};
+use vada_core::services::focus_service::FocusService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 /// 开启专注（v2.2.5：创建 session 后直接弹出悬浮球，不依赖前端 openFloatingBall）

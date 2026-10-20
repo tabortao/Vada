@@ -7,13 +7,13 @@ use std::path::PathBuf;
 
 use tauri::State;
 
-use crate::backup::restore::{prepare_restore, RestoreResult};
-use crate::backup::zipper::{
+use vada_core::backup::restore::{prepare_restore, RestoreResult};
+use vada_core::backup::zipper::{
     create_backup, create_backup_to_path, list_backups, BackupInfo, BackupResult,
 };
-use crate::db::models::settings::BackupHistoryEntry;
-use crate::utils::error::{AppError, CmdResult};
-use crate::utils::id::now_iso;
+use vada_core::db::models::settings::BackupHistoryEntry;
+use vada_core::utils::error::{AppError, CmdResult};
+use vada_core::utils::id::now_iso;
 use crate::AppState;
 
 /// 一键备份（手动指定目标目录）

@@ -2,9 +2,9 @@
 
 use tauri::State;
 
-use crate::db::models::review::{Review, ReviewFilter, ReviewInput, ReviewStats};
-use crate::services::review_service::ReviewService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::review::{Review, ReviewFilter, ReviewInput, ReviewStats};
+use vada_core::services::review_service::ReviewService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 /// 创建或更新复盘（按 period_key 幂等）

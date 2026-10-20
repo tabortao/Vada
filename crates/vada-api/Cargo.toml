@@ -1,0 +1,30 @@
+[package]
+name = "vada-api"
+description = "Vada RESTful API + MCP 服务（axum）"
+authors = ["T先生"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vada-core = { path = "../vada-core" }
+
+# axum 0.7 与 tokio 1 匹配；关闭 http2 减小体积
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio", "query"] }
+# v2.13.0：MCP（Streamable HTTP 跨域，手机远程 / 浏览器客户端）
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "cors"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# mcp/error.rs：McpError 定义 / mcp/handlers.rs：时间戳 / mcp 测试
+thiserror = "1"
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+
+# ApiState 持 SeaORM 连接；server 持 tokio JoinHandle / TcpListener / oneshot
+sea-orm = { version = "1.1", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros", "chrono"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+tracing = "0.1"

@@ -17,9 +17,9 @@ use std::sync::Arc;
 
 use tauri::State;
 
-use crate::db::models::settings::{ApiToken, Settings};
-use crate::utils::error::{AppError, CmdResult};
-use crate::utils::id::{new_uuid, now_iso};
+use vada_core::db::models::settings::{ApiToken, Settings};
+use vada_core::utils::error::{AppError, CmdResult};
+use vada_core::utils::id::{new_uuid, now_iso};
 use crate::AppState;
 
 /// 头像最大尺寸（5MB）
@@ -126,13 +126,13 @@ pub async fn data_dir_change(
 
     // 3. 用临时目录中转
     let temp_subdir = new_path.join(format!(".migrating_tmp_{}", now_iso_compact_for_data_dir()));
-    let copied = crate::utils::fs::copy_dir_all(&old_dir, &temp_subdir)?;
+    let copied = vada_core::utils::fs::copy_dir_all(&old_dir, &temp_subdir)?;
 
     // 4. 落地到 new_dir
     if !new_path.exists() {
         // 跨目录 rename 失败时回退到 copy + delete
         if std::fs::rename(&temp_subdir, &new_path).is_err() {
-            crate::utils::fs::copy_dir_all(&temp_subdir, &new_path)?;
+            vada_core::utils::fs::copy_dir_all(&temp_subdir, &new_path)?;
             let _ = std::fs::remove_dir_all(&temp_subdir);
         }
     } else {
@@ -375,8 +375,7 @@ pub async fn api_token_delete(state: State<'_, AppState>, id: String) -> CmdResu
 ///   在重建 Router 时按最新 `mcp.enabled` 决定是否挂载
 #[tauri::command]
 pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
-    use crate::api::ApiServer;
-    use crate::api::ApiState;
+    use vada_api::{ApiServer, ApiState};
 
     let s = state.settings.get().await?;
     let cfg = s.api.clone();
@@ -402,8 +401,9 @@ pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
         state.sea.clone(),
         state.settings.clone(),
         state.data_dir.clone(),
-        // v2.9.1：把 AppHandle 传给 API，让写操作可 emit 事件
-        state.app.clone(),
+        // v2.9.1：把事件通知传给 API，让写操作可通知 UI 刷新
+        // （GPUI 分支：EventSink 抽象，不再直接传 AppHandle）
+        state.sink.clone(),
     );
     // T-3033 / v2.13.0：把最新 mcp 配置写入 ApiState
     api_state.mcp_config = Arc::new(mcp_cfg);
@@ -424,7 +424,7 @@ pub async fn api_server_restart(state: State<'_, AppState>) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::models::settings::ApiConfig;
+    use vada_core::db::models::settings::ApiConfig;
     use std::io::Write;
     use tempfile::tempdir;
 

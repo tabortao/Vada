@@ -4,24 +4,24 @@ use tauri::ipc::Channel;
 use tauri::State;
 use tokio_util::sync::CancellationToken;
 
-use crate::ai::openai_compat::{build_from_settings, ChatMessage, OpenAiCompat, ToolCall as OpenAiToolCall};
-use crate::ai::placeholders::Placeholder;
-use crate::ai::prompts::build_system_prompt_with_date;
+use vada_core::ai::openai_compat::{build_from_settings, ChatMessage, OpenAiCompat, ToolCall as OpenAiToolCall};
+use vada_core::ai::placeholders::Placeholder;
+use vada_core::ai::prompts::build_system_prompt_with_date;
 // `ExecutedToolCall` 通过 `tool_runner::ExecutedToolCall` 限定路径使用（生产代码中
 // `ChatOutput.tool_calls` 的类型），在 `#[cfg(test)]` 模块中通过 `use super::*;` 引用。
 // 这里未限定路径使用，rustc 会报 unused_imports；保留以保持测试可读性，故加 allow。
 #[allow(unused_imports)]
-use crate::ai::tool_runner::{
+use vada_core::ai::tool_runner::{
     self, DefaultToolExecutor, ExecutedToolCall, RunnerEvent, ToolExecutor, ToolRunnerOutput,
 };
-use crate::ai::tools::ToolRegistry;
-use crate::db::models::ai_message::{Message, MessageInput, ToolCall};
-use crate::db::models::settings::Settings;
-use crate::services::ai_conversation_service::AiConversationService;
-use crate::services::ai_memory_service::AiMemoryService;
-use crate::services::ai_skill_service::AiSkillService;
-use crate::services::ai_soul_service::AiSoulService;
-use crate::utils::error::{AppError, CmdResult};
+use vada_core::ai::tools::ToolRegistry;
+use vada_core::db::models::ai_message::{Message, MessageInput, ToolCall};
+use vada_core::db::models::settings::Settings;
+use vada_core::services::ai_conversation_service::AiConversationService;
+use vada_core::services::ai_memory_service::AiMemoryService;
+use vada_core::services::ai_skill_service::AiSkillService;
+use vada_core::services::ai_soul_service::AiSoulService;
+use vada_core::utils::error::{AppError, CmdResult};
 use crate::AppState;
 
 /// AI 聊天入参（v2.11.0 T-3005）
@@ -259,7 +259,7 @@ async fn build_chat_context(state: &AppState, input: &ChatInput) -> CmdResult<Ch
             Err(_) => {
                 let new_conv = conv_svc
                     .create(
-                        crate::db::models::ai_conversation::ConversationInput::default(),
+                        vada_core::db::models::ai_conversation::ConversationInput::default(),
                         Some(&provider_name),
                     )
                     .await?;
@@ -269,7 +269,7 @@ async fn build_chat_context(state: &AppState, input: &ChatInput) -> CmdResult<Ch
         None => {
             let new_conv = conv_svc
                 .create(
-                    crate::db::models::ai_conversation::ConversationInput::default(),
+                    vada_core::db::models::ai_conversation::ConversationInput::default(),
                     Some(&provider_name),
                 )
                 .await?;
@@ -450,7 +450,7 @@ pub async fn ai_chat(state: State<'_, AppState>, input: ChatInput) -> CmdResult<
         tool_runner::run(
             state.sea.clone(),
             state.data_dir.clone(),
-            state.app.clone(),
+            state.sink.clone(),
             ctx.client.clone(),
             ctx.messages.clone(),
             &registry,
@@ -556,7 +556,7 @@ pub async fn ai_chat_stream(
         Arc::new(DefaultToolExecutor::new(
             state.sea.clone(),
             state.data_dir.clone(),
-            state.app.clone(),
+            state.sink.clone(),
             registry,
         ))
     } else {
@@ -565,7 +565,7 @@ pub async fn ai_chat_stream(
         Arc::new(DefaultToolExecutor::new(
             state.sea.clone(),
             state.data_dir.clone(),
-            state.app.clone(),
+            state.sink.clone(),
             registry,
         ))
     };
@@ -767,7 +767,7 @@ pub async fn ai_test_connection(state: State<'_, AppState>) -> CmdResult<ChatOut
 
 #[tauri::command]
 pub fn ai_placeholders_list() -> CmdResult<Vec<Placeholder>> {
-    Ok(crate::ai::placeholders::available_placeholders())
+    Ok(vada_core::ai::placeholders::available_placeholders())
 }
 
 /// v2.11.0：列出 AI 当前可用的所有工具（用于前端展示 / 调试）
@@ -803,7 +803,7 @@ fn message_to_chat(m: Message) -> ChatMessage {
                 .map(|c| OpenAiToolCall {
                     id: c.id,
                     call_type: c.call_type,
-                    function: crate::ai::openai_compat::ToolCallFunction {
+                    function: vada_core::ai::openai_compat::ToolCallFunction {
                         name: c.function.name,
                         arguments: c.function.arguments,
                     },
@@ -827,8 +827,8 @@ fn message_to_chat(m: Message) -> ChatMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::tools::{Tool, ToolContext, ToolHandler};
-    use crate::db::models::settings::AiProvider;
+    use vada_core::ai::tools::{Tool, ToolContext, ToolHandler};
+    use vada_core::db::models::settings::AiProvider;
     use async_trait::async_trait;
     use std::sync::Arc as StdArc;
     use wiremock::matchers::{method, path};
@@ -876,7 +876,7 @@ mod tests {
             &self,
             _ctx: &ToolContext,
             args: serde_json::Value,
-        ) -> crate::utils::error::CmdResult<serde_json::Value> {
+        ) -> vada_core::utils::error::CmdResult<serde_json::Value> {
             Ok(args)
         }
     }
@@ -1253,7 +1253,7 @@ mod tests {
             }
             async fn execute(
                 &self,
-                tc: &crate::ai::openai_compat::ToolCall,
+                tc: &vada_core::ai::openai_compat::ToolCall,
             ) -> ExecutedToolCall {
                 ExecutedToolCall {
                     id: tc.id.clone(),

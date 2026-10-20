@@ -19,16 +19,16 @@
 
 use tauri::State;
 
-use crate::db::models::ai_conversation::{
+use vada_core::db::models::ai_conversation::{
     Conversation, ConversationFilter, ConversationInput, ConversationUpdate,
     ConversationWithMeta,
 };
-use crate::db::models::ai_message::{Message, MessageInput};
-use crate::services::ai_conversation_service::{
+use vada_core::db::models::ai_message::{Message, MessageInput};
+use vada_core::services::ai_conversation_service::{
     AiConversationService, COMPRESS_BATCH, COMPRESS_THRESHOLD, MAX_HISTORY_MESSAGES,
     PREVIEW_CHARS,
 };
-use crate::utils::error::CmdResult;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 fn service(state: &State<'_, AppState>) -> AiConversationService {

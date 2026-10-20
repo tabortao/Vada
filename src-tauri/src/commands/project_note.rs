@@ -2,9 +2,9 @@
 
 use tauri::State;
 
-use crate::db::models::project_note::{ProjectNote, ProjectNoteFilter, ProjectNoteInput};
-use crate::services::project_note_service::ProjectNoteService;
-use crate::utils::error::CmdResult;
+use vada_core::db::models::project_note::{ProjectNote, ProjectNoteFilter, ProjectNoteInput};
+use vada_core::services::project_note_service::ProjectNoteService;
+use vada_core::utils::error::CmdResult;
 use crate::AppState;
 
 /// 列出项目备注

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::utils::error::{AppError, CmdResult};
+use vada_core::utils::error::{AppError, CmdResult};
 
 /// 调用系统默认程序打开一个本地文件或目录。
 ///

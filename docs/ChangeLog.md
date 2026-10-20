@@ -6,6 +6,18 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [Unreleased]
+
+### Added（GPUI 原生桌面端全页面 · feature/gpui 分支，不发布）
+
+- 新增 `crates/vada-gpui`：基于 gpui-kit 0.7.3 的 GPUI 桌面端，实现仪表盘 / 项目列表 / 项目详情 / 任务台 / 日历 / 报告 / 复盘 / 设置共 8 个页面 + 左侧导航外壳
+- 页面直调 `vada-core` services（无 IPC），异步统一经 `VadaRuntime` 派发；页面实体常驻、切页懒加载
+- 设置页覆盖通用 / 数据与备份 / AI 配置 / 任务状态 / 专注计时 / 快捷键 / 通知 / 外观 / API 接入 / MCP 工具 / 关于；主题、强调色、默认启动页即时生效并在下次启动恢复
+- 数据备份复用 `vada_core::backup::zipper` 生成 ZIP 并写入备份历史；Windows 开机自启写入注册表 Run 项
+- 旧 Tauri 壳与 React 前端保持不变，版本仍为 2.28.5（分支不发布）
+
+---
+
 ## [2.28.5] - 2026-08-12
 
 ### Changed（任务台排序方式持久化 + 默认手动降序）

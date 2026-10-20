@@ -33,6 +33,10 @@ src-tauri/target
 src-tauri/Cargo.lock
 src-tauri/WixTools
 
+# Cargo workspace（GPUI 重写分支 / 2026-10-20：target 与 lock 上移根目录）
+/target
+/Cargo.lock
+
 # Env
 .env
 .env.*

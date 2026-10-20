@@ -15,8 +15,8 @@ use sea_orm::DatabaseConnection;
 
 use crate::cli::error::CliError;
 use crate::cli::output::Output;
-use crate::db::models::project_review::{ProjectReview, ProjectReviewFilter, ProjectReviewInput};
-use crate::services::project_review_service::ProjectReviewService;
+use vada_core::db::models::project_review::{ProjectReview, ProjectReviewFilter, ProjectReviewInput};
+use vada_core::services::project_review_service::ProjectReviewService;
 
 /// review 子命令动作
 #[derive(Subcommand, Debug)]
@@ -220,9 +220,9 @@ fn truncate(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::{project, project_review};
+    use vada_core::db::entities::{project, project_review};
     use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, Schema, Set};
-    use crate::utils::id::{new_uuid, now_iso};
+    use vada_core::utils::id::{new_uuid, now_iso};
 
     async fn build_test_db() -> Arc<DatabaseConnection> {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
