@@ -70,6 +70,21 @@ describe("SnoozePopup (v2.6.8)", () => {
     expect(screen.getByText("加载中…")).toBeInTheDocument();
   });
 
+  // v2.28.6：后端事件早于 listen 注册丢失时，通过 snooze_popup_data 主动拉取兜底
+  it("pulls pending data via snooze_popup_data when event is missed (v2.28.6)", async () => {
+    mockCall.mockImplementation((cmd: unknown) =>
+      Promise.resolve(
+        cmd === "snooze_popup_data"
+          ? { task_id: "task-pull", sub_task_id: null }
+          : undefined,
+      ),
+    );
+    render(<SnoozePopup />);
+    expect(await screen.findByTestId("snooze-popup")).toBeInTheDocument();
+    expect(screen.getByTestId("snooze-option-15min")).toBeInTheDocument();
+    expect(mockCall).toHaveBeenCalledWith("snooze_popup_data");
+  });
+
   it("adds snooze-popup-window class to <html> on mount and removes on unmount", () => {
     expect(document.documentElement.classList.contains("snooze-popup-window")).toBe(false);
     const { unmount } = render(<SnoozePopup />);

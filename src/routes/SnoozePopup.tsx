@@ -65,12 +65,22 @@ export function SnoozePopup() {
     };
   }, []);
 
-  // 接收 task_id + sub_task_id
+  // 接收 task_id + sub_task_id：事件 + 主动拉取双通道（v2.28.6）
+  // 避免后端 emit 早于 listen 注册时数据丢失，窗口卡在「加载中…」。
   useEffect(() => {
+    let disposed = false;
     const unlisten = listen<SnoozeInput>("snooze:popup-data", (e) => {
-      setData(e.payload);
+      if (!disposed) setData(e.payload);
     });
+    void call<SnoozeInput | null>("snooze_popup_data")
+      .then((pending) => {
+        if (!disposed && pending) setData(pending);
+      })
+      .catch((e) => {
+        console.warn("[snooze-popup] 拉取稍后提醒数据失败:", e);
+      });
     return () => {
+      disposed = true;
       void unlisten.then((u) => u());
     };
   }, []);

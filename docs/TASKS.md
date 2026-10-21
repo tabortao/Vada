@@ -3,7 +3,59 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-08-12（v2.28.5 任务台排序持久化 + 周报预览滚动修复；详见 ChangeLog）
+> 上次更新：2026-10-21（v2.29.1 项目文档 IPC 参数修复：新建后列表空白；详见 ChangeLog）
+
+---
+
+## T-3106 / v2.29.1：项目文档 IPC 参数修复（新建后列表空白）✅
+
+- **问题**：点击「新建第一个页面」后列表仍为空，重复点击产生多个「未命名页面」；版本记录 / 关联任务同样不可用
+- **根因**：Tauri 命令多词参数需按 camelCase 传递，新 hooks 原样传了 `project_id` / `doc_id` / `task_id` / `version_id`，`project_doc_list` 等命令报缺少字段；`project_doc_create` 参数为 `input` 对象，因此页面实际已创建
+- **修复**：[useProjectDocs.ts](src/hooks/useProjectDocs.ts) 统一改为 `projectId` / `docId` / `taskId` / `versionId` / `baseVersion`
+- **体验**：空状态说明精简为功能描述，不再举例
+- **测试**：新增 `useProjectDocs` 8 个参数回归 + `ProjectDocsPanel` 2 个新建流程用例；全套 1607/1608（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误
+- **构建**：`pnpm tauri build` 成功产出 `Vada_2.29.1_x64-setup.exe`（NSIS x64）
+- **完成时间**：2026-10-21
+
+---
+
+## T-3105 / v2.29.0：项目文档（层级 Markdown + 自动保存 + 版本 + 任务双向关联）✅
+
+- **需求**：项目「合同与收款」右侧新增「项目文档」，支持层级目录、同级排序、Markdown 编辑 / 渲染（标题、列表、图片、表格）；编辑时自动保存、本地草稿、版本记录 / 恢复 / 冲突处理；交付目标写总览、验收条件写独立页面并关联执行任务，任务与文档双向跳转
+- **后端**：
+  - 迁移 [0021_project_docs.sql](src-tauri/migrations/0021_project_docs.sql)：`project_docs`（自引用 `parent_id`、`sort_order`、`version`）+ `project_doc_versions` + `project_doc_task_links`
+  - [project_doc_service.rs](src-tauri/src/services/project_doc_service.rs)：CRUD / 同级排序 / 乐观锁 / 快照（手动 + 5 分钟自动，最多 100）/ 恢复（先备份当前内容）/ 双向关联（同项目、未删除任务）
+  - [project_doc.rs](src-tauri/src/commands/project_doc.rs)：13 个 IPC 命令并在 [lib.rs](src-tauri/src/lib.rs) 注册
+  - 附件分类新增 `doc`（子目录 `项目文档/`）
+- **前端**：
+  - [ProjectDetail.tsx](src/routes/ProjectDetail.tsx)：新增 `docs` Tab，支持 `?tab=docs&doc=<id>` 定位
+  - [ProjectDocsPanel.tsx](src/components/features/projects/ProjectDocsPanel.tsx)：目录树 + 页面新建 / 删除 / 排序 + 失效 `doc` 参数回退
+  - [DocEditor.tsx](src/components/features/projects/DocEditor.tsx)：Markdown 工具栏、编辑 / 预览、保存状态、草稿 / 冲突 / 错误提示、版本入口、关联任务
+  - [useDocAutosave.ts](src/hooks/useDocAutosave.ts)：1.2s 防抖、localStorage 草稿、串行保存队列、冲突与 force 覆盖
+  - [DocVersionsDialog.tsx](src/components/features/projects/DocVersionsDialog.tsx)：版本列表 / 预览 / 恢复
+  - [DocTaskLinks.tsx](src/components/features/projects/DocTaskLinks.tsx) / [TaskLinkedDocs.tsx](src/components/features/tasks/TaskLinkedDocs.tsx)：文档 ↔ 任务双向关联
+  - [docMarkdown.ts](src/lib/docMarkdown.ts)：marked + DOMPurify，本地图片路径归一化后经 asset 协议加载
+- **测试**：后端 `project_doc` 9/9；前端 `projectDocTree` 7 + `docMarkdown` 8 + `docEditor` 5 + `DocTree` 5 + `TaskLinkedDocs` 5 = 30 个新用例；全套 1597/1598（既有 Calendar 月末日期敏感用例失败）；`tsc -b` 0 错误
+- **决策**：[D-149](PLAN.md)（单表层级 + 乐观锁 + 快照 + 双向关联；仅桌面 IPC）
+- **构建**：`pnpm tauri build` 成功产出 `Vada_2.29.0_x64-setup.exe`（NSIS x64）
+- **完成时间**：2026-10-20
+
+---
+
+## T-3104 / v2.28.6：任务提醒弹窗偶发不显示修复 ✅
+
+- **需求**：修复任务提醒窗口「有时候不能正常渲染显示」（完全不出现 / 卡在「加载中…」），稍后提醒弹窗一并修复
+- **根因**：
+  1. 后端创建窗口后固定延时（500ms / 300ms）才 `emit` 一次数据，前端 `listen` 注册更晚时事件永久丢失（Tauri 事件不重放）
+  2. `reminder:due` 监听写在 App.tsx，会随每个子窗口（主窗口 / 提醒弹窗 / 稍后提醒 / 悬浮球）重复注册；多条提醒触发多次并发 `close` + `build` 同 label 窗口，导致创建失败或窗口被误关
+  3. `check_due` 先删除提醒记录再发事件，主窗口未就绪时提醒永久丢失
+- **修复**：
+  - [lib.rs](src-tauri/src/lib.rs) 轮询直接调用 `show_reminder_popup`，不再经主窗口事件转发
+  - [reminder.rs](src-tauri/src/commands/reminder.rs) 新增 `PopupPayloads` + `reminder_popup_data` / `snooze_popup_data` 主动拉取命令；窗口复用 + per-label 异步锁；关闭时持锁并等待窗口销毁
+  - [App.tsx](src/App.tsx) 移除重复的 `reminder:due` 监听；两个弹窗页面改为「事件 + 拉取」双通道并去重提示音；2s 兜底 show
+- **测试**：前端弹窗测试 32/32（新增 2 个拉取兜底用例）、`npx tsc -b`、`cargo check`、`cargo test --lib` 534/534 全部通过
+- **构建**：`pnpm tauri build` 成功；为通过新版 Tauri CLI 的 pnpm 版本一致性检查，`@tauri-apps/*` npm 包已对齐 Rust crate（api 2.12.4、plugin-store 2.5.0 等），产物 `Vada_2.28.6_x64-setup.exe`
+- **完成时间**：2026-10-20
 
 ---
 

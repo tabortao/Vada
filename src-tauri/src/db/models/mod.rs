@@ -19,3 +19,5 @@ pub mod ai_memory;
 // v2.11.0 T-3005：AI 多对话历史 DTO
 pub mod ai_conversation;
 pub mod ai_message;
+// v2.29.0：项目文档 DTO
+pub mod project_doc;

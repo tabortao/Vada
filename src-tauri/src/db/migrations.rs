@@ -80,6 +80,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0020_ai_message_reasoning.sql"),
         None,
     ),
+    // v2.29.0：项目文档（层级页面 + 版本快照 + 任务双向关联）
+    (
+        "0021_project_docs",
+        include_str!("../../migrations/0021_project_docs.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

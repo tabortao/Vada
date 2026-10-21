@@ -21,6 +21,10 @@ pub enum AppError {
     #[error("参数错误: {0}")]
     Invalid(String),
 
+    /// 乐观锁版本冲突（前端通过错误文案前缀识别并进入冲突处理流程）
+    #[error("版本冲突: {0}")]
+    Conflict(String),
+
     #[error("AI 调用失败: {0}")]
     Ai(String),
 

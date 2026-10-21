@@ -1,4 +1,4 @@
-import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { useProject, useProjectProgress, useArchiveProject, useDeleteProject, useUpdateProject } from "@/hooks/useProjects";
 import { useTasks, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useSetTaskStatus } from "@/hooks/useTasks";
 import { TopBar } from "@/components/layout/TopBar";
@@ -19,12 +19,13 @@ import {
   Calendar,
   Receipt,
   StickyNote,
+  BookOpen,
   X,
 } from "lucide-react";
 import { formatDate } from "@/lib/format";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
@@ -35,6 +36,7 @@ import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { PaymentSection } from "@/components/features/payments/PaymentSection";
 import { ProjectNotesPanel } from "@/components/features/projects/ProjectNotesPanel";
+import { ProjectDocsPanel } from "@/components/features/projects/ProjectDocsPanel";
 import { ProjectReviewsPanel } from "@/components/features/projects/ProjectReviewsPanel";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { Task } from "@/types/task";
@@ -73,12 +75,36 @@ export function ProjectDetail() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (() => {
     const t = searchParams.get("tab");
-    if (t === "basic" || t === "tasks" || t === "contract" || t === "review" || t === "notes") return t;
+    if (t === "basic" || t === "tasks" || t === "contract" || t === "docs" || t === "review" || t === "notes") return t;
     return "tasks";
   })();
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const jumpNoteId = searchParams.get("note");
   const jumpReviewId = searchParams.get("review");
+  // v2.29.0：任务详情「关联文档」跳转 → ?tab=docs&doc=<id>
+  // 依赖 location.key：即使目标 URL 与当前相同（例如从任务面板再次打开同一文档），也切回文档页
+  const location = useLocation();
+  const jumpDocId = searchParams.get("doc");
+  useEffect(() => {
+    if (!jumpDocId) return;
+    setActiveTab("docs");
+    setDetailTaskId(null);
+  }, [jumpDocId, location.key]);
+  // v2.29.0：切换文档时同步 URL，便于任务侧直接跳转到指定页面
+  const handleSelectDoc = useCallback(
+    (docId: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (docId) next.set("doc", docId);
+          else next.delete("doc");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   // 跳转后清空 URL 参数（保留其余）
   useEffect(() => {
     if (!jumpNoteId && !jumpReviewId) return;
@@ -290,6 +316,10 @@ export function ProjectDetail() {
                 <Receipt className="mr-1 h-3.5 w-3.5" />
                 合同与收款
               </TabsTrigger>
+              <TabsTrigger value="docs">
+                <BookOpen className="mr-1 h-3.5 w-3.5" />
+                项目文档
+              </TabsTrigger>
               <TabsTrigger value="review">
                 <FileText className="mr-1 h-3.5 w-3.5" />
                 复盘
@@ -397,6 +427,16 @@ export function ProjectDetail() {
                 projectId={project.id}
                 category="contract"
                 title={`合同附件：${project.name}`}
+              />
+            </TabsContent>
+
+            <TabsContent value="docs" className="mt-4">
+              <ProjectDocsPanel
+                projectId={project.id}
+                tasks={tasks}
+                selectedDocId={jumpDocId}
+                onSelectDoc={handleSelectDoc}
+                onOpenTask={(taskId) => setDetailTaskId(taskId)}
               />
             </TabsContent>
 

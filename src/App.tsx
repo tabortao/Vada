@@ -44,7 +44,6 @@ import { TasksSecondaryPanel } from "@/components/features/tasks/TasksSecondaryP
 import { ProjectsSecondaryPanel } from "@/components/features/projects/ProjectsSecondaryPanel";
 import { ConfirmHost } from "@/components/ui/ConfirmDialog";
 import { call } from "@/lib/tauri";
-import type { DueReminder } from "@/types/reminder";
 // v2.24.0：默认启动页（读 settings.default_route 后 navigate）
 // 注意：不能直接 import type { Settings }，因为上面第 25 行已用 `const Settings = lazy(...)`
 // 占据了这个名字（Babel 旧版类型/值作用域合并时会报 Duplicate declaration）。
@@ -157,27 +156,6 @@ function App() {
       void unlisten.then((u) => u());
     };
   }, [qc]);
-
-  // 监听任务提醒到期事件，打开提醒弹窗
-  useEffect(() => {
-    console.log("[reminder] 开始监听 reminder:due 事件");
-    const unlisten = listen<DueReminder>("reminder:due", (e) => {
-      console.log("[reminder] 收到到期提醒事件:", JSON.stringify(e.payload));
-      call("reminder_show", {
-        taskId: e.payload.task_id,
-        taskTitle: e.payload.task_title,
-        subTaskId: e.payload.sub_task_id ?? null,
-        subTaskTitle: e.payload.sub_task_title ?? null,
-      }).then(() => {
-        console.log("[reminder] reminder_show 调用成功");
-      }).catch((err) => {
-        console.error("[reminder] 打开提醒弹窗失败:", err);
-      });
-    });
-    return () => {
-      void unlisten.then((u) => u());
-    };
-  }, []);
 
   // T-3018 / v2.11.11：监听后端单实例插件的 "single-instance-navigate" 事件
   // - 行为：用户再次启动 Vada.exe → 新进程被插件拦截立即退出 →

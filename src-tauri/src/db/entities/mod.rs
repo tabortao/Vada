@@ -26,3 +26,7 @@ pub mod ai_memory;
 // v2.11.0 T-3005：AI 多对话历史
 pub mod ai_conversation;
 pub mod ai_message;
+// v2.29.0：项目文档（层级页面 + 版本快照 + 任务关联）
+pub mod project_doc;
+pub mod project_doc_task_link;
+pub mod project_doc_version;

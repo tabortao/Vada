@@ -23,6 +23,7 @@ import {
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { SubTaskList } from "@/components/features/tasks/SubTaskList";
+import { TaskLinkedDocs } from "@/components/features/tasks/TaskLinkedDocs";
 import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/hooks/useFocus";
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
@@ -336,6 +337,9 @@ function TaskDetailPanelInner({
                   </div>
                 </div>
               )}
+
+              {/* v2.29.0：关联文档（任务 → 完整要求页面） */}
+              {hasProject && <TaskLinkedDocs task={task} />}
 
               {/* 任务关键信息 */}
               <div className="space-y-1" data-testid="task-detail-meta">

@@ -106,6 +106,8 @@ impl From<AppError> for ApiError {
             AppError::Json(e) => ApiError::Internal(format!("JSON 错误: {e}")),
             AppError::Io(e) => ApiError::Internal(format!("IO 错误: {e}")),
             AppError::Ai(m) => ApiError::Internal(format!("AI 调用失败: {m}")),
+            // 项目文档为桌面端 IPC 独有能力，REST 层暂不暴露冲突语义
+            AppError::Conflict(m) => ApiError::Internal(m),
             AppError::Other(m) => ApiError::Internal(m),
         }
     }

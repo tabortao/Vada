@@ -24,6 +24,8 @@ pub enum AttachmentCategory {
     Contract,
     /// 项目复盘图片（v1.9.0）
     Review,
+    /// 项目文档内嵌图片（v2.29.0）
+    Doc,
     /// 其他
     Other,
 }
@@ -39,6 +41,7 @@ impl AttachmentCategory {
             AttachmentCategory::Memo => "memo",
             AttachmentCategory::Contract => "contract",
             AttachmentCategory::Review => "review",
+            AttachmentCategory::Doc => "doc",
             AttachmentCategory::Other => "other",
         }
     }
@@ -54,6 +57,7 @@ impl AttachmentCategory {
             AttachmentCategory::Memo => "备忘录",
             AttachmentCategory::Contract => "合同附件",
             AttachmentCategory::Review => "复盘",
+            AttachmentCategory::Doc => "项目文档",
             AttachmentCategory::Other => "其他",
         }
     }

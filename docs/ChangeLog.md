@@ -6,6 +6,80 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.29.1] - 2026-10-21
+
+### Fixed（项目文档新建页面后列表空白 / 无法加载）
+
+- **根因**：Tauri 命令参数默认按 camelCase 映射 Rust 端 snake_case 参数。`useProjectDocs` 把 `project_id` / `doc_id` / `task_id` / `version_id` 原样传给 `invoke`，导致多词参数报「缺少字段」：
+  - `project_doc_list` 始终失败 → 面板停留在空状态
+  - `project_doc_create` 参数是 `input` 对象，不受影响 → 页面实际已创建，但列表刷不出来，用户反复点击会产生多个「未命名页面」
+  - 版本列表 / 版本详情 / 版本恢复 / 文档侧关联任务 / 任务侧关联文档同样不可用
+- **修复**：项目文档相关 IPC 命令参数统一改为 camelCase（`projectId` / `docId` / `taskId` / `versionId` / `baseVersion`），与现有 `payment_summary`、`project_progress` 等命令保持一致
+- **体验**：空状态说明精简为「支持 Markdown、层级目录、版本记录，并可与任务双向关联。」，不再举例
+- **测试**：新增 `useProjectDocs` 8 个 IPC 参数回归用例 + `ProjectDocsPanel` 2 个「空状态 → 新建 → 编辑器出现」用例；全套 1607/1608（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误
+- **构建**：`pnpm tauri build` 成功产出 `Vada_2.29.1_x64-setup.exe`（NSIS x64）
+
+---
+
+## [2.29.0] - 2026-10-20
+
+### Added（项目文档：层级 Markdown 页面 + 版本记录 + 任务双向关联）
+
+- **入口**：项目详情在「合同与收款」右侧新增「项目文档」Tab；任务详情「详情」页新增「关联文档」区块
+- **层级目录**：`parent_id` 自引用实现任意层级子页面，同级按 `sort_order` 排序；目录树支持展开 / 折叠、上移 / 下移、新建子页面、删除（父页面删除级联子页面）
+- **Markdown 编辑与渲染**：
+  - 工具栏支持二级标题 / 加粗 / 斜体 / 列表 / 引用 / 表格 / 代码块 / 图片上传，编辑 / 预览双模式
+  - 渲染复用 `marked` + `DOMPurify`，支持标题、列表、表格、代码与图片
+  - 本地图片绝对路径（Windows 盘符 / UNC / POSIX）在清洗前经 `convertFileSrc` 转为 Tauri asset URL；`C:\` 反斜杠与含空格路径自动归一化
+  - 图片上传落入附件分类「项目文档」（`attachment category = doc`，子目录 `项目文档/`）
+- **自动保存与本地草稿**：
+  - 输入后 1.2s 防抖自动保存，保存请求串行化，避免自动保存与手动保存并发造成假冲突
+  - 每次输入写入 `localStorage`（`vada:project-doc-draft:<docId>`）；异常退出后重新打开页面提示「恢复草稿 / 丢弃」
+  - 保存期间继续输入会保留草稿并在本轮完成后自动安排下一轮；切换页面时取消旧页面待执行的保存
+- **版本记录与恢复**：
+  - 「保存版本」立即生成快照；自动保存每 5 分钟生成一次检查点；每个页面最多保留 100 份
+  - 版本对话框支持列表 / Markdown 预览 / 恢复；恢复前将当前内容写入快照（同版本已有快照时跳过），恢复本身生成新版本
+- **冲突处理**：保存携带 `base_version` 乐观锁；冲突时提示「重新加载服务端」或「保留我的修改」（`force` 覆盖），冲突未解决前的编辑只写本地草稿
+- **任务双向关联**：
+  - 文档侧「关联任务」：搜索并勾选同一项目内未删除的任务，展示状态色与状态名，点击打开任务详情
+  - 任务侧「关联文档」：任务详情展示已关联页面，可直接跳转 `/projects/:id?tab=docs&doc=<id>` 查看完整要求
+  - 关联表 `project_doc_task_links` 复合主键，文档 / 任务删除时级联清理
+- **后端**：
+  - 迁移 `0021_project_docs`：`project_docs` / `project_doc_versions` / `project_doc_task_links` 三张表 + 索引
+  - 新增 `ProjectDocService`（CRUD / 同级排序 / 版本 / 恢复 / 双向关联）与 13 个 IPC 命令
+  - `AppError::Conflict` 新增「版本冲突」错误变体（仅桌面 IPC 使用，REST 不暴露）
+  - 新增 9 个后端测试（层级 / 拒绝跨项目父页面 / 乐观锁 / 无变更不升版 / 快照恢复 / 恢复前备份 / 排序作用域 / 双向关联与项目隔离 / 级联删除）
+- **测试**：项目文档后端测试 9/9；前端新增 `projectDocTree` / `docMarkdown` / `docEditor` / `DocTree` / `TaskLinkedDocs` 共 30 个用例；全套 1597/1598（仅既有 Calendar 月末日期敏感用例失败）；`tsc -b` 0 错误
+- **影响范围**：新增功能与表结构；REST / MCP / CLI 未暴露项目文档（决策见 PLAN D-149）
+- **桌面端功能**：Tauri IPC 专属，无 API / MCP 变更
+- **构建**：`pnpm tauri build` 成功产出 `Vada_2.29.0_x64-setup.exe`（NSIS x64）
+
+---
+
+## [2.28.6] - 2026-10-20
+
+### Fixed（任务提醒弹窗偶发不显示 / 卡在「加载中…」）
+
+- **现象**：任务到期后提醒弹窗有时完全不出现，或出现后一直停留在「加载中…」；「稍后提醒」弹窗同样受影响，多次提醒 / Webview 冷启动后更容易复现
+- **根因**（三层竞态叠加）：
+  1. **事件早于监听注册**：后端 [reminder.rs](src-tauri/src/commands/reminder.rs) 旧实现创建隐藏窗口后固定 `sleep(500ms)`（snooze 300ms）再 `show()` + `emit_to("reminder:popup-data")`；前端 [ReminderPopup.tsx](src/routes/ReminderPopup.tsx) 的 `listen` 在 React mount 后才注册，Webview 冷启动 / 懒加载 chunk 超过延时即错过事件。Tauri 事件不重放，数据永久丢失 → 永远「加载中…」
+  2. **弹窗窗口被反复销毁重建**：`reminder:due` 监听原本写在 [App.tsx](src/App.tsx)，而 App 组件会随每个 Webview 窗口挂载（主窗口 / 提醒弹窗 / 稍后提醒 / 悬浮球…），多个窗口各注册一份监听；每条到期提醒触发多次 `reminder_show`，旧实现先 `close()` 再 `build()` 同 label 窗口，销毁未完成时 build 直接失败，或被另一次调用的 close 关掉 → 窗口不出现 / 空白
+  3. **提醒记录提前删除**：[reminder_service.rs](src-tauri/src/services/reminder_service.rs) `check_due` 检测到到期就删除记录；主窗口 Webview 未就绪时 `reminder:due` 无人接收，提醒永久丢失
+- **修复**：
+  - **后端直出弹窗**：[lib.rs](src-tauri/src/lib.rs) 轮询检测到到期提醒后直接调用 `show_reminder_popup`，不再依赖主窗口事件转发
+  - **主动拉取兜底**：[reminder.rs](src-tauri/src/commands/reminder.rs) 新增 `PopupPayloads` 托管状态，展示前先写入待取数据；新增 `reminder_popup_data` / `snooze_popup_data` 命令，前端 mount 后主动拉取，彻底消除「emit 早于 listen」竞态
+  - **窗口复用 + 串行化**：同一 label 窗口已存在时直接复用（emit 最新数据 + show + focus），不再 close/build；`PopupPayloads` 内置 per-label 异步锁串行化创建；`reminder_dismiss*` 持锁关闭并轮询等待窗口真正销毁（最多 1s），避免「刚关闭又来新提醒」时重建撞名；创建失败时以 100ms 间隔重试 5 次，覆盖 Alt+F4 等系统方式关闭后的异步销毁窗口期
+  - **前端双通道**：[ReminderPopup.tsx](src/routes/ReminderPopup.tsx) / [SnoozePopup.tsx](src/routes/SnoozePopup.tsx) 同时使用 `listen` + 挂载时拉取；按 `task_id + sub_task_id + remind_at` 去重提示音，避免双通道重复播放
+  - **清理重复监听**：[App.tsx](src/App.tsx) 移除 `reminder:due` 监听（每个子窗口重复注册的根源）
+  - **兜底显示**：窗口创建 2s 后若仍不可见则后端强制 `show()`，避免前端脚本异常导致窗口永远隐藏
+- **测试**：
+  - [ReminderPopup.test.tsx](src/routes/__tests__/ReminderPopup.test.tsx) / [SnoozePopup.test.tsx](src/routes/__tests__/SnoozePopup.test.tsx) 各新增 1 个「事件丢失时主动拉取」用例，共 32 个弹窗测试通过
+  - `npx tsc -b` 通过；`cargo test --lib` 534/534 通过；`cargo check` 0 警告
+- **构建**：`@tauri-apps/api` 由 2.11.1 升至 2.12.4，8 个 `@tauri-apps/plugin-*` 同步到与 Rust crate 相同版本（plugin-store 2.5.0、plugin-dialog 2.8.3、plugin-notification 2.7.0 等）；新版 Tauri CLI 对 pnpm 生效的「Found version mismatched Tauri packages」硬错误已消除，`pnpm tauri build` 成功产出 `Vada_2.28.6_x64-setup.exe`
+- **影响范围**：仅任务提醒 / 稍后提醒弹窗的创建与数据送达链路；提醒 CRUD、位置持久化、弹窗 UI 布局不变
+
+---
+
 ## [2.28.5] - 2026-08-12
 
 ### Changed（任务台排序方式持久化 + 默认手动降序）

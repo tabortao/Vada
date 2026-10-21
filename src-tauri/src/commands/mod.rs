@@ -17,6 +17,8 @@ pub mod floating_ball;
 pub mod focus;
 pub mod payment;
 pub mod project;
+// v2.29.0：项目文档（层级页面 + 版本 + 任务关联）
+pub mod project_doc;
 pub mod project_note;
 pub mod project_review;
 pub mod quick_add;

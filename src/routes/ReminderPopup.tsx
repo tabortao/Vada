@@ -90,6 +90,8 @@ export function ReminderPopup() {
   const [completing, setCompleting] = useState(false);
   const [openingSnooze, setOpeningSnooze] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** 已播放过提示音的提醒标识（事件 + 拉取双通道可能收到同一条） */
+  const lastPlayedRef = useRef<string | null>(null);
 
   // v2.6.7：挂载时给 html 根元素加 class，CSS 让 body 变透明 → 整个窗口呈圆角
   useEffect(() => {
@@ -99,10 +101,18 @@ export function ReminderPopup() {
     };
   }, []);
 
-  // 接收提醒数据
+  // 接收提醒数据：事件 + 主动拉取双通道（v2.28.6）
+  // 窗口 webview 加载慢时，后端 emit 可能早于 listen 注册而永久丢失；
+  // mount 后通过 reminder_popup_data 拉取后端保存的数据兜底。
   useEffect(() => {
-    const unlisten = listen<DueReminder>("reminder:popup-data", (e) => {
-      setData(e.payload);
+    let disposed = false;
+
+    const applyData = (payload: DueReminder) => {
+      if (disposed) return;
+      setData(payload);
+      const key = `${payload.task_id}:${payload.sub_task_id ?? ""}:${payload.remind_at}`;
+      if (lastPlayedRef.current === key) return;
+      lastPlayedRef.current = key;
       try {
         const audio = new Audio("/Task-Reminder.mp3");
         audio.volume = 0.7;
@@ -111,8 +121,19 @@ export function ReminderPopup() {
       } catch {
         /* noop */
       }
-    });
+    };
+
+    const unlisten = listen<DueReminder>("reminder:popup-data", (e) => applyData(e.payload));
+    void call<DueReminder | null>("reminder_popup_data")
+      .then((pending) => {
+        if (pending) applyData(pending);
+      })
+      .catch((e) => {
+        console.warn("[reminder-popup] 拉取提醒数据失败:", e);
+      });
+
     return () => {
+      disposed = true;
       void unlisten.then((u) => u());
       if (audioRef.current) {
         audioRef.current.pause();

@@ -281,6 +281,9 @@ pub fn run() {
                 active_ai_cancels: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             });
 
+            // v2.28.6：提醒/稍后提醒弹窗的待取数据 + 窗口创建锁
+            app.manage(commands::reminder::PopupPayloads::default());
+
             tracing::info!("Vada 核心就绪 - 数据目录: {}", data_dir.display());
 
             // =================================================================
@@ -326,8 +329,16 @@ pub fn run() {
                             Ok(due) => {
                                 for d in due {
                                     tracing::info!("任务提醒到期: {} - {}", d.task_id, d.task_title);
-                                    if let Err(e) = app_handle_for_reminder.emit("reminder:due", &d) {
-                                        tracing::error!("emit reminder:due 失败: {e}");
+                                    // v2.28.6：后台直接创建弹窗，不再依赖主窗口 webview
+                                    // 的 `reminder:due` 监听（事件丢失会导致提醒彻底不弹）。
+                                    // show_reminder_popup 内部串行化窗口创建并复用窗口。
+                                    if let Err(e) = commands::reminder::show_reminder_popup(
+                                        &app_handle_for_reminder,
+                                        d,
+                                    )
+                                    .await
+                                    {
+                                        tracing::error!("展示到期提醒失败: {e}");
                                     }
                                 }
                             }
@@ -600,6 +611,20 @@ pub fn run() {
             commands::project_note::project_note_create,
             commands::project_note::project_note_update,
             commands::project_note::project_note_delete,
+            // v2.29.0：项目文档（层级页面 + 版本 + 任务关联）
+            commands::project_doc::project_doc_list,
+            commands::project_doc::project_doc_get,
+            commands::project_doc::project_doc_create,
+            commands::project_doc::project_doc_update,
+            commands::project_doc::project_doc_delete,
+            commands::project_doc::project_doc_reorder,
+            commands::project_doc::project_doc_version_list,
+            commands::project_doc::project_doc_version_get,
+            commands::project_doc::project_doc_version_restore,
+            commands::project_doc::project_doc_link_task,
+            commands::project_doc::project_doc_unlink_task,
+            commands::project_doc::project_doc_tasks,
+            commands::project_doc::task_doc_links,
             commands::project_review::project_review_list,
             commands::project_review::project_review_get,
             commands::project_review::project_review_create,
@@ -699,6 +724,9 @@ pub fn run() {
             commands::reminder::reminder_set,
             commands::reminder::reminder_get,
             commands::reminder::reminder_remove,
+            // v2.28.6：弹窗页面 mount 后主动拉取待显示数据（修复事件丢失导致的空白弹窗）
+            commands::reminder::reminder_popup_data,
+            commands::reminder::snooze_popup_data,
             commands::reminder::reminder_show,
             commands::reminder::reminder_snooze,
             commands::reminder::reminder_dismiss,

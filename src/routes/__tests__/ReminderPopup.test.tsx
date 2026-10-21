@@ -79,6 +79,29 @@ describe("ReminderPopup (v2.6.8)", () => {
     expect(screen.getByText("加载中…")).toBeInTheDocument();
   });
 
+  // v2.28.6：webview 加载慢时后端事件可能早于 listen 注册而丢失，
+  // 页面 mount 后主动拉取 reminder_popup_data 兜底渲染
+  it("pulls pending data via reminder_popup_data when event is missed (v2.28.6)", async () => {
+    mockCall.mockImplementation((cmd: unknown) =>
+      Promise.resolve(
+        cmd === "reminder_popup_data"
+          ? {
+              task_id: "task-pull",
+              task_title: "主动拉取的任务",
+              remind_at: "2026-07-13T20:25:00+08:00",
+              sub_task_id: null,
+              sub_task_title: null,
+              app_icon_data_url: "",
+            }
+          : undefined,
+      ),
+    );
+    render(<ReminderPopup />);
+    expect(await screen.findByTestId("reminder-popup")).toBeInTheDocument();
+    expect(screen.getByTestId("reminder-task-title")).toHaveTextContent("主动拉取的任务");
+    expect(mockCall).toHaveBeenCalledWith("reminder_popup_data");
+  });
+
   it("adds reminder-popup-window class to <html> on mount and removes on unmount", () => {
     expect(document.documentElement.classList.contains("reminder-popup-window")).toBe(false);
     const { unmount } = render(<ReminderPopup />);

@@ -36,6 +36,23 @@ const SNOOZE_BUTTON_TOP_OFFSET: f64 = 112.0;
 /// = padding-left(10) + 完成按钮宽(137) + gap(6) = 153
 const SNOOZE_BUTTON_LEFT_OFFSET: f64 = 153.0;
 
+/// 弹窗待取数据 + 窗口创建锁（v2.28.6）
+///
+/// 背景：窗口 webview 加载与前端 `listen` 注册的先后顺序不确定。后端 `emit`
+/// 时若监听器尚未注册，事件会被永久丢弃（Tauri 事件不重放），弹窗就会卡在
+/// 「加载中…」。这里保存一份最新数据，前端 mount 后通过
+/// `reminder_popup_data` / `snooze_popup_data` 主动拉取，消除该竞态。
+///
+/// 两个 `*_lock` 串行化同一 label 的窗口创建：并发 build 同名窗口时第二次
+/// 会直接失败；旧实现「先 close 再 build」在销毁完成前也可能撞名。
+#[derive(Default)]
+pub struct PopupPayloads {
+    reminder: std::sync::Mutex<Option<DueReminder>>,
+    snooze: std::sync::Mutex<Option<SnoozePopupInput>>,
+    reminder_lock: tokio::sync::Mutex<()>,
+    snooze_lock: tokio::sync::Mutex<()>,
+}
+
 /// v2.6.6 / 任务 41-20：内嵌应用图标（src-tauri/icons/32x32.png 的 base64）
 /// 编译期嵌入，运行时无需文件路径解析（dev / production 一致）。
 /// 长度 2812 字符，与 src-tauri/icons/32x32.png（2108 bytes）base64 编码后完全一致。
@@ -91,60 +108,100 @@ pub async fn reminder_remove(
 #[tauri::command]
 pub async fn reminder_show(
     app: AppHandle,
-    state: State<'_, AppState>,
     task_id: String,
     task_title: String,
     sub_task_id: Option<String>,
     sub_task_title: Option<String>,
 ) -> Result<(), String> {
+    show_reminder_popup(
+        &app,
+        DueReminder {
+            task_id,
+            task_title,
+            remind_at: crate::utils::id::now_iso(),
+            sub_task_id,
+            sub_task_title,
+            app_icon_data_url: build_app_icon_data_url(),
+        },
+    )
+    .await
+}
+
+/// 创建 / 复用主提醒弹窗（v2.28.6）
+///
+/// 数据送达策略（替代旧的「固定延时 500ms 后 emit」）：
+/// 1. 先把数据写入 [`PopupPayloads`]，前端 mount 后主动拉取，**不依赖事件时序**；
+/// 2. 窗口已存在时直接复用并 `emit` 更新，绝不 close/build 同 label（消除竞态）；
+/// 3. 事件仅作为「窗口已加载完成」时的即时更新通道，丢失也无影响。
+pub(crate) async fn show_reminder_popup(
+    app: &AppHandle,
+    mut data: DueReminder,
+) -> Result<(), String> {
     tracing::info!(
-        task_id = %task_id,
-        sub_task_id = ?sub_task_id,
-        "reminder_show: 收到弹窗请求"
+        task_id = %data.task_id,
+        sub_task_id = ?data.sub_task_id,
+        "show_reminder_popup: 收到弹窗请求"
     );
 
-    // 关闭旧窗口（如果存在）
+    if data.app_icon_data_url.is_empty() {
+        data.app_icon_data_url = build_app_icon_data_url();
+    }
+
+    let popup_state = app.state::<PopupPayloads>();
+    let _guard = popup_state.reminder_lock.lock().await;
+
+    {
+        let mut pending = popup_state
+            .reminder
+            .lock()
+            .map_err(|_| "提醒弹窗数据锁异常".to_string())?;
+        *pending = Some(data.clone());
+    }
+
+    // 已存在窗口 → 复用（更新数据 + 置顶），避免旧窗口销毁未完成时重建失败
     if let Some(win) = app.get_webview_window(POPUP_LABEL) {
-        tracing::info!("reminder_show: 关闭旧提醒窗口");
-        let _ = win.close();
+        tracing::info!("show_reminder_popup: 复用已存在的提醒窗口");
+        let _ = win.emit("reminder:popup-data", data);
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
     }
 
     // v2.6.10 / 任务 41-24：优先使用 settings 中保存的上次拖动位置，
     // 否则回退到默认右下角位置（上移预留任务栏高度避免遮挡）。
+    let state = app.state::<AppState>();
     let (x, y) = match state.settings.get().await {
         Ok(s) => s.reminder_popup_position.unwrap_or_else(|| {
-            get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT)
+            get_bottom_right_position(app, POPUP_WIDTH, POPUP_MIN_HEIGHT)
         }),
         Err(e) => {
-            tracing::error!("reminder_show: 读取设置失败，使用默认位置: {e}");
-            get_bottom_right_position(&app, POPUP_WIDTH, POPUP_MIN_HEIGHT)
+            tracing::error!("show_reminder_popup: 读取设置失败，使用默认位置: {e}");
+            get_bottom_right_position(app, POPUP_WIDTH, POPUP_MIN_HEIGHT)
         }
     };
-    tracing::info!(x, y, "reminder_show: 窗口位置");
-
-    // v2.6.6：构造内嵌应用图标 data URL（编译期嵌入 32x32.png，长度 2812 字符）
-    let app_icon_data_url = build_app_icon_data_url();
+    tracing::info!(x, y, "show_reminder_popup: 窗口位置");
 
     // 创建新窗口（高度自适应，min_height 防止内容截断）
     // v2.6.6：取消原生标题栏，自绘顶部 + 拖动区域；透明背景 + 圆角（CSS border-radius）
-    let builder = WebviewWindowBuilder::new(&app, POPUP_LABEL, WebviewUrl::App("reminder-popup".into()))
-        .title("任务提醒")
-        .inner_size(POPUP_WIDTH, POPUP_MIN_HEIGHT)
-        .position(x, y)
-        .resizable(false)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .shadow(false)
-        .visible(false);
-
-    let window = builder
-        .build()
-        .map_err(|e| {
-            tracing::error!("reminder_show: 创建窗口失败: {e}");
-            format!("创建提醒窗口失败: {e}")
-        })?;
+    let window = build_popup_window(POPUP_LABEL, || {
+        WebviewWindowBuilder::new(app, POPUP_LABEL, WebviewUrl::App("reminder-popup".into()))
+            .title("任务提醒")
+            .inner_size(POPUP_WIDTH, POPUP_MIN_HEIGHT)
+            .position(x, y)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .visible(false)
+            .build()
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!("show_reminder_popup: {e}");
+        e
+    })?;
 
     // v2.6.10 / 任务 41-24：监听窗口移动事件，持久化新位置。
     // 用 `Moved` 事件而非 `CloseRequested`：拖动过程中实时保存，
@@ -160,7 +217,7 @@ pub async fn reminder_show(
                 let mut settings = match st.settings.get().await {
                     Ok(s) => s,
                     Err(e) => {
-                        tracing::error!("reminder_show: 读取设置失败: {e}");
+                        tracing::error!("show_reminder_popup: 读取设置失败: {e}");
                         return;
                     }
                 };
@@ -169,43 +226,72 @@ pub async fn reminder_show(
                 }
                 settings.reminder_popup_position = Some(new_pos);
                 if let Err(e) = st.settings.update(settings).await {
-                    tracing::error!("reminder_show: 保存提醒弹窗位置失败: {e}");
+                    tracing::error!("show_reminder_popup: 保存提醒弹窗位置失败: {e}");
                 }
             });
         }
     });
 
-    tracing::info!("reminder_show: 窗口创建成功，等待 500ms 后显示");
+    // best-effort：若页面已注册监听则立即刷新；未注册时由前端拉取兜底
+    let _ = window.emit("reminder:popup-data", data);
 
-    // 延时显示窗口 + 发送数据（等 webview 就绪）
-    let app_clone = app.clone();
-    let now = crate::utils::id::now_iso();
-    let tid = task_id.clone();
-    let stid = sub_task_id.clone();
-    let icon = app_icon_data_url;
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        tracing::info!("reminder_show: 显示窗口并发送数据");
-        if let Err(e) = window.show() {
-            tracing::error!("reminder_show: 显示窗口失败: {e}");
-        }
-        if let Err(e) = app_clone.emit_to(
-            POPUP_LABEL,
-            "reminder:popup-data",
-            DueReminder {
-                task_id: tid,
-                task_title,
-                remind_at: now,
-                sub_task_id: stid,
-                sub_task_title,
-                app_icon_data_url: icon,
-            },
-        ) {
-            tracing::error!("reminder_show: 发送 popup-data 失败: {e}");
+    // 兜底显示：正常情况下主入口在 React mount 后自行 show，
+    // 这里防止前端脚本异常导致窗口永远不可见。
+    let fallback_window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+        if matches!(fallback_window.is_visible(), Ok(false)) {
+            tracing::warn!("show_reminder_popup: 前端未主动显示窗口，执行兜底 show");
+            let _ = fallback_window.show();
         }
     });
 
     Ok(())
+}
+
+/// 前端 mount 后主动拉取主提醒弹窗数据（v2.28.6）
+#[tauri::command]
+pub fn reminder_popup_data(state: State<'_, PopupPayloads>) -> Option<DueReminder> {
+    state.reminder.lock().ok().and_then(|pending| pending.clone())
+}
+
+/// 创建弹窗窗口；同 label 窗口仍在销毁中时自动重试（v2.28.6）
+///
+/// 正常关闭都走带锁的 dismiss 命令，但用户可能用 Alt+F4 等系统方式关闭，
+/// 此时销毁是异步的，紧接着的新提醒 build 会撞名失败。重试可兜住该窗口期。
+async fn build_popup_window<F>(label: &str, mut build: F) -> Result<tauri::WebviewWindow, String>
+where
+    F: FnMut() -> tauri::Result<tauri::WebviewWindow>,
+{
+    let mut last_error = String::new();
+    for attempt in 0..5 {
+        match build() {
+            Ok(window) => return Ok(window),
+            Err(e) => {
+                last_error = e.to_string();
+                tracing::warn!(label, attempt, "创建弹窗失败，100ms 后重试: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+    }
+    Err(format!("创建弹窗失败（{label}）: {last_error}"))
+}
+
+/// 关闭指定弹窗并等待窗口真正销毁（v2.28.6）
+///
+/// `close()` 只是发起关闭请求；在窗口从 `get_webview_window` 消失前重建
+/// 同 label 会失败。调用方需持有对应窗口创建锁，避免与其他创建流程交错。
+async fn close_popup_and_wait(app: &AppHandle, label: &str) {
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.close();
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            if app.get_webview_window(label).is_none() {
+                return;
+            }
+        }
+        tracing::warn!(label, "关闭弹窗等待超时，窗口可能仍在销毁中");
+    }
 }
 
 /// 计算桌面右下角窗口位置（留边距 + 上移避免遮挡任务栏）
@@ -236,8 +322,11 @@ pub async fn reminder_snooze(
 /// 关闭提醒窗口
 #[tauri::command]
 pub async fn reminder_dismiss(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(POPUP_LABEL) {
-        let _ = win.close();
+    let popup_state = app.state::<PopupPayloads>();
+    let _guard = popup_state.reminder_lock.lock().await;
+    close_popup_and_wait(&app, POPUP_LABEL).await;
+    if let Ok(mut pending) = popup_state.reminder.lock() {
+        *pending = None;
     }
     Ok(())
 }
@@ -262,16 +351,35 @@ pub async fn reminder_show_snooze(
     task_id: String,
     sub_task_id: Option<String>,
 ) -> Result<(), String> {
+    show_snooze_popup(&app, task_id, sub_task_id).await
+}
+
+/// 创建 / 复用稍后提醒弹窗（v2.28.6，数据送达策略同 [`show_reminder_popup`]）
+pub(crate) async fn show_snooze_popup(
+    app: &AppHandle,
+    task_id: String,
+    sub_task_id: Option<String>,
+) -> Result<(), String> {
     tracing::info!(
         task_id = %task_id,
         sub_task_id = ?sub_task_id,
-        "reminder_show_snooze: 收到弹窗请求"
+        "show_snooze_popup: 收到弹窗请求"
     );
 
-    // 关闭旧 snooze 窗口（如果存在）
-    if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
-        tracing::info!("reminder_show_snooze: 关闭旧 snooze 窗口");
-        let _ = win.close();
+    let popup_state = app.state::<PopupPayloads>();
+    let _guard = popup_state.snooze_lock.lock().await;
+
+    let data = SnoozePopupInput {
+        task_id,
+        sub_task_id,
+    };
+
+    {
+        let mut pending = popup_state
+            .snooze
+            .lock()
+            .map_err(|_| "稍后提醒数据锁异常".to_string())?;
+        *pending = Some(data.clone());
     }
 
     // 计算 snooze 弹窗位置（v2.6.10 / 任务 41-24 最终方案）：
@@ -291,64 +399,68 @@ pub async fn reminder_show_snooze(
             }
             Err(_) => {
                 // 兜底：定位到屏幕右下角（与主弹窗同位置）
-                get_bottom_right_position(&app, SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
+                get_bottom_right_position(app, SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
             }
         }
     } else {
         // 兜底：主弹窗不存在时定位到屏幕右下角
-        get_bottom_right_position(&app, SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
+        get_bottom_right_position(app, SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
     };
-    tracing::info!(snooze_x, snooze_y, "reminder_show_snooze: snooze 窗口位置");
+    tracing::info!(snooze_x, snooze_y, "show_snooze_popup: snooze 窗口位置");
+
+    // 已存在窗口 → 复用并跟随主弹窗重新定位，避免销毁重建竞态
+    if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
+        tracing::info!("show_snooze_popup: 复用已存在的 snooze 窗口");
+        let _ = win.set_position(tauri::LogicalPosition::new(snooze_x, snooze_y));
+        let _ = win.emit("snooze:popup-data", data);
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
 
     // 创建新窗口：取消原生标题栏 + 透明背景 + 圆角（CSS）+ 置顶 + 不在任务栏显示
-    let builder = WebviewWindowBuilder::new(
-        &app,
-        SNOOZE_POPUP_LABEL,
-        WebviewUrl::App("snooze-popup".into()),
-    )
-    .title("稍后提醒")
-    .inner_size(SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
-    .position(snooze_x, snooze_y)
-    .resizable(false)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .shadow(false)
-    .visible(false);
-
-    let window = builder
-        .build()
-        .map_err(|e| {
-            tracing::error!("reminder_show_snooze: 创建窗口失败: {e}");
-            format!("创建稍后提醒窗口失败: {e}")
-        })?;
-
-    tracing::info!("reminder_show_snooze: 窗口创建成功，等待 300ms 后显示");
-
-    // 延时显示窗口 + 发送数据（等 webview 就绪）
-    let app_clone = app.clone();
-    let tid = task_id.clone();
-    let stid = sub_task_id.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        tracing::info!("reminder_show_snooze: 显示窗口并发送数据");
-        if let Err(e) = window.show() {
-            tracing::error!("reminder_show_snooze: 显示窗口失败: {e}");
-        }
-        if let Err(e) = app_clone.emit_to(
+    let window = build_popup_window(SNOOZE_POPUP_LABEL, || {
+        WebviewWindowBuilder::new(
+            app,
             SNOOZE_POPUP_LABEL,
-            "snooze:popup-data",
-            SnoozePopupInput {
-                task_id: tid,
-                sub_task_id: stid,
-            },
-        ) {
-            tracing::error!("reminder_show_snooze: 发送 popup-data 失败: {e}");
+            WebviewUrl::App("snooze-popup".into()),
+        )
+        .title("稍后提醒")
+        .inner_size(SNOOZE_POPUP_WIDTH, SNOOZE_POPUP_HEIGHT)
+        .position(snooze_x, snooze_y)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .visible(false)
+        .build()
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!("show_snooze_popup: {e}");
+        e
+    })?;
+
+    let _ = window.emit("snooze:popup-data", data);
+
+    let fallback_window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+        if matches!(fallback_window.is_visible(), Ok(false)) {
+            tracing::warn!("show_snooze_popup: 前端未主动显示窗口，执行兜底 show");
+            let _ = fallback_window.show();
         }
     });
 
     Ok(())
+}
+
+/// 前端 mount 后主动拉取稍后提醒弹窗数据（v2.28.6）
+#[tauri::command]
+pub fn snooze_popup_data(state: State<'_, PopupPayloads>) -> Option<SnoozePopupInput> {
+    state.snooze.lock().ok().and_then(|pending| pending.clone())
 }
 
 /// v2.6.8 / 任务 41-22：关闭稍后提醒 + 主提醒两个窗口
@@ -356,11 +468,17 @@ pub async fn reminder_show_snooze(
 /// 用户点击 snooze 弹窗的**预设选项**后调用此命令（设置完延迟后两个窗口都关）
 #[tauri::command]
 pub async fn reminder_dismiss_snooze(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
-        let _ = win.close();
+    let popup_state = app.state::<PopupPayloads>();
+    // 固定锁顺序（main → snooze），与 show 路径单锁获取不构成死锁
+    let _reminder_guard = popup_state.reminder_lock.lock().await;
+    let _snooze_guard = popup_state.snooze_lock.lock().await;
+    close_popup_and_wait(&app, SNOOZE_POPUP_LABEL).await;
+    close_popup_and_wait(&app, POPUP_LABEL).await;
+    if let Ok(mut pending) = popup_state.snooze.lock() {
+        *pending = None;
     }
-    if let Some(win) = app.get_webview_window(POPUP_LABEL) {
-        let _ = win.close();
+    if let Ok(mut pending) = popup_state.reminder.lock() {
+        *pending = None;
     }
     Ok(())
 }
@@ -372,8 +490,11 @@ pub async fn reminder_dismiss_snooze(app: AppHandle) -> Result<(), String> {
 /// - 关闭 snooze 弹窗即可，不影响主弹窗
 #[tauri::command]
 pub async fn reminder_dismiss_snooze_only(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(SNOOZE_POPUP_LABEL) {
-        let _ = win.close();
+    let popup_state = app.state::<PopupPayloads>();
+    let _guard = popup_state.snooze_lock.lock().await;
+    close_popup_and_wait(&app, SNOOZE_POPUP_LABEL).await;
+    if let Ok(mut pending) = popup_state.snooze.lock() {
+        *pending = None;
     }
     Ok(())
 }

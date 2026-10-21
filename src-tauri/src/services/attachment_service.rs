@@ -311,6 +311,7 @@ fn parse_category(s: &str) -> Option<AttachmentCategory> {
         // 文件被存到"资料"目录而非"合同附件"目录，前端按 category=contract 过滤查不到 → 用户误以为"上传失败"
         "contract" => Some(AttachmentCategory::Contract),
         "review" => Some(AttachmentCategory::Review),
+        "doc" => Some(AttachmentCategory::Doc),
         "other" => Some(AttachmentCategory::Other),
         _ => None,
     }

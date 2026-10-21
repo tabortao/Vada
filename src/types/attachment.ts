@@ -37,6 +37,7 @@ export const ATTACHMENT_CATEGORIES = [
   { value: "monthly", label: "月报", subdir: "月报" },
   { value: "note", label: "备注（旧）", subdir: "备注" },
   { value: "review", label: "复盘", subdir: "复盘" },
+  { value: "doc", label: "项目文档", subdir: "项目文档" },
   { value: "other", label: "其他", subdir: "其他" },
 ] as const;
 

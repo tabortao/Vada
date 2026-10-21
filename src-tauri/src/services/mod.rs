@@ -24,3 +24,6 @@ pub mod ai_memory_service;
 pub mod ai_skill_service;
 // v2.11.0 T-3005：AI 多对话历史
 pub mod ai_conversation_service;
+// v2.29.0：项目文档（层级页面 + 版本 + 任务关联）
+pub mod project_doc_service;
+mod project_doc_support;
