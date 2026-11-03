@@ -13,7 +13,8 @@
  * 分配 sort_order（asc: 0,1,2,...；desc: n-1,n-2,...,0），保证 desc 模式下
  * 拖到顶部的任务仍排最前。
  *
- * 调用方：`Tasks.tsx` 的 `groups.map` 内部（每个 project group 一个独立 DndContext）
+ * 调用方：`Tasks.tsx` 的 `groups.map` 内部（每个 project group 一个独立 DndContext）；
+ *         v2.30.7 时间轴视图（`TimelineView.tsx` 用当前页行注册，重排作用于整个筛选结果）
  *
  * 依赖：
  * - @dnd-kit/core 的 PointerSensor（distance: 5 避免误触点击）

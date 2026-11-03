@@ -2,11 +2,13 @@
  * TimelineView 任务甘特时间轴视图（v2.30.6）
  *
  * 布局参考（用户提供截图）：
- * - 左侧任务信息列（状态圆点 / 标题 / 所属项目 / 标签 / 优先级）— v2.30.7 起不再重复显示起止时间
- * - 右侧按天刻度网格，条形 = 创建（或开始）→ 截止；颜色编码优先级，内部填充表示时间进度
+ * - 左侧任务信息列（状态圆点 / 标题 / 所属项目 / 标签）— 不再显示起止时间与优先级（v2.30.7）
+ * - 右侧按天刻度网格，条形 = 创建（或开始）→ 截止；颜色编码优先级，内部填充 = 任务进度（与工作区进度条一致）
  * - 工具栏：搜索、全部 / 逾期 / 进行中 / 已完成 / 今日到期筛选胶囊、优先级、「今天」定位、排序
  * - 底部：分页；网格可纵向滚动，横向可滚动查看今天之后扩展的未来任务
  * - 每行支持右键菜单（与列表视图一致，v2.30.7）
+ * - 每行支持拖拽排序（v2.30.7）：DndContext + SortableContext 包住当前页的行，
+ *   拖拽结果由 `useTaskDnd` 写入 `sort_order`；非 manual 排序时拖拽会自动切到 manual
  *
  * v2.30.6 关键：日期窗口由「可视天数」严格切分，今天固定是第 `leftDays` 列，
  * 因此 `scrollLeft = 0` 时今天天然位于日期区正中间（不再依赖任何滚动计算）。
@@ -17,6 +19,8 @@
  * 工具栏 / 行 / 分页分别拆到 TimelineToolbar / TimelineRow / TimelinePager。
  */
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DndContext } from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { ChartGantt } from "lucide-react";
 import type { Task } from "@/types/task";
 import type { Tag } from "@/types/tag";
@@ -25,6 +29,7 @@ import type { TaskStatus } from "@/types/taskStatus";
 import { TimelineToolbar } from "@/components/features/tasks/TimelineToolbar";
 import { TimelinePager } from "@/components/features/tasks/TimelinePager";
 import { TimelineHeader, TimelineRow } from "@/components/features/tasks/TimelineRow";
+import { useTaskDnd } from "@/hooks/useTaskDnd";
 import type { SortKey, SortOrder } from "@/lib/sort";
 import {
   TIMELINE_LEFT_WIDTH,
@@ -116,6 +121,17 @@ export function TimelineView({
   const to = Math.min(currentPage * pageSize, total);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // v2.30.7：拖拽排序
+  // - 拖拽后顺序由 sort_order 决定 → 非 manual 排序时自动切换为 manual（与列表视图一致）
+  // - 传 `filtered`（而不是 pageTasks）给 handleDragEnd：重排作用于整个筛选结果，
+  //   避免只给当前页 0..n-1 赋值时与其它页任务的 sort_order 冲突
+  const { sensors, handleDragEnd } = useTaskDnd(
+    () => {
+      if (sort.key !== "manual") onSortChange({ key: "manual", order: sort.order });
+    },
+    () => sort.order,
+  );
 
   // 监听滚动容器宽度：窗口缩小 / 全屏 / 侧栏折叠时重新规划日宽与窗口
   //
@@ -216,27 +232,35 @@ export function TimelineView({
                   padLeft={padLeft}
                   visibleDays={visibleDays}
                 />
-                {pageTasks.map((task) => (
-                  <TimelineRow
-                    key={task.id}
-                    task={task}
-                    tags={tags}
-                    projects={projects}
-                    statusMap={statusMap}
-                    days={days}
-                    windowStart={windowStart}
-                    todayIndex={todayIndex}
-                    now={now}
-                    dayWidth={dayWidth}
-                    padLeft={padLeft}
-                    visibleDays={visibleDays}
-                    onOpenDetail={onOpenDetail}
-                    onComplete={onComplete}
-                    onEdit={onEdit}
-                    onDelete={onDelete}
-                    onMove={onMove}
-                  />
-                ))}
+                <DndContext sensors={sensors} onDragEnd={(e) => handleDragEnd(e, filtered)}>
+                  <SortableContext
+                    items={pageTasks.map((t) => t.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {pageTasks.map((task) => (
+                      <TimelineRow
+                        key={task.id}
+                        task={task}
+                        tags={tags}
+                        projects={projects}
+                        statusMap={statusMap}
+                        days={days}
+                        windowStart={windowStart}
+                        todayIndex={todayIndex}
+                        now={now}
+                        dayWidth={dayWidth}
+                        padLeft={padLeft}
+                        visibleDays={visibleDays}
+                        draggable
+                        onOpenDetail={onOpenDetail}
+                        onComplete={onComplete}
+                        onEdit={onEdit}
+                        onDelete={onDelete}
+                        onMove={onMove}
+                      />
+                    ))}
+                  </SortableContext>
+                </DndContext>
               </div>
             </div>
 

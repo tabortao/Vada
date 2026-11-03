@@ -10,7 +10,7 @@
 
 ### Added（时间轴任务信息显示所属项目 + 右键菜单）
 
-- **左侧任务信息改为显示所属项目**：任务下方不再重复显5示「开始 / 结束 / 完成」文字时间（时间轴的任务条本身就是起止时间的可视化），改为显示所属项目 —— 项目色点 + 项目名，无项目显示「收件箱」，与列表视图 `TaskItem` 完全一致；优先级 `P{priority}` 保留
+- **左侧任务信息改为显示所属项目**：任务下方不再重复显示「开始 / 结束 / 完成」文字时间（时间轴的任务条本身就是起止时间的可视化），改为显示所属项目 —— 项目色点 + 项目名，无项目显示「收件箱」，与列表视图 `TaskItem` 完全一致（优先级文本后续按用户反馈移除，见下文「时间轴左侧列移除 P0~P3」）
 - **每行接入与列表视图一致的右键菜单**：复用 `TaskContextMenu`，右键任务信息 / 任务条 / 空白网格均可弹出；包含编辑 / 复制 / 置顶 / 移动 ▸ / 提醒 / 优先级 ▸ / 状态 ▸ / 标签 ▸ / 开始专注 ▸ / 删除
 - **handler 下沉**：提醒 / 优先级 / 状态 / 标签 / 开始专注 / 置顶在 `TimelineRow` 内部用 hooks 完成（0 prop drilling）；编辑 / 删除 / 移动需要上层弹窗与确认框，由 `Tasks.tsx` 经 `TimelineView` 透传（`projects` / `onEdit` / `onDelete` / `onMove`）
 - **`TaskContextMenu` 新增可选 `className`**：时间轴把「整行边框 + `last:border-b-0`」挂到包裹 children 的 span 上（它是滚动画布的直接子元素，`:last-child` 才能正确命中最后一行），列表 / 看板用法不受影响
@@ -77,10 +77,18 @@
 - **进度到 100% 自动完成**：工作区进度条（拖动松手 / 数字输入失焦 / 记录进展时提交）到达 **100%** → 自动调用 `task_set_status` 把任务置为已完成；已完成任务不重复触发（且进度固定 100% 只读）
 - **时间轴左侧列移除「P0~P3」文本**：右侧任务条颜色已经表达优先级（P0 红 / P1 橙 / P2 靛 / P3 灰），左列只保留状态圆点 / 标题 / 所属项目 / 标签，减少重复信息
 
-### Verification（二次迭代）
+### Added（时间轴任务拖拽排序）
 
-- **Rust**：`cargo test --lib task_progress` **16/16**（新增「保存进度快照」「越界 clamp 0-100」「编辑不改写快照」「按条返回各自百分比」等）；`cargo check --all-targets` 0 error / 0 warning；`migrations` 4/4（含 0024 注册校验）
-- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` 23/23、`TaskDetailPanel` 22/22、`Tasks` 11/11；纯函数 `taskProgress` 5/5、`timeline` 26/26；全量 **1706/1707**（仅既有的 Calendar 日期敏感用例失败）
+- **时间轴视图支持拖拽排序**：每行渲染 `@dnd-kit` 可拖拽包裹层（整行可拖、`cursor-grab`、拖拽中半透明 + 提升层级），与列表视图 / 看板一致的交互习惯
+- 拖拽结果通过既有 `useTaskDnd` → `task_reorder` 写入 `sort_order`；若当前排序不是 **手动**，拖拽后自动切换到手动排序（否则排序键会让拖拽结果"看起来没生效"）
+- 重排作用于**整个筛选结果**（`filtered`），而不是仅当前分页：避免只给当前页 `0..n-1` 赋值时与其它页任务的 `sort_order` 冲突
+- 行内点击（状态圆点 / 任务条打开详情）与右键菜单不受影响：`PointerSensor` 保持 5px 激活距离，点击不会被误判为拖拽
+- 新增 2 个 `TimelineView` 用例：每行渲染可拖拽包裹层（`cursor-grab` + `aria-roledescription="sortable"`）、包裹层内点击 / 右键交互正常
+
+### Verification（进展百分比 / 100% 自动完成 / 拖拽排序）
+
+- **Rust**：`cargo check --all-targets` **0 error / 0 warning**；定向 `cargo test --lib task_progress` **16/16**（含「进展保存进度快照」「越界 clamp」「按条返回 progress」「编辑不改写快照」）、`migrations` 4/4 通过
+- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` **25/25**（含 2 个拖拽用例）、`TaskDetailPanel` 22/22、`Tasks` 11/11；纯函数 `taskProgress` 5/5、`timeline` 26/26；全量 **1708/1709**（仅既有的 Calendar 日期敏感用例失败）
 - **构建**：`pnpm build` + `pnpm tauri build` 重新生成 `Vada_2.30.7_x64-setup.exe`
 
 ---

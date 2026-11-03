@@ -3,7 +3,21 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157、D-158）
+> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-159）
+
+---
+
+## T-3117 / v2.30.7：时间轴视图支持任务拖拽排序 ✅
+
+- **需求反馈**：时间轴视图，需要支持任务拖拽排序
+- **实现**：
+  - [TimelineRow.tsx](src/components/features/tasks/TimelineRow.tsx)：行内使用 `@dnd-kit/sortable` 的 `useSortable` 注册可拖拽节点（新增 `draggable?: boolean`，默认 `false` 保持旧行为）；整行包裹层负责 `transform` / `transition` / `cursor-grab` / 拖拽中 `opacity-60 + z-10`，内层 `TaskContextMenu` 与原有行结构不变
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：`DndContext` + `SortableContext(verticalListSortingStrategy)` 包裹**当前页**的行；`useTaskDnd` 的 `onSwitchToManual` 在排序非 `manual` 时自动切手动；`handleDragEnd` 传整个 `filtered`（不只是当前页），避免跨页 `sort_order` 冲突
+  - [useTaskDnd.ts](src/hooks/useTaskDnd.ts)：仅补充调用方注释（复用既有 `task_reorder` IPC，无新增端点）
+- **交互细节**：`PointerSensor` 保持 5px 激活距离，点击状态圆点 / 任务条打开详情、右键菜单均不会被误判为拖拽；拖拽结果通过既有 `computeTaskReorderItems` 按当前排序方向分配 `sort_order`
+- **测试**：`TimelineView` 新增 2 个拖拽用例（可拖拽包裹层属性 `cursor-grab` + `aria-roledescription="sortable"`、包裹层内点击 / 右键交互正常）→ **25/25**；`Tasks` 11/11；全量 **1708/1709**（仅既有 Calendar 日期敏感用例失败）；`tsc -b --force` 0 错误
+- **影响范围**：仅前端时间轴视图（`TimelineView` / `TimelineRow`）与注释；无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
 
 ---
 

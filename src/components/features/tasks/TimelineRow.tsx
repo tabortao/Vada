@@ -3,7 +3,11 @@
  *
  * 职责：
  * - [TimelineHeader]：左侧「任务 + 日期范围」+ 右侧按天刻度（周末底色 / 今日高亮 + 今天标注）
- * - [TimelineRow]：左侧任务信息（状态圆点 / 标题 / **所属项目** / 标签 / 优先级）+ 右侧任务条
+ * - [TimelineRow]：左侧任务信息（状态圆点 / 标题 / **所属项目** / 标签）+ 右侧任务条
+ *
+ * v2.30.7 拖拽排序（用户反馈）：行内使用 @dnd-kit/useSortable 注册可拖拽节点，
+ * DndContext + SortableContext 由 [TimelineView] 包裹（只对**当前页**的行生效），
+ * 排序结果通过 `useTaskDnd` 写入 `sort_order`；拖拽时若当前排序不是 manual，自动切到 manual。
  *
  * v2.30.7 变更（用户反馈）：
  * 1. 左侧任务信息下方**不再重复显示开始 / 结束 / 完成时间**（右侧任务条本身就是起止时间的可视化），
@@ -23,6 +27,8 @@
  * 纯日期 / 进度计算在 [lib/timeline.ts](../../../lib/timeline.ts)。
  */
 import { useCallback, useState } from "react";
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { Task } from "@/types/task";
 import type { Tag } from "@/types/tag";
 import type { Project } from "@/types/project";
@@ -71,6 +77,8 @@ interface RowProps {
   onDelete: (task: Task) => void;
   /** 右键菜单「移动」：projectId = null 表示收件箱 */
   onMove: (taskId: string, projectId: string | null) => void;
+  /** v2.30.7：是否参与拖拽排序（TimelineView 传 true；默认 false 不改变旧行为） */
+  draggable?: boolean;
 }
 
 /**
@@ -342,7 +350,20 @@ function TimelineGrid({
  * 与列表视图一致的任务菜单；菜单的高频操作在本行内部完成，编辑 / 删除 / 移动交给上层。
  */
 export function TimelineRow(props: RowProps) {
-  const { task, tags, projects, statusMap, now, onOpenDetail, onComplete, onEdit, onDelete, onMove } = props;
+  const { task, tags, projects, statusMap, now, onOpenDetail, onComplete, onEdit, onDelete, onMove, draggable } =
+    props;
+
+  // v2.30.7：拖拽排序（@dnd-kit/useSortable）
+  // - disabled 由 draggable 控制；hook 必须在顶层调用，因此始终注册（disabled 时不响应）
+  // - DndContext + SortableContext 由 TimelineView 包裹当前页的行
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: task.id, disabled: !draggable });
 
   // 右键菜单内部 handler 所需的 hooks（与列表视图 TaskItem 完全同构）
   const updateTask = useUpdateTask();
@@ -395,49 +416,72 @@ export function TimelineRow(props: RowProps) {
 
   return (
     <>
-      <TaskContextMenu
-        task={task}
-        projects={projects}
-        tags={tags}
-        /* 行边框挂在包裹层上：它是滚动画布的直接子元素，last:border-b-0 才能命中最后一行 */
-        className="border-b border-border last:border-b-0"
-        onEdit={() => onEdit(task)}
-        onPin={handlePin}
-        onMove={(projectId) => onMove(task.id, projectId)}
-        onDelete={() => onDelete(task)}
-        onSetReminder={handleSetReminder}
-        onSetPriority={handleSetPriority}
-        onSetTags={handleSetTags}
-        onStartFocus={handleStartFocus}
-        statusOptions={statusOptions}
-        onSetStatus={handleSetStatus}
+      {/*
+       * 拖拽排序时用一个包裹层承接 useSortable 的 ref / transform / listeners：
+       * - 包裹层是滚动画布的直接子元素，行边框挂在这里 `last:border-b-0` 才能命中最后一行
+       * - 整行可拖（PointerSensor 有 5px 激活距离，点击状态圆点 / 任务条仍正常触发）
+       */}
+      <div
+        ref={draggable ? setNodeRef : undefined}
+        style={
+          draggable
+            ? {
+                transform: CSS.Transform.toString(transform),
+                transition,
+              }
+            : undefined
+        }
+        className={cn(
+          "border-b border-border last:border-b-0",
+          draggable && "cursor-grab active:cursor-grabbing",
+          isDragging && "relative z-10 opacity-60",
+        )}
+        {...(draggable ? attributes : {})}
+        {...(draggable ? listeners : {})}
+        data-testid={draggable ? `timeline-sortable-row-${task.id}` : undefined}
       >
-        <div className="flex h-16" data-testid={`timeline-row-${task.id}`}>
-          <TimelineTaskInfo
-            task={task}
-            tags={tags}
-            projects={projects}
-            statusMap={statusMap}
-            onOpenDetail={onOpenDetail}
-            onComplete={onComplete}
-          />
-          {/* 小数天补齐：与表头同一偏移，保证任务条与日期列严格对齐 */}
-          {props.padLeft > 0 && (
-            <div aria-hidden className="shrink-0" style={{ width: props.padLeft }} />
-          )}
-          <TimelineGrid
-            task={task}
-            days={props.days}
-            windowStart={props.windowStart}
-            todayIndex={props.todayIndex}
-            dayWidth={props.dayWidth}
-            visibleDays={props.visibleDays}
-            statusMap={statusMap}
-            now={now}
-            onOpenDetail={onOpenDetail}
-          />
-        </div>
-      </TaskContextMenu>
+        <TaskContextMenu
+          task={task}
+          projects={projects}
+          tags={tags}
+          onEdit={() => onEdit(task)}
+          onPin={handlePin}
+          onMove={(projectId) => onMove(task.id, projectId)}
+          onDelete={() => onDelete(task)}
+          onSetReminder={handleSetReminder}
+          onSetPriority={handleSetPriority}
+          onSetTags={handleSetTags}
+          onStartFocus={handleStartFocus}
+          statusOptions={statusOptions}
+          onSetStatus={handleSetStatus}
+        >
+          <div className="flex h-16" data-testid={`timeline-row-${task.id}`}>
+            <TimelineTaskInfo
+              task={task}
+              tags={tags}
+              projects={projects}
+              statusMap={statusMap}
+              onOpenDetail={onOpenDetail}
+              onComplete={onComplete}
+            />
+            {/* 小数天补齐：与表头同一偏移，保证任务条与日期列严格对齐 */}
+            {props.padLeft > 0 && (
+              <div aria-hidden className="shrink-0" style={{ width: props.padLeft }} />
+            )}
+            <TimelineGrid
+              task={task}
+              days={props.days}
+              windowStart={props.windowStart}
+              todayIndex={props.todayIndex}
+              dayWidth={props.dayWidth}
+              visibleDays={props.visibleDays}
+              statusMap={statusMap}
+              now={now}
+              onOpenDetail={onOpenDetail}
+            />
+          </div>
+        </TaskContextMenu>
+      </div>
 
       {/* 右键菜单「提醒」→ 局部渲染 ReminderDialog（与 TaskItem / KanbanCard 一致） */}
       <ReminderDialog open={reminderOpen} onOpenChange={setReminderOpen} task={task} />

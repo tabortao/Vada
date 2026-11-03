@@ -9,6 +9,7 @@
  * - 分页（下一页只渲染剩余任务）
  * - 空状态
  * - v2.30.7：任务下方不再显示开始 / 结束时间，改为显示所属项目；每行支持右键菜单
+ * - v2.30.7：每行支持拖拽排序（可拖拽包裹层属性 + 包裹层内点击 / 右键不受影响）
  *
  * 日期使用相对"今天"生成，避免测试随系统日期失效。
  */
@@ -422,5 +423,32 @@ describe("TimelineView - 右键菜单（v2.30.7）", () => {
     await user.click(within(menu).getByText("删除"));
 
     expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "overdue" }));
+  });
+});
+
+describe("TimelineView - 拖拽排序（v2.30.7）", () => {
+  it("每一行都渲染可拖拽包裹层（cursor-grab + sortable 属性）", () => {
+    renderView();
+
+    // 默认「全部」筛选不含已完成任务，因此只校验可见的三行
+    for (const id of ["overdue", "doing", "today"]) {
+      const wrap = screen.getByTestId(`timeline-sortable-row-${id}`);
+      expect(wrap.className).toContain("cursor-grab");
+      // dnd-kit useSortable 的 attributes 会标注该元素为可排序项
+      expect(wrap).toHaveAttribute("aria-roledescription", "sortable");
+    }
+  });
+
+  it("拖拽包裹层内部仍是原来的任务行（点击 / 右键交互不受影响）", () => {
+    renderView();
+
+    const wrap = screen.getByTestId("timeline-sortable-row-overdue");
+    expect(within(wrap).getByTestId("timeline-row-overdue")).toBeInTheDocument();
+    // 右键菜单依旧可用
+    fireEvent.contextMenu(within(wrap).getByTestId("timeline-row-overdue"), {
+      clientX: 100,
+      clientY: 200,
+    });
+    expect(screen.getByTestId("task-context-menu")).toBeInTheDocument();
   });
 });

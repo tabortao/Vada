@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条；时间轴任务信息改为显示所属项目 + 复用列表视图右键菜单；详见 ChangeLog / D-157、D-158）
+> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序；时间轴任务信息改为显示所属项目 + 复用列表视图右键菜单；详见 ChangeLog / D-157 ~ D-159）
 
 ---
 
@@ -1148,6 +1148,23 @@ src-tauri/src/
   - 进展写进评论表（加 `kind` 区分）：评论列表查询、折叠逻辑、删除语义都会被污染
   - 让 `TaskInput` 也带 `progress`：新建任务的所有调用点（快捷录入 / CLI / AI 工具 / 测试）都要改，且新建任务进度本就该是 0
 - **影响**：设置 → 通用、任务台默认视图、任务详情工作区；新增迁移 `0023_task_progress`（`tasks.progress` + `task_progress_logs` 表 + 索引）与 4 个 IPC；无新增 REST API / MCP / CLI 端点
+
+---
+
+### D-159：时间轴视图支持拖拽排序 — 复用 `useTaskDnd` + 重排作用于筛选结果（v2.30.7 / T-3117）
+
+- **日期**：2026-11-03
+- **场景**：用户希望在时间轴视图里直接拖动任务行调整顺序（与列表视图 / 看板一致的交互），而不是只能回到列表视图拖拽
+- **决策**：
+  1. **复用既有拖拽链路**：`TimelineRow` 用 `@dnd-kit/sortable` 的 `useSortable` 注册可拖拽节点，`TimelineView` 用 `DndContext` + `SortableContext` 包裹**当前页**的行，拖拽结果交给既有 `useTaskDnd` → `computeTaskReorderItems` → `task_reorder` 写 `sort_order`。不新增 IPC / API / MCP / CLI 端点
+  2. **`DndContext` 只包当前页**：时间轴的筛选结果可能远超一页（默认 20 条），只为可见行注册 sortable 节点，避免整表参与测量；但 `handleDragEnd` 收到的数组必须是**整个筛选结果**（`filtered`），因为 `computeTaskReorderItems` 会给数组内每个任务分配 `0..n-1` 的 `sort_order` —— 若只传当前页，其它页任务的 `sort_order` 会与之冲突
+  3. **拖拽自动切手动排序**：拖拽后顺序由 `sort_order` 决定，若当前排序键不是 `manual`，`onSwitchToManual` 把排序切到手动（与列表视图行为一致），否则排序键会让拖拽结果"看起来没生效"
+  4. **与点击 / 右键互不干扰**：`PointerSensor` 保持 5px 激活距离，整行包裹层不阻止内层点击（状态圆点 / 任务条打开详情）与右键菜单；拖拽中仅做半透明 + 提升层级提示
+  5. **向后兼容**：`TimelineRow` 新增 `draggable?: boolean`（默认 `false`），只有 `TimelineView` 传 `true`；`useSortable` 始终在顶层调用（disabled 时不响应），避免条件调用 hook
+- **备选方案（未选）**：
+  - 整表（所有筛选结果）都注册 sortable：滚动长列表时测量 / 重排开销明显，且时间轴行高与网格对齐，收益不足
+  - 单独实现一套时间轴拖拽 hook：与列表视图重复，新增路径容易与 `sort_order` 语义分叉
+- **影响**：仅前端 `TimelineView.tsx` / `TimelineRow.tsx` / `useTaskDnd` 注释；无 IPC / API / MCP / CLI 变更
 
 ---
 
