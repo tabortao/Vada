@@ -18,6 +18,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { formatDateTime } from "@/lib/format";
 
 import { Tasks } from "../Tasks";
 
@@ -262,6 +263,27 @@ describe("Tasks route - 任务详情面板集成", () => {
     expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
     expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
     expect(screen.getByText("复盘昨日")).toBeInTheDocument();
+  });
+
+  it("v2.30.1：活跃任务显示结束时间，已完成任务显示点击完成的时间", () => {
+    render(wrap());
+
+    // 活跃任务 t1：due_date 有值 → 显示结束时间
+    const activeItem = screen
+      .getByText("完成 M3-C 报告")
+      .closest("[data-testid='task-item']")!;
+    expect(activeItem.querySelector('[data-testid="task-time-end"]')).not.toBeNull();
+
+    // 已完成任务 t2：显示 completed_at（而不是开始 / 结束时间）
+    const doneItem = screen
+      .getByText("复盘昨日")
+      .closest("[data-testid='task-item']")!;
+    const doneTime = doneItem.querySelector('[data-testid="task-time-completed"]');
+    expect(doneTime?.textContent).toContain(
+      `完成 ${formatDateTime("2026-07-08T00:00:00.000Z")}`,
+    );
+    expect(doneItem.querySelector('[data-testid="task-time-start"]')).toBeNull();
+    expect(doneItem.querySelector('[data-testid="task-time-end"]')).toBeNull();
   });
 
   it("点击活跃任务行 → TaskDetailPanel 真的渲染（v1.2.0 bug 防御）", () => {

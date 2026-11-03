@@ -27,12 +27,12 @@ import { useState, useCallback } from "react";
 import { Bell, Check, Tag as TagIcon } from "lucide-react";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
-import { PRIORITY_LABELS, formatDate, formatReminderTime } from "@/lib/format";
+import { PRIORITY_LABELS, formatDate, formatReminderTime, isOverdue } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
-import { isOverdue, isToday } from "@/lib/format";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
+import { TaskTimeMeta } from "@/components/features/tasks/TaskTimeMeta";
 import { useUpdateTask } from "@/hooks/useTasks";
 import { useTags } from "@/hooks/useTags";
 import { useReminder } from "@/hooks/useReminder";
@@ -81,7 +81,6 @@ export function KanbanCard({
   const isCancelled = statusKind === "cancelled";
   const isClosed = isDone || isCancelled;
   const overdue = !isClosed && isOverdue(task.due_date);
-  const today = isToday(task.due_date);
   const project = task.project_id ? projectMap.get(task.project_id) : null;
   const projectName = project?.name ?? (task.inbox ? "收件箱" : "—");
   const projectColor = project?.color
@@ -248,6 +247,15 @@ export function KanbanCard({
             </button>
           )}
 
+          {/* v2.30.1：未完成显示开始 / 结束时间（结束未定义则不显示）；
+              已完成显示点击完成时写入的时间 */}
+          <TaskTimeMeta
+            task={task}
+            isDone={isDone}
+            overdue={overdue}
+            className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground"
+          />
+
           <div className="mt-1 flex items-center justify-between gap-1 text-xs text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <span
@@ -261,16 +269,6 @@ export function KanbanCard({
               >
                 {PRIORITY_LABELS[task.priority] ?? `P${task.priority}`}
               </span>
-              {task.due_date && (
-                <span
-                  className={cn(
-                    overdue && "font-semibold text-red-600",
-                    today && !overdue && "font-semibold text-amber-600",
-                  )}
-                >
-                  {formatDate(task.due_date)}
-                </span>
-              )}
             </div>
             {!isClosed && onComplete && (
               <Button

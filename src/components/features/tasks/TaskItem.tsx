@@ -31,7 +31,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import {
   Bell,
-  Calendar,
   Flag,
   GripVertical,
   Pin,
@@ -57,6 +56,7 @@ import { useTaskActions } from "@/hooks/useTaskActions";
 import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
 import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
 import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
+import { TaskTimeMeta } from "@/components/features/tasks/TaskTimeMeta";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
@@ -286,17 +286,13 @@ export function TaskItem({
                   {projectName}
                 </span>
               )}
-              {task.due_date && (
-                <span
-                  className={cn(
-                    "flex items-center gap-1",
-                    isOverdue(task.due_date) && !dimmed && "text-destructive"
-                  )}
-                >
-                  <Calendar className="h-3 w-3" />
-                  {formatDate(task.due_date)}
-                </span>
-              )}
+              {/* v2.30.1：未完成显示开始 / 结束时间（结束未定义则不显示）；
+                  已完成显示点击完成时写入的时间 */}
+              <TaskTimeMeta
+                task={task}
+                isDone={isDone}
+                overdue={isOverdue(task.due_date) && !dimmed}
+              />
               {/* v2.15.0 T-3062：闹钟图标（任务有提醒时显示；点击打开 ReminderDialog 查看/修改）
                   v2.16.0 T-3063：当天提醒仅显示 HH:mm，非当天显示 MM-DD HH:mm */}
               {reminder && (

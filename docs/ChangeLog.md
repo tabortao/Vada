@@ -6,6 +6,19 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.30.1] - 2026-11-03
+
+### Added（任务时间信息）
+
+- **未完成任务**：任务行与看板卡片显示「开始时间」（`started_at`）与「结束时间」（`due_date`）；结束时间未定义时不显示
+- **已完成任务**：显示点击完成时写入的「完成时间」（`completed_at`），不再显示开始 / 结束时间
+- **覆盖页面**：任务台列表视图、任务台「项目」视图、任务台看板视图、项目详情「任务」Tab、已完成 / 已取消折叠区
+- **实现**：新增 `TaskTimeMeta` 统一时间展示规则，`TaskItem` 与 `KanbanCard` 复用，避免两处逻辑分叉
+- **测试**：`TaskTimeMeta` 6 个用例 + `KanbanCard` 3 个时间展示用例 + `Tasks` 路由 1 个集成用例；全套 1631/1632（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误；`pnpm build` 成功；`cargo check` 通过
+- **影响范围**：仅前端展示，无 IPC / API / MCP / CLI 变更
+
+---
+
 ## [2.29.1] - 2026-10-21
 
 ### Fixed（项目文档新建页面后列表空白 / 无法加载）

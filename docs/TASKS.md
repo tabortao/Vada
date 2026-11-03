@@ -3,7 +3,20 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-10-21（v2.30.0 任务评论：工作区专注下方多条评论；详见 ChangeLog）
+> 上次更新：2026-11-03（v2.30.1 任务时间信息：开始 / 结束 / 完成时间；详见 ChangeLog）
+
+---
+
+## T-3108 / v2.30.1：任务时间信息（开始 / 结束 / 完成时间）✅
+
+- **需求**：未完成任务显示任务开始时间与结束时间，未定义结束时间时不显示；已完成任务显示被点击完成时写入的时间；任务台列表、任务台「项目」视图、看板视图、项目详情「任务」Tab 均需生效
+- **实现**：
+  - 新增 [TaskTimeMeta.tsx](src/components/features/tasks/TaskTimeMeta.tsx)：统一时间展示规则（已完成 → `completed_at`；未完成 → `started_at` + `due_date`，`due_date` 为空则隐藏结束时间）
+  - [TaskItem.tsx](src/components/features/tasks/TaskItem.tsx)：接入 `TaskTimeMeta`，覆盖任务台列表、任务台项目视图、项目详情任务分组、已完成 / 已取消折叠区
+  - [KanbanCard.tsx](src/components/features/tasks/KanbanCard.tsx)：看板卡片接入 `TaskTimeMeta`，移除旧的单一截止日期展示
+- **测试**：新增 `TaskTimeMeta` 6 个用例 + `KanbanCard` 3 个时间展示用例 + `Tasks` 路由 1 个集成用例；全套 1631/1632（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误；`pnpm build` 成功；`cargo check` 通过
+- **影响范围**：仅前端展示，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
 
 ---
 

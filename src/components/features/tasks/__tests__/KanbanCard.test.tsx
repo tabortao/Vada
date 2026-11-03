@@ -31,6 +31,7 @@ import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import type { Tag } from "@/types/tag";
 import type { TaskReminder } from "@/types/reminder";
+import { formatDateTime } from "@/lib/format";
 
 // === Mock hooks ===
 
@@ -408,6 +409,68 @@ describe("KanbanCard - v2.14.0 右键菜单 4 项增强", () => {
     });
     const menu = await screen.findByTestId("task-context-menu");
     expect(within(menu).queryByTestId("task-context-focus")).not.toBeInTheDocument();
+  });
+});
+
+// ============================================================
+// v2.30.1：任务时间展示（开始 / 结束 / 完成）
+// ============================================================
+
+describe("KanbanCard - 任务时间展示（v2.30.1）", () => {
+  it("15. 未完成任务显示开始时间与结束时间", () => {
+    render(
+      <KanbanCard
+        task={{
+          ...baseTask,
+          started_at: "2026-07-02T09:00:00.000Z",
+          due_date: "2026-07-15T18:00:00.000Z",
+        }}
+        projectMap={projectMap}
+        columnColor="#5B5BD6"
+        draggable={false}
+      />,
+      { wrapper: wrap() },
+    );
+
+    expect(screen.getByTestId("task-time-start")).toBeInTheDocument();
+    expect(screen.getByTestId("task-time-end")).toBeInTheDocument();
+  });
+
+  it("16. 未定义结束时间 → 不显示结束时间", () => {
+    render(
+      <KanbanCard
+        task={{ ...baseTask, started_at: "2026-07-02T09:00:00.000Z", due_date: null }}
+        projectMap={projectMap}
+        columnColor="#5B5BD6"
+        draggable={false}
+      />,
+      { wrapper: wrap() },
+    );
+
+    expect(screen.getByTestId("task-time-start")).toBeInTheDocument();
+    expect(screen.queryByTestId("task-time-end")).not.toBeInTheDocument();
+  });
+
+  it("17. 已完成任务显示点击完成的时间", () => {
+    render(
+      <KanbanCard
+        task={{
+          ...baseTask,
+          status: "done",
+          completed_at: "2026-07-10T16:30:00.000Z",
+        }}
+        projectMap={projectMap}
+        columnColor="#5B5BD6"
+        draggable={false}
+      />,
+      { wrapper: wrap() },
+    );
+
+    expect(screen.getByTestId("task-time-completed")).toHaveTextContent(
+      `完成 ${formatDateTime("2026-07-10T16:30:00.000Z")}`,
+    );
+    expect(screen.queryByTestId("task-time-start")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("task-time-end")).not.toBeInTheDocument();
   });
 });
 
