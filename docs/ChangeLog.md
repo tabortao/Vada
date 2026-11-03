@@ -65,7 +65,7 @@
 - **构建**：`pnpm build` 成功；`pnpm tauri build` 生成 `Vada_2.30.7_x64-setup.exe`
 - **影响范围**：设置 → 通用、任务台默认视图、任务详情工作区；新增 DB 迁移与 4 个 IPC，无 REST API / MCP / CLI 端点新增（仅 Task 输出多一个 `progress` 字段）
 
-### Changed（进展记录显示百分比 / 时间轴进度与进度条一致）
+### Changed（进展百分比 / 时间轴进度与进度条一致 / 100% 自动完成）
 
 - **进展记录显示百分比**：`task_progress_logs` 新增 `progress` 列（迁移 `0024_task_progress_log_percent`，旧记录默认 0），保存「写下这条进展时的任务进度快照」；「活动时间线」每条进展右侧**始终**展示 `60%` 徽标（不随悬浮显隐），编辑进展内容不会改写该快照
 - **时间轴进度与工作区进度条统一**：新增 [`src/lib/taskProgress.ts`](src/lib/taskProgress.ts)（`clampTaskProgress` / `resolveTaskProgress`），时间轴条形与进度条共用同一套规则：
@@ -74,11 +74,13 @@
   - 时间轴不再按「今天在 [开始, 结束] 区间中的位置」推导（那是时间流逝率，不是完成度）
 - **已完成任务的进度只读**：进度条滑块 / 数字输入在任务完成时禁用，并提示「任务已完成，进度固定为 100%」，避免两处显示不一致
 - **记录一条进展时**：`task_progress_log_create` 会一并保存当前进度快照（越界值后端 clamp），活动时间线因此能看到「这条进展写到 60%」
+- **进度到 100% 自动完成**：工作区进度条（拖动松手 / 数字输入失焦 / 记录进展时提交）到达 **100%** → 自动调用 `task_set_status` 把任务置为已完成；已完成任务不重复触发（且进度固定 100% 只读）
+- **时间轴左侧列移除「P0~P3」文本**：右侧任务条颜色已经表达优先级（P0 红 / P1 橙 / P2 靛 / P3 灰），左列只保留状态圆点 / 标题 / 所属项目 / 标签，减少重复信息
 
 ### Verification（二次迭代）
 
 - **Rust**：`cargo test --lib task_progress` **16/16**（新增「保存进度快照」「越界 clamp 0-100」「编辑不改写快照」「按条返回各自百分比」等）；`cargo check --all-targets` 0 error / 0 warning；`migrations` 4/4（含 0024 注册校验）
-- **前端**：`tsc -b --force` 0 错误；定向 **77/77**（`taskProgress` 5 + `timeline` 26 + `TaskProgressPanel` 12 + `TimelineView` 23 + `Tasks` 11）；全量 **1703/1704**（仅既有的 Calendar 日期敏感用例失败）
+- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` 23/23、`TaskDetailPanel` 22/22、`Tasks` 11/11；纯函数 `taskProgress` 5/5、`timeline` 26/26；全量 **1706/1707**（仅既有的 Calendar 日期敏感用例失败）
 - **构建**：`pnpm build` + `pnpm tauri build` 重新生成 `Vada_2.30.7_x64-setup.exe`
 
 ---

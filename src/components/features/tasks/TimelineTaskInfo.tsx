@@ -8,6 +8,7 @@
  *
  * 为什么不再显示「开始 / 结束 / 完成」时间：
  * 右侧甘特任务条本身就是起止时间的可视化，重复的纯文本时间只会挤占 248px 的左列宽度。
+ * 为什么不再显示「P0~P3」优先级：右侧任务条的**进度颜色已经代表优先级**（v2.30.7 二次迭代）。
  */
 import { CheckCircle2, Circle } from "lucide-react";
 import type { Task } from "@/types/task";
@@ -32,9 +33,10 @@ interface Props {
 }
 
 /**
- * 任务下方附加信息：所属项目（色点 + 项目名）+ 优先级。
+ * 任务下方附加信息：所属项目（色点 + 项目名）。
  *
  * 项目名来源与列表视图 `TaskItem` 一致：有 project_id 取项目名，否则显示「收件箱」。
+ * 优先级不再以文本展示（右侧任务条颜色已表达优先级）。
  */
 function TimelineTaskMeta({ task, projects }: { task: Task; projects: Project[] }) {
   const project = task.project_id ? projects.find((p) => p.id === task.project_id) : null;
@@ -60,7 +62,6 @@ function TimelineTaskMeta({ task, projects }: { task: Task; projects: Project[] 
           <span className="truncate">{projectName}</span>
         </span>
       )}
-      <span className="rounded bg-secondary px-1">P{task.priority}</span>
     </div>
   );
 }

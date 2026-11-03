@@ -24,6 +24,7 @@ const mockCreate = vi.fn();
 const mockUpdate = vi.fn();
 const mockDelete = vi.fn();
 const mockUpdateTask = vi.fn();
+const mockSetStatus = vi.fn();
 const state = {
   logs: [] as TaskProgressLog[],
   isLoading: false,
@@ -51,6 +52,10 @@ vi.mock("@/hooks/useTaskProgressLogs", () => ({
 vi.mock("@/hooks/useTasks", () => ({
   useUpdateTask: () => ({
     mutate: (...args: unknown[]) => mockUpdateTask(...args),
+    isPending: false,
+  }),
+  useSetTaskStatus: () => ({
+    mutate: (...args: unknown[]) => mockSetStatus(...args),
     isPending: false,
   }),
 }));
@@ -103,6 +108,7 @@ beforeEach(() => {
   mockUpdate.mockReset();
   mockDelete.mockReset();
   mockUpdateTask.mockReset();
+  mockSetStatus.mockReset();
   state.logs = [];
   state.isLoading = false;
 });
@@ -236,5 +242,33 @@ describe("TaskProgressPanel - 进度条", () => {
     expect(screen.getByTestId("task-progress-slider")).toBeDisabled();
     expect(screen.getByTestId("task-progress-value")).toBeDisabled();
     expect(screen.getByTestId("task-progress-done-hint")).toHaveTextContent("100%");
+  });
+
+  it("进度拖到 100% → 自动把任务标记为已完成", () => {
+    render(<TaskProgressPanel task={makeTask({ progress: 30 })} />);
+    const slider = screen.getByTestId("task-progress-slider");
+    fireEvent.change(slider, { target: { value: "100" } });
+    fireEvent.pointerUp(slider);
+
+    expect(mockUpdateTask).toHaveBeenCalledWith({ id: "t1", input: { progress: 100 } });
+    expect(mockSetStatus).toHaveBeenCalledWith({ id: "t1", status: "done" });
+  });
+
+  it("进度未到 100% 时不自动完成任务", () => {
+    render(<TaskProgressPanel task={makeTask({ progress: 30 })} />);
+    const slider = screen.getByTestId("task-progress-slider");
+    fireEvent.change(slider, { target: { value: "80" } });
+    fireEvent.pointerUp(slider);
+
+    expect(mockUpdateTask).toHaveBeenCalledWith({ id: "t1", input: { progress: 80 } });
+    expect(mockSetStatus).not.toHaveBeenCalled();
+  });
+
+  it("已完成任务不会重复触发完成状态", () => {
+    render(<TaskProgressPanel task={makeTask({ status: "done", progress: 100 })} />);
+    const value = screen.getByTestId("task-progress-value");
+    fireEvent.blur(value);
+
+    expect(mockSetStatus).not.toHaveBeenCalled();
   });
 });

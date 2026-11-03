@@ -11,6 +11,7 @@
  * 2. **进度**：滑杆 + 可编辑数字 + `%`（0-100）
  *    - 拖动时只更新本地；松手 / 失焦 / 数字回车时通过 `task_update` 持久化
  *    - 进度取值统一走 `@/lib/taskProgress`，与时间轴条形百分比严格一致（已完成 = 100%）
+ *    - **进度到 100% 时自动把任务标记为已完成**（已完成任务不重复触发）
  * 3. **记录一条进展（回车保存）**：输入框 + 右侧发送图标；回车或点击保存
  *    - 保存成功后清空输入框；若进度与服务器不一致，一并持久化进度
  *
@@ -24,7 +25,7 @@ import { Input } from "@/components/ui/input";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { clampTaskProgress, resolveTaskProgress } from "@/lib/taskProgress";
-import { useUpdateTask } from "@/hooks/useTasks";
+import { useSetTaskStatus, useUpdateTask } from "@/hooks/useTasks";
 import {
   useCreateTaskProgressLog,
   useDeleteTaskProgressLog,
@@ -44,6 +45,8 @@ export function TaskProgressPanel({ task }: Props) {
   const updateLog = useUpdateTaskProgressLog(task.id);
   const deleteLog = useDeleteTaskProgressLog(task.id);
   const updateTask = useUpdateTask();
+  // v2.30.7 二次迭代：进度到 100% 时自动把任务标记为已完成
+  const setStatus = useSetTaskStatus();
 
   // 已完成任务：进度固定 100%，不允许再手动调整（与时间轴条形取值一致）
   const isDone = task.status === "done";
@@ -60,6 +63,16 @@ export function TaskProgressPanel({ task }: Props) {
     setProgress(resolveTaskProgress(task.progress, isDone));
   }, [task.progress, isDone]);
 
+  /** 进度到 100% 即视为完成：自动把任务状态置为已完成（已完成的任务不重复触发） */
+  const completeIfFull = useCallback(
+    (value: number) => {
+      if (value >= 100 && !isDone) {
+        setStatus.mutate({ id: task.id, status: "done" });
+      }
+    },
+    [isDone, task.id, setStatus],
+  );
+
   /** 持久化进度（松手 / 失焦 / 数字回车时调用） */
   const persistProgress = useCallback(
     (value: number) => {
@@ -68,8 +81,9 @@ export function TaskProgressPanel({ task }: Props) {
       if (next !== clampTaskProgress(task.progress ?? 0)) {
         updateTask.mutate({ id: task.id, input: { progress: next } });
       }
+      completeIfFull(next);
     },
-    [task.id, task.progress, updateTask],
+    [task.id, task.progress, updateTask, completeIfFull],
   );
 
   /** 保存一条进展（回车 / 点击发送图标） */
@@ -86,11 +100,13 @@ export function TaskProgressPanel({ task }: Props) {
           if (progress !== clampTaskProgress(task.progress ?? 0)) {
             updateTask.mutate({ id: task.id, input: { progress } });
           }
+          // 进度已到 100% 时同样自动完成任务
+          completeIfFull(progress);
         },
         onError: (e) => toast.error(`进展保存失败：${errorText(e)}`),
       },
     );
-  }, [draft, createLog, task.id, task.progress, progress, updateTask]);
+  }, [draft, createLog, task.id, task.progress, progress, updateTask, completeIfFull]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {

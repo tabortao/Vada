@@ -25,7 +25,9 @@
   - 迁移 [0024_task_progress_log_percent.sql](src-tauri/migrations/0024_task_progress_log_percent.sql)：进展记录新增 `progress` 快照列，活动时间线每条展示写下时的百分比；`task_progress_log_create` 一并保存快照（越界 clamp），编辑内容不改写快照
   - [taskProgress.ts](src/lib/taskProgress.ts)：新增进度取值单一来源（`clampTaskProgress` / `resolveTaskProgress`）；**时间轴条形与工作区进度条统一** —— 已完成固定 100%，其余取 `tasks.progress`（不再按时间流逝率推导）
   - 已完成任务的进度条滑块 / 数字输入禁用，提示「任务已完成，进度固定为 100%」
-- **测试**：Rust 定向 `cargo test --lib task_progress` 16/16（另有 settings / migrations 4/4）；前端定向 77/77（`taskProgress` 5 + `timeline` 26 + `TaskProgressPanel` 12 + `TimelineView` 23 + `Tasks` 11）；全量 1703/1704（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误、`pnpm build` 成功、`cargo check` 0 警告
+  - **进度到 100% 自动完成**：`TaskProgressPanel` 在保存进度 / 提交进展时若达到 100%，自动调用 `useSetTaskStatus` 置为 `done`（已完成不重复触发）
+  - **时间轴左列移除优先级文本**：`TimelineTaskInfo` 不再显示 `P0~P3`，右侧任务条颜色已表达优先级，只保留状态圆点 / 标题 / 项目 / 标签
+- **测试**：Rust 定向 `cargo test --lib task_progress` 16/16（另有 settings / migrations 4/4）；前端 `TaskProgressPanel` 15/15（含 100% 自动完成）、`TimelineView` 23/23、`TaskDetailPanel` 22/22、`Tasks` 11/11、纯函数 `taskProgress` 5/5 + `timeline` 26/26；全量 1706/1707（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误、`pnpm build` 成功、`cargo check` 0 警告
 - **影响范围**：前端设置页 / 任务台 / 任务详情工作区；新增 DB 迁移与 4 个 IPC；REST API / MCP / CLI 无新增端点（Task 输出新增 `progress` 字段，API.md 已同步）
 - **完成时间**：2026-11-03
 
