@@ -24,6 +24,7 @@ import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { AttachmentPanel } from "@/components/features/attachments/AttachmentPanel";
 import { SubTaskList } from "@/components/features/tasks/SubTaskList";
 import { TaskLinkedDocs } from "@/components/features/tasks/TaskLinkedDocs";
+import { TaskComments } from "@/components/features/tasks/TaskComments";
 import { useFocusStats, useStartFocus, useStopFocus, useTaskTimeline } from "@/hooks/useFocus";
 import { useProject } from "@/hooks/useProjects";
 import { useSettings } from "@/hooks/useSettings";
@@ -309,6 +310,9 @@ function TaskDetailPanelInner({
 
               {/* 底部：专注启动器（仅两图标，无停止按钮） */}
               <FocusLauncher taskId={task.id} taskTitle={task.title} />
+
+              {/* v2.30.0：评论（专注下方，每个任务可有多条） */}
+              <TaskComments taskId={task.id} />
             </TabsContent>
 
             <TabsContent

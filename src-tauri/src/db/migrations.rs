@@ -86,6 +86,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0021_project_docs.sql"),
         None,
     ),
+    // v2.30.0：任务评论（多评论 + 任务物理删除级联）
+    (
+        "0022_task_comments",
+        include_str!("../../migrations/0022_task_comments.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

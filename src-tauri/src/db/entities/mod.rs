@@ -30,3 +30,5 @@ pub mod ai_message;
 pub mod project_doc;
 pub mod project_doc_task_link;
 pub mod project_doc_version;
+// v2.30.0：任务评论
+pub mod task_comment;

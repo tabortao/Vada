@@ -2,7 +2,7 @@
 
 > **本地优先的 AI 增强项目全生命周期管理工具** — 面向所有独立工程师与知识工作者（咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等），一站式管理项目、任务、复盘、报告、收款、附件与 AI 助理。
 
-[![version](https://img.shields.io/badge/version-2.29.1-blue)](https://github.com/Tsycur/Vada)
+[![version](https://img.shields.io/badge/version-2.30.0-blue)](https://github.com/Tsycur/Vada)
 [![tauri](https://img.shields.io/badge/Tauri-2.x-FFC131)](https://tauri.app/)
 [![rust](https://img.shields.io/badge/rust-1.77%2B-DEA584)](https://www.rust-lang.org)
 [![react](https://img.shields.io/badge/React-18-61DAFB)](https://react.dev)
@@ -54,6 +54,7 @@
 
 - 5 标准状态字典（`short_term` / `doing` / `long_term` / `done` / `cancelled`）+ 自定义
 - 优先级（P0 紧急 → P3 低）、标签、截止时间、子任务
+- 任务评论：每个任务多条评论，工作区专注下方按时间线展示，支持删除与超过 3 条折叠（v2.30+）
 - 番茄钟 + 自由专注 + 能量自评
 - 快捷录入（全局热键 + 独立子窗口 + AI 解析）
 
@@ -401,5 +402,5 @@ cd src-tauri && cargo test && cargo clippy
 ***
 
 **项目维护人**：T先生
-**最后更新**：2026-10-21（v2.29.1）
+**最后更新**：2026-10-21（v2.30.0）
 **AI 助手约定**：见 [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md)

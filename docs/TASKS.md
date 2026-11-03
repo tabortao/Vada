@@ -3,7 +3,25 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-10-21（v2.29.1 项目文档 IPC 参数修复：新建后列表空白；详见 ChangeLog）
+> 上次更新：2026-10-21（v2.30.0 任务评论：工作区专注下方多条评论；详见 ChangeLog）
+
+---
+
+## T-3107 / v2.30.0：任务评论（工作区专注下方多条评论）✅
+
+- **需求**：每个任务支持评论功能，可保存多条评论，显示在任务详情「工作区」Tab 专注启动器下方
+- **后端**：
+  - 迁移 [0022_task_comments.sql](src-tauri/migrations/0022_task_comments.sql)：`task_comments`（`task_id` 外键级联，`task_id + created_at` 索引）
+  - [task_comment_service.rs](src-tauri/src/services/task_comment_service.rs)：列表（旧 → 新）+ 新建（去首尾空白、拒绝空内容、任务须存在且未软删除）+ 删除
+  - [task_comment.rs](src-tauri/src/commands/task_comment.rs)：`task_comment_list` / `task_comment_create` / `task_comment_delete` 并在 [lib.rs](src-tauri/src/lib.rs) 注册
+  - 软删除任务保留评论；物理删除（`task_purge`）级联清理
+- **前端**：
+  - [TaskComments.tsx](src/components/features/tasks/TaskComments.tsx)：评论数量 + 时间线 + 输入框（Ctrl / Cmd + Enter 发送）+ 单条删除；超过 3 条默认显示最新 3 条，可「显示更多」展开
+  - [useTaskComments.ts](src/hooks/useTaskComments.ts) / [taskComment.ts](src/types/taskComment.ts)：列表查询 + 新建 / 删除 mutation
+  - [TaskDetailPanel.tsx](src/components/features/tasks/TaskDetailPanel.tsx)：评论区插入工作区 Tab 的 `FocusLauncher` 下方
+- **测试**：后端 `task_comment` 9/9（去空白 / 排序 / 任务隔离 / 空内容 / 不存在 / 软删除 / 删除 / 删除不存在 / 级联）；前端 `TaskComments` 9 + `useTaskComments` 4 + TaskDetailPanel 顺序用例 1；`tsc -b` 0 错误
+- **决策**：[D-150](PLAN.md)（独立表 + 时间线，支持删除与折叠；仅桌面 IPC）
+- **完成时间**：2026-10-21
 
 ---
 

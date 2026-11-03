@@ -567,6 +567,10 @@ pub fn run() {
             commands::task::task_purge_all,
             // v2.20.0：任务拖拽排序（批量重排 sort_order）
             commands::task::task_reorder,
+            // v2.30.0：任务评论（列表 + 新建 + 删除）
+            commands::task_comment::task_comment_list,
+            commands::task_comment::task_comment_create,
+            commands::task_comment::task_comment_delete,
             commands::tag::tag_list,
             commands::tag::tag_create,
             commands::tag::tag_update,

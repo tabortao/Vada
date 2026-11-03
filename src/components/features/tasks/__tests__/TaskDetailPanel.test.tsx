@@ -111,6 +111,13 @@ vi.mock("@/hooks/useSubTasks", () => ({
   useUpdateSubTask: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+// v2.30.0：任务评论（工作区专注下方）
+vi.mock("@/hooks/useTaskComments", () => ({
+  useTaskComments: () => ({ data: [], isLoading: false }),
+  useCreateTaskComment: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteTaskComment: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/lib/floatingBall", () => ({
   closeFloatingBall: (...args: unknown[]) => mockCloseFloatingBall(...args),
   sendFloatingBallState: (...args: unknown[]) => mockSendFloatingBallState(...args),
@@ -224,6 +231,19 @@ describe("TaskDetailPanel", () => {
     expect(screen.getByTestId("focus-launcher")).toBeInTheDocument();
     expect(screen.getByTestId("focus-launcher-pomodoro")).toBeInTheDocument();
     expect(screen.getByTestId("focus-launcher-free")).toBeInTheDocument();
+  });
+
+  it("评论显示在专注启动器下方（v2.30.0）", () => {
+    render(<TaskDetailPanel task={sampleTask} onClose={() => {}} />, {
+      wrapper: createWrapper(),
+    });
+    const launcher = screen.getByTestId("focus-launcher");
+    const comments = screen.getByTestId("task-comments");
+    expect(comments).toBeInTheDocument();
+    // 评论节点须位于专注启动器之后
+    expect(
+      launcher.compareDocumentPosition(comments) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("无项目时（收件箱）显示专注启动器", () => {

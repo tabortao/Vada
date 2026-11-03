@@ -29,5 +29,7 @@ pub mod review;
 pub mod settings;
 pub mod tag;
 pub mod task;
+// v2.30.0：任务评论
+pub mod task_comment;
 pub mod task_status;
 pub mod util;

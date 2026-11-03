@@ -27,3 +27,5 @@ pub mod ai_conversation_service;
 // v2.29.0：项目文档（层级页面 + 版本 + 任务关联）
 pub mod project_doc_service;
 mod project_doc_support;
+// v2.30.0：任务评论
+pub mod task_comment_service;

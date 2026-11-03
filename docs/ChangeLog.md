@@ -21,6 +21,27 @@
 
 ---
 
+## [2.30.0] - 2026-10-21
+
+### Added（任务评论）
+
+- **入口**：任务详情「工作区」Tab，专注启动器下方新增「评论」区块；每个任务可保存多条评论
+- **展示**：按创建时间旧 → 新排列，显示评论内容与创建时间；标题显示评论数量；无评论时显示空状态
+- **折叠**：超过 3 条时默认只显示最新 3 条，点击「显示更多（N 条）」展开更早评论
+- **写入**：多行输入框 + 「发表评论」按钮，支持 `Ctrl / Cmd + Enter` 快捷提交；提交成功后清空输入并刷新列表
+- **删除**：每条评论悬停显示删除按钮，删除后刷新列表并提示
+- **校验**：内容去除首尾空白后不得为空；任务须存在且未软删除
+- **后端**：
+  - 迁移 `0022_task_comments`：`task_comments` 表（`task_id` 外键级联删除，`task_id + created_at` 索引）
+  - 新增 `TaskCommentService`（列表 / 新建 / 删除）与 3 个 IPC 命令：`task_comment_list` / `task_comment_create` / `task_comment_delete`
+  - 软删除任务保留评论（恢复后仍可见）；物理删除（`task_purge`）级联清理
+- **测试**：后端 `task_comment` 9/9；前端 `TaskComments` 9 + `useTaskComments` 4 + `TaskDetailPanel` 顺序用例；`tsc -b` 0 错误
+- **影响范围**：新增功能与表结构；REST / MCP / CLI 未暴露任务评论（决策见 PLAN D-150）；评论支持删除，不提供编辑
+- **桌面端功能**：Tauri IPC 专属，无 API / MCP 变更
+- **构建**：`pnpm tauri build` 成功产出 `Vada_2.30.0_x64-setup.exe`（NSIS x64）
+
+---
+
 ## [2.29.0] - 2026-10-20
 
 ### Added（项目文档：层级 Markdown 页面 + 版本记录 + 任务双向关联）

@@ -21,3 +21,5 @@ pub mod ai_conversation;
 pub mod ai_message;
 // v2.29.0：项目文档 DTO
 pub mod project_doc;
+// v2.30.0：任务评论 DTO
+pub mod task_comment;
