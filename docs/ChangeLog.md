@@ -85,10 +85,22 @@
 - 行内点击（状态圆点 / 任务条打开详情）与右键菜单不受影响：`PointerSensor` 保持 5px 激活距离，点击不会被误判为拖拽
 - 新增 2 个 `TimelineView` 用例：每行渲染可拖拽包裹层（`cursor-grab` + `aria-roledescription="sortable"`）、包裹层内点击 / 右键交互正常
 
+### Added（时间轴分组：项目 / 优先级 / 状态 / 标签）
+
+- **时间轴工具栏新增「分组」下拉菜单**：不分组（默认）/ 按项目 / 按优先级 / 按状态 / 按标签；切换后自动回到第 1 页
+- **分组作用于当前页的行**：分页语义保持不变（每页 N 条任务），跨页的分组会在下一页再次出现同名分组标题，避免「分组导致每页条数不可预期」
+- **分组标题行**（`TimelineGroupHeader`）：左侧固定列显示分组名 + 任务数（横向滚动时 sticky），右侧铺满分隔底色；无任务的分组不渲染
+- **新增纯函数 [`src/lib/timelineGroup.ts`](src/lib/timelineGroup.ts)**：`groupTimelineTasks` / `TimelineGroupKey`
+  - 项目 / 优先级 / 状态复用列表视图的 `groupByTasks`，分组语义（收件箱置顶、字典顺序、空桶过滤）与列表视图完全一致
+  - 标签为时间轴新增维度：按标签顺序输出，多标签任务同时出现在各标签分组，无标签 / 仅含已删除标签 id 的任务归入「无标签」
+- **分组状态下禁用拖拽**：分组顺序由分组维度决定，`sort_order` 无法表达「组内 + 跨组」的顺序，因此分组时行不再注册 `useSortable`（不显示抓手），恢复「不分组」后拖拽排序照常可用
+- **状态分组的中文名与顺序**来自状态字典（`statusMap` 按 `sort_order` 还原），不硬编码状态值
+- **新增组件**：[`TimelineGroupSelector.tsx`](src/components/features/tasks/TimelineGroupSelector.tsx)（5 个维度，风格与 `GroupSelector` / `SortSelector` 一致）、[`TimelineGroupHeader.tsx`](src/components/features/tasks/TimelineGroupHeader.tsx)
+
 ### Verification（进展百分比 / 100% 自动完成 / 拖拽排序）
 
 - **Rust**：`cargo check --all-targets` **0 error / 0 warning**；定向 `cargo test --lib task_progress` **16/16**（含「进展保存进度快照」「越界 clamp」「按条返回 progress」「编辑不改写快照」）、`migrations` 4/4 通过
-- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` **25/25**（含 2 个拖拽用例）、`TaskDetailPanel` 22/22、`Tasks` 11/11；纯函数 `taskProgress` 5/5、`timeline` 26/26；全量 **1708/1709**（仅既有的 Calendar 日期敏感用例失败）
+- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` **31/31**（含 2 个拖拽 + 6 个分组用例）、`TaskDetailPanel` 22/22、`Tasks` 11/11；纯函数 `taskProgress` 5/5、`timeline` 26/26、`timelineGroup` **12/12**；全量 **1726/1727**（仅既有的 Calendar 日期敏感用例失败）
 - **构建**：`pnpm build` + `pnpm tauri build` 重新生成 `Vada_2.30.7_x64-setup.exe`
 
 ---

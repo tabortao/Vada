@@ -24,6 +24,7 @@ import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 import type { Tag } from "@/types/tag";
 import type { TaskStatus } from "@/types/taskStatus";
+import type { TimelineGroupKey } from "@/lib/timelineGroup";
 
 /**
  * v2.30.7：时间轴行右键菜单内部调用 `useTaskStatusOptions()` 渲染「状态 ▸」子菜单。
@@ -450,5 +451,106 @@ describe("TimelineView - 拖拽排序（v2.30.7）", () => {
       clientY: 200,
     });
     expect(screen.getByTestId("task-context-menu")).toBeInTheDocument();
+  });
+});
+
+describe("TimelineView - 分组（v2.30.7）", () => {
+  /** 带标签的状态字典（按 sort_order 升序），用于验证状态分组顺序 */
+  const statusMapWithDict: Map<string, TaskStatus> = new Map([
+    [
+      "todo",
+      {
+        id: "s1",
+        value: "todo",
+        label: "待办",
+        icon: null,
+        color: "#E5E7EB",
+        kind: "active",
+        sort_order: 0,
+        is_system: true,
+        created_at: isoOffset(-30),
+      },
+    ],
+    [
+      "doing",
+      {
+        id: "s2",
+        value: "doing",
+        label: "进行中",
+        icon: null,
+        color: "#D6EAF8",
+        kind: "active",
+        sort_order: 1,
+        is_system: true,
+        created_at: isoOffset(-30),
+      },
+    ],
+  ]);
+
+  /** 打开分组菜单并选择指定维度 */
+  async function chooseGroup(key: TimelineGroupKey) {
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("timeline-group-select"));
+    await user.click(await screen.findByTestId(`timeline-group-option-${key}`));
+  }
+
+  it("默认不分组：触发器显示「不分组」，且没有分组标题行", () => {
+    renderView();
+
+    expect(screen.getByTestId("timeline-group-select")).toHaveTextContent("不分组");
+    expect(screen.queryByTestId("timeline-group-_inbox")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("timeline-group-p1")).not.toBeInTheDocument();
+    // 不分组时仍可拖拽排序
+    expect(screen.getByTestId("timeline-sortable-row-overdue")).toBeInTheDocument();
+  });
+
+  it("按项目分组：收件箱置顶 + 项目名分组，任务行不丢失", async () => {
+    renderView();
+    await chooseGroup("project");
+
+    const inbox = screen.getByTestId("timeline-group-_inbox");
+    const project = screen.getByTestId("timeline-group-p1");
+    expect(inbox).toHaveTextContent("收件箱");
+    expect(project).toHaveTextContent("Vada");
+    // 收件箱在前
+    expect(inbox.compareDocumentPosition(project) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId("timeline-group-count-p1")).toHaveTextContent("2");
+    expect(screen.getAllByTestId(/timeline-row-/)).toHaveLength(3);
+  });
+
+  it("按标签分组：每个标签一个分组，无标签任务归入「无标签」", async () => {
+    renderView();
+    await chooseGroup("tag");
+
+    expect(screen.getByTestId("timeline-group-tag:tag-work")).toHaveTextContent("工作");
+    expect(screen.getByTestId("timeline-group-tag:tag-life")).toHaveTextContent("生活");
+    expect(screen.getByTestId("timeline-group-tag:_none")).toHaveTextContent("无标签");
+    expect(screen.getAllByTestId(/timeline-row-/)).toHaveLength(3);
+  });
+
+  it("按优先级分组：只显示有任务的分组（P2 中）", async () => {
+    renderView();
+    await chooseGroup("priority");
+
+    expect(screen.getByTestId("timeline-group-priority:2")).toHaveTextContent("P2 中");
+    expect(screen.getByTestId("timeline-group-count-priority:2")).toHaveTextContent("3");
+  });
+
+  it("按状态分组：使用状态字典的中文名与顺序", async () => {
+    renderView(baseTasks, { statusMap: statusMapWithDict });
+    await chooseGroup("status");
+
+    const todo = screen.getByTestId("timeline-group-status:todo");
+    const doing = screen.getByTestId("timeline-group-status:doing");
+    expect(todo).toHaveTextContent("待办");
+    expect(doing).toHaveTextContent("进行中");
+    expect(todo.compareDocumentPosition(doing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("分组模式下禁用拖拽（不渲染可拖拽包裹层）", async () => {
+    renderView();
+    await chooseGroup("project");
+
+    expect(screen.queryByTestId("timeline-sortable-row-overdue")).not.toBeInTheDocument();
   });
 });

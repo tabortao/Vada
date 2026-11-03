@@ -3,7 +3,23 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-159）
+> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-160）
+
+---
+
+## T-3118 / v2.30.7：时间轴视图支持分组（项目 / 优先级 / 状态 / 标签，默认不分组）✅
+
+- **需求反馈**：时间轴视图，需要支持按项目、优先级、状态、标签进行分组，默认是不分组模式
+- **实现**：
+  - [timelineGroup.ts](src/lib/timelineGroup.ts)（新建）：纯函数 `groupTimelineTasks` / `TimelineGroupKey`（`none` / `project` / `priority` / `status` / `tag`）；前 4 种复用 `groupByTasks`（语义与列表视图一致），标签维度新实现（多标签任务多归属、无标签 / 已删除标签归入「无标签」）
+  - [TimelineGroupSelector.tsx](src/components/features/tasks/TimelineGroupSelector.tsx)（新建）：5 个维度的分组下拉菜单（风格与 `GroupSelector` / `SortSelector` 一致）
+  - [TimelineGroupHeader.tsx](src/components/features/tasks/TimelineGroupHeader.tsx)（新建）：分组标题行（左侧 sticky 组名 + 计数，右侧铺满网格宽度）
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：新增 `groupBy` 本地状态（默认 `none`）；`pageGroups` 由当前页任务分组得出；分组标题仅在 `groupBy !== "none"` 时渲染；`draggable={groupBy === "none"}`（分组时禁用拖拽）；分组切换后回到第 1 页
+  - [TimelineToolbar.tsx](src/components/features/tasks/TimelineToolbar.tsx)：新增 `groupBy` / `onGroupChange` 受控 props，在计数与排序之间插入 `TimelineGroupSelector`
+- **设计要点**：分组只作用于当前页（分页语义仍是每页 N 条任务）；分组时禁用拖拽（分组顺序不由 `sort_order` 决定，避免"拖了又弹回"）
+- **测试**：纯函数 `timelineGroup` 新增 12 个用例（各维度顺序 / 空桶过滤 / 多标签 / 无标签兜底 / 不修改入参 / key 唯一）；`TimelineView` 新增 6 个分组用例 → **31/31**；全量 **1726/1727**（仅既有 Calendar 日期敏感用例失败）；`tsc -b --force` 0 错误
+- **影响范围**：仅前端时间轴视图；无 IPC / API / MCP / CLI 变更，无新增 settings 字段（分组状态不持久化）
+- **完成时间**：2026-11-03
 
 ---
 

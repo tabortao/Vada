@@ -4,11 +4,13 @@
  * 布局参考（用户提供截图）：
  * - 左侧任务信息列（状态圆点 / 标题 / 所属项目 / 标签）— 不再显示起止时间与优先级（v2.30.7）
  * - 右侧按天刻度网格，条形 = 创建（或开始）→ 截止；颜色编码优先级，内部填充 = 任务进度（与工作区进度条一致）
- * - 工具栏：搜索、全部 / 逾期 / 进行中 / 已完成 / 今日到期筛选胶囊、优先级、「今天」定位、排序
+ * - 工具栏：搜索、全部 / 逾期 / 进行中 / 已完成 / 今日到期筛选胶囊、优先级、「今天」定位、分组、排序
  * - 底部：分页；网格可纵向滚动，横向可滚动查看今天之后扩展的未来任务
  * - 每行支持右键菜单（与列表视图一致，v2.30.7）
  * - 每行支持拖拽排序（v2.30.7）：DndContext + SortableContext 包住当前页的行，
  *   拖拽结果由 `useTaskDnd` 写入 `sort_order`；非 manual 排序时拖拽会自动切到 manual
+ * - 分组（v2.30.7）：可按 项目 / 优先级 / 状态 / 标签 分组，默认**不分组**；
+ *   分组只作用于当前页的行（分页仍按任务条数），分组模式下禁用拖拽（分组顺序不由 sort_order 决定）
  *
  * v2.30.6 关键：日期窗口由「可视天数」严格切分，今天固定是第 `leftDays` 列，
  * 因此 `scrollLeft = 0` 时今天天然位于日期区正中间（不再依赖任何滚动计算）。
@@ -18,7 +20,7 @@
  * 纯日期计算 / 筛选逻辑在 [lib/timeline.ts](../../../lib/timeline.ts)；
  * 工具栏 / 行 / 分页分别拆到 TimelineToolbar / TimelineRow / TimelinePager。
  */
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { ChartGantt } from "lucide-react";
@@ -29,8 +31,10 @@ import type { TaskStatus } from "@/types/taskStatus";
 import { TimelineToolbar } from "@/components/features/tasks/TimelineToolbar";
 import { TimelinePager } from "@/components/features/tasks/TimelinePager";
 import { TimelineHeader, TimelineRow } from "@/components/features/tasks/TimelineRow";
+import { TimelineGroupHeader } from "@/components/features/tasks/TimelineGroupHeader";
 import { useTaskDnd } from "@/hooks/useTaskDnd";
 import type { SortKey, SortOrder } from "@/lib/sort";
+import { groupTimelineTasks, type TimelineGroupKey } from "@/lib/timelineGroup";
 import {
   TIMELINE_LEFT_WIDTH,
   buildCenteredTimelineDays,
@@ -120,6 +124,27 @@ export function TimelineView({
   const from = total === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const to = Math.min(currentPage * pageSize, total);
 
+  // v2.30.7：分组（默认不分组）
+  const [groupBy, setGroupBy] = useState<TimelineGroupKey>("none");
+  // 状态分组顺序来自状态字典（statusMap 只给了 Map，这里按 sort_order 升序还原选项）
+  const statusGroupOptions = useMemo(
+    () =>
+      Array.from(statusMap.values())
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((s) => ({ value: s.value, label: s.label })),
+    [statusMap],
+  );
+  // 只对当前页的行分组：分页语义仍是「每页 N 条任务」，分组标题可在跨页的分组上重复出现
+  const pageGroups = useMemo(
+    () =>
+      groupTimelineTasks(pageTasks, groupBy, {
+        projects,
+        statusOptions: statusGroupOptions,
+        tags,
+      }),
+    [pageTasks, groupBy, projects, statusGroupOptions, tags],
+  );
+
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // v2.30.7：拖拽排序
@@ -190,6 +215,7 @@ export function TimelineView({
         keyword={keyword}
         priority={priority}
         sort={sort}
+        groupBy={groupBy}
         onFilterChange={(key) => {
           setFilter(key);
           setPage(1);
@@ -200,6 +226,10 @@ export function TimelineView({
         }}
         onPriorityChange={(value) => {
           setPriority(value);
+          setPage(1);
+        }}
+        onGroupChange={(value) => {
+          setGroupBy(value);
           setPage(1);
         }}
         onSortChange={onSortChange}
@@ -237,27 +267,41 @@ export function TimelineView({
                     items={pageTasks.map((t) => t.id)}
                     strategy={verticalListSortingStrategy}
                   >
-                    {pageTasks.map((task) => (
-                      <TimelineRow
-                        key={task.id}
-                        task={task}
-                        tags={tags}
-                        projects={projects}
-                        statusMap={statusMap}
-                        days={days}
-                        windowStart={windowStart}
-                        todayIndex={todayIndex}
-                        now={now}
-                        dayWidth={dayWidth}
-                        padLeft={padLeft}
-                        visibleDays={visibleDays}
-                        draggable
-                        onOpenDetail={onOpenDetail}
-                        onComplete={onComplete}
-                        onEdit={onEdit}
-                        onDelete={onDelete}
-                        onMove={onMove}
-                      />
+                    {pageGroups.map((group) => (
+                      <Fragment key={group.key}>
+                        {groupBy !== "none" && (
+                          <TimelineGroupHeader
+                            groupKey={group.key}
+                            label={group.label}
+                            count={group.tasks.length}
+                            padLeft={padLeft}
+                            daysWidth={days.length * dayWidth}
+                          />
+                        )}
+                        {group.tasks.map((task) => (
+                          <TimelineRow
+                            key={task.id}
+                            task={task}
+                            tags={tags}
+                            projects={projects}
+                            statusMap={statusMap}
+                            days={days}
+                            windowStart={windowStart}
+                            todayIndex={todayIndex}
+                            now={now}
+                            dayWidth={dayWidth}
+                            padLeft={padLeft}
+                            visibleDays={visibleDays}
+                            /* 分组时禁用拖拽：分组顺序由分组维度决定，sort_order 无法表达组内跨组顺序 */
+                            draggable={groupBy === "none"}
+                            onOpenDetail={onOpenDetail}
+                            onComplete={onComplete}
+                            onEdit={onEdit}
+                            onDelete={onDelete}
+                            onMove={onMove}
+                          />
+                        ))}
+                      </Fragment>
                     ))}
                   </SortableContext>
                 </DndContext>

@@ -1,12 +1,14 @@
 /**
  * TimelineToolbar 时间轴工具栏（v2.30.5）
  *
- * 搜索 + 筛选胶囊（全部 / 逾期 / 进行中 / 已完成 / 今日到期）+ 优先级 + 「回到今天」+ 排序。
- * 由 [TimelineView.tsx](./TimelineView.tsx) 调用，自身不持有筛选状态（受控组件）。
+ * 搜索 + 筛选胶囊（全部 / 逾期 / 进行中 / 已完成 / 今日到期）+ 优先级 + 「回到今天」+ 分组 + 排序。
+ * 由 [TimelineView.tsx](./TimelineView.tsx) 调用，自身不持有筛选 / 分组状态（受控组件）。
  */
 import { CalendarDays, Search } from "lucide-react";
 import { SortSelector } from "@/components/features/tasks/SortSelector";
+import { TimelineGroupSelector } from "@/components/features/tasks/TimelineGroupSelector";
 import type { SortKey, SortOrder } from "@/lib/sort";
+import type { TimelineGroupKey } from "@/lib/timelineGroup";
 import { cn } from "@/lib/cn";
 import {
   TIMELINE_FILTER_OPTIONS,
@@ -21,9 +23,12 @@ interface Props {
   keyword: string;
   priority: number | "all";
   sort: { key: SortKey; order: SortOrder };
+  /** v2.30.7：分组维度（默认 none = 不分组） */
+  groupBy: TimelineGroupKey;
   onFilterChange: (key: TimelineFilterKey) => void;
   onKeywordChange: (keyword: string) => void;
   onPriorityChange: (priority: number | "all") => void;
+  onGroupChange: (groupBy: TimelineGroupKey) => void;
   onSortChange: (next: { key: SortKey; order: SortOrder }) => void;
   /** 把今天列重新滚动到视口中间（可选，视图未提供时按钮不生效） */
   onJumpToday?: () => void;
@@ -81,9 +86,11 @@ export function TimelineToolbar({
   keyword,
   priority,
   sort,
+  groupBy,
   onFilterChange,
   onKeywordChange,
   onPriorityChange,
+  onGroupChange,
   onSortChange,
   onJumpToday,
 }: Props) {
@@ -134,6 +141,7 @@ export function TimelineToolbar({
         <span data-testid="timeline-count">
           筛选 {filteredTotal} · 共 {tasksTotal}
         </span>
+        <TimelineGroupSelector value={groupBy} onChange={onGroupChange} />
         <SortSelector value={sort} onChange={onSortChange} />
       </div>
     </div>
