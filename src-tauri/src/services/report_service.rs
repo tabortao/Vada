@@ -1,4 +1,4 @@
-//! 报告服务（SeaORM 异步版本 + v2.5.0 文件 IO）
+﻿//! 报告服务（SeaORM 异步版本 + v2.5.0 文件 IO）
 //!
 //! M3-C 报告生成功能：
 //! - `create` / `get` / `list` / `update` / `delete`：报告 CRUD
@@ -1526,6 +1526,7 @@ mod tests {
             deleted_at: Set(None),
             // v2.20.0：sort_order = 0（测试种子数据）
             sort_order: Set(0),
+            progress: Set(0),
         };
         TaskEntity::insert(active).exec(db).await.unwrap();
     }

@@ -32,3 +32,5 @@ pub mod project_doc_task_link;
 pub mod project_doc_version;
 // v2.30.0：任务评论
 pub mod task_comment;
+// v2.30.7：任务进展记录（工作区「活动时间线」）
+pub mod task_progress_log;

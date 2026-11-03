@@ -29,3 +29,5 @@ pub mod project_doc_service;
 mod project_doc_support;
 // v2.30.0：任务评论
 pub mod task_comment_service;
+// v2.30.7：任务进展记录（活动时间线）
+pub mod task_progress_service;

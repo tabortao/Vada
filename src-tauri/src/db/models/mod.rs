@@ -23,3 +23,5 @@ pub mod ai_message;
 pub mod project_doc;
 // v2.30.0：任务评论 DTO
 pub mod task_comment;
+// v2.30.7：任务进展记录 DTO
+pub mod task_progress_log;

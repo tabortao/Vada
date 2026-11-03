@@ -1,4 +1,4 @@
-//! v2.10.0：sub_task 子命令（T-2026 真实逻辑）
+﻿//! v2.10.0：sub_task 子命令（T-2026 真实逻辑）
 //!
 //! ## 命令
 //! - `vada sub-task list <task_id>`
@@ -232,6 +232,7 @@ mod tests {
             deleted_at: Set(None),
             // v2.20.0：sort_order = 0（测试种子数据）
             sort_order: Set(0),
+            progress: Set(0),
         }
         .insert(db)
         .await

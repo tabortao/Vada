@@ -34,6 +34,11 @@ pub struct Model {
     /// - task_reorder 接收 `[{id, sort_order}, ...]` 整体重排
     /// - 跨项目 move 时 reset sort_order = 目标组 MAX + 1
     pub sort_order: i32,
+    /// v2.30.7：任务完成进度（0-100，默认 0）
+    ///
+    /// - 任务详情「工作区」进度条通过 `task_update` 写入（service 侧 clamp 到 0-100）
+    /// - 记录进展（task_progress_log_create）不自动改进度，进度由用户手动拖动决定
+    pub progress: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1,4 +1,4 @@
-//! ProjectDocService 单测（v2.29.0）
+﻿//! ProjectDocService 单测（v2.29.0）
 //!
 //! 内存 SQLite + 真实迁移 SQL 建表，覆盖：
 //! - 层级创建与同级排序 / 重排
@@ -90,6 +90,7 @@ async fn seed_task(
         updated_at: Set(now),
         deleted_at: Set(deleted_at),
         sort_order: Set(0),
+        progress: Set(0),
     }
     .insert(db)
     .await

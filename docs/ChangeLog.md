@@ -10,7 +10,7 @@
 
 ### Added（时间轴任务信息显示所属项目 + 右键菜单）
 
-- **左侧任务信息改为显示所属项目**：任务下方不再重复显示「开始 / 结束 / 完成」文字时间（时间轴的任务条本身就是起止时间的可视化），改为显示所属项目 —— 项目色点 + 项目名，无项目显示「收件箱」，与列表视图 `TaskItem` 完全一致；优先级 `P{priority}` 保留
+- **左侧任务信息改为显示所属项目**：任务下方不再重复显5示「开始 / 结束 / 完成」文字时间（时间轴的任务条本身就是起止时间的可视化），改为显示所属项目 —— 项目色点 + 项目名，无项目显示「收件箱」，与列表视图 `TaskItem` 完全一致；优先级 `P{priority}` 保留
 - **每行接入与列表视图一致的右键菜单**：复用 `TaskContextMenu`，右键任务信息 / 任务条 / 空白网格均可弹出；包含编辑 / 复制 / 置顶 / 移动 ▸ / 提醒 / 优先级 ▸ / 状态 ▸ / 标签 ▸ / 开始专注 ▸ / 删除
 - **handler 下沉**：提醒 / 优先级 / 状态 / 标签 / 开始专注 / 置顶在 `TimelineRow` 内部用 hooks 完成（0 prop drilling）；编辑 / 删除 / 移动需要上层弹窗与确认框，由 `Tasks.tsx` 经 `TimelineView` 透传（`projects` / `onEdit` / `onDelete` / `onMove`）
 - **`TaskContextMenu` 新增可选 `className`**：时间轴把「整行边框 + `last:border-b-0`」挂到包裹 children 的 span 上（它是滚动画布的直接子元素，`:last-child` 才能正确命中最后一行），列表 / 看板用法不受影响
@@ -30,6 +30,40 @@
 - **测试**：新增回归用例 ——「异常巨大的测量宽度被封顶，画布不会无限增长」「封顶后测量值再增大，规划结果完全不变」「滚动容器 `w-0 + min-w-full` 布局约束」；`timeline` 25 个用例、`TimelineView` 18 个、`Tasks` 路由 11 个 → 定向 54/54 通过；全套 **1676/1677**（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误
 - **测试（同版本二次迭代：显示项目 + 右键菜单）**：`TimelineView` 增至 23 个用例（新增「任务下方显示所属项目 / 不显示起止时间」「右键菜单弹出且可触发编辑 / 删除」「无项目显示收件箱」）；定向 59/59（TimelineView 23 + TaskContextMenu 25 + Tasks 路由 11）；全套 **1681/1682**（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误、`pnpm build` 成功、`cargo check` 0 警告
 - **影响范围**：前端时间轴视图 + `src/lib/timeline.ts` 窗口规划，无 IPC / API / MCP / CLI 变更
+
+### Added（设置 → 通用：任务台默认视图）
+
+- **新增设置项「任务台默认视图」**：位于「设置 → 通用」的默认启动页与开机自启之间，可选 **列表 / 时间轴 / 看板 / 项目** 四张卡片式按钮，当前项高亮（`bg-primary/10` + `data-selected`）
+- 进入任务台时按该设置展示对应视图；**只在首次拿到设置时应用一次**（`useRef` 守卫），之后用户手动切换视图不会被后续设置刷新（如切换分组触发的 `settings` patch）重置
+- **类型统一**：`ViewMode` 从 `ViewSwitcher.tsx` 抽到 [`src/types/taskView.ts`](src/types/taskView.ts)，同时导出 `VIEW_MODE_VALUES` / `isViewMode` 类型守卫（旧后端或缺字段的脏数据自动回落到 `list`），`ViewSwitcher` 原导出保留（向后兼容）
+- **后端**：`Settings` 新增 `task_default_view`（`#[serde(default = "default_task_default_view")]`，缺省 `list`，旧设置 JSON 无需迁移即可读取）；`Settings::default()` 同步
+
+### Added（任务 → 工作区：进度条 + 活动时间线）
+
+- **工作区 Tab 评论区上方新增「进展」面板**（[`TaskProgressPanel.tsx`](src/components/features/tasks/TaskProgressPanel.tsx)）：
+  - **进度条**：`range` 滑块 + 数字输入，0–100（失焦 / 回车 / 松开滑块即保存，服务端再 clamp 兜底）
+  - **记录一天进展**：进度条下方输入框（占位符「记录一天进展（回车保存）」），右侧发送图标；点击图标或回车保存
+  - **活动时间线**：保存的进展按 **新 → 旧** 展示在「活动时间线」标题下方；鼠标悬浮单条进展显示 **编辑 / 删除**
+    - 编辑：行内输入，回车保存、Esc 或清空后回车取消
+    - 删除：立即删除并 toast 提示
+- **存储拆分**：进度写入 `tasks.progress`（复用 `task_update`，service 侧 `clamp(0,100)`）；进展文本进入新表 `task_progress_logs`，避免「记一条进展」误改进度
+- **提交进展时若进度尚未落库**，同一次操作会把当前进度一并写入 `tasks.progress`，保证「进度 + 进展」一致
+- **数据库迁移 `0023_task_progress`**：
+  ```sql
+  ALTER TABLE tasks ADD COLUMN progress INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE IF NOT EXISTS task_progress_logs (id, task_id, content, created_at, updated_at, FOREIGN KEY … ON DELETE CASCADE);
+  CREATE INDEX IF NOT EXISTS idx_task_progress_logs_task ON task_progress_logs(task_id, created_at);
+  ```
+  旧库升级无损（`ADD COLUMN … DEFAULT 0` 合法），删除任务时进展随物理删除级联清理
+- **新增 4 个 IPC 命令**（仅前端使用，不进入 REST API / MCP / CLI，与 v2.30.0 评论一致）：`task_progress_log_list` / `task_progress_log_create` / `task_progress_log_update` / `task_progress_log_delete`
+- **Task DTO 新增 `progress`（0–100）**：会随 REST API / MCP 的任务输出一起返回，`PUT /api/v1/tasks/:id` 可传 `progress`（越界自动 clamp）
+
+### Verification（本次两项需求的实测与回归）
+
+- **Rust**：`cargo check --all-targets` **0 error / 0 warning**；定向 `cargo test --lib task_progress` **13/13**、`settings`、`migrations` 通过（覆盖 trim / 排序 / 任务隔离 / 空内容拒绝 / 任务不存在或软删除拒绝 / 编辑保留 `created_at` / 删除仅目标 / 物理删除级联等）
+- **前端**：`tsc -b --force` **0 错误**；定向 32/32（`TaskProgressPanel` 10 + `GeneralSection` 11 + `Tasks` 路由 11）；全量 **1695/1696**（仅既有的 Calendar 日期敏感用例失败：该用例固定断言 2026-07 月格，当前系统日期为 2026-11-03）
+- **构建**：`pnpm build` 成功；`pnpm tauri build` 生成 `Vada_2.30.7_x64-setup.exe`
+- **影响范围**：设置 → 通用、任务台默认视图、任务详情工作区；新增 DB 迁移与 4 个 IPC，无 REST API / MCP / CLI 端点新增（仅 Task 输出多一个 `progress` 字段）
 
 ---
 

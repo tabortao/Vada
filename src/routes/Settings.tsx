@@ -67,6 +67,8 @@ import {
   // v2.25.0：关于页面（项目版本 + GitHub 地址 + 关键特性）
   AboutSection,
 } from "@/components/features/settings";
+// v2.30.7：任务台默认视图（设置 → 通用）
+import { DEFAULT_TASK_VIEW, isViewMode } from "@/types/taskView";
 
 /**
  * URL 参数 category 值 → SettingsCategory 映射
@@ -145,6 +147,8 @@ export function Settings() {
               <GeneralSection
                 defaultRoute={settings.default_route ?? "/"}
                 onDefaultRouteChange={(v) => patch({ default_route: v })}
+                taskDefaultView={isViewMode(settings.task_default_view) ? settings.task_default_view : DEFAULT_TASK_VIEW}
+                onTaskDefaultViewChange={(v) => patch({ task_default_view: v })}
                 autostartEnabled={settings.autostart_enabled ?? false}
                 onAutostartChange={(v) => patch({ autostart_enabled: v })}
               />

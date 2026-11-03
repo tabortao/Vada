@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTasks, useTask, useCreateTask, useUpdateTask, useCompleteTask, useDeleteTask, useMoveTask, useSetTaskStatus, usePurgeTask, useRestoreTask, usePurgeAll } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
@@ -30,6 +30,8 @@ import type { TagNode } from "@/lib/tags";
 import { Empty } from "@/components/features/common/Empty";
 import { cn } from "@/lib/cn";
 import type { TaskViewKey } from "@/stores/feature";
+// v2.30.7：任务台默认视图（设置 → 通用）守卫
+import { isViewMode } from "@/types/taskView";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 // v2.27.0：分组方式持久化到 settings.task_list_group_by
 import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
@@ -89,6 +91,18 @@ export function Tasks() {
       setGroupBy(v);
     }
   }, [settings?.task_list_group_by]);
+  // v2.30.7：任务台默认视图（设置 → 通用），只在**首次**拿到 settings 时应用一次
+  // - 用 ref 防止后续 settings 变化（如切换分组触发 patch）把用户手动切换的视图重置
+  // - isViewMode 守卫：旧后端 / 脏数据 fallback 到默认列表视图
+  const defaultViewApplied = useRef(false);
+  useEffect(() => {
+    if (defaultViewApplied.current) return;
+    const v = settings?.task_default_view;
+    if (isViewMode(v)) {
+      setViewMode(v);
+      defaultViewApplied.current = true;
+    }
+  }, [settings?.task_default_view]);
   /** 切换分组方式：本地立即更新 + 异步持久化到 settings */
   const handleGroupChange = (next: TaskGroupKey) => {
     setGroupBy(next);

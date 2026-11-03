@@ -10,8 +10,10 @@
  */
 import { ChartGantt, FolderTree, KanbanSquare, List } from "lucide-react";
 import { cn } from "@/lib/cn";
+import type { ViewMode } from "@/types/taskView";
 
-export type ViewMode = "list" | "timeline" | "kanban" | "project";
+// v2.30.7：ViewMode 统一移到 `@/types/taskView`（设置页默认视图也需要该类型）
+export type { ViewMode };
 
 interface Props {
   value: ViewMode;

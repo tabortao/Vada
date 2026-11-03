@@ -181,6 +181,8 @@ impl TaskService {
             deleted_at: Set(None),
             // v2.20.0：手动排序值（同组底部）
             sort_order: Set(sort_order),
+            // v2.30.7：进度默认 0（创建后可经 task_update 或详情进度条修改）
+            progress: Set(0),
         };
         active.insert(self.db.as_ref()).await?;
 
@@ -261,6 +263,10 @@ impl TaskService {
         // v2.20.0：sort_order 单条更新（拖拽走 task_reorder 批量；单条 update 也支持）
         if let Some(s) = input.sort_order {
             active.sort_order = Set(s);
+        }
+        // v2.30.7：进度（0-100，越界自动 clamp，避免前端 / API 传入异常值污染数据）
+        if let Some(p) = input.progress {
+            active.progress = Set(p.clamp(0, 100));
         }
         active.updated_at = Set(now);
 
@@ -692,6 +698,7 @@ fn model_to_dto(m: TaskModel, tag_ids: Vec<String>) -> Task {
         tag_ids,
         deleted_at: m.deleted_at,
         sort_order: m.sort_order,
+        progress: m.progress,
     }
 }
 

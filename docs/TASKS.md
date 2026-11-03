@@ -3,7 +3,28 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-03（v2.30.7：时间轴任务信息改为显示所属项目 + 每行接入与列表视图一致的右键菜单；详见 ChangeLog）
+> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157、D-158）
+
+---
+
+## T-3116 / v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 ✅
+
+- **需求反馈**：① 设置 → 通用中增加任务台相关设置，可选择任务台默认视图（列表 / 时间轴 / 看板 / 项目）；② 任务 → 工作区评论区上方增加进度条，进度条下方输入框「记录一天进展（回车保存）」，点击图标或回车保存，保存后在「活动时间线」下方展示，悬浮可编辑 / 删除
+- **实现（设置默认视图）**：
+  - [taskView.ts](src/types/taskView.ts)：新增 `ViewMode` / `VIEW_MODE_VALUES` / `isViewMode` 类型守卫（`ViewSwitcher` 处 `ViewMode` 统一由此导出）
+  - [GeneralSection.tsx](src/components/features/settings/GeneralSection.tsx)：新增「任务台默认视图」4 个卡片式按钮（列表 / 时间轴 / 看板 / 项目），当前项高亮
+  - [Settings.tsx](src/routes/Settings.tsx)：`isViewMode` 守卫 + `patch({ task_default_view })`
+  - [Tasks.tsx](src/routes/Tasks.tsx)：首次拿到 settings 时应用一次默认视图（`useRef` 守卫，避免分组切换等 settings patch 覆盖手动切换）
+  - [settings.ts](src/types/settings.ts)：`task_default_view: ViewMode`
+  - 后端 [settings.rs](src-tauri/src/db/models/settings.rs)：`task_default_view` + `serde(default)` 缺省 `list`（旧 JSON 兼容）
+- **实现（工作区进展）**：
+  - [TaskProgressPanel.tsx](src/components/features/tasks/TaskProgressPanel.tsx)：活动时间线（新 → 旧、悬浮编辑 / 删除）+ 进度条（滑块 + 数字输入）+ 「记录一天进展」输入框（回车 / 图标保存）
+  - [useTaskProgressLogs.ts](src/hooks/useTaskProgressLogs.ts)：list / create / update / delete 四个 hooks（成功后失效对应任务缓存）
+  - [TaskDetailPanel.tsx](src/components/features/tasks/TaskDetailPanel.tsx)：工作区 Tab 中插入 `TaskProgressPanel`（位于评论之上）
+  - 后端：迁移 [0023_task_progress.sql](src-tauri/migrations/0023_task_progress.sql)（`tasks.progress` + `task_progress_logs` 表 + 索引）；实体 / DTO / service / commands `task_progress`（4 个 IPC）；`task_update` 支持 `progress`（service 侧 `clamp(0,100)`）
+- **测试**：Rust 定向 `cargo test --lib task_progress` 13/13（另有 settings / migrations）；前端定向 32/32（`TaskProgressPanel` 10 + `GeneralSection` 11 + `Tasks` 11）；全量 1695/1696（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误、`pnpm build` 成功、`cargo check` 0 警告
+- **影响范围**：前端设置页 / 任务台 / 任务详情工作区；新增 DB 迁移与 4 个 IPC；REST API / MCP / CLI 无新增端点（Task 输出新增 `progress` 字段，API.md 已同步）
+- **完成时间**：2026-11-03
 
 ---
 

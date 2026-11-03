@@ -1,4 +1,4 @@
-//! 工作台统计服务（SeaORM 异步版本）
+﻿//! 工作台统计服务（SeaORM 异步版本）
 //!
 //! 替换原 `rusqlite` 实现，复杂聚合仍用自定义 SQL 表达。
 //! 关键 SQL 注入：项目 ID / 时间参数都已转义。
@@ -346,6 +346,7 @@ mod tests {
             deleted_at: Set(None),
             // v2.20.0：sort_order = 0（测试种子数据）
             sort_order: Set(0),
+            progress: Set(0),
         }
     }
 

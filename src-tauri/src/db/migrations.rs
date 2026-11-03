@@ -92,6 +92,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0022_task_comments.sql"),
         None,
     ),
+    // v2.30.7：任务进度（tasks.progress + task_progress_logs 进展记录）
+    (
+        "0023_task_progress",
+        include_str!("../../migrations/0023_task_progress.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

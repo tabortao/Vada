@@ -1,4 +1,4 @@
-//! TaskCommentService 单测（v2.30.0）
+﻿//! TaskCommentService 单测（v2.30.0）
 //!
 //! 内存 SQLite + 真实迁移 SQL 建表，覆盖：
 //! - 新建评论（去首尾空白）
@@ -58,6 +58,7 @@ async fn seed_task(db: &DatabaseConnection, deleted_at: Option<String>) -> Strin
         updated_at: Set(now),
         deleted_at: Set(deleted_at),
         sort_order: Set(0),
+        progress: Set(0),
     }
     .insert(db)
     .await

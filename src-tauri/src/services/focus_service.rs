@@ -1,4 +1,4 @@
-//! 专注会话服务（SeaORM 异步版本）
+﻿//! 专注会话服务（SeaORM 异步版本）
 //!
 //! M2-B 专注计时功能：
 //! - `start`：创建一条 ended_at = NULL 的 session
@@ -473,6 +473,7 @@ mod tests {
             deleted_at: Set(None),
             // v2.20.0：sort_order = 0（测试种子数据）
             sort_order: Set(0),
+            progress: Set(0),
         }
         .insert(db)
         .await
@@ -538,6 +539,7 @@ mod tests {
             deleted_at: Set(None),
             // v2.20.0：sort_order = 0（测试种子数据）
             sort_order: Set(0),
+            progress: Set(0),
         }
         .insert(db.as_ref())
         .await
@@ -606,6 +608,7 @@ mod tests {
             deleted_at: Set(None),
             // v2.20.0：sort_order = 0（测试种子数据）
             sort_order: Set(0),
+            progress: Set(0),
         }
         .insert(db.as_ref())
         .await

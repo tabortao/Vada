@@ -457,6 +457,8 @@ curl http://127.0.0.1:1421/api/v1/health
 }
 ```
 
+> v2.30.7：Body 还可传 `progress`（int，0–100，越界自动 clamp），用于任务详情「工作区」的进度条；任务响应 JSON 同样包含 `progress`（新建任务默认为 `0`）。进展记录（活动时间线）属于前端个人 UI 数据，未暴露到 REST API。
+
 #### `PATCH /api/v1/tasks/:id/status`
 
 仅修改状态（推荐，状态机会校验合法性）。

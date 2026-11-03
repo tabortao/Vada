@@ -139,6 +139,8 @@ const DEFAULT_SETTINGS: SettingsType = {
   // v2.28.5：任务台列表排序方式（测试中不验证，仅补字段以通过类型检查）
   task_list_sort_key: "manual",
   task_list_sort_dir: "desc",
+  // v2.30.7：任务台默认视图（测试中不验证，仅补字段以通过类型检查）
+  task_default_view: "list",
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

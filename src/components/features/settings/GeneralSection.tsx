@@ -1,11 +1,14 @@
 /**
  * 通用设置卡片（v2.24.0 新增）
  *
- * 包含两项：
+ * 包含三项：
  * 1. **默认启动页**：6 个选项 button 组（工作台 / 任务台 / 项目 / 日历 / 复盘 / 报告）
  *    - 选择后通过 `onDefaultRouteChange` 触发父组件 patch({ default_route })
  *    - 实际跳转由 App.tsx 启动时读 settings.default_route 后 navigate 完成
- * 2. **开机自启**：Switch + 调 @tauri-apps/plugin-autostart 的 enable/disable
+ * 2. **任务台默认视图**（v2.30.7）：列表 / 时间轴 / 看板 / 项目 4 个选项
+ *    - 选择后通过 `onTaskDefaultViewChange` patch({ task_default_view })
+ *    - 任务台进入时用 `isViewMode` 守卫读取该值作为初始视图
+ * 3. **开机自启**：Switch + 调 @tauri-apps/plugin-autostart 的 enable/disable
  *    - 切状态时同时调 `onAutostartChange` 触发父组件 patch({ autostart_enabled })
  *    - 失败时 toast.error 反馈（plugin 异常 / OS 拒绝）
  *
@@ -25,11 +28,16 @@ import {
   FileText,
   SlidersHorizontal,
   Power,
+  List,
+  ChartGantt,
+  KanbanSquare,
+  FolderTree,
 } from "lucide-react";
 import { isEnabled, enable, disable } from "@tauri-apps/plugin-autostart";
 import { toast } from "sonner";
 import { cn } from "@/lib/cn";
 import type { Settings } from "@/types/settings";
+import { DEFAULT_TASK_VIEW, type ViewMode } from "@/types/taskView";
 
 /** 默认启动页 6 个选项（路由 path + 中文标签 + lucide 图标） */
 const DEFAULT_ROUTE_OPTIONS: Array<{
@@ -48,13 +56,30 @@ const DEFAULT_ROUTE_OPTIONS: Array<{
 interface Props {
   defaultRoute: Settings["default_route"];
   onDefaultRouteChange: (v: Settings["default_route"]) => void;
+  /** 任务台默认视图（v2.30.7）；缺省按 `DEFAULT_TASK_VIEW` 兜底 */
+  taskDefaultView?: ViewMode;
+  onTaskDefaultViewChange: (v: ViewMode) => void;
   autostartEnabled: boolean;
   onAutostartChange: (v: boolean) => void;
 }
 
+/** 任务台默认视图 4 个选项（与 ViewSwitcher 顺序一致） */
+const TASK_VIEW_OPTIONS: Array<{
+  value: ViewMode;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { value: "list", label: "列表", Icon: List },
+  { value: "timeline", label: "时间轴", Icon: ChartGantt },
+  { value: "kanban", label: "看板", Icon: KanbanSquare },
+  { value: "project", label: "项目", Icon: FolderTree },
+];
+
 export function GeneralSection({
   defaultRoute,
   onDefaultRouteChange,
+  taskDefaultView = DEFAULT_TASK_VIEW,
+  onTaskDefaultViewChange,
   autostartEnabled,
   onAutostartChange,
 }: Props) {
@@ -139,6 +164,35 @@ export function GeneralSection({
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs transition-colors",
                   defaultRoute === value
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border bg-card hover:bg-secondary"
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <Separator />
+
+        {/* v2.30.7：任务台默认视图 */}
+        <div data-testid="general-task-default-view-section">
+          <Label className="text-xs">任务台默认视图</Label>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            进入任务台时默认展示的视图（列表 / 时间轴 / 看板 / 项目）
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {TASK_VIEW_OPTIONS.map(({ value, label, Icon }) => (
+              <button
+                key={value}
+                onClick={() => onTaskDefaultViewChange(value)}
+                data-testid={`general-task-default-view-${value}`}
+                data-selected={taskDefaultView === value}
+                className={cn(
+                  "flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs transition-colors",
+                  taskDefaultView === value
                     ? "border-primary bg-primary/10 text-primary"
                     : "border-border bg-card hover:bg-secondary"
                 )}

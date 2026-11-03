@@ -31,5 +31,7 @@ pub mod tag;
 pub mod task;
 // v2.30.0：任务评论
 pub mod task_comment;
+// v2.30.7：任务进展记录（活动时间线）
+pub mod task_progress;
 pub mod task_status;
 pub mod util;

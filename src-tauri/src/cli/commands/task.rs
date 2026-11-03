@@ -277,6 +277,8 @@ async fn cmd_update(
         inbox: if args.inbox { Some(true) } else { None },
         tag_ids: if args.tag.is_empty() { None } else { Some(args.tag) },
         sort_order: None,
+        // v2.30.7：CLI 暂无进度参数（不随更新覆盖任务进度）
+        progress: None,
     };
     let t = svc.update(id, upd).await.map_err(CliError::from)?;
     if output.is_json() {

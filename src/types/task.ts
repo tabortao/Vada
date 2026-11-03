@@ -26,6 +26,11 @@ export interface Task {
    * 标为可选以兼容旧测试 mock 数据；后端 `model_to_dto` 总是返回该字段。
    * 默认排序（manual）按 sort_order ASC，拖拽后由前端 `computeTaskReorderItems` 整体重排。 */
   sort_order?: number;
+  /** v2.30.7：任务进度（0-100）
+   *
+   * 标为可选以兼容旧测试 mock 数据；后端 `model_to_dto` 总是返回该字段。
+   * 详情「工作区」进度条读取 / 写入（task_update 的 progress 字段，服务端 clamp 0-100）。 */
+  progress?: number;
 }
 
 export interface TaskInput {
@@ -58,6 +63,8 @@ export interface TaskUpdate {
   tag_ids?: string[];
   /** v2.20.0：手动排序值（拖拽走 task_reorder 批量；单条 update 也支持） */
   sort_order?: number;
+  /** v2.30.7：任务进度（0-100；详情进度条写入，服务端 clamp） */
+  progress?: number;
 }
 
 /** v2.20.0：任务批量重排条目（与后端 TaskReorderItem 对齐）

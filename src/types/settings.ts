@@ -1,3 +1,5 @@
+import type { ViewMode } from "@/types/taskView";
+
 export interface AiProvider {
   name: string;
   base_url: string;
@@ -96,6 +98,13 @@ export interface Settings {
    * 旧 DB 缺字段时后端 serde 默认 "desc"。
    */
   task_list_sort_dir: string;
+  /** v2.30.7：任务台默认视图（设置 → 通用 → 任务台）
+   *
+   * 取值与 `ViewMode` 对齐："list" | "timeline" | "kanban" | "project"
+   * - 应用进入任务台时按此值初始化视图
+   * - 旧 DB 缺字段时后端 serde 默认 "list"
+   */
+  task_default_view: ViewMode;
 }
 
 export interface BackupHistoryEntry {

@@ -59,18 +59,22 @@ vi.mock("@/components/ui/card", () => ({
 function renderSection(overrides: Partial<{
   defaultRoute: Settings["default_route"];
   autostartEnabled: boolean;
+  taskDefaultView: Settings["task_default_view"];
 }> = {}) {
   const onDefaultRouteChange = vi.fn();
   const onAutostartChange = vi.fn();
+  const onTaskDefaultViewChange = vi.fn();
   const utils = render(
     <GeneralSection
       defaultRoute={overrides.defaultRoute ?? "/"}
       onDefaultRouteChange={onDefaultRouteChange}
+      taskDefaultView={overrides.taskDefaultView ?? "list"}
+      onTaskDefaultViewChange={onTaskDefaultViewChange}
       autostartEnabled={overrides.autostartEnabled ?? false}
       onAutostartChange={onAutostartChange}
     />,
   );
-  return { ...utils, onDefaultRouteChange, onAutostartChange };
+  return { ...utils, onDefaultRouteChange, onAutostartChange, onTaskDefaultViewChange };
 }
 
 beforeEach(() => {
@@ -174,6 +178,41 @@ describe("GeneralSection（v2.24.0）", () => {
       onDefaultRouteChange.mockClear();
       fireEvent.click(screen.getByTestId(`general-default-route-${r}`));
       expect(onDefaultRouteChange).toHaveBeenCalledWith(r);
+    }
+  });
+});
+
+describe("GeneralSection - 任务台默认视图（v2.30.7）", () => {
+  it("渲染 4 个视图选项（列表 / 时间轴 / 看板 / 项目）", () => {
+    renderSection({ taskDefaultView: "list" });
+    for (const v of ["list", "timeline", "kanban", "project"] as const) {
+      expect(screen.getByTestId(`general-task-default-view-${v}`)).toBeInTheDocument();
+    }
+  });
+
+  it("当前默认视图高亮（data-selected=true）", () => {
+    renderSection({ taskDefaultView: "timeline" });
+    const timeline = screen.getByTestId("general-task-default-view-timeline");
+    expect(timeline.getAttribute("data-selected")).toBe("true");
+    expect(timeline.className).toContain("bg-primary/10");
+
+    const list = screen.getByTestId("general-task-default-view-list");
+    expect(list.getAttribute("data-selected")).toBe("false");
+  });
+
+  it("点击其他视图 → 调 onTaskDefaultViewChange(new value)", () => {
+    const { onTaskDefaultViewChange } = renderSection({ taskDefaultView: "list" });
+    fireEvent.click(screen.getByTestId("general-task-default-view-kanban"));
+    expect(onTaskDefaultViewChange).toHaveBeenCalledWith("kanban");
+    expect(onTaskDefaultViewChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("4 个选项点击都触发正确回调", () => {
+    const { onTaskDefaultViewChange } = renderSection({ taskDefaultView: "list" });
+    for (const v of ["list", "timeline", "kanban", "project"] as const) {
+      onTaskDefaultViewChange.mockClear();
+      fireEvent.click(screen.getByTestId(`general-task-default-view-${v}`));
+      expect(onTaskDefaultViewChange).toHaveBeenCalledWith(v);
     }
   });
 });

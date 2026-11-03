@@ -245,6 +245,19 @@ pub struct Settings {
     /// 旧 DB 缺字段 → `default_task_list_sort_dir` 兜底为 "desc"
     #[serde(default = "default_task_list_sort_dir")]
     pub task_list_sort_dir: String,
+    /// v2.30.7：任务台默认视图（应用启动 / 首次进入任务台时展示）
+    ///
+    /// 取值与前端 `ViewMode` 对齐："list" | "kanban" | "timeline" | "project"
+    /// - `list`     列表（默认）
+    /// - `kanban`   看板
+    /// - `timeline` 时间轴
+    /// - `project`  项目（按项目分组的项目视图）
+    ///
+    /// 由「设置 → 通用 → 任务台」写入；后端仅做存储，不校验取值
+    /// （前端 `ViewSwitcher` 类型守卫已限定）。
+    /// 旧 DB 缺字段 → `default_task_default_view` 兜底为 "list"
+    #[serde(default = "default_task_default_view")]
+    pub task_default_view: String,
 }
 
 /// T-3033 / v2.13.0：MCP 端点配置
@@ -345,6 +358,14 @@ fn default_task_list_sort_dir() -> String {
     "desc".to_string()
 }
 
+/// v2.30.7：任务台默认视图（"list" = 列表视图）
+///
+/// 旧 settings JSON 缺该字段时由 `#[serde(default = "default_task_default_view")]` 兜底为 "list"。
+/// 用户在「设置 → 通用 → 任务台」切换后由 settings_update 持久化覆盖。
+fn default_task_default_view() -> String {
+    "list".to_string()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -399,6 +420,8 @@ impl Default for Settings {
             task_list_sort_key: "manual".to_string(),
             // v2.28.5：任务台列表视图排序方向（默认 "desc"，新建任务排最前）
             task_list_sort_dir: "desc".to_string(),
+            // v2.30.7：任务台默认视图（默认 "list" 列表）
+            task_default_view: "list".to_string(),
         }
     }
 }

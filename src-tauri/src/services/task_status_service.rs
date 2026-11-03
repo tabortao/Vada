@@ -1,4 +1,4 @@
-//! 任务状态服务（SeaORM 异步版本，T-1071 v2.6.20）
+﻿//! 任务状态服务（SeaORM 异步版本，T-1071 v2.6.20）
 //!
 //! 提供：
 //! - `list` - 列出所有任务状态（按 sort_order 升序）
@@ -450,6 +450,7 @@ mod tests {
             deleted_at: Set(None),
             // v2.20.0：sort_order = 0（测试种子数据）
             sort_order: Set(0),
+            progress: Set(0),
         }
         .insert(db.as_ref())
         .await

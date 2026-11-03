@@ -54,6 +54,8 @@ pub struct Task {
     pub deleted_at: Option<String>,
     /// v2.20.0：手动排序值（同组内按升序排列；新建任务 = 同组 MAX+1）
     pub sort_order: i32,
+    /// v2.30.7：完成进度（0-100，默认 0）
+    pub progress: i32,
 }
 
 /// 创建任务输入
@@ -113,6 +115,9 @@ pub struct TaskUpdate {
     /// v2.20.0：手动排序值（前端拖拽后调用 task_reorder 批量更新；单条 update 也支持）
     #[serde(default)]
     pub sort_order: Option<i32>,
+    /// v2.30.7：完成进度（0-100；service 侧 clamp，任务详情进度条写入）
+    #[serde(default)]
+    pub progress: Option<i32>,
 }
 
 /// 任务查询过滤
