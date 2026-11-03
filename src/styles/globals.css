@@ -257,6 +257,24 @@
     scrollbar-width: thin;
   }
 
+  /* v2.30.6：时间轴横向滚轴加粗加亮 —— 深色主题下默认 8px 滚动条几乎看不见，
+   * 用户反馈「下方滚轴无法滚动」，加粗后可稳定命中并拖动 */
+  .scrollbar-timeline::-webkit-scrollbar {
+    height: 12px;
+    width: 10px;
+  }
+  .scrollbar-timeline::-webkit-scrollbar-track {
+    background: hsl(var(--border) / 0.35);
+    border-radius: 6px;
+  }
+  .scrollbar-timeline::-webkit-scrollbar-thumb {
+    background: hsl(var(--muted-foreground) / 0.6);
+    border-radius: 6px;
+  }
+  .scrollbar-timeline::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--primary) / 0.85);
+  }
+
   /* v2.5.7 / T-1044：报告页的编辑风排版工具类 */
   .font-display {
     font-family: var(--font-display);

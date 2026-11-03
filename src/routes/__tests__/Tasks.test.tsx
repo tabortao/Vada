@@ -286,6 +286,20 @@ describe("Tasks route - 任务详情面板集成", () => {
     expect(doneItem.querySelector('[data-testid="task-time-end"]')).toBeNull();
   });
 
+  it("v2.30.3：时间轴默认不显示已完成，切到已完成筛选后显示", () => {
+    render(wrap());
+    fireEvent.click(screen.getByTestId("view-switcher-timeline"));
+
+    expect(screen.getByTestId("timeline-view")).toBeInTheDocument();
+    expect(screen.getByTestId("timeline-row-t1")).toHaveTextContent("完成 M3-C 报告");
+    expect(screen.queryByTestId("timeline-row-t2")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("timeline-filter-completed"));
+    expect(screen.getByTestId("timeline-row-t2")).toHaveTextContent("复盘昨日");
+    // 已完成任务条进度固定 100%（测试数据早于历史折叠上限，条形裁到左边缘，进度从 aria-label 断言）
+    expect(screen.getByTestId("timeline-bar-t2")).toHaveAttribute("aria-label", "复盘昨日，进度 100%");
+  });
+
   it("点击活跃任务行 → TaskDetailPanel 真的渲染（v1.2.0 bug 防御）", () => {
     render(wrap());
     // 关键断言：点击前 task-detail-panel 不在 DOM

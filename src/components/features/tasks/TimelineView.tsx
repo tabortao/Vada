@@ -1,0 +1,243 @@
+/**
+ * TimelineView 任务甘特时间轴视图（v2.30.6）
+ *
+ * 布局参考（用户提供截图）：
+ * - 左侧任务信息列（状态圆点 / 标题 / 标签 / 开始-结束-完成时间 / 优先级）
+ * - 右侧按天刻度网格，条形 = 创建（或开始）→ 截止；颜色编码优先级，内部填充表示时间进度
+ * - 工具栏：搜索、全部 / 逾期 / 进行中 / 已完成 / 今日到期筛选胶囊、优先级、「今天」定位、排序
+ * - 底部：分页；网格可纵向滚动，横向可滚动查看今天之后扩展的未来任务
+ *
+ * v2.30.6 关键：日期窗口由「可视天数」严格切分，今天固定是第 `leftDays` 列，
+ * 因此 `scrollLeft = 0` 时今天天然位于日期区正中间（不再依赖任何滚动计算）。
+ * 早于窗口的历史任务 / 晚于窗口的未来任务不拉伸时间轴，而是在边缘显示小填充段。
+ *
+ * 调用入口：[Tasks.tsx](../../../routes/Tasks.tsx) 的「时间轴」视图模式。
+ * 纯日期计算 / 筛选逻辑在 [lib/timeline.ts](../../../lib/timeline.ts)；
+ * 工具栏 / 行 / 分页分别拆到 TimelineToolbar / TimelineRow / TimelinePager。
+ */
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChartGantt } from "lucide-react";
+import type { Task } from "@/types/task";
+import type { Tag } from "@/types/tag";
+import type { TaskStatus } from "@/types/taskStatus";
+import { TimelineToolbar } from "@/components/features/tasks/TimelineToolbar";
+import { TimelinePager } from "@/components/features/tasks/TimelinePager";
+import { TimelineHeader, TimelineRow } from "@/components/features/tasks/TimelineRow";
+import type { SortKey, SortOrder } from "@/lib/sort";
+import {
+  TIMELINE_LEFT_WIDTH,
+  buildCenteredTimelineDays,
+  computeTimelineWindowPlan,
+  countTimelineFilters,
+  filterTimelineTasks,
+  type TimelineFilterKey,
+} from "@/lib/timeline";
+
+interface Props {
+  tasks: Task[];
+  tags: Tag[];
+  statusMap: Map<string, TaskStatus>;
+  sort: { key: SortKey; order: SortOrder };
+  onSortChange: (next: { key: SortKey; order: SortOrder }) => void;
+  onOpenDetail: (taskId: string) => void;
+  /** 点击状态圆点：完成 / 取消完成 */
+  onComplete?: (task: Task) => void;
+}
+
+export function TimelineView({
+  tasks,
+  tags,
+  statusMap,
+  sort,
+  onSortChange,
+  onOpenDetail,
+  onComplete,
+}: Props) {
+  const now = useMemo(() => new Date(), []);
+  const [filter, setFilter] = useState<TimelineFilterKey>("all");
+  const [priority, setPriority] = useState<number | "all">("all");
+  const [keyword, setKeyword] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  // 「今天」按钮的触发计数：变化时把滚动位置重置到最左端（今天列居中）
+  const [jumpTick, setJumpTick] = useState(0);
+
+  const priorityFiltered = useMemo(
+    () => tasks.filter((t) => priority === "all" || t.priority === priority),
+    [tasks, priority],
+  );
+  const counts = useMemo(
+    () => countTimelineFilters(priorityFiltered, statusMap, keyword, tags, now),
+    [priorityFiltered, statusMap, keyword, tags, now],
+  );
+  const filtered = useMemo(
+    () => filterTimelineTasks(priorityFiltered, filter, statusMap, keyword, tags, now),
+    [priorityFiltered, filter, statusMap, keyword, tags, now],
+  );
+
+  // 日期区可用宽度（视口 - 左侧固定列）；未测量时按 0 处理，退化为默认可视天数
+  const [dateAreaWidth, setDateAreaWidth] = useState(0);
+  const plan = useMemo(() => computeTimelineWindowPlan(dateAreaWidth), [dateAreaWidth]);
+  const hasRows = filtered.length > 0;
+
+  // 窗口严格按可视天数切分：今天固定为第 leftDays 列（不再由任务日期撑开）
+  const days = useMemo(
+    () => buildCenteredTimelineDays(now, plan.leftDays, plan.rightDays),
+    [now, plan.leftDays, plan.rightDays],
+  );
+  const windowStart = days[0] ?? now;
+  const todayIndex = plan.leftDays;
+  const dayWidth = plan.dayWidth;
+  const padLeft = plan.padLeft;
+  const visibleDays = plan.visibleDays;
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pageTasks = useMemo(
+    () => filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [filtered, currentPage, pageSize],
+  );
+  const from = total === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const to = Math.min(currentPage * pageSize, total);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // 监听滚动容器宽度：窗口缩小 / 全屏 / 侧栏折叠时重新规划日宽与窗口
+  //
+  // v2.30.7：这里刻意**不再依赖自身渲染结果**重测（旧实现按 days.length / padLeft 重测，
+  // 与外层容器宽度形成「测量 → 列数变多 → 画布更宽 → 再测量」正反馈，直接卡死主线程）。
+  // 现在只在挂载后补测两帧（覆盖滚动条出现导致 clientWidth 变化），之后全靠 ResizeObserver。
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.max(0, el.clientWidth - TIMELINE_LEFT_WIDTH);
+      setDateAreaWidth((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+    };
+    measure();
+    let raf1 = 0;
+    let raf2 = 0;
+    if (typeof requestAnimationFrame === "function") {
+      raf1 = requestAnimationFrame(() => {
+        measure();
+        raf2 = requestAnimationFrame(measure);
+      });
+    }
+    const cancelAll = () => {
+      if (typeof cancelAnimationFrame !== "function") return;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+    if (typeof ResizeObserver === "undefined") return cancelAll;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      cancelAll();
+    };
+  }, [hasRows]);
+
+  // 窗口起点 = 今天 - leftDays 天 → scrollLeft = 0 时今天天然居中（不依赖滚动计算）
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    if (typeof requestAnimationFrame !== "function") return;
+    const raf = requestAnimationFrame(() => {
+      el.scrollLeft = 0;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [plan.leftDays, days.length, dateAreaWidth, filter, jumpTick]);
+
+  return (
+    <div className="w-full min-w-0 space-y-3" data-testid="timeline-view">
+      <TimelineToolbar
+        tasksTotal={tasks.length}
+        filteredTotal={filtered.length}
+        counts={counts}
+        filter={filter}
+        keyword={keyword}
+        priority={priority}
+        sort={sort}
+        onFilterChange={(key) => {
+          setFilter(key);
+          setPage(1);
+        }}
+        onKeywordChange={(value) => {
+          setKeyword(value);
+          setPage(1);
+        }}
+        onPriorityChange={(value) => {
+          setPriority(value);
+          setPage(1);
+        }}
+        onSortChange={onSortChange}
+        onJumpToday={() => setJumpTick((t) => t + 1)}
+      />
+
+      <div className="w-full min-w-0 overflow-hidden rounded-md border border-border bg-background">
+        {filtered.length === 0 ? (
+          <div
+            className="flex flex-col items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
+            data-testid="timeline-empty"
+          >
+            <ChartGantt className="h-8 w-8" />
+            没有符合条件的任务
+          </div>
+        ) : (
+          <>
+            <div
+              ref={scrollRef}
+              /* v2.30.7：w-0 + min-w-full 让容器宽度只由父级决定、不被画布内容撑开
+                 （画布含 30 天滚动余量必然比视口宽，否则会反向撑宽外层表格导致卡死） */
+              className="scrollbar-timeline relative w-0 min-w-full max-h-[62vh] overflow-auto"
+              data-testid="timeline-scroll"
+            >
+              <div style={{ width: TIMELINE_LEFT_WIDTH + padLeft + days.length * dayWidth }}>
+                <TimelineHeader
+                  days={days}
+                  todayIndex={todayIndex}
+                  dayWidth={dayWidth}
+                  padLeft={padLeft}
+                  visibleDays={visibleDays}
+                />
+                {pageTasks.map((task) => (
+                  <TimelineRow
+                    key={task.id}
+                    task={task}
+                    tags={tags}
+                    statusMap={statusMap}
+                    days={days}
+                    windowStart={windowStart}
+                    todayIndex={todayIndex}
+                    now={now}
+                    dayWidth={dayWidth}
+                    padLeft={padLeft}
+                    visibleDays={visibleDays}
+                    onOpenDetail={onOpenDetail}
+                    onComplete={onComplete}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <TimelinePager
+              from={from}
+              to={to}
+              total={total}
+              page={currentPage}
+              totalPages={totalPages}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

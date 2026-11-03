@@ -14,6 +14,7 @@ import { FilterSelector } from "@/components/features/tasks/FilterSelector";
 import { GroupSelector } from "@/components/features/tasks/GroupSelector";
 import { KanbanView } from "@/components/features/tasks/KanbanView";
 import { ProjectView } from "@/components/features/tasks/ProjectView";
+import { TimelineView } from "@/components/features/tasks/TimelineView";
 import { ViewSwitcher, type ViewMode } from "@/components/features/tasks/ViewSwitcher";
 import { TaskDetailPanel } from "@/components/features/tasks/TaskDetailPanel";
 import { CompletedTaskSection } from "@/components/features/tasks/CompletedTaskSection";
@@ -314,11 +315,16 @@ export function Tasks() {
               {viewMode === "list" && (
                 <GroupSelector value={groupBy} onChange={handleGroupChange} />
               )}
-              <SortSelector
-                value={{ key: sortKey, order: sortOrder }}
-                onChange={handleSortChange}
-              />
-              <FilterSelector value={extra} onChange={setExtra} />
+              {/* 时间轴视图自带搜索 / 筛选 / 排序工具栏，隐藏顶栏重复控件 */}
+              {viewMode !== "timeline" && (
+                <SortSelector
+                  value={{ key: sortKey, order: sortOrder }}
+                  onChange={handleSortChange}
+                />
+              )}
+              {viewMode !== "timeline" && (
+                <FilterSelector value={extra} onChange={setExtra} />
+              )}
             </div>
           )
         }
@@ -346,7 +352,7 @@ export function Tasks() {
         <div
           className={cn(
             "p-6",
-            viewMode !== "kanban" && "mx-auto max-w-6xl",
+            viewMode !== "kanban" && viewMode !== "timeline" && "mx-auto max-w-6xl",
           )}
         >
           {/* v2.18.0：completed / trash 视图直接渲染对应子组件，跳过原分组/看板/项目视图逻辑 */}
@@ -381,8 +387,9 @@ export function Tasks() {
             )
           ) : (
             <>
-              {/* 状态分布统计条 — 让当前视图 / 筛选结果一目了然 */}
-              {tasks.length > 0 && (
+              {/* 状态分布统计条 — 让当前视图 / 筛选结果一目了然
+                  时间轴视图自带筛选工具栏，避免重复信息 */}
+              {viewMode !== "timeline" && tasks.length > 0 && (
                 <StatusDistribution tasks={sortedTasks} view={view} />
               )}
               {isLoading ? (
@@ -392,6 +399,18 @@ export function Tasks() {
                   title="没有任务"
                   desc="在上方输入框回车创建，或切换视图查看其它"
                   icon={<ListChecks className="h-8 w-8" />}
+                />
+              ) : viewMode === "timeline" ? (
+                <TimelineView
+                  tasks={sortedTasks}
+                  tags={tags}
+                  statusMap={statusMap}
+                  sort={{ key: sortKey, order: sortOrder }}
+                  onSortChange={handleSortChange}
+                  onOpenDetail={handleOpenDetail}
+                  onComplete={(t) =>
+                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
+                  }
                 />
               ) : viewMode === "kanban" ? (
                 <KanbanView

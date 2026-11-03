@@ -3,7 +3,97 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-03（v2.30.1 任务时间信息：开始 / 结束 / 完成时间；详见 ChangeLog）
+> 上次更新：2026-11-03（v2.30.7 修复「点击时间轴视图直接卡死」：切断「容器宽度 ↔ 窗口列数」测量正反馈；详见 ChangeLog）
+
+---
+
+## T-3114 / v2.30.7：时间轴点击即卡死（主线程死循环）修复 ✅
+
+- **问题反馈**：升级 2.30.6 后，点击任务台「时间轴」标签整个应用卡死、界面无响应
+- **根因**：窗口列数由「测量到的容器宽度」推导，而画布（含 30 天滚动余量）又比容器宽；任务台 `ScrollArea` 使用 Radix 的 `display: table; min-width: 100%` 包装层，该层宽度会被内容撑大 → 「容器变宽 → 可视天数变多 → 画布更宽 → 容器再变宽」正反馈 → `useLayoutEffect` 里 `setState` 无限循环（生产包不报「最大更新深度」，直接表现为卡死）
+- **实现**：
+  - [timeline.ts](src/lib/timeline.ts)：`computeTimelineWindowPlan` 新增 `TIMELINE_MAX_PLAN_WIDTH = 4096` 封顶，封顶后测量值再增大规划结果完全不变；`padLeft` 只由封顶宽度推导，画布宽度与测量结果解耦
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：滚动容器改为 `w-0 min-w-full`（宽度只取父级 100%、不取画布内容），根节点/卡片加 `w-full min-w-0`；删除「按 `days.length` / `padLeft` / 行数再次测量」的 effect（反馈链的一环），改为挂载后补测两帧 + `ResizeObserver`
+- **测试**：新增回归用例 —— 巨大测量宽度被封顶、封顶后规划结果不变、滚动容器 `w-0 + min-w-full` 布局约束；`timeline` 25 个、`TimelineView` 18 个、`Tasks` 路由 11 个 → 定向 54/54 通过；全套 1676/1677（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误
+- **实测**：无头 Chrome 用 `display: table; min-width: 100%` 复刻 Radix 包装层 —— 修复前页面渲染为空（卡死），修复后普通 / table / shrink-to-fit 三种布局均正常渲染且 `renders = 2`（无循环），今天列与日期区中线偏差 0.5px
+- **影响范围**：前端时间轴视图 + 窗口规划，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
+
+---
+
+## T-3113 / v2.30.6：时间轴「今天固定居中」重写 + 省略段 + 滚轴修复 ✅
+
+- **问题反馈**：① 今天（11-03）仍不在时间轴中间、看不到；② 今天之前跨度过大的任务应分段显示、中间时间省略，页面放不下时用小填充段表示；③ 时间轴下方横向滚轴无法滚动
+- **根因**：v2.30.5 仍沿用「今天 ± 保底天数 + 任务日期扩展」拼窗口，再用 `scrollLeft` 数学把今天滚到中间；窗口构造或滚动赋值任一环节失效（远期任务 / WebView 首帧忽略滚动），今天就会跑出视野。滚轴无法滚动则是网格上的「按住拖动平移」指针处理在拖动原生滚动条时持续回写 `scrollLeft`，把滚动条顶回原位
+- **实现**：
+  - [timeline.ts](src/lib/timeline.ts)：新增 `computeTimelineWindowPlan`（`leftDays = floor((可视天数-1)/2)`，窗口只由视口宽度决定）与 `buildCenteredTimelineDays`；`getTimelineBarGeometry` 新增 `mode`（`solid` / `pastFiller` / `futureFiller`），窗口外任务在边缘画 44px 虚线斜线填充段；进度计算抽为 `computeTimelineBarProgress`
+  - [TimelineRow.tsx](src/components/features/tasks/TimelineRow.tsx)：任务条按 `mode` 渲染三种形态，跨窗口长期任务在裁切端叠加斜线省略纹理；`futureFiller` 贴在首屏右边缘（`visibleDays`），不滚动也能看到「…更晚…」；表头日期范围只显示首屏可见区间
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx) + [globals.css](src/styles/globals.css)：新增 `.scrollbar-timeline`（横向滚轴 12px 高对比度滑块），解决深色主题下滚轴「看不见 / 拖不动」
+- **测试**：`timeline` 23 个用例（含各视口宽度今天居中 / pastFiller / futureFiller 贴首屏边缘）、`TimelineView` 17 个（含 scrollLeft=0 / 三种形态 / 裁切纹理）、`Tasks` 路由 11 个；定向 51/51 通过；全套 1673/1674（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误
+- **实测**：无头 Chrome 视口 1100 / 1620 / 2300 px 下今天列中心与日期区中线偏差 0.0 / 0.5 / 0.0 px；`scrollLeft = 600` 生效、滚动条高 12px
+- **影响范围**：仅前端时间轴视图与滚动条样式，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
+
+---
+
+## T-3112 / v2.30.5：时间轴远期日期撑爆窗口修复（今天始终居中）✅
+
+- **问题反馈**：时间轴显示范围 `05-04 ~ 06-03`，今天（2026-11-03）完全不在视野内，页面中间看不到今天
+- **根因**：存在截止日期在 2027 年的任务 → `buildTimelineDays` 跨度超过 366 天上限 → 触发旧的「今天 ±183 天」兜底 → 窗口起点被拉到 `2026-05-04`，可视区只覆盖 05-04 ~ 06-03
+- **实现**：
+  - [timeline.ts](src/lib/timeline.ts)：新增 `TIMELINE_MAX_FUTURE_DAYS = 90`（未来扩展上限）；`buildTimelineDays` 跨度超限时只截断尾部，保证今天必定在窗口内；`getTimelineBarGeometry` 新增 `windowDays` 参数与 `clippedEnd`，条形双端裁切、完全窗外不渲染（宽度 0）
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：居中滚动后用 `requestAnimationFrame` 再校正一次；今天下标做区间钳制，窗口异常时退化为最近可见列
+  - [TimelineRow.tsx](src/components/features/tasks/TimelineRow.tsx)：条形按窗口左右边缘裁切渲染，裁切端改直角
+  - [TimelineToolbar.tsx](src/components/features/tasks/TimelineToolbar.tsx)：新增「今天」按钮（`timeline-jump-today`）手动把今天滚回视口中间
+- **测试**：`timeline` 纯函数 26 个用例（新增远期任务窗口 / 双端裁切 / 完全窗外不渲染 / 各视口宽度下今天居中回归）、`TimelineView` 13 个用例（新增今天按钮）、`Tasks` 路由 11 个用例；定向 50/50 通过；全套 1672/1673（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误；`pnpm build` 成功；`pnpm tauri build` 产出 `Vada_2.30.5_x64-setup.exe`
+- **影响范围**：仅前端时间轴视图，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
+
+---
+
+## T-3111 / v2.30.4：时间轴自适应窗口（今天居中 + 今天标注 + 刻度缩放）✅
+
+- **需求**：页面缩小 / 全屏时今天日期都要落在时间轴可视区中间并标注「今天」；左右日期刻度可按视口缩放；老日期只占少量空间，不能因老任务挤掉其他任务的进度显示
+- **实现**：
+  - [timeline.ts](src/lib/timeline.ts)：
+    - 新增 `computeTimelineDayWidth`（20–44px 自适应，目标可见 34 天）与 `computeTimelineViewportPlan`（输出日宽 + 今天居中所需半屏天数）
+    - `buildTimelineDays` 新增 `TimelineWindowOptions`：按 `minDaysBeforeToday` / `minDaysAfterToday` 补足两侧空白，历史只保留 `maxHistoryDays`（默认 45 天）
+    - `getTimelineBarGeometry` 新增 `dayWidth` 参数；任务起点早于窗口时裁到左边缘并返回 `clippedStart`（宽度同步收窄，进度仍按真实日期）
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：`ResizeObserver` 测量日期区宽度 → 重新规划日宽与窗口 → `useLayoutEffect` 滚动到今天居中；筛选 / 缩放变化都会重新居中
+  - [TimelineRow.tsx](src/components/features/tasks/TimelineRow.tsx)：表头 / 网格 / 任务条统一接收 `dayWidth`；今天列显示「今天」；裁切条左端直角
+- **测试**：`timeline` 纯函数 22 个用例（新增自适应日宽 / 视口规划 / 保底天数 / 历史上限 / 条形裁切 5 个）、`TimelineView` 12 个用例（新增今天标注）；全套 1667/1668（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误
+- **影响范围**：仅前端时间轴视图，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
+
+---
+
+## T-3110 / v2.30.3：时间轴视图体验优化 ✅
+
+- **需求**：时间轴「全部」页面不显示已完成任务；时间轴居中显示今天，左侧历史按现有任务折叠、右侧为未来日期；任务条颜色与优先级关联
+- **实现**：
+  - [timeline.ts](src/lib/timeline.ts)：
+    - `matchesTimelineFilter` 的 `all` 改为 `kind !== "completed"`（已完成仅通过「已完成」胶囊查看）
+    - `buildTimelineDays` 起点改为当前视图最早任务开始日期（无历史任务则从今天开始），终点 `max(今天 +15 天, 最晚任务结束)`，仍保留 366 天上限
+    - 新增 `getTodayCenteredScrollLeft(todayIndex, dayWidth, viewportWidth)` 计算今天居中所需滚动距离
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：挂载 / 筛选变化后按「可视宽度 - 左侧固定列」把今天列滚动到容器中央
+  - [TimelineRow.tsx](src/components/features/tasks/TimelineRow.tsx)：任务条改为按 `PRIORITY_COLORS` 取色（P0 红 / P1 橙 / P2 靛 / P3 灰），描边、渐变底色、进度填充、百分比文字统一；状态仍由左侧圆点表达
+- **测试**：`timeline` 纯函数 16 个用例、`TimelineView` 11 个用例（含优先级配色）、`Tasks` 路由集成用例（默认无已完成 / 切「已完成」后出现）；全套 1660/1661（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误
+- **影响范围**：仅前端时间轴视图，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
+
+---
+
+## T-3109 / v2.30.2：任务台「时间轴」甘特视图 ✅
+
+- **需求**：任务-列表右侧新增「时间轴」视图，以甘特时间轴展示任务，支持全部 / 逾期 / 进行中 / 已完成 / 今日到期筛选（参考用户截图）
+- **实现**：
+  - 新增 [timeline.ts](src/lib/timeline.ts)：窗口计算（今天为中心 32 天，任务超界自动扩展）、任务条几何 / 时间进度、筛选与搜索纯函数
+  - 新增 [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：左侧任务信息列（状态圆点 / 标题 / 开始-结束时间 / 标签 / 优先级）+ 右侧按天网格 + 状态色任务条 + 今日列高亮 + 按住拖动平移 + 搜索 / 筛选胶囊 / 优先级 / 排序 / 分页
+  - [ViewSwitcher.tsx](src/components/features/tasks/ViewSwitcher.tsx)：新增「时间轴」Tab，位于「列表」右侧（列表 / 时间轴 / 看板 / 项目）
+  - [Tasks.tsx](src/routes/Tasks.tsx)：接入时间轴视图；该视图自带工具栏，隐藏顶栏重复的排序 / 筛选控件，并取消 `max-w-6xl` 限制以展示完整时间轴
+- **测试**：新增 `timeline` 纯函数 14 个用例、`TimelineView` 9 个用例、`Tasks` 路由 1 个集成用例，并更新 `ViewSwitcher` 4 Tab 用例；全套 1656/1657（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误；`pnpm build` 成功
+- **影响范围**：仅前端视图，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
 
 ---
 
