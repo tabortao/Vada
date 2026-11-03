@@ -1,11 +1,12 @@
-/**
+﻿/**
  * TimelineView 任务甘特时间轴视图（v2.30.6）
  *
  * 布局参考（用户提供截图）：
- * - 左侧任务信息列（状态圆点 / 标题 / 标签 / 开始-结束-完成时间 / 优先级）
+ * - 左侧任务信息列（状态圆点 / 标题 / 所属项目 / 标签 / 优先级）— v2.30.7 起不再重复显示起止时间
  * - 右侧按天刻度网格，条形 = 创建（或开始）→ 截止；颜色编码优先级，内部填充表示时间进度
  * - 工具栏：搜索、全部 / 逾期 / 进行中 / 已完成 / 今日到期筛选胶囊、优先级、「今天」定位、排序
  * - 底部：分页；网格可纵向滚动，横向可滚动查看今天之后扩展的未来任务
+ * - 每行支持右键菜单（与列表视图一致，v2.30.7）
  *
  * v2.30.6 关键：日期窗口由「可视天数」严格切分，今天固定是第 `leftDays` 列，
  * 因此 `scrollLeft = 0` 时今天天然位于日期区正中间（不再依赖任何滚动计算）。
@@ -19,6 +20,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChartGantt } from "lucide-react";
 import type { Task } from "@/types/task";
 import type { Tag } from "@/types/tag";
+import type { Project } from "@/types/project";
 import type { TaskStatus } from "@/types/taskStatus";
 import { TimelineToolbar } from "@/components/features/tasks/TimelineToolbar";
 import { TimelinePager } from "@/components/features/tasks/TimelinePager";
@@ -36,22 +38,34 @@ import {
 interface Props {
   tasks: Task[];
   tags: Tag[];
+  /** 全部项目：行内展示所属项目 + 右键菜单「移动」子菜单 */
+  projects: Project[];
   statusMap: Map<string, TaskStatus>;
   sort: { key: SortKey; order: SortOrder };
   onSortChange: (next: { key: SortKey; order: SortOrder }) => void;
   onOpenDetail: (taskId: string) => void;
   /** 点击状态圆点：完成 / 取消完成 */
   onComplete?: (task: Task) => void;
+  /** 右键菜单「编辑」（上层打开 TaskFormDialog） */
+  onEdit: (task: Task) => void;
+  /** 右键菜单「删除」（上层弹确认框后软删除） */
+  onDelete: (task: Task) => void;
+  /** 右键菜单「移动」（projectId=null 表示收件箱） */
+  onMove: (taskId: string, projectId: string | null) => void;
 }
 
 export function TimelineView({
   tasks,
   tags,
+  projects,
   statusMap,
   sort,
   onSortChange,
   onOpenDetail,
   onComplete,
+  onEdit,
+  onDelete,
+  onMove,
 }: Props) {
   const now = useMemo(() => new Date(), []);
   const [filter, setFilter] = useState<TimelineFilterKey>("all");
@@ -207,6 +221,7 @@ export function TimelineView({
                     key={task.id}
                     task={task}
                     tags={tags}
+                    projects={projects}
                     statusMap={statusMap}
                     days={days}
                     windowStart={windowStart}
@@ -217,6 +232,9 @@ export function TimelineView({
                     visibleDays={visibleDays}
                     onOpenDetail={onOpenDetail}
                     onComplete={onComplete}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                    onMove={onMove}
                   />
                 ))}
               </div>

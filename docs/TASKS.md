@@ -3,7 +3,24 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-03（v2.30.7 修复「点击时间轴视图直接卡死」：切断「容器宽度 ↔ 窗口列数」测量正反馈；详见 ChangeLog）
+> 上次更新：2026-11-03（v2.30.7：时间轴任务信息改为显示所属项目 + 每行接入与列表视图一致的右键菜单；详见 ChangeLog）
+
+---
+
+## T-3115 / v2.30.7：时间轴任务显示所属项目 + 右键菜单 ✅
+
+- **需求反馈**：时间轴视图中任务下方不需要显示开始 / 结束时间，需要显示该任务属于哪个项目；与列表视图一样，为时间轴任务增加右键菜单
+- **实现**：
+  - [TimelineRow.tsx](src/components/features/tasks/TimelineRow.tsx)：
+    - `TimelineTaskMeta` 移除「开始 / 结束 / 完成」文字时间（任务条本身即起止时间可视化），改为项目色点 + 项目名（无项目显示「收件箱」，与 `TaskItem` 一致），优先级 `P{priority}` 保留
+    - `TimelineRow` 整行包裹 `TaskContextMenu`；提醒 / 优先级 / 状态 / 标签 / 开始专注 / 置顶在行内用 hooks 完成（与 `TaskItem` 同构、0 prop drilling）
+  - [TimelineTaskInfo.tsx](src/components/features/tasks/TimelineTaskInfo.tsx)：从 `TimelineRow.tsx` 拆出左侧固定信息列（原文件加右键菜单后超过 500 行，符合 CLAUDE.md 原则 4）
+  - [TimelineView.tsx](src/components/features/tasks/TimelineView.tsx)：新增 `projects` / `onEdit` / `onDelete` / `onMove` props 并逐行透传
+  - [Tasks.tsx](src/routes/Tasks.tsx)：时间轴分支接入 `projects`、编辑弹窗、软删除确认、移动 mutation
+  - [TaskContextMenu.tsx](src/components/features/tasks/TaskContextMenu.tsx)：新增可选 `className`（时间轴用它把整行边框 / `last:border-b-0` 挂到包裹层，列表 / 看板用法不变）
+- **测试**：`TimelineView` 23 个用例（新增项目名 / 不显示起止时间 / 收件箱 fallback / 右键菜单弹出 + 编辑 / 删除回调）；定向 59/59（TimelineView 23 + TaskContextMenu 25 + Tasks 路由 11）；全套 1681/1682（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误、`pnpm build` 成功、`cargo check` 0 警告
+- **影响范围**：前端时间轴视图与右键菜单组件，无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
 
 ---
 

@@ -404,6 +404,7 @@ export function Tasks() {
                 <TimelineView
                   tasks={sortedTasks}
                   tags={tags}
+                  projects={projects}
                   statusMap={statusMap}
                   sort={{ key: sortKey, order: sortOrder }}
                   onSortChange={handleSortChange}
@@ -411,6 +412,12 @@ export function Tasks() {
                   onComplete={(t) =>
                     completeTask.mutate({ id: t.id, complete: t.status !== "done" })
                   }
+                  onEdit={(t) => {
+                    setEditingTask(t);
+                    setDialogOpen(true);
+                  }}
+                  onDelete={(t) => handleDelete(t)}
+                  onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
                 />
               ) : viewMode === "kanban" ? (
                 <KanbanView

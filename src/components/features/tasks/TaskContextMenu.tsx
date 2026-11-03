@@ -1,4 +1,4 @@
-/**
+﻿/**
  * TaskContextMenu 组件
  *
  * 任务右键菜单。
@@ -77,6 +77,12 @@ interface Props {
   tags?: Tag[];
   /** 触发右键菜单的子节点（一般是任务行 / 卡片） */
   children: React.ReactNode;
+  /**
+   * 触发区域（包裹 children 的 span）额外 class。
+   * v2.30.7：时间轴行用它把「整行边框 / last:border-b-0」挂到包裹层上
+   * （包裹层是滚动画布的直接子元素，:last-child 才能正确命中最后一行）。
+   */
+  className?: string;
   // === 既有回调（v2.6.11） ===
   /** 编辑回调：点击「编辑」触发 */
   onEdit: () => void;
@@ -128,6 +134,7 @@ export function TaskContextMenu({
   projects,
   tags,
   children,
+  className,
   onEdit,
   onPin,
   onMove,
@@ -235,7 +242,7 @@ export function TaskContextMenu({
       {/* 用一个无渲染的 span 接管 onContextMenu；不阻止 children 自有事件 */}
       <span
         onContextMenu={handleContextMenu}
-        className="block"
+        className={cn("block", className)}
         data-testid="task-context-trigger"
       >
         {children}

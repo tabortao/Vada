@@ -1,9 +1,17 @@
-/**
+﻿/**
  * TimelineRow 时间轴表头 / 任务行（v2.30.6）
  *
  * 职责：
  * - [TimelineHeader]：左侧「任务 + 日期范围」+ 右侧按天刻度（周末底色 / 今日高亮 + 今天标注）
- * - [TimelineRow]：左侧任务信息（状态圆点 / 标题 / 时间 / 标签 / 优先级）+ 右侧任务条
+ * - [TimelineRow]：左侧任务信息（状态圆点 / 标题 / **所属项目** / 标签 / 优先级）+ 右侧任务条
+ *
+ * v2.30.7 变更（用户反馈）：
+ * 1. 左侧任务信息下方**不再重复显示开始 / 结束 / 完成时间**（右侧任务条本身就是起止时间的可视化），
+ *    改为显示任务所属项目（色点 + 项目名，无项目显示「收件箱」，与列表视图 TaskItem 一致）。
+ * 2. 每一行接入 [TaskContextMenu]（与列表视图相同的右键菜单）：
+ *    编辑 / 复制 / 置顶 / 移动 / 提醒 / 优先级 / 状态 / 标签 / 开始专注 / 删除。
+ *    其中「提醒 / 优先级 / 状态 / 标签 / 开始专注 / 置顶」在本组件内部用 hooks 完成（0 prop drilling），
+ *    「编辑 / 删除 / 移动」需要上层弹窗与确认框，由 Tasks.tsx 经 TimelineView 透传。
  *
  * 任务条三种形态（v2.30.6）：
  * 1. `solid`：真实时间段在窗口内；起点早于窗口 / 终点晚于窗口时，被裁切的一侧加斜线省略纹理
@@ -14,13 +22,18 @@
  * 日宽由 `TimelineView` 按视口宽度自适应后传入（窄屏压缩、宽屏放大），
  * 纯日期 / 进度计算在 [lib/timeline.ts](../../../lib/timeline.ts)。
  */
-import { CheckCircle2, Circle } from "lucide-react";
+import { useCallback, useState } from "react";
 import type { Task } from "@/types/task";
 import type { Tag } from "@/types/tag";
+import type { Project } from "@/types/project";
 import type { TaskStatus } from "@/types/taskStatus";
-import { TagBadgeList } from "@/components/features/tasks/TagBadgeList";
+import { TimelineTaskInfo } from "@/components/features/tasks/TimelineTaskInfo";
+import { TaskContextMenu } from "@/components/features/tasks/TaskContextMenu";
+import { ReminderDialog } from "@/components/features/tasks/ReminderDialog";
+import { useUpdateTask, useSetTaskStatus } from "@/hooks/useTasks";
+import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
+import { useTaskActions } from "@/hooks/useTaskActions";
 import { cn } from "@/lib/cn";
-import { resolveStatusDisplay } from "@/lib/statusDisplay";
 import { PRIORITY_COLORS } from "@/lib/format";
 import {
   TIMELINE_LEFT_WIDTH,
@@ -37,6 +50,8 @@ const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
 interface RowProps {
   task: Task;
   tags: Tag[];
+  /** 全部项目：左侧项目名展示 + 右键菜单「移动 ▸ 项目」子菜单 */
+  projects: Project[];
   statusMap: Map<string, TaskStatus>;
   days: Date[];
   windowStart: Date;
@@ -50,6 +65,12 @@ interface RowProps {
   visibleDays: number;
   onOpenDetail: (taskId: string) => void;
   onComplete?: (task: Task) => void;
+  /** 右键菜单「编辑」：打开 TaskFormDialog（由上层处理） */
+  onEdit: (task: Task) => void;
+  /** 右键菜单「删除」：上层弹确认框后软删除 */
+  onDelete: (task: Task) => void;
+  /** 右键菜单「移动」：projectId = null 表示收件箱 */
+  onMove: (taskId: string, projectId: string | null) => void;
 }
 
 /**
@@ -113,90 +134,6 @@ export function TimelineHeader({
             </div>
           );
         })}
-      </div>
-    </div>
-  );
-}
-
-/** 左侧时间信息：开始 / 结束（未定义不显示）/ 完成 + 优先级 */
-function TimelineTaskMeta({
-  task,
-  statusMap,
-  now,
-}: {
-  task: Task;
-  statusMap: Map<string, TaskStatus>;
-  now: Date;
-}) {
-  const kind = getTaskKind(task, statusMap);
-  const start = getTaskStartDate(task, now);
-  const end = getTaskEndDate(task, now);
-  return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
-      <span className="inline-flex items-center gap-0.5">开始 {formatMonthDay(start)}</span>
-      {task.due_date && <span>结束 {formatMonthDay(end)}</span>}
-      {kind === "completed" && task.completed_at && (
-        <span>完成 {formatMonthDay(new Date(task.completed_at))}</span>
-      )}
-      <span className="rounded bg-secondary px-1">P{task.priority}</span>
-    </div>
-  );
-}
-
-/** 左侧固定任务信息列 */
-function TimelineTaskInfo({
-  task,
-  tags,
-  statusMap,
-  now,
-  onOpenDetail,
-  onComplete,
-}: Omit<RowProps, "days" | "windowStart" | "todayIndex" | "dayWidth" | "padLeft" | "visibleDays">) {
-  const kind = getTaskKind(task, statusMap);
-  const disp = resolveStatusDisplay(task.status, statusMap);
-
-  return (
-    <div
-      className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-r border-border bg-background px-3"
-      style={{ width: TIMELINE_LEFT_WIDTH }}
-    >
-      <button
-        type="button"
-        aria-label={kind === "completed" ? "标记未完成" : "标记完成"}
-        data-testid={`timeline-toggle-${task.id}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onComplete?.(task);
-        }}
-        className="shrink-0 rounded-full p-0.5 transition-colors hover:bg-secondary"
-        style={{ color: disp.color }}
-      >
-        {kind === "completed" ? (
-          <CheckCircle2 className="h-4 w-4" />
-        ) : (
-          <Circle className="h-4 w-4" />
-        )}
-      </button>
-
-      <div
-        className="min-w-0 flex-1 cursor-pointer"
-        onClick={() => onOpenDetail(task.id)}
-        data-testid={`timeline-info-${task.id}`}
-      >
-        <div
-          className={cn(
-            "truncate text-sm font-medium",
-            (kind === "completed" || kind === "cancelled") &&
-              "text-muted-foreground line-through",
-          )}
-          title={task.title}
-        >
-          {task.title}
-        </div>
-        <TimelineTaskMeta task={task} statusMap={statusMap} now={now} />
-        {task.tag_ids.length > 0 && (
-          <TagBadgeList tagIds={task.tag_ids} tags={tags} maxVisible={2} className="mt-1" />
-        )}
       </div>
     </div>
   );
@@ -267,7 +204,10 @@ function TimelineBar({
   windowDays,
   visibleDays,
   onOpenDetail,
-}: Omit<RowProps, "tags" | "days" | "todayIndex" | "onComplete" | "padLeft"> & {
+}: Omit<
+  RowProps,
+  "tags" | "days" | "todayIndex" | "onComplete" | "padLeft" | "projects" | "onEdit" | "onDelete" | "onMove"
+> & {
   windowDays: number;
 }) {
   const kind = getTaskKind(task, statusMap);
@@ -369,7 +309,7 @@ function TimelineGrid({
   now,
   visibleDays,
   onOpenDetail,
-}: Omit<RowProps, "tags" | "onComplete" | "padLeft">) {
+}: Omit<RowProps, "tags" | "onComplete" | "padLeft" | "projects" | "onEdit" | "onDelete" | "onMove">) {
   return (
     <div
       className="relative shrink-0"
@@ -395,36 +335,112 @@ function TimelineGrid({
   );
 }
 
-/** 单行：左侧任务信息 + 右侧甘特网格 */
+/**
+ * 单行：左侧任务信息 + 右侧甘特网格。
+ *
+ * v2.30.7：整行包在 [TaskContextMenu] 里，右键任意位置（任务信息 / 任务条 / 空白网格）都能弹出
+ * 与列表视图一致的任务菜单；菜单的高频操作在本行内部完成，编辑 / 删除 / 移动交给上层。
+ */
 export function TimelineRow(props: RowProps) {
+  const { task, tags, projects, statusMap, now, onOpenDetail, onComplete, onEdit, onDelete, onMove } = props;
+
+  // 右键菜单内部 handler 所需的 hooks（与列表视图 TaskItem 完全同构）
+  const updateTask = useUpdateTask();
+  const setStatusMutation = useSetTaskStatus();
+  const statusOptions = useTaskStatusOptions();
+  const { startFocus } = useTaskActions();
+  const [reminderOpen, setReminderOpen] = useState(false);
+
+  /** 置顶 / 取消置顶：切换 is_favorite */
+  const handlePin = useCallback(() => {
+    updateTask.mutate({ id: task.id, input: { is_favorite: !task.is_favorite } });
+  }, [task.id, task.is_favorite, updateTask]);
+
+  /** 设置优先级（P0~P3） */
+  const handleSetPriority = useCallback(
+    (priority: number) => {
+      updateTask.mutate({ id: task.id, input: { priority } });
+    },
+    [task.id, updateTask],
+  );
+
+  /** 设置标签（覆盖式 tag_ids，由 TaskContextMenu 计算新数组） */
+  const handleSetTags = useCallback(
+    (tagIds: string[]) => {
+      updateTask.mutate({ id: task.id, input: { tag_ids: tagIds } });
+    },
+    [task.id, updateTask],
+  );
+
+  /** 打开 ReminderDialog（「提醒」菜单项触发） */
+  const handleSetReminder = useCallback(() => {
+    setReminderOpen(true);
+  }, []);
+
+  /** 启动专注（番茄钟 / 自由计时），由 useTaskActions 封装完整流程 */
+  const handleStartFocus = useCallback(
+    (mode: "pomodoro" | "free") => {
+      void startFocus(task, mode);
+    },
+    [task, startFocus],
+  );
+
+  /** 切换状态（「状态 ▸」子菜单触发） */
+  const handleSetStatus = useCallback(
+    (status: string) => {
+      setStatusMutation.mutate({ id: task.id, status });
+    },
+    [task.id, setStatusMutation],
+  );
+
   return (
-    <div
-      className="flex h-16 border-b border-border last:border-b-0"
-      data-testid={`timeline-row-${props.task.id}`}
-    >
-      <TimelineTaskInfo
-        task={props.task}
-        tags={props.tags}
-        statusMap={props.statusMap}
-        now={props.now}
-        onOpenDetail={props.onOpenDetail}
-        onComplete={props.onComplete}
-      />
-      {/* 小数天补齐：与表头同一偏移，保证任务条与日期列严格对齐 */}
-      {props.padLeft > 0 && (
-        <div aria-hidden className="shrink-0" style={{ width: props.padLeft }} />
-      )}
-      <TimelineGrid
-        task={props.task}
-        days={props.days}
-        windowStart={props.windowStart}
-        todayIndex={props.todayIndex}
-        dayWidth={props.dayWidth}
-        visibleDays={props.visibleDays}
-        statusMap={props.statusMap}
-        now={props.now}
-        onOpenDetail={props.onOpenDetail}
-      />
-    </div>
+    <>
+      <TaskContextMenu
+        task={task}
+        projects={projects}
+        tags={tags}
+        /* 行边框挂在包裹层上：它是滚动画布的直接子元素，last:border-b-0 才能命中最后一行 */
+        className="border-b border-border last:border-b-0"
+        onEdit={() => onEdit(task)}
+        onPin={handlePin}
+        onMove={(projectId) => onMove(task.id, projectId)}
+        onDelete={() => onDelete(task)}
+        onSetReminder={handleSetReminder}
+        onSetPriority={handleSetPriority}
+        onSetTags={handleSetTags}
+        onStartFocus={handleStartFocus}
+        statusOptions={statusOptions}
+        onSetStatus={handleSetStatus}
+      >
+        <div className="flex h-16" data-testid={`timeline-row-${task.id}`}>
+          <TimelineTaskInfo
+            task={task}
+            tags={tags}
+            projects={projects}
+            statusMap={statusMap}
+            onOpenDetail={onOpenDetail}
+            onComplete={onComplete}
+          />
+          {/* 小数天补齐：与表头同一偏移，保证任务条与日期列严格对齐 */}
+          {props.padLeft > 0 && (
+            <div aria-hidden className="shrink-0" style={{ width: props.padLeft }} />
+          )}
+          <TimelineGrid
+            task={task}
+            days={props.days}
+            windowStart={props.windowStart}
+            todayIndex={props.todayIndex}
+            dayWidth={props.dayWidth}
+            visibleDays={props.visibleDays}
+            statusMap={statusMap}
+            now={now}
+            onOpenDetail={onOpenDetail}
+          />
+        </div>
+      </TaskContextMenu>
+
+      {/* 右键菜单「提醒」→ 局部渲染 ReminderDialog（与 TaskItem / KanbanCard 一致） */}
+      <ReminderDialog open={reminderOpen} onOpenChange={setReminderOpen} task={task} />
+    </>
   );
 }

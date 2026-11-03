@@ -1,23 +1,39 @@
-/**
+﻿/**
  * TimelineView 组件测试（v2.30.3）
  *
  * 覆盖：
  * - 工具栏筛选胶囊（全部 / 逾期 / 进行中 / 已完成 / 今日到期）与计数
  * - 点击筛选胶囊只保留对应任务行
- * - 任务行左侧信息（开始 / 结束 / 完成时间、标签）与右侧任务条
+ * - 任务行左侧信息（所属项目 / 优先级 / 标签）与右侧任务条
  * - 搜索（标题 / 标签）
  * - 分页（下一页只渲染剩余任务）
  * - 空状态
+ * - v2.30.7：任务下方不再显示开始 / 结束时间，改为显示所属项目；每行支持右键菜单
  *
  * 日期使用相对"今天"生成，避免测试随系统日期失效。
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { TimelineView } from "../TimelineView";
 import { PRIORITY_COLORS } from "@/lib/format";
 import type { Task } from "@/types/task";
+import type { Project } from "@/types/project";
 import type { Tag } from "@/types/tag";
 import type { TaskStatus } from "@/types/taskStatus";
+
+/**
+ * v2.30.7：时间轴行右键菜单内部调用 `useTaskStatusOptions()` 渲染「状态 ▸」子菜单。
+ * 真实环境该 hook 从 task_statuses 字典返回选项；测试里给出最小字典即可（避免拉起 IPC）。
+ */
+vi.mock("@/hooks/useTaskStatuses", () => ({
+  useTaskStatusOptions: () => [
+    { value: "todo", label: "待办", color: "#E5E7EB", kind: "active", icon: null, is_system: true, sort_order: 0 },
+    { value: "done", label: "已完成", color: "#D6F0E5", kind: "completed", icon: null, is_system: true, sort_order: 1 },
+  ],
+}));
 
 /** 相对今天偏移 n 天的 ISO 字符串（本地 09:00） */
 function isoOffset(n: number): string {
@@ -72,6 +88,7 @@ const baseTasks: Task[] = [
   makeTask({
     id: "overdue",
     title: "逾期任务",
+    project_id: "p1",
     due_date: isoOffset(-1),
     tag_ids: ["tag-work"],
   }),
@@ -79,6 +96,7 @@ const baseTasks: Task[] = [
     id: "doing",
     title: "进行中任务",
     status: "doing",
+    project_id: "p1",
     due_date: isoOffset(3),
     tag_ids: ["tag-life"],
   }),
@@ -89,27 +107,65 @@ const baseTasks: Task[] = [
     due_date: isoOffset(-2),
     completed_at: isoOffset(-2),
   }),
+  // 无项目 → 左侧应显示「收件箱」
   makeTask({ id: "today", title: "今日到期任务", due_date: isoOffset(0) }),
+];
+
+/** 项目列表（行内项目名 / 右键菜单「移动」子菜单需要） */
+const baseProjects: Project[] = [
+  {
+    id: "p1",
+    name: "Vada",
+    code: "VADA",
+    type: "dev",
+    phase: "doing",
+    client: null,
+    start_date: null,
+    end_date: null,
+    status: "active",
+    archived_at: null,
+    created_at: isoOffset(-30),
+    updated_at: isoOffset(-1),
+    notes: null,
+    folder_path: "D:/VadaData/Vada",
+    color: "#5B5BD6",
+  },
 ];
 
 const emptyStatusMap = new Map<string, TaskStatus>();
 
+/** 测试用 QueryClient：右键菜单内部 hooks（更新 / 状态）需要 provider；关闭重试避免噪音 */
+function wrapper({ children }: { children: ReactNode }) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+}
+
 function renderView(tasks: Task[] = baseTasks, overrides: Partial<Parameters<typeof TimelineView>[0]> = {}) {
   const onOpenDetail = vi.fn();
   const onComplete = vi.fn();
+  const onEdit = vi.fn();
+  const onDelete = vi.fn();
+  const onMove = vi.fn();
   render(
     <TimelineView
       tasks={tasks}
       tags={tags}
+      projects={baseProjects}
       statusMap={emptyStatusMap}
       sort={{ key: "priority", order: "asc" }}
       onSortChange={() => {}}
       onOpenDetail={onOpenDetail}
       onComplete={onComplete}
+      onEdit={onEdit}
+      onDelete={onDelete}
+      onMove={onMove}
       {...overrides}
     />,
+    { wrapper },
   );
-  return { onOpenDetail, onComplete };
+  return { onOpenDetail, onComplete, onEdit, onDelete, onMove };
 }
 
 describe("TimelineView - 筛选", () => {
@@ -139,13 +195,16 @@ describe("TimelineView - 筛选", () => {
     expect(screen.queryByTestId("timeline-row-today")).not.toBeInTheDocument();
   });
 
-  it("点击「已完成」只保留已完成任务，并显示完成时间", () => {
+  it("点击「已完成」只保留已完成任务，且不再显示完成 / 开始 / 结束时间", () => {
     renderView();
     fireEvent.click(screen.getByTestId("timeline-filter-completed"));
 
     const row = screen.getByTestId("timeline-row-done");
     expect(row).toHaveTextContent("已完成任务");
-    expect(row).toHaveTextContent("完成");
+    // v2.30.7：时间轴不再重复显示文字时间（任务条本身即起止时间可视化）
+    expect(within(row).queryByText(/开始 .*/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/结束 .*/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/完成 .*/)).not.toBeInTheDocument();
     expect(screen.getByTestId("timeline-bar-done")).toHaveTextContent("100%");
   });
 
@@ -297,5 +356,71 @@ describe("TimelineView - 交互", () => {
     const { onComplete } = renderView();
     fireEvent.click(screen.getByTestId("timeline-toggle-overdue"));
     expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ id: "overdue" }));
+  });
+});
+
+describe("TimelineView - 任务所属项目（v2.30.7）", () => {
+  it("任务下方显示所属项目名 + 色点，不再显示开始 / 结束时间", () => {
+    renderView();
+    const row = screen.getByTestId("timeline-row-overdue");
+
+    expect(screen.getByTestId("timeline-project-overdue")).toHaveTextContent("Vada");
+    expect(within(row).getByTestId("timeline-project-dot")).toBeInTheDocument();
+    // 用户要求：任务下方不显示开始 / 结束时间
+    expect(within(row).queryByText(/开始 .*/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/结束 .*/)).not.toBeInTheDocument();
+  });
+
+  it("无所属项目的任务显示「收件箱」", () => {
+    renderView();
+    expect(screen.getByTestId("timeline-project-today")).toHaveTextContent("收件箱");
+  });
+});
+
+describe("TimelineView - 右键菜单（v2.30.7）", () => {
+  it("右键任务行弹出与列表视图一致的任务菜单", async () => {
+    renderView();
+
+    fireEvent.contextMenu(screen.getByTestId("timeline-row-overdue"), {
+      clientX: 100,
+      clientY: 200,
+    });
+    const menu = await screen.findByTestId("task-context-menu");
+
+    expect(within(menu).getByText("编辑")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-move")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-reminder")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-priority")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-status")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-tags")).toBeInTheDocument();
+    expect(within(menu).getByTestId("task-context-focus")).toBeInTheDocument();
+  });
+
+  it("点击「编辑」回调携带当前任务", async () => {
+    const user = userEvent.setup();
+    const { onEdit } = renderView();
+
+    fireEvent.contextMenu(screen.getByTestId("timeline-row-overdue"), {
+      clientX: 100,
+      clientY: 200,
+    });
+    const menu = await screen.findByTestId("task-context-menu");
+    await user.click(within(menu).getByText("编辑"));
+
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "overdue" }));
+  });
+
+  it("点击「删除」回调携带当前任务", async () => {
+    const user = userEvent.setup();
+    const { onDelete } = renderView();
+
+    fireEvent.contextMenu(screen.getByTestId("timeline-row-overdue"), {
+      clientX: 100,
+      clientY: 200,
+    });
+    const menu = await screen.findByTestId("task-context-menu");
+    await user.click(within(menu).getByText("删除"));
+
+    expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "overdue" }));
   });
 });
