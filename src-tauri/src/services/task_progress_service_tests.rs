@@ -43,6 +43,12 @@ async fn build_test_db() -> Arc<DatabaseConnection> {
         }
         db.execute_unprepared(sql).await.unwrap();
     }
+    // v2.30.7 二次迭代：0024 只含一条 ALTER（进展记录百分比列），直接执行
+    db.execute_unprepared(include_str!(
+        "../../migrations/0024_task_progress_log_percent.sql"
+    ))
+    .await
+    .unwrap();
     Arc::new(db)
 }
 
@@ -76,9 +82,14 @@ async fn seed_task(db: &DatabaseConnection, deleted_at: Option<String>) -> Strin
 }
 
 fn input(task_id: &str, content: &str) -> TaskProgressLogInput {
+    input_with_progress(task_id, content, 0)
+}
+
+fn input_with_progress(task_id: &str, content: &str, progress: i32) -> TaskProgressLogInput {
     TaskProgressLogInput {
         task_id: task_id.to_string(),
         content: content.to_string(),
+        progress,
     }
 }
 
@@ -100,6 +111,69 @@ async fn create_trims_content_and_returns_log() {
     assert_eq!(log.content, "今天完成了接口联调");
     assert!(!log.id.is_empty());
     assert!(!log.created_at.is_empty());
+}
+
+#[tokio::test]
+async fn create_stores_progress_snapshot() {
+    let (_db, svc, task_id) = setup().await;
+    let log = svc
+        .create(input_with_progress(&task_id, "推进到一半", 60))
+        .await
+        .unwrap();
+    assert_eq!(log.progress, 60, "进展记录应保存写下时的进度");
+}
+
+#[tokio::test]
+async fn create_clamps_progress_out_of_range() {
+    let (_db, svc, task_id) = setup().await;
+    let high = svc
+        .create(input_with_progress(&task_id, "越界高", 150))
+        .await
+        .unwrap();
+    assert_eq!(high.progress, 100);
+    let low = svc
+        .create(input_with_progress(&task_id, "越界低", -5))
+        .await
+        .unwrap();
+    assert_eq!(low.progress, 0);
+}
+
+#[tokio::test]
+async fn list_keeps_progress_per_log() {
+    let (_db, svc, task_id) = setup().await;
+    let first = svc
+        .create(input_with_progress(&task_id, "第一天", 20))
+        .await
+        .unwrap();
+    let second = svc
+        .create(input_with_progress(&task_id, "第二天", 45))
+        .await
+        .unwrap();
+
+    let list = svc.list(&task_id).await.unwrap();
+    assert_eq!(list[0].id, second.id);
+    assert_eq!(list[0].progress, 45);
+    assert_eq!(list[1].progress, 20);
+    assert_eq!(list[1].id, first.id);
+}
+
+#[tokio::test]
+async fn update_content_keeps_progress_snapshot() {
+    let (_db, svc, task_id) = setup().await;
+    let log = svc
+        .create(input_with_progress(&task_id, "原始内容", 70))
+        .await
+        .unwrap();
+    let updated = svc
+        .update(
+            &log.id,
+            TaskProgressLogUpdate {
+                content: "修改后的内容".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.progress, 70, "编辑内容不改写百分比快照");
 }
 
 #[tokio::test]

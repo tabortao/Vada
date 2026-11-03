@@ -9,6 +9,8 @@ pub struct Model {
     pub id: String,
     pub task_id: String,
     pub content: String,
+    /// 记录这条进展时的任务进度（0-100，v2.30.7 二次迭代由 0024 迁移新增）
+    pub progress: i32,
     pub created_at: String,
     pub updated_at: String,
 }

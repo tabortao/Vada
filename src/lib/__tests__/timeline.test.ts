@@ -4,7 +4,7 @@
  * 覆盖：
  * - 窗口规划：今天固定为第 `leftDays` 列，`scrollLeft = 0` 即居中；窗口不随任务日期膨胀
  * - 日期窗口构造：以今天为中心、连续升序、今天下标 = leftDays
- * - 任务条几何：左偏移 / 宽度 / 时间进度 / 已完成 100% / 无截止日期 0%
+ * - 任务条几何：左偏移 / 宽度 / 完成进度（与 `task.progress` 一致）/ 窗口外填充段
  * - 窗口外的任务：左侧 / 右侧小填充段（pastFiller / futureFiller）
  * - 筛选：全部 / 逾期 / 进行中 / 已完成 / 今日到期
  * - 搜索：标题 / 标签名
@@ -174,37 +174,45 @@ describe("任务日期与几何", () => {
     expect(geo.width).toBe(2 * TIMELINE_DAY_WIDTH - 4);
   });
 
-  it("已完成任务进度固定 100%", () => {
-    const windowStart = startOfLocalDay(addLocalDays(NOW, -16));
-    const task = {
-      ...baseTask,
-      status: "done",
-      started_at: localIso(2026, 10, 20),
-      due_date: localIso(2026, 11, 20),
-      completed_at: localIso(2026, 10, 25),
-    };
-    expect(
-      getTimelineBarGeometry(task, windowStart, undefined, NOW).progress,
-    ).toBe(100);
-  });
-
-  it("无截止日期的未完成任务进度为 0%，不误判为逾期 100%", () => {
-    const windowStart = startOfLocalDay(addLocalDays(NOW, -16));
-    const geo = getTimelineBarGeometry({ ...baseTask, status: "todo" }, windowStart, undefined, NOW);
-    expect(geo.progress).toBe(0);
-  });
-
-  it("进行中的跨天任务进度在 0-100 之间", () => {
+  it("任务条进度与工作区进度条一致（task.progress）", () => {
     const windowStart = startOfLocalDay(addLocalDays(NOW, -16));
     const task = {
       ...baseTask,
       status: "doing",
       started_at: localIso(2026, 10, 25),
-      due_date: localIso(2026, 11, 10),
+      due_date: localIso(2026, 11, 20),
+      // 与进度条相同的数值：即使今天落在区间 30% 的位置，也展示 62%
+      progress: 62,
     };
-    const geo = getTimelineBarGeometry(task, windowStart, undefined, NOW);
-    expect(geo.progress).toBeGreaterThan(0);
-    expect(geo.progress).toBeLessThan(100);
+    expect(getTimelineBarGeometry(task, windowStart, undefined, NOW).progress).toBe(62);
+  });
+
+  it("未设置进度（含无截止日期的任务）时进度为 0%", () => {
+    const windowStart = startOfLocalDay(addLocalDays(NOW, -16));
+    const geo = getTimelineBarGeometry({ ...baseTask, status: "todo" }, windowStart, undefined, NOW);
+    expect(geo.progress).toBe(0);
+  });
+
+  it("已完成任务固定 100%（与工作区进度条一致）", () => {
+    const windowStart = startOfLocalDay(addLocalDays(NOW, -16));
+    const done = {
+      ...baseTask,
+      status: "done",
+      started_at: localIso(2026, 10, 20),
+      due_date: localIso(2026, 11, 20),
+      completed_at: localIso(2026, 10, 25),
+      // 手动进度为 30，但已完成 → 进度条与时间轴都按 100% 展示
+      progress: 30,
+    };
+    expect(getTimelineBarGeometry(done, windowStart, undefined, NOW).progress).toBe(100);
+  });
+
+  it("越界进度 clamp 到 0-100", () => {
+    const windowStart = startOfLocalDay(addLocalDays(NOW, -16));
+    const high = { ...baseTask, progress: 150 };
+    const low = { ...baseTask, progress: -10 };
+    expect(getTimelineBarGeometry(high, windowStart, undefined, NOW).progress).toBe(100);
+    expect(getTimelineBarGeometry(low, windowStart, undefined, NOW).progress).toBe(0);
   });
 
   it("v2.30.4：任务起点早于窗口时裁到左边缘，宽度同步收窄", () => {
@@ -259,6 +267,7 @@ describe("任务日期与几何", () => {
       due_date: localIso(2026, 7, 8),
       status: "done",
       completed_at: localIso(2026, 7, 8),
+      progress: 100,
     };
     const geo = getTimelineBarGeometry(task, windowStart, undefined, NOW, 20, 5);
     expect(geo.mode).toBe("pastFiller");

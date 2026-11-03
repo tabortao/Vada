@@ -9,6 +9,8 @@ export interface TaskProgressLog {
   id: string;
   task_id: string;
   content: string;
+  /** v2.30.7：写下这条进展时的任务进度（0-100），活动时间线旁展示 */
+  progress: number;
   created_at: string;
   updated_at: string;
 }
@@ -16,4 +18,6 @@ export interface TaskProgressLog {
 export interface TaskProgressLogInput {
   task_id: string;
   content: string;
+  /** 记录时的任务进度（0-100；服务端 clamp 越界值） */
+  progress: number;
 }

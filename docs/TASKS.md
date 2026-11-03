@@ -22,7 +22,10 @@
   - [useTaskProgressLogs.ts](src/hooks/useTaskProgressLogs.ts)：list / create / update / delete 四个 hooks（成功后失效对应任务缓存）
   - [TaskDetailPanel.tsx](src/components/features/tasks/TaskDetailPanel.tsx)：工作区 Tab 中插入 `TaskProgressPanel`（位于评论之上）
   - 后端：迁移 [0023_task_progress.sql](src-tauri/migrations/0023_task_progress.sql)（`tasks.progress` + `task_progress_logs` 表 + 索引）；实体 / DTO / service / commands `task_progress`（4 个 IPC）；`task_update` 支持 `progress`（service 侧 `clamp(0,100)`）
-- **测试**：Rust 定向 `cargo test --lib task_progress` 13/13（另有 settings / migrations）；前端定向 32/32（`TaskProgressPanel` 10 + `GeneralSection` 11 + `Tasks` 11）；全量 1695/1696（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误、`pnpm build` 成功、`cargo check` 0 警告
+  - 迁移 [0024_task_progress_log_percent.sql](src-tauri/migrations/0024_task_progress_log_percent.sql)：进展记录新增 `progress` 快照列，活动时间线每条展示写下时的百分比；`task_progress_log_create` 一并保存快照（越界 clamp），编辑内容不改写快照
+  - [taskProgress.ts](src/lib/taskProgress.ts)：新增进度取值单一来源（`clampTaskProgress` / `resolveTaskProgress`）；**时间轴条形与工作区进度条统一** —— 已完成固定 100%，其余取 `tasks.progress`（不再按时间流逝率推导）
+  - 已完成任务的进度条滑块 / 数字输入禁用，提示「任务已完成，进度固定为 100%」
+- **测试**：Rust 定向 `cargo test --lib task_progress` 16/16（另有 settings / migrations 4/4）；前端定向 77/77（`taskProgress` 5 + `timeline` 26 + `TaskProgressPanel` 12 + `TimelineView` 23 + `Tasks` 11）；全量 1703/1704（仅既有 Calendar 日期敏感用例失败）；`tsc -b` 0 错误、`pnpm build` 成功、`cargo check` 0 警告
 - **影响范围**：前端设置页 / 任务台 / 任务详情工作区；新增 DB 迁移与 4 个 IPC；REST API / MCP / CLI 无新增端点（Task 输出新增 `progress` 字段，API.md 已同步）
 - **完成时间**：2026-11-03
 

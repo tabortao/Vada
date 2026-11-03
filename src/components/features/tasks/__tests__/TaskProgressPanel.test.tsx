@@ -4,11 +4,13 @@
  * 覆盖：
  * 1. 空状态（还没有进展记录）
  * 2. 进展列表新 → 旧展示 + 条数
- * 3. 输入进展回车 → 调 create（task_id + content）+ 成功后清空输入框
- * 4. 进度条拖动松手 → 调 task_update 保存 progress
- * 5. 输入内容后点击发送图标 → 调 create
- * 6. 悬浮「编辑」→ 原地输入框 → Enter 保存 → 调 update
- * 7. 悬浮「删除」→ 调 delete
+ * 3. 输入进展回车 → 调 create（task_id + content + 当前进度）+ 成功后清空输入框
+ * 4. 每条进展显示写下时的百分比
+ * 5. 进度条拖动松手 → 调 task_update 保存 progress
+ * 6. 输入内容后点击发送图标 → 调 create
+ * 7. 悬浮「编辑」→ 原地输入框 → Enter 保存 → 调 update
+ * 8. 悬浮「删除」→ 调 delete
+ * 9. 已完成任务进度固定 100%，滑杆与数字输入禁用
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -80,11 +82,17 @@ function makeTask(overrides: Partial<Task> = {}): Task {
   };
 }
 
-function makeLog(id: string, content: string, createdAt = "2026-10-27T21:30:00+08:00"): TaskProgressLog {
+function makeLog(
+  id: string,
+  content: string,
+  createdAt = "2026-10-27T21:30:00+08:00",
+  progress = 40,
+): TaskProgressLog {
   return {
     id,
     task_id: "t1",
     content,
+    progress,
     created_at: createdAt,
     updated_at: createdAt,
   };
@@ -129,8 +137,20 @@ describe("TaskProgressPanel - 活动时间线", () => {
     expect(mockCreate).toHaveBeenCalledWith({
       task_id: "t1",
       content: "完成了接口联调",
+      progress: 30,
     });
     expect(input).toHaveValue("");
+  });
+
+  it("每条进展展示写下时的百分比", () => {
+    state.logs = [
+      makeLog("l2", "第二天进展", "2026-10-28T20:00:00+08:00", 60),
+      makeLog("l1", "第一天进展", "2026-10-27T21:30:00+08:00", 25),
+    ];
+    render(<TaskProgressPanel task={makeTask()} />);
+
+    expect(screen.getByTestId("task-progress-log-percent-l2")).toHaveTextContent("60%");
+    expect(screen.getByTestId("task-progress-log-percent-l1")).toHaveTextContent("25%");
   });
 
   it("点击发送图标保存进展", () => {
@@ -142,6 +162,7 @@ describe("TaskProgressPanel - 活动时间线", () => {
     expect(mockCreate).toHaveBeenCalledWith({
       task_id: "t1",
       content: "今天推进了 UI",
+      progress: 30,
     });
   });
 
@@ -206,5 +227,14 @@ describe("TaskProgressPanel - 进度条", () => {
       id: "t1",
       input: { progress: 100 },
     });
+  });
+
+  it("已完成任务进度固定 100%，滑杆与数字输入禁用", () => {
+    render(<TaskProgressPanel task={makeTask({ status: "done", progress: 30 })} />);
+
+    expect(screen.getByTestId("task-progress-slider")).toHaveValue("100");
+    expect(screen.getByTestId("task-progress-slider")).toBeDisabled();
+    expect(screen.getByTestId("task-progress-value")).toBeDisabled();
+    expect(screen.getByTestId("task-progress-done-hint")).toHaveTextContent("100%");
   });
 });

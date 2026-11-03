@@ -6,8 +6,8 @@
 //! - 编辑进展内容（不改写创建时间，只刷新 updated_at）
 //! - 删除进展
 //!
-//! 说明：进度百分比（tasks.progress）由 `task_update` 独立保存，
-//! 本服务只负责「记录一天进展」的文本条目。
+//! 进度百分比（tasks.progress）由 `task_update` 独立保存；
+//! 每条进展还会快照「写下这条进展时的进度」（0-100），供活动时间线展示。
 
 use std::sync::Arc;
 
@@ -64,6 +64,8 @@ impl TaskProgressService {
             id: Set(new_uuid()),
             task_id: Set(input.task_id),
             content: Set(content.to_string()),
+            // 越界值 clamp：进度只允许 0-100（前端滑块已限制，这里兜底防止 API/IPC 脏数据）
+            progress: Set(input.progress.clamp(0, 100)),
             created_at: Set(now.clone()),
             updated_at: Set(now),
         }
@@ -110,6 +112,7 @@ fn to_dto(m: &Model) -> TaskProgressLog {
         id: m.id.clone(),
         task_id: m.task_id.clone(),
         content: m.content.clone(),
+        progress: m.progress,
         created_at: m.created_at.clone(),
         updated_at: m.updated_at.clone(),
     }

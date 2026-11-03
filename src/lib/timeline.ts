@@ -18,6 +18,7 @@
  */
 import type { Task } from "@/types/task";
 import type { Tag } from "@/types/tag";
+import { resolveTaskProgress } from "@/lib/taskProgress";
 
 /** 时间轴筛选键（对应工具栏筛选胶囊） */
 export type TimelineFilterKey = "all" | "overdue" | "doing" | "completed" | "dueToday";
@@ -226,7 +227,7 @@ export interface TimelineBarGeometry {
   left: number;
   /** 条形宽度（px）；0 表示不渲染 */
   width: number;
-  /** 时间进度 0-100（已完成 = 100） */
+  /** 完成进度 0-100（与任务详情工作区的 `task.progress` 一致） */
   progress: number;
   /** 渲染形态 */
   mode: TimelineBarMode;
@@ -236,20 +237,15 @@ export interface TimelineBarGeometry {
   clippedEnd: boolean;
 }
 
-/** 计算任务条进度：已完成固定 100%，无截止日期为 0%，其余按今天在区间中的比例 */
-function computeTimelineBarProgress(
-  task: Task,
-  statusMap?: TimelineStatusMap,
-  now: Date = new Date(),
-): number {
-  if (getTaskKind(task, statusMap) === "completed") return 100;
-  // 无截止日期（结束 = 开始）时视为 0%，避免把单日条画成"已过期 100%"
-  if (!task.due_date) return 0;
-  const startMs = getTaskStartDate(task, now).getTime();
-  const endMs = new Date(task.due_date).getTime();
-  if (!Number.isFinite(endMs) || endMs <= startMs) return 100;
-  const ratio = (now.getTime() - startMs) / (endMs - startMs);
-  return Math.max(0, Math.min(100, Math.round(ratio * 100)));
+/**
+ * 计算任务条进度：**与任务详情「工作区」进度条共用同一套规则**（`@/lib/taskProgress`）。
+ *
+ * v2.30.7 二次迭代：用户要求时间轴展示的百分比必须等于进度条数值，
+ * 因此不再用「今天在 [开始, 结束] 区间的比例」推导（那只是时间流逝率，不是完成度）。
+ * 已完成任务固定 100%；其余取手动进度（未设置按 0，越界 clamp 到 0-100）。
+ */
+function computeTimelineBarProgress(task: Task, statusMap?: TimelineStatusMap): number {
+  return resolveTaskProgress(task.progress, getTaskKind(task, statusMap) === "completed");
 }
 
 /**
@@ -259,7 +255,7 @@ function computeTimelineBarProgress(
  * - **窗口内**：绘制真实时间段；起点 / 终点超出窗口时裁到边缘（`clippedStart` / `clippedEnd`）
  * - **窗口外**：不拉伸时间轴，改在最近边缘画一个 {@link TIMELINE_FILLER_WIDTH} 的小填充段
  *   （`pastFiller` 左侧 / `futureFiller` 右侧），表示「还有一段被省略的时间」
- * - 进度按"今天在 [开始, 结束] 区间中的位置"计算，已完成固定 100%
+ * - 进度取自任务的 `progress` 字段（与任务详情进度条一致），未设置按 0 处理
  * - 开始日期晚于结束日期时按交换处理，避免负宽度
  *
  * @param windowStart 窗口第一天（本地零点）
@@ -290,7 +286,7 @@ export function getTimelineBarGeometry(
   const offsetEnd = diffLocalDays(end, windowStart) + 1;
   const hasWindow = !!windowDays && windowDays > 0;
   const windowRight = hasWindow ? windowDays * dayWidth : Number.POSITIVE_INFINITY;
-  const progress = computeTimelineBarProgress(task, statusMap, now);
+  const progress = computeTimelineBarProgress(task, statusMap);
 
   if (hasWindow) {
     // 整段都在窗口左侧：用左边缘的小填充段表示「还有更早的时间段被省略」

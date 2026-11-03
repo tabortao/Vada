@@ -98,6 +98,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0023_task_progress.sql"),
         None,
     ),
+    // v2.30.7：进展记录百分比（活动时间线条目展示「60%」）
+    (
+        "0024_task_progress_log_percent",
+        include_str!("../../migrations/0024_task_progress_log_percent.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

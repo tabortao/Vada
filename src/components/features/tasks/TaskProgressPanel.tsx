@@ -5,10 +5,12 @@
  *
  * 结构（与用户截图对齐）：
  * 1. **活动时间线**：标题 + 副标题「这条任务经历过什么」+ 条数；下方按新 → 旧列出进展记录
+ *    - 每条进展右侧显示写下时的进度（如「60%」，v2.30.7 二次迭代）
  *    - 悬停条目显示「编辑 / 删除」图标
  *    - 编辑：原地输入框，Enter 保存 / Esc 取消
  * 2. **进度**：滑杆 + 可编辑数字 + `%`（0-100）
  *    - 拖动时只更新本地；松手 / 失焦 / 数字回车时通过 `task_update` 持久化
+ *    - 进度取值统一走 `@/lib/taskProgress`，与时间轴条形百分比严格一致（已完成 = 100%）
  * 3. **记录一条进展（回车保存）**：输入框 + 右侧发送图标；回车或点击保存
  *    - 保存成功后清空输入框；若进度与服务器不一致，一并持久化进度
  *
@@ -20,6 +22,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDateTime } from "@/lib/format";
+import { cn } from "@/lib/cn";
+import { clampTaskProgress, resolveTaskProgress } from "@/lib/taskProgress";
 import { useUpdateTask } from "@/hooks/useTasks";
 import {
   useCreateTaskProgressLog,
@@ -34,12 +38,6 @@ interface Props {
   task: Task;
 }
 
-/** 进度值归一化到 0-100 的整数 */
-function clampProgress(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(100, Math.max(0, Math.round(value)));
-}
-
 export function TaskProgressPanel({ task }: Props) {
   const { data: logs = [], isLoading } = useTaskProgressLogs(task.id);
   const createLog = useCreateTaskProgressLog();
@@ -47,22 +45,27 @@ export function TaskProgressPanel({ task }: Props) {
   const deleteLog = useDeleteTaskProgressLog(task.id);
   const updateTask = useUpdateTask();
 
-  const [progress, setProgress] = useState<number>(() => clampProgress(task.progress ?? 0));
+  // 已完成任务：进度固定 100%，不允许再手动调整（与时间轴条形取值一致）
+  const isDone = task.status === "done";
+
+  const [progress, setProgress] = useState<number>(() =>
+    resolveTaskProgress(task.progress, isDone),
+  );
   const [draft, setDraft] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
 
-  // 服务器进度变化（如其他视图修改 / mutation 回写）时同步本地
+  // 服务器进度 / 状态变化（如完成、重开、其他视图修改）时同步本地
   useEffect(() => {
-    setProgress(clampProgress(task.progress ?? 0));
-  }, [task.progress]);
+    setProgress(resolveTaskProgress(task.progress, isDone));
+  }, [task.progress, isDone]);
 
   /** 持久化进度（松手 / 失焦 / 数字回车时调用） */
   const persistProgress = useCallback(
     (value: number) => {
-      const next = clampProgress(value);
+      const next = clampTaskProgress(value);
       setProgress(next);
-      if (next !== clampProgress(task.progress ?? 0)) {
+      if (next !== clampTaskProgress(task.progress ?? 0)) {
         updateTask.mutate({ id: task.id, input: { progress: next } });
       }
     },
@@ -74,12 +77,13 @@ export function TaskProgressPanel({ task }: Props) {
     const content = draft.trim();
     if (!content || createLog.isPending) return;
     createLog.mutate(
-      { task_id: task.id, content },
+      // 进展条目会快照当前进度：活动时间线里能看到「这条进展写到 60%」
+      { task_id: task.id, content, progress },
       {
         onSuccess: () => {
           setDraft("");
           // 记录进展时若进度已调整，一并保存，避免用户忘记松手
-          if (progress !== clampProgress(task.progress ?? 0)) {
+          if (progress !== clampTaskProgress(task.progress ?? 0)) {
             updateTask.mutate({ id: task.id, input: { progress } });
           }
         },
@@ -206,31 +210,40 @@ export function TaskProgressPanel({ task }: Props) {
                 ) : (
                   <>
                     <p className="whitespace-pre-wrap break-words text-xs">{log.content}</p>
-                    <div className="mt-1 flex items-center justify-between">
+                    <div className="mt-1 flex items-center justify-between gap-2">
                       <span className="text-[10px] text-muted-foreground">
                         {formatDateTime(log.created_at)}
                       </span>
-                      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-5 w-5 text-muted-foreground hover:text-foreground"
-                          onClick={() => startEdit(log)}
-                          title="编辑进展"
-                          data-testid={`task-progress-edit-${log.id}`}
+                      <div className="flex items-center gap-1">
+                        {/* 该条进展写下时的进度快照：始终可见（不随悬浮显隐） */}
+                        <span
+                          className="rounded bg-primary/10 px-1 text-[10px] font-medium leading-none text-primary"
+                          data-testid={`task-progress-log-percent-${log.id}`}
                         >
-                          <Pencil className="h-3 w-3" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-5 w-5 text-destructive hover:bg-destructive/10"
-                          onClick={() => handleDelete(log.id)}
-                          title="删除进展"
-                          data-testid={`task-progress-delete-${log.id}`}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
+                          {clampTaskProgress(log.progress)}%
+                        </span>
+                        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-5 w-5 text-muted-foreground hover:text-foreground"
+                            onClick={() => startEdit(log)}
+                            title="编辑进展"
+                            data-testid={`task-progress-edit-${log.id}`}
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-5 w-5 text-destructive hover:bg-destructive/10"
+                            onClick={() => handleDelete(log.id)}
+                            title="删除进展"
+                            data-testid={`task-progress-delete-${log.id}`}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </>
@@ -253,7 +266,8 @@ export function TaskProgressPanel({ task }: Props) {
               min={0}
               max={100}
               value={progress}
-              onChange={(e) => setProgress(clampProgress(Number(e.target.value)))}
+              disabled={isDone}
+              onChange={(e) => setProgress(clampTaskProgress(Number(e.target.value)))}
               onBlur={(e) => persistProgress(Number(e.target.value))}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -273,14 +287,23 @@ export function TaskProgressPanel({ task }: Props) {
           max={100}
           step={1}
           value={progress}
-          onChange={(e) => setProgress(clampProgress(Number(e.target.value)))}
+          disabled={isDone}
+          onChange={(e) => setProgress(clampTaskProgress(Number(e.target.value)))}
           onPointerUp={() => persistProgress(progress)}
           onKeyUp={() => persistProgress(progress)}
           onBlur={() => persistProgress(progress)}
-          className="h-1.5 w-full cursor-pointer accent-primary"
+          className={cn(
+            "h-1.5 w-full accent-primary",
+            isDone ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+          )}
           aria-label="任务进度"
           data-testid="task-progress-slider"
         />
+        {isDone && (
+          <p className="text-[10px] text-muted-foreground" data-testid="task-progress-done-hint">
+            任务已完成，进度固定为 100%
+          </p>
+        )}
       </div>
 
       {/* 记录一条进展 */}

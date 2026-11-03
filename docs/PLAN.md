@@ -1138,6 +1138,8 @@ src-tauri/src/
   5. **进展文本独立成表 `task_progress_logs`**：不复用评论表（评论是讨论、进展是工作记录，语义与排序不同），也不写进 `tasks.description`（避免覆盖用户原文）
   6. **记录进展不自动改进度**：进度由用户显式拖动 / 输入决定；提交进展时若当前进度尚未落库，一并保存，保证「进度 + 进展」一致
   7. **4 个 `task_progress_log_*` IPC 仅前端使用**，与 v2.30.0 的评论一致，不暴露到 REST API / MCP / CLI；但 `Task` DTO 新增的 `progress` 字段会随既有 API / MCP 任务输出返回，`PUT /api/v1/tasks/:id` 可直接传（文档已同步）
+  8. **进展条目快照进度**：`task_progress_logs.progress`（迁移 0024）保存写下这条进展时的 `tasks.progress`，活动时间线直接展示历史百分比；编辑内容不改写快照（快照语义 = 当时完成度，不是当前完成度）
+  9. **进度取值单一来源**（`src/lib/taskProgress.ts`）：时间轴条形与工作区进度条都调用 `resolveTaskProgress` —— 已完成任务固定 100%，其余取 `tasks.progress`。禁止再按「今天在 [开始, 结束] 区间中的比例」推导（时间流逝率 ≠ 完成度），否则两处百分比不一致
 - **备选方案（未选）**：
   - 默认视图做成独立 `task_view_settings` 表：单条 UI 偏好，收益不足以增加一张表与迁移
   - 每次 `settings` 变化都同步 `viewMode`：会把用户手动切换的视图覆盖回默认值
