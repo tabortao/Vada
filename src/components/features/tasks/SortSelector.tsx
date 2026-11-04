@@ -8,6 +8,8 @@
  * - 受控组件（value + onChange），便于父组件持久化到 URL / store
  * - 三个排序键：截止日期、优先级、创建时间
  * - 两个排序方向：升序、降序
+ * - `iconOnly`（v2.30.7）：只显示图标，当前排序通过 title / aria-label 表达（时间轴工具栏这样用，
+ *   列表视图等其它调用方保持「图标 + 文字」不变）
  */
 import { ArrowUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,6 +33,8 @@ interface Props {
   value: SortSelectorValue;
   onChange: (next: SortSelectorValue) => void;
   className?: string;
+  /** 仅显示图标（不显示当前排序文字）；默认 false 保持旧外观 */
+  iconOnly?: boolean;
 }
 
 /** key → 中文标签（v2.20.0：manual 放在首位作为默认） */
@@ -47,18 +51,25 @@ const ORDER_LABELS: Record<SortOrder, string> = {
   desc: "降序",
 };
 
-export function SortSelector({ value, onChange, className }: Props) {
+export function SortSelector({ value, onChange, className, iconOnly }: Props) {
+  const label = `${KEY_LABELS[value.key]} · ${ORDER_LABELS[value.order]}`;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          size="sm"
-          className={cn("gap-1", className)}
-          aria-label="排序"
+          size={iconOnly ? "icon" : "sm"}
+          className={cn(iconOnly ? "h-8 w-8" : "gap-1", className)}
+          aria-label={iconOnly ? `排序：${label}` : "排序"}
+          title={iconOnly ? `排序：${label}` : undefined}
+          data-testid={iconOnly ? "timeline-sort-select" : undefined}
         >
-          <ArrowUpDown className="h-3 w-3" />
-          {KEY_LABELS[value.key]} · {ORDER_LABELS[value.order]}
+          <ArrowUpDown className={cn(iconOnly ? "h-3.5 w-3.5" : "h-3 w-3")} />
+          {!iconOnly && (
+            <>
+              {KEY_LABELS[value.key]} · {ORDER_LABELS[value.order]}
+            </>
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">

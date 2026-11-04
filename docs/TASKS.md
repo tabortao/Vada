@@ -3,7 +3,21 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-160）
+> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组 / 工具栏精简；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-161）
+
+---
+
+## T-3119 / v2.30.7：时间轴工具栏精简（去掉统计文字，分组 / 排序仅图标）✅
+
+- **需求反馈**：时间轴页面 取消「筛选 10 · 共 149」，分组和排序仅显示图标，不需要显示文字，点击图标进行选择即可
+- **实现**：
+  - [TimelineToolbar.tsx](src/components/features/tasks/TimelineToolbar.tsx)：删除「筛选 N · 共 M」统计 `<span>`，并移除不再使用的 `tasksTotal` / `filteredTotal` props（`TimelineView` 同步移除传参）
+  - [TimelineGroupSelector.tsx](src/components/features/tasks/TimelineGroupSelector.tsx)：触发器改为 `size="icon"`（`Group` 图标），当前维度通过 `title="分组：不分组"` / `aria-label="时间轴分组：不分组"` 表达
+  - [SortSelector.tsx](src/components/features/tasks/SortSelector.tsx)：新增 `iconOnly?: boolean`（默认 `false`）；时间轴传 `true` → 只显示 `ArrowUpDown` 图标，`title="排序：按优先级 · 升序"`；列表视图等其它调用方外观不变
+  - 两个图标按钮点击即打开原有下拉菜单，选择逻辑与之前完全一致
+- **测试**：`TimelineView` 新增 2 个用例（不再渲染统计文字、分组 / 排序触发器无文字且带 title）→ **33/33**；`SortSelector` 6/6（`iconOnly` 默认关闭，旧用例不受影响）；全量 **1728/1729**（仅既有 Calendar 日期敏感用例失败）；`tsc -b --force` 0 错误
+- **影响范围**：仅时间轴工具栏与 `SortSelector` 可选 props；无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-03
 
 ---
 

@@ -494,14 +494,36 @@ describe("TimelineView - 分组（v2.30.7）", () => {
     await user.click(await screen.findByTestId(`timeline-group-option-${key}`));
   }
 
-  it("默认不分组：触发器显示「不分组」，且没有分组标题行", () => {
+  it("默认不分组：分组触发器以 title 表达「不分组」，且没有分组标题行", () => {
     renderView();
 
-    expect(screen.getByTestId("timeline-group-select")).toHaveTextContent("不分组");
+    const trigger = screen.getByTestId("timeline-group-select");
+    expect(trigger).toHaveAttribute("title", "分组：不分组");
+    expect(trigger).toHaveAttribute("aria-label", "时间轴分组：不分组");
     expect(screen.queryByTestId("timeline-group-_inbox")).not.toBeInTheDocument();
     expect(screen.queryByTestId("timeline-group-p1")).not.toBeInTheDocument();
     // 不分组时仍可拖拽排序
     expect(screen.getByTestId("timeline-sortable-row-overdue")).toBeInTheDocument();
+  });
+
+  it("工具栏不再显示「筛选 N · 共 M」统计文字", () => {
+    renderView();
+
+    expect(screen.queryByTestId("timeline-count")).not.toBeInTheDocument();
+    expect(screen.queryByText(/筛选 \d+ · 共 \d+/)).not.toBeInTheDocument();
+  });
+
+  it("分组 / 排序触发器只显示图标（当前值通过 title 表达）", () => {
+    renderView();
+
+    const group = screen.getByTestId("timeline-group-select");
+    const sort = screen.getByTestId("timeline-sort-select");
+    // 文本内容为空（只有 svg 图标）
+    expect(group.textContent?.trim()).toBe("");
+    expect(sort.textContent?.trim()).toBe("");
+    expect(group.querySelector("svg")).toBeTruthy();
+    expect(sort.querySelector("svg")).toBeTruthy();
+    expect(sort).toHaveAttribute("title", "排序：按优先级 · 升序");
   });
 
   it("按项目分组：收件箱置顶 + 项目名分组，任务行不丢失", async () => {

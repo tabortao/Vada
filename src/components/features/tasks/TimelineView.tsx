@@ -208,8 +208,6 @@ export function TimelineView({
   return (
     <div className="w-full min-w-0 space-y-3" data-testid="timeline-view">
       <TimelineToolbar
-        tasksTotal={tasks.length}
-        filteredTotal={filtered.length}
         counts={counts}
         filter={filter}
         keyword={keyword}

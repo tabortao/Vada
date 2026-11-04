@@ -3,6 +3,9 @@
  *
  * 搜索 + 筛选胶囊（全部 / 逾期 / 进行中 / 已完成 / 今日到期）+ 优先级 + 「回到今天」+ 分组 + 排序。
  * 由 [TimelineView.tsx](./TimelineView.tsx) 调用，自身不持有筛选 / 分组状态（受控组件）。
+ *
+ * v2.30.7（用户反馈）：移除「筛选 N · 共 M」统计文字；分组 / 排序改为**纯图标**触发器
+ * （当前值通过 title / aria-label 表达，点击图标打开菜单选择），工具栏更紧凑。
  */
 import { CalendarDays, Search } from "lucide-react";
 import { SortSelector } from "@/components/features/tasks/SortSelector";
@@ -16,8 +19,6 @@ import {
 } from "@/lib/timeline";
 
 interface Props {
-  tasksTotal: number;
-  filteredTotal: number;
   counts: Record<TimelineFilterKey, number>;
   filter: TimelineFilterKey;
   keyword: string;
@@ -79,8 +80,6 @@ function FilterChips({
 }
 
 export function TimelineToolbar({
-  tasksTotal,
-  filteredTotal,
   counts,
   filter,
   keyword,
@@ -138,11 +137,8 @@ export function TimelineToolbar({
       </button>
 
       <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-        <span data-testid="timeline-count">
-          筛选 {filteredTotal} · 共 {tasksTotal}
-        </span>
         <TimelineGroupSelector value={groupBy} onChange={onGroupChange} />
-        <SortSelector value={sort} onChange={onSortChange} />
+        <SortSelector value={sort} onChange={onSortChange} iconOnly />
       </div>
     </div>
   );

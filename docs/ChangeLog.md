@@ -97,10 +97,17 @@
 - **状态分组的中文名与顺序**来自状态字典（`statusMap` 按 `sort_order` 还原），不硬编码状态值
 - **新增组件**：[`TimelineGroupSelector.tsx`](src/components/features/tasks/TimelineGroupSelector.tsx)（5 个维度，风格与 `GroupSelector` / `SortSelector` 一致）、[`TimelineGroupHeader.tsx`](src/components/features/tasks/TimelineGroupHeader.tsx)
 
+### Changed（时间轴工具栏精简）
+
+- **移除统计文字**：时间轴工具栏不再显示「筛选 N · 共 M」（筛选胶囊上已有各维度计数，底部 `TimelinePager` 仍显示「第 x-y 条 / 共 n 条」）
+- **分组 / 排序改为纯图标触发器**：只显示图标（分组 `Group` / 排序 `ArrowUpDown`），当前值通过 `title` / `aria-label` 表达（如「分组：按项目」「排序：按优先级 · 升序」），点击图标即打开下拉菜单选择；工具栏更紧凑，视觉焦点回到任务行
+- `SortSelector` 新增 `iconOnly?: boolean`（默认 `false`）：仅时间轴传 `true`，列表视图等其它调用方保持「图标 + 文字」外观不变
+- `TimelineToolbar` 移除不再使用的 `tasksTotal` / `filteredTotal` props（`TimelineView` 同步移除传参）
+
 ### Verification（进展百分比 / 100% 自动完成 / 拖拽排序）
 
 - **Rust**：`cargo check --all-targets` **0 error / 0 warning**；定向 `cargo test --lib task_progress` **16/16**（含「进展保存进度快照」「越界 clamp」「按条返回 progress」「编辑不改写快照」）、`migrations` 4/4 通过
-- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` **31/31**（含 2 个拖拽 + 6 个分组用例）、`TaskDetailPanel` 22/22、`Tasks` 11/11；纯函数 `taskProgress` 5/5、`timeline` 26/26、`timelineGroup` **12/12**；全量 **1726/1727**（仅既有的 Calendar 日期敏感用例失败）
+- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` **33/33**（含 2 个拖拽 + 8 个分组 / 工具栏用例）、`TaskDetailPanel` 22/22、`Tasks` 11/11、`SortSelector` 6/6；纯函数 `taskProgress` 5/5、`timeline` 26/26、`timelineGroup` **12/12**；全量 **1728/1729**（仅既有的 Calendar 日期敏感用例失败）
 - **构建**：`pnpm build` + `pnpm tauri build` 重新生成 `Vada_2.30.7_x64-setup.exe`
 
 ---

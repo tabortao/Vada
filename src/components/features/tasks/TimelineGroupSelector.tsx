@@ -9,6 +9,7 @@
  *   共用同一组件会让「仅列表视图生效」等提示语义混乱。
  *
  * 视觉风格与 GroupSelector / SortSelector 保持一致；受控组件，由 [TimelineView](./TimelineView.tsx) 持有状态。
+ * v2.30.7（用户反馈）：触发器只显示图标，当前分组通过 title / aria-label 表达，点击图标打开菜单。
  */
 import { Group } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,13 +45,13 @@ export function TimelineGroupSelector({ value, onChange, className }: Props) {
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          size="sm"
-          className={cn("gap-1", className)}
-          aria-label="时间轴分组"
+          size="icon"
+          className={cn("h-8 w-8", className)}
+          aria-label={`时间轴分组：${KEY_LABELS[value]}`}
+          title={`分组：${KEY_LABELS[value]}`}
           data-testid="timeline-group-select"
         >
-          <Group className="h-3 w-3" />
-          {KEY_LABELS[value]}
+          <Group className="h-3.5 w-3.5" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
