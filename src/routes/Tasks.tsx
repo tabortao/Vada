@@ -309,6 +309,40 @@ export function Tasks() {
     </DndContext>
   );
 
+  // v2.30.7（用户反馈）：时间轴分页需要贴近窗口底部，因此时间轴不能放进 ScrollArea
+  //（ScrollArea 的 viewport 内容被包在 display:table 的 div 里，h-full / flex-1 无法生效），
+  // 改为与 ScrollArea 并列的 flex 容器，时间轴内部自行滚动，分页固定在底部。
+  const timelineActive = viewMode === "timeline" && view !== "completed" && view !== "trash";
+  const loadingNode = (
+    <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
+  );
+  const emptyNode = (
+    <Empty
+      title="没有任务"
+      desc="在上方输入框回车创建，或切换视图查看其它"
+      icon={<ListChecks className="h-8 w-8" />}
+    />
+  );
+  /** 时间轴视图节点（在 ScrollArea 之外渲染，便于内部滚动 + 分页贴底） */
+  const timelineNode = (
+    <TimelineView
+      tasks={sortedTasks}
+      tags={tags}
+      projects={projects}
+      statusMap={statusMap}
+      sort={{ key: sortKey, order: sortOrder }}
+      onSortChange={handleSortChange}
+      onOpenDetail={handleOpenDetail}
+      onComplete={(t) => completeTask.mutate({ id: t.id, complete: t.status !== "done" })}
+      onEdit={(t) => {
+        setEditingTask(t);
+        setDialogOpen(true);
+      }}
+      onDelete={(t) => handleDelete(t)}
+      onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
+    />
+  );
+
   return (
     <>
       <TopBar
@@ -327,17 +361,18 @@ export function Tasks() {
             <div className="flex items-center gap-2">
               <ViewSwitcher value={viewMode} onChange={setViewMode} />
               {viewMode === "list" && (
-                <GroupSelector value={groupBy} onChange={handleGroupChange} />
+                <GroupSelector value={groupBy} onChange={handleGroupChange} iconOnly />
               )}
               {/* 时间轴视图自带搜索 / 筛选 / 排序工具栏，隐藏顶栏重复控件 */}
               {viewMode !== "timeline" && (
                 <SortSelector
                   value={{ key: sortKey, order: sortOrder }}
                   onChange={handleSortChange}
+                  iconOnly
                 />
               )}
               {viewMode !== "timeline" && (
-                <FilterSelector value={extra} onChange={setExtra} />
+                <FilterSelector value={extra} onChange={setExtra} iconOnly />
               )}
             </div>
           )
@@ -356,7 +391,15 @@ export function Tasks() {
         </div>
       )}
 
-      <ScrollArea className="flex-1">
+      {/* 时间轴：占满剩余高度，内部滚动，分页贴近窗口底部 */}
+      {timelineActive && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-6 pb-3">
+          {isLoading ? loadingNode : tasks.length === 0 ? emptyNode : timelineNode}
+        </div>
+      )}
+
+      {!timelineActive && (
+        <ScrollArea className="flex-1">
         {/* v2.6.22 T-1074：Kanban 模式需要横向 5 列空间，去掉 max-w-6xl 限制；
             列表/项目视图保留 max-w-6xl 居中布局。KanbanView 内部用 ≥1500px 阈值
             决定是否显示"已取消"列，此修复让全屏窗口（1920×1080 - 60px 侧栏 ≈ 1860px）
@@ -407,32 +450,9 @@ export function Tasks() {
                 <StatusDistribution tasks={sortedTasks} view={view} />
               )}
               {isLoading ? (
-                <div className="py-8 text-center text-sm text-muted-foreground">加载中…</div>
+                loadingNode
               ) : tasks.length === 0 ? (
-                <Empty
-                  title="没有任务"
-                  desc="在上方输入框回车创建，或切换视图查看其它"
-                  icon={<ListChecks className="h-8 w-8" />}
-                />
-              ) : viewMode === "timeline" ? (
-                <TimelineView
-                  tasks={sortedTasks}
-                  tags={tags}
-                  projects={projects}
-                  statusMap={statusMap}
-                  sort={{ key: sortKey, order: sortOrder }}
-                  onSortChange={handleSortChange}
-                  onOpenDetail={handleOpenDetail}
-                  onComplete={(t) =>
-                    completeTask.mutate({ id: t.id, complete: t.status !== "done" })
-                  }
-                  onEdit={(t) => {
-                    setEditingTask(t);
-                    setDialogOpen(true);
-                  }}
-                  onDelete={(t) => handleDelete(t)}
-                  onMove={(id, projectId) => moveTask.mutate({ id, projectId })}
-                />
+                emptyNode
               ) : viewMode === "kanban" ? (
                 <KanbanView
                   tasks={sortedTasks}
@@ -528,6 +548,7 @@ export function Tasks() {
           )}
         </div>
       </ScrollArea>
+      )}
 
       <TaskFormDialog
         open={dialogOpen}

@@ -2,6 +2,8 @@
  * TimelinePager 时间轴分页条（v2.30.2）
  *
  * 显示「第 x-y 条 / 共 n 条」、上一页 / 下一页、页码与每页数量选择。
+ *
+ * v2.30.7：`shrink-0` 保证在时间轴的纵向 flex 布局里始终贴底、不被表格滚动区挤压。
  */
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -29,7 +31,7 @@ export function TimelinePager({
   onPageSizeChange,
 }: Props) {
   return (
-    <div className="flex items-center justify-end gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
+    <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
       <span data-testid="timeline-range">
         第 {from}-{to} 条 / 共 {total} 条
       </span>

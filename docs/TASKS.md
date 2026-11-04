@@ -3,7 +3,25 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-03（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组 / 工具栏精简；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-161）
+> 上次更新：2026-11-04（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组 / 工具栏精简（含优先级图标筛选、分页贴底）+ 列表视图图标化控件；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-162）
+
+---
+
+## T-3120 / v2.30.7：时间轴二次精简（优先级图标筛选 / 分页贴底）+ 列表视图图标化控件 ✅
+
+- **需求反馈**：
+  1. 时间轴工具栏进一步精简：优先级筛选移到分组图标左侧，也只保留一个图标，点击图标按优先级筛选
+  2. 时间轴分组方式下方取消「仅时间轴视图生效，默认不分组」
+  3. 时间轴下方「第 1-10 条 / 共 10 条」往下挪，靠近软件最下方，把中间空间给足
+  4. 任务-列表，右侧的分组、排序、筛选仅展示图标，点击图标下拉可进行筛选
+- **实现**：
+  - [TimelinePrioritySelector.tsx](src/components/features/tasks/TimelinePrioritySelector.tsx)（新建）：`Flag` 图标触发器（`h-8 w-8`），title / aria-label 写「优先级筛选：全部优先级 / P0 紧急」，菜单项带优先级色点；[TimelineToolbar.tsx](src/components/features/tasks/TimelineToolbar.tsx) 删除原 `<select>`，把图标放在 `ml-auto` 容器内、分组图标左侧
+  - [TimelineGroupSelector.tsx](src/components/features/tasks/TimelineGroupSelector.tsx)：删除菜单底部的提示文字与 `DropdownMenuSeparator`
+  - **分页贴底**：[TimelineView.tsx](src/components/features/tasks/TimelineView.tsx) 根节点改 `flex h-full min-h-0 flex-col gap-3`，表格容器 `flex-1 min-h-0 flex-col`，滚动区去掉 `max-h-[62vh]` 改 `flex-1 min-h-0`；[TimelinePager.tsx](src/components/features/tasks/TimelinePager.tsx) 加 `shrink-0`；[Tasks.tsx](src/routes/Tasks.tsx) 中时间轴不再放进 `ScrollArea`（viewport 内容为 `display:table`，`h-full` 不生效），改与 `ScrollArea` 并列的 `flex-1 min-h-0` 容器（`px-6 pt-6 pb-3`），并把 loading / empty 节点提为变量供两个分支复用
+  - **列表视图图标化**：[GroupSelector.tsx](src/components/features/tasks/GroupSelector.tsx) / [FilterSelector.tsx](src/components/features/tasks/FilterSelector.tsx) 新增 `iconOnly`（同 `SortSelector`），[Tasks.tsx](src/routes/Tasks.tsx) 的顶栏分组 / 排序 / 筛选统一传 `iconOnly`（看板 / 项目视图同样生效，保持跨视图一致）
+- **测试**：`TimelineView` 优先级用例改为点击菜单项 + 新增「分组菜单无提示」用例 → **34/34**；`Tasks` 11/11、`FilterSelector` 10/10、`SortSelector` 6/6；全量 **1729/1730**（仅既有 Calendar 日期敏感用例失败）；`tsc -b --force` 0 错误
+- **影响范围**：前端时间轴与任务台顶栏；无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-04
 
 ---
 

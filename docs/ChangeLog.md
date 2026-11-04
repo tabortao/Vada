@@ -104,10 +104,17 @@
 - `SortSelector` 新增 `iconOnly?: boolean`（默认 `false`）：仅时间轴传 `true`，列表视图等其它调用方保持「图标 + 文字」外观不变
 - `TimelineToolbar` 移除不再使用的 `tasksTotal` / `filteredTotal` props（`TimelineView` 同步移除传参）
 
+### Changed（时间轴工具栏精简 · 二次反馈）
+
+- **优先级筛选改为图标下拉并左移**：时间轴工具栏的 `<select>` 换成纯图标按钮（`Flag`），位置移到分组图标**左侧**；当前值通过 `title="优先级筛选：全部优先级"` / `aria-label` 表达，菜单项带优先级色点（新增 [`TimelinePrioritySelector.tsx`](src/components/features/tasks/TimelinePrioritySelector.tsx)）
+- **分组菜单去掉底部提示**：移除「仅时间轴视图生效，默认不分组」（连同多余的 `DropdownMenuSeparator`），菜单更简洁
+- **分页贴底**：时间轴视图改为占满父级高度（`flex` 纵向布局），表格区域 `flex-1` 自行滚动、分页条 `shrink-0` 固定在容器底部；`Tasks.tsx` 中时间轴不再放进 `ScrollArea`（其 viewport 内容为 `display:table`，`h-full` 不生效），而是与 `ScrollArea` 并列的 `flex-1` 容器，上下留白从 `p-6` 收为 `px-6 pt-6 pb-3`
+- **列表视图右上角控件只保留图标**：`GroupSelector` / `FilterSelector` 新增 `iconOnly`（`SortSelector` 复用上一轮新增的 `iconOnly`），任务台顶栏的分组、排序、筛选全部只显示图标，当前值通过 `title` 写入（如「分组：无分组」「筛选 · 进行中」），点击图标打开原菜单
+
 ### Verification（进展百分比 / 100% 自动完成 / 拖拽排序）
 
 - **Rust**：`cargo check --all-targets` **0 error / 0 warning**；定向 `cargo test --lib task_progress` **16/16**（含「进展保存进度快照」「越界 clamp」「按条返回 progress」「编辑不改写快照」）、`migrations` 4/4 通过
-- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**（含「进度 100% 自动完成」「未到 100% 不自动完成」「已完成不重复触发」）、`TimelineView` **33/33**（含 2 个拖拽 + 8 个分组 / 工具栏用例）、`TaskDetailPanel` 22/22、`Tasks` 11/11、`SortSelector` 6/6；纯函数 `taskProgress` 5/5、`timeline` 26/26、`timelineGroup` **12/12**；全量 **1728/1729**（仅既有的 Calendar 日期敏感用例失败）
+- **前端**：`tsc -b --force` 0 错误；`TaskProgressPanel` **15/15**、`TimelineView` **34/34**（含 2 个拖拽 + 9 个分组 / 工具栏用例）、`TaskDetailPanel` 22/22、`Tasks` 11/11、`FilterSelector` 10/10、`SortSelector` 6/6；纯函数 `taskProgress` 5/5、`timeline` 26/26、`timelineGroup` **12/12**；全量 **1729/1730**（仅既有的 Calendar 日期敏感用例失败）
 - **构建**：`pnpm build` + `pnpm tauri build` 重新生成 `Vada_2.30.7_x64-setup.exe`
 
 ---

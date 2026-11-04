@@ -10,6 +10,7 @@
  *
  * 视觉风格与 GroupSelector / SortSelector 保持一致；受控组件，由 [TimelineView](./TimelineView.tsx) 持有状态。
  * v2.30.7（用户反馈）：触发器只显示图标，当前分组通过 title / aria-label 表达，点击图标打开菜单。
+ * 二次反馈：菜单底部不再显示「仅时间轴视图生效，默认不分组」提示，菜单更简洁。
  */
 import { Group } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,6 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/cn";
@@ -66,10 +66,6 @@ export function TimelineGroupSelector({ value, onChange, className }: Props) {
             {KEY_LABELS[k]}
           </DropdownMenuCheckboxItem>
         ))}
-        <DropdownMenuSeparator />
-        <div className="px-2 py-1 text-[10px] text-muted-foreground">
-          仅时间轴视图生效，默认不分组
-        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );

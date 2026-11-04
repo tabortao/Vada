@@ -6,10 +6,12 @@
  *
  * v2.30.7（用户反馈）：移除「筛选 N · 共 M」统计文字；分组 / 排序改为**纯图标**触发器
  * （当前值通过 title / aria-label 表达，点击图标打开菜单选择），工具栏更紧凑。
+ * 二次反馈：优先级筛选从 `<select>` 改为**图标下拉**，并移到分组图标左侧（仅图标）。
  */
 import { CalendarDays, Search } from "lucide-react";
 import { SortSelector } from "@/components/features/tasks/SortSelector";
 import { TimelineGroupSelector } from "@/components/features/tasks/TimelineGroupSelector";
+import { TimelinePrioritySelector } from "@/components/features/tasks/TimelinePrioritySelector";
 import type { SortKey, SortOrder } from "@/lib/sort";
 import type { TimelineGroupKey } from "@/lib/timelineGroup";
 import { cn } from "@/lib/cn";
@@ -109,22 +111,6 @@ export function TimelineToolbar({
 
       <FilterChips value={filter} counts={counts} onChange={onFilterChange} />
 
-      <select
-        value={priority === "all" ? "all" : String(priority)}
-        onChange={(e) =>
-          onPriorityChange(e.target.value === "all" ? "all" : Number(e.target.value))
-        }
-        aria-label="优先级筛选"
-        data-testid="timeline-priority"
-        className="h-8 rounded-md border border-border bg-background px-2 text-xs text-muted-foreground"
-      >
-        <option value="all">全部优先级</option>
-        <option value="0">P0 紧急</option>
-        <option value="1">P1 高</option>
-        <option value="2">P2 中</option>
-        <option value="3">P3 低</option>
-      </select>
-
       <button
         type="button"
         onClick={() => onJumpToday?.()}
@@ -137,6 +123,7 @@ export function TimelineToolbar({
       </button>
 
       <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+        <TimelinePrioritySelector value={priority} onChange={onPriorityChange} />
         <TimelineGroupSelector value={groupBy} onChange={onGroupChange} />
         <SortSelector value={sort} onChange={onSortChange} iconOnly />
       </div>

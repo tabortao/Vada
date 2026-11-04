@@ -6,6 +6,8 @@
  * - 右侧按天刻度网格，条形 = 创建（或开始）→ 截止；颜色编码优先级，内部填充 = 任务进度（与工作区进度条一致）
  * - 工具栏：搜索、全部 / 逾期 / 进行中 / 已完成 / 今日到期筛选胶囊、优先级、「今天」定位、分组、排序
  * - 底部：分页；网格可纵向滚动，横向可滚动查看今天之后扩展的未来任务
+ * - 分页贴底（v2.30.7 用户反馈）：视图占满父级高度（flex 纵向布局），中间表格区域 flex-1 自行滚动，
+ *   分页固定在容器底部，靠近窗口底边
  * - 每行支持右键菜单（与列表视图一致，v2.30.7）
  * - 每行支持拖拽排序（v2.30.7）：DndContext + SortableContext 包住当前页的行，
  *   拖拽结果由 `useTaskDnd` 写入 `sort_order`；非 manual 排序时拖拽会自动切到 manual
@@ -206,7 +208,7 @@ export function TimelineView({
   }, [plan.leftDays, days.length, dateAreaWidth, filter, jumpTick]);
 
   return (
-    <div className="w-full min-w-0 space-y-3" data-testid="timeline-view">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-3" data-testid="timeline-view">
       <TimelineToolbar
         counts={counts}
         filter={filter}
@@ -234,10 +236,10 @@ export function TimelineView({
         onJumpToday={() => setJumpTick((t) => t + 1)}
       />
 
-      <div className="w-full min-w-0 overflow-hidden rounded-md border border-border bg-background">
+      <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-background">
         {filtered.length === 0 ? (
           <div
-            className="flex flex-col items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
+            className="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
             data-testid="timeline-empty"
           >
             <ChartGantt className="h-8 w-8" />
@@ -249,7 +251,7 @@ export function TimelineView({
               ref={scrollRef}
               /* v2.30.7：w-0 + min-w-full 让容器宽度只由父级决定、不被画布内容撑开
                  （画布含 30 天滚动余量必然比视口宽，否则会反向撑宽外层表格导致卡死） */
-              className="scrollbar-timeline relative w-0 min-w-full max-h-[62vh] overflow-auto"
+              className="scrollbar-timeline relative w-0 min-w-full flex-1 min-h-0 overflow-auto"
               data-testid="timeline-scroll"
             >
               <div style={{ width: TIMELINE_LEFT_WIDTH + padLeft + days.length * dayWidth }}>

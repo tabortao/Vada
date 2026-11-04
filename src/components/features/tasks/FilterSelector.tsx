@@ -8,6 +8,9 @@
  * - 逾期/收藏 是开关
  *
  * 每组是「互斥单选」：状态/优先级 单选可取消；逾期/收藏 是开关。
+ *
+ * v2.30.7（用户反馈）：新增 `iconOnly`，任务台右上角只显示图标（当前筛选通过 title / aria-label 表达），
+ * 点击图标打开菜单；默认 false 保持旧外观。
  */
 import { Filter, AlertCircle, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,6 +31,8 @@ interface Props {
   value: TaskExtraFilter;
   onChange: (next: TaskExtraFilter) => void;
   className?: string;
+  /** 仅显示图标（不显示当前筛选文字）；默认 false 保持旧外观 */
+  iconOnly?: boolean;
 }
 
 /** 优先级档位：0=P0 紧急 → 3=P3 低 */
@@ -55,23 +60,26 @@ function buildTriggerLabel(
   return parts.length > 0 ? `筛选 · ${parts.join(" / ")}` : "筛选";
 }
 
-export function FilterSelector({ value, onChange, className }: Props) {
+export function FilterSelector({ value, onChange, className, iconOnly }: Props) {
   const statusOptions = useTaskStatusOptions();
   // 用 value → label 查表；找不到就显示原 value
   const labelFor = (val: string) =>
     statusOptions.find((s) => s.value === val)?.label ?? val;
+  const triggerLabel = buildTriggerLabel(value, labelFor);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          size="sm"
-          className={cn("gap-1", className)}
-          aria-label="筛选"
+          size={iconOnly ? "icon" : "sm"}
+          className={cn(iconOnly ? "h-8 w-8" : "gap-1", className)}
+          aria-label={iconOnly ? triggerLabel : "筛选"}
+          title={iconOnly ? triggerLabel : undefined}
+          data-testid={iconOnly ? "list-filter-select" : undefined}
         >
-          <Filter className="h-3 w-3" />
-          {buildTriggerLabel(value, labelFor)}
+          <Filter className={cn(iconOnly ? "h-3.5 w-3.5" : "h-3 w-3")} />
+          {!iconOnly && triggerLabel}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">

@@ -210,14 +210,17 @@ describe("TimelineView - 筛选", () => {
     expect(screen.getByTestId("timeline-bar-done")).toHaveTextContent("100%");
   });
 
-  it("优先级筛选仅保留对应优先级任务", () => {
+  it("优先级筛选（图标下拉）仅保留对应优先级任务", async () => {
     const tasks = [
       makeTask({ id: "p0", title: "P0 任务", priority: 0 }),
       makeTask({ id: "p2", title: "P2 任务", priority: 2 }),
     ];
     renderView(tasks);
 
-    fireEvent.change(screen.getByTestId("timeline-priority"), { target: { value: "0" } });
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("timeline-priority"));
+    await user.click(await screen.findByTestId("timeline-priority-option-0"));
+
     expect(screen.getByTestId("timeline-row-p0")).toBeInTheDocument();
     expect(screen.queryByTestId("timeline-row-p2")).not.toBeInTheDocument();
   });
@@ -513,17 +516,31 @@ describe("TimelineView - 分组（v2.30.7）", () => {
     expect(screen.queryByText(/筛选 \d+ · 共 \d+/)).not.toBeInTheDocument();
   });
 
-  it("分组 / 排序触发器只显示图标（当前值通过 title 表达）", () => {
+  it("分组 / 排序 / 优先级触发器只显示图标（当前值通过 title 表达）", () => {
     renderView();
 
+    const priority = screen.getByTestId("timeline-priority");
     const group = screen.getByTestId("timeline-group-select");
     const sort = screen.getByTestId("timeline-sort-select");
     // 文本内容为空（只有 svg 图标）
+    expect(priority.textContent?.trim()).toBe("");
     expect(group.textContent?.trim()).toBe("");
     expect(sort.textContent?.trim()).toBe("");
+    expect(priority.querySelector("svg")).toBeTruthy();
+    expect(priority).toHaveAttribute("title", "优先级筛选：全部优先级");
     expect(group.querySelector("svg")).toBeTruthy();
     expect(sort.querySelector("svg")).toBeTruthy();
     expect(sort).toHaveAttribute("title", "排序：按优先级 · 升序");
+  });
+
+  it("分组菜单底部不再显示「仅时间轴视图生效，默认不分组」提示", async () => {
+    renderView();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("timeline-group-select"));
+    const menuText = (await screen.findByTestId("timeline-group-option-none")).parentElement
+      ?.textContent ?? "";
+    expect(menuText).not.toContain("仅时间轴视图生效");
   });
 
   it("按项目分组：收件箱置顶 + 项目名分组，任务行不丢失", async () => {
