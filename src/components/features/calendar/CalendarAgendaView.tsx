@@ -14,8 +14,12 @@
  * - 任务右键 → TaskContextMenu（编辑 / 复制 / 置顶 / 移动 / 删除 / 提醒 / 优先级 / 标签 / 开始专注）
  *   v2.14.0（T-3050）新增 4 个子菜单，全部可选
  * - v2.6.13：按日期**倒序**（最新任务在前）+ 同日内任务按时间**倒序**（最晚在前）
+ *
+ * v2.30.9：`groupAgendaByDay` 的「今天」基准改由 `useToday()` 注入，
+ * 跨天 / 休眠唤醒后「今天 / 明天 / 昨天」标签自动校准。
  */
 import { useMemo } from "react";
+import { useToday } from "@/hooks/useToday";
 import { groupAgendaByDay, taskTimeKey } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
@@ -58,7 +62,9 @@ export function CalendarAgendaView({
   onSetTags,
   onStartFocus,
 }: Props) {
-  const days = useMemo(() => groupAgendaByDay(tasks), [tasks]);
+  // v2.30.9：跨天 / 休眠唤醒后自动刷新「今天」基准
+  const today = useToday();
+  const days = useMemo(() => groupAgendaByDay(tasks, today), [tasks, today]);
 
   const projectColorMap = useMemo(() => {
     const m = new Map<string, string>();

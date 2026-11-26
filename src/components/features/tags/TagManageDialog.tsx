@@ -29,6 +29,7 @@ import { EmojiPicker } from "./EmojiPicker";
 import { ColorPalettePicker } from "./ColorPalettePicker";
 import { useCreateTag, useUpdateTag, useTagTree } from "@/hooks/useTags";
 import { tagNameError } from "@/lib/tags";
+import { errorMessage } from "@/lib/errors";
 import type { Tag } from "@/types/tag";
 
 interface Props {
@@ -114,7 +115,7 @@ export function TagManageDialog({
       }
       onOpenChange(false);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     }
   };
 

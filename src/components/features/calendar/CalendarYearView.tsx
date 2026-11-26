@@ -23,8 +23,17 @@
  *   改用 `grid-rows-6 auto-rows-fr` 让 6 行均分父级高度，每格不再越界
  * - **今天的明确颜色框**：用 `ring-2 ring-primary ring-offset-1` 替代 `ring-1`，
  *   配合 `bg-primary` 背景形成清晰的"今日"标记
+ *
+ * v2.30.9 增强：
+ * - **「今天」跨天刷新**：从 `useToday()` 取基准并透传给 `buildYearMonths`，
+ *   不再在组件挂载时固化 `new Date()` 快照（休眠唤醒 / 跨天 / 时区变化后自动校准）
+ * - **今天不再套热度色**：此前 today 格同时带 `cal-year-heat-*`（同层 utilities 后定义，
+ *   会覆盖 `bg-primary`），有任务时反而看不出今天；现在 today 优先，热度只作用于非今天
+ * - **柔和主色标记**：整格保留实心主色填充 + 内嵌 ring + 阴影，日期数字反色，
+ *   与浅淡暖色主题协调且一眼可辨
  */
 import { useMemo } from "react";
+import { useToday } from "@/hooks/useToday";
 import { buildYearMonths, WEEKDAY_LABELS } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import { cn } from "@/lib/cn";
@@ -54,7 +63,9 @@ function heatClass(taskCount: number): string | null {
 }
 
 export function CalendarYearView({ year, tasks, onDayClick }: Props) {
-  const months = useMemo(() => buildYearMonths(year, tasks), [year, tasks]);
+  // v2.30.9：跨天 / 休眠唤醒后自动刷新「今天」基准（旧实现挂载时取一次快照）
+  const today = useToday();
+  const months = useMemo(() => buildYearMonths(year, tasks, today), [year, tasks, today]);
 
   return (
     <div
@@ -107,7 +118,10 @@ function YearDayCell({
   if (!cell.inMonth) {
     return <div className="min-w-0 min-h-0" />;
   }
-  const heat = heatClass(cell.tasks.length);
+  // v2.30.9：今天优先 —— 不再叠加热度色。
+  // 原因：`cal-year-heat-*` 与 `bg-primary` 同属 utilities 层，热度类在 globals.css 中后定义，
+  // 会覆盖 today 的 `bg-primary`，导致"今天有任务时反而看不出今天"。今天格不套热度即可避免。
+  const heat = cell.isToday ? null : heatClass(cell.tasks.length);
   return (
     <button
       type="button"
@@ -123,12 +137,12 @@ function YearDayCell({
         cell.isWeekend && !cell.isToday && "text-blue-600 dark:text-blue-400",
         // 任务 + 周末：保留蓝色文字
         cell.isWeekend && heat && "text-blue-700 dark:text-blue-200",
-        // v2.6.14 增强：今天的明确颜色框
-        // - bg-primary 实心填充 + text-primary-foreground 反色文字
-        // - ring-2 ring-primary ring-offset-1 双重 ring 让边框在 9px 小格子里也清晰
-        // - shadow-sm 给小格子加一点立体感，进一步突出
+        // v2.30.9：今天的明确标记
+        // - 实心主色填充 + 反色文字，在 9px 小格子里也是最强对比
+        // - ring 改为 ring-inset：旧 ring-offset 会被父级 overflow-hidden 裁掉
+        // - shadow-sm 给小格子一点立体感
         cell.isToday &&
-          "bg-primary text-primary-foreground font-semibold hover:bg-primary/90 ring-2 ring-primary ring-offset-1 ring-offset-background shadow-sm"
+          "bg-primary font-semibold text-primary-foreground shadow-sm ring-1 ring-inset ring-primary/70 hover:bg-primary/90"
       )}
     >
       {cell.date.getDate()}

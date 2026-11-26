@@ -33,6 +33,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { errorMessage } from "@/lib/errors";
 import {
   Sparkles,
   Plus,
@@ -84,7 +85,7 @@ export function AISection({ providers, activeAi, onChange }: Props) {
       );
       setTestResult(`✅ 连接成功 · ${resp.provider} · ${resp.model} · ${resp.reply.slice(0, 60)}`);
     } catch (err) {
-      setTestResult(`❌ ${err instanceof Error ? err.message : String(err)}`);
+      setTestResult(`❌ ${errorMessage(err)}`);
     } finally {
       setTesting(false);
     }

@@ -19,6 +19,7 @@ import {
 import { renderDocMarkdown } from "@/lib/docMarkdown";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 import type { ProjectDoc } from "@/types/projectDoc";
 
 interface Props {
@@ -78,7 +79,7 @@ export function DocVersionsDialog({
       onRestored(doc);
       onOpenChange(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     }
   };
 

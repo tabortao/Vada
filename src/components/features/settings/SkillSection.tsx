@@ -26,6 +26,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogD
 import { Plus, Trash2, FolderOpen, Edit3, Sparkles, Zap } from "lucide-react";
 import { call } from "@/lib/tauri";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 
 interface SkillMeta {
   id: string;
@@ -326,7 +327,7 @@ function SkillEditorDialog({
       qc.invalidateQueries({ queryKey: ["ai-skill-meta"] });
       onOpenChange(false);
     },
-    onError: (e) => setError(String(e)),
+    onError: (e) => setError(errorMessage(e)),
   });
 
   return (

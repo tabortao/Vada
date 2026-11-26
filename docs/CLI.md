@@ -531,19 +531,83 @@ chcp 65001    # 切到 UTF-8 代码页
 
 推荐使用 [Windows Terminal](https://aka.ms/terminal)（自动 UTF-8）替代老版 `cmd.exe`。
 
+### 6.4 错误输出（stderr，v2.30.8）
+
+错误统一写 **stderr**，成功输出仍写 stdout，两者不混流：
+
+**默认（人类可读）**：
+
+```powershell
+PS> vada task get 00000000-0000-0000-0000-000000000000
+[vada] DB 路径: C:\Users\<You>\AppData\Roaming\Vada\vada.db
+[vada] DB 连接成功
+❌ 资源不存在: 任务不存在: 00000000-0000-0000-0000-000000000000
+PS> $LASTEXITCODE
+4
+```
+
+**`--json` 模式（结构化，供脚本 / Agent 解析）**：
+
+```powershell
+PS> vada --json task get 00000000-0000-0000-0000-000000000000
+{"error":{"code":"not_found","message":"资源不存在: 任务不存在: 00000000-0000-0000-0000-000000000000"},"ok":false}
+PS> $LASTEXITCODE
+4
+```
+
+**`--json` 下 stderr 保证只有一条合法 JSON**（v2.30.8 · P3）：必填参数缺失、参数值非法等**不再**额外输出
+`{"level":"warn",...}` 之类的辅助行；脚本可直接 `JSON.parse(stderr)`。
+
+```powershell
+# 缺 --title：单条错误（不再有 warn 行）
+PS> vada --json task create
+{"error":{"code":"invalid_argument","message":"参数错误: --title 必填"},"ok":false}
+PS> $LASTEXITCODE
+3
+```
+
+### 6.5 参数校验（v2.30.8 · P2/P4）
+
+| 参数 | 规则 | 违规时 |
+| --- | --- | --- |
+| `--priority <0..=3>` | 仅接受 `0` / `1` / `2` / `3` | clap 值校验失败 → `invalid_argument` / 退出码 `3` |
+| 所有资源 ID 位置参数（`<id>`） | 必须是合法 UUID（如 `0e4b0fd3-e2af-4ea5-8fa8-e8eafd55ab77`） | 同上 |
+| `--project` / `--task` / `--tag` / `--parent` | 必须是合法 UUID | 同上 |
+| `project reorder --items` | 每段 `id` 必须是合法 UUID；`order` 必须是整数 | `invalid_argument` / 退出码 `3` |
+
+> 注意：**格式非法**的 ID 返回 `invalid_argument`（退出码 3）；**格式合法但数据库不存在**的 ID 才返回 `not_found`（退出码 4）。
+> 其它 clap 用法错误（未知子命令 / 缺少子命令等）仍保持退出码 `2`，与旧版一致。
+
+错误码（`error.code`）：
+
+| code | 含义 |
+| --- | --- |
+| `not_found` | 资源 / 数据库路径不存在 |
+| `invalid_argument` | 参数值非法 |
+| `parse_error` | JSON / ISO-8601 等解析失败 |
+| `storage` | SQLite 读写失败 |
+| `internal` | 其它服务错误 |
+| `conflict` | 乐观锁版本冲突（v2.30.8） |
+| `interrupted` | 用户中断（Ctrl+C） |
+
+> 说明：`--json` 模式下不再打印 `[vada] DB 路径 / DB 连接成功`，保证 stderr 只包含可解析的错误 JSON。
+
 ---
 
 ## 7. 退出码
 
+> v2.30.8 起按实际实现校正（旧文档的 2/3/4 映射与代码不一致）。
+
 | 退出码 | 含义 | 例子 |
 | --- | --- | --- |
 | `0` | 成功 | 正常完成 |
-| `1` | 通用错误 | 内部未捕获异常 |
-| `2` | 参数错误 | 必填字段缺失；enum 值非法 |
-| `3` | 资源不存在 | 任务 ID 查不到 |
-| `4` | 数据库错误 | DB 文件不存在；权限不足；损坏 |
-| `5` | 业务错误 | 状态非法流转；外键约束冲突 |
-| `6` | 并发冲突 | 5 秒内未能获取写锁 |
+| `1` | 通用错误 | 非 `CliError` 的内部错误兜底（`code = internal`） |
+| `2` | 用法错误 / DB 路径不可用 | clap 用法错误（未知子命令、缺少子命令等）；无法创建 / 打开 DB 文件（`code = not_found`） |
+| `3` | 参数值非法 | 命令内校验失败 + clap 值校验失败（必填缺失、enum 非法、`--priority` 越界、非法 UUID）（`code = invalid_argument`） |
+| `4` | 资源不存在 | 任务 / 项目 ID 查不到（`code = not_found`） |
+| `5` | 数据库 / 服务错误 | 连接失败、写失败、业务错误、被用户中断（`code = storage` / `internal` / `interrupted`） |
+| `6` | 解析错误 | JSON / ISO-8601 解析失败（`code = parse_error`） |
+| `7` | 版本冲突 | 乐观锁 `base_version` 与服务端不一致（`code = conflict`，v2.30.8 新增） |
 
 **脚本里使用**：
 
@@ -552,10 +616,11 @@ if vada task create --title "test" 2>/dev/null; then
   echo "创建成功"
 else
   case $? in
-    2) echo "参数错误，检查 --title 等必填项";;
-    3) echo "任务 ID 不存在";;
-    4) echo "数据库问题：检查 --db-path 或 VADA_DB_PATH";;
-    6) echo "Vada.exe 持锁 5s+，稍后重试";;
+    2) echo "用法 / 数据库路径问题";;
+    3) echo "参数值非法，检查 --title 等必填项";;
+    4) echo "任务 ID 不存在";;
+    6) echo "JSON / 日期解析失败";;
+    7) echo "版本冲突，请刷新后重试";;
     *) echo "其他错误";;
   esac
 fi
@@ -802,7 +867,7 @@ pay-005  | p-002   | 阶段款    | ¥30,000  | 2026-07-15
 **A**：不会。SQLite WAL 模式下：
 - **读操作**两端完全并发，互不阻塞
 - **写操作**互斥，先抢到锁的执行，另一端最多等 5 秒（`busy_timeout`）
-- 5 秒内拿不到锁 → CLI 返回退出码 `6`（并发冲突），不会损坏数据
+- 5 秒内拿不到锁 → CLI 返回退出码 `5`（数据库/服务错误，`code = storage`），不会损坏数据
 
 实测：同时 `vada project list` + Vada.exe 编辑项目，列表会立即反映 Vada.exe 的修改。
 

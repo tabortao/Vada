@@ -46,6 +46,7 @@ pub async fn handle_post(
             return make_error_response(
                 Value::Null,
                 INVALID_REQUEST,
+                "invalid_request",
                 "jsonrpc 必须为 2.0".to_string(),
             )
         }
@@ -53,6 +54,7 @@ pub async fn handle_post(
             return make_error_response(
                 Value::Null,
                 PARSE_ERROR,
+                "parse_error",
                 format!("JSON 解析失败: {e}"),
             )
         }
@@ -66,6 +68,7 @@ pub async fn handle_post(
             return make_error_response(
                 req.id.clone().unwrap_or(Value::Null),
                 e.code(),
+                e.string_code(),
                 e.to_string(),
             );
         }
@@ -256,11 +259,12 @@ async fn tools_call(state: &ApiState, params: Value) -> Result<Value, McpError> 
         state.data_dir.clone(),
         state.app.clone(),
     );
-    let result = tool
-        .handler
-        .execute(&ctx, arguments)
-        .await
-        .map_err(|e| McpError::Internal(format!("工具 {name} 执行失败: {e}")))?;
+    // v2.30.8：工具执行失败改为 MCP 标准 `isError: true` 结果，
+    // 文本内容为结构化 `{ code, message }`，agent 可直接按 code 分支（无需匹配中文文案）。
+    let result = match tool.handler.execute(&ctx, arguments).await {
+        Ok(v) => v,
+        Err(e) => return Ok(tool_error_result(e.code(), &e.to_string())),
+    };
 
     // 4. 返回 MCP 标准 content
     let text = serde_json::to_string_pretty(&result)
@@ -272,6 +276,21 @@ async fn tools_call(state: &ApiState, params: Value) -> Result<Value, McpError> 
         }],
         "isError": false,
     }))
+}
+
+/// 构造 MCP 工具错误结果（`isError: true` + 结构化文本）
+///
+/// 抽成纯函数便于单测：不依赖 ApiState / 真实 DB。
+fn tool_error_result(code: &str, message: &str) -> Value {
+    let payload = json!({ "code": code, "message": message });
+    let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+    json!({
+        "content": [{
+            "type": "text",
+            "text": text,
+        }],
+        "isError": true,
+    })
 }
 
 /// 解析 `tools/call` 参数为 `(name, arguments)`。
@@ -296,7 +315,10 @@ fn parse_tools_call_params(
 // ====================================================================
 
 /// 构造错误响应（axum Response）
-fn make_error_response(id: Value, code: i32, message: String) -> Response {
+///
+/// v2.30.8：`string_code` 写入 `error.data.code`，让 agent 与客户端无需解析
+/// 中文文案即可识别错误类型（与 IPC / HTTP / CLI 共用同一套稳定枚举）。
+fn make_error_response(id: Value, code: i32, string_code: &str, message: String) -> Response {
     let body = JsonRpcResponse {
         jsonrpc: "2.0",
         id,
@@ -304,7 +326,7 @@ fn make_error_response(id: Value, code: i32, message: String) -> Response {
         error: Some(JsonRpcError {
             code,
             message,
-            data: None,
+            data: Some(json!({ "code": string_code })),
         }),
     };
     Json(body).into_response()
@@ -429,5 +451,15 @@ mod tests {
         let (name, args) = parse_tools_call_params(&p).expect("ok");
         assert_eq!(name, "ping");
         assert_eq!(args, json!({}));
+    }
+
+    #[test]
+    fn tool_error_result_is_structured_and_marked_error() {
+        let v = tool_error_result("not_found", "任务不存在: t-1");
+        assert_eq!(v["isError"], true);
+        let text = v["content"][0]["text"].as_str().expect("text");
+        let payload: Value = serde_json::from_str(text).expect("文本应为 JSON");
+        assert_eq!(payload["code"], "not_found");
+        assert_eq!(payload["message"], "任务不存在: t-1");
     }
 }

@@ -51,6 +51,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 import type { ApiConfig, ApiToken } from "@/types/settings";
 import {
   useCreateApiToken,
@@ -121,7 +122,7 @@ export function ApiSection({ api, onChange }: Props) {
           : "已停止",
       );
     } catch (err) {
-      setRestartError(err instanceof Error ? err.message : String(err));
+      setRestartError(errorMessage(err));
     }
   }
 
@@ -342,9 +343,7 @@ export function ApiSection({ api, onChange }: Props) {
                 data-testid="api-create-error"
               >
                 ❌{" "}
-                {createMutation.error instanceof Error
-                  ? createMutation.error.message
-                  : String(createMutation.error)}
+                {errorMessage(createMutation.error)}
               </div>
             )}
           </div>

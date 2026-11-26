@@ -3,7 +3,29 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-04（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组 / 工具栏精简（含优先级图标筛选、分页贴底）+ 列表视图图标化控件；时间轴任务信息改为显示所属项目 + 右键菜单；详见 ChangeLog / PLAN D-157 ~ D-162）
+> 上次更新：2026-11-06（v2.30.9：时间轴「今天」跨天刷新（T-3123）+ 日历年/月/周/日程视图接入 useToday 并加「今天」视觉标记（T-3124）；详见 ChangeLog / PLAN D-165 ~ D-166）
+
+---
+
+## T-3124 / v2.30.9：日历「今天」跨天刷新 + 年/月/周视觉标记 ✅
+
+- **需求反馈**：
+  1. 日历的年 / 月 / 周视图「今天」判定接入 `useToday`，覆盖跨天、休眠唤醒、系统时间 / 时区变化，不再依赖组件挂载时的 `new Date()` 快照（涉及 `calendarGrid.ts` 的 `buildYearMonths` 等构建器）
+  2. 日历「今天」目前看不出是哪一格，年 / 月 / 周三个视图都要一眼可辨；配色沿用浅淡柔和（暖白护眼），且不与选中态等其他状态混淆
+- **实现**：
+  - [calendarGrid.ts](src/lib/calendarGrid.ts)：`buildMonthGrid` / `buildYearMonths` / `buildWeekColumns` / `groupAgendaByDay` 新增可选 `today` 参数（默认 `new Date()`，向后兼容），`buildYearMonths` 把 `today` 透传给 12 个小月历
+  - 视图接入：[CalendarYearView.tsx](src/components/features/calendar/CalendarYearView.tsx)、[CalendarMonthView.tsx](src/components/features/calendar/CalendarMonthView.tsx)、[CalendarWeekView.tsx](src/components/features/calendar/CalendarWeekView.tsx)、[CalendarAgendaView.tsx](src/components/features/calendar/CalendarAgendaView.tsx) 统一 `const today = useToday()` 并把 `today` 加入 `useMemo` 依赖（同日返回原 `Date` 引用 → 不额外重算）
+  - **今天的视觉标记**（实心主色 + 反色文字，搭配极淡主色底）：
+    - 年视图：今天格不再套 `cal-year-heat-*`（热度类与 `bg-primary` 同层且后定义，会覆盖 today 高亮）→ 实心 `bg-primary` + `text-primary-foreground` + `ring-1 ring-inset` + `shadow-sm`
+    - 月视图：日期数字改为实心主色圆点（`h-5 min-w-[1.25rem] rounded-full`）+ 整格 `bg-primary/[0.04]`；非今天保持原样式，周末蓝色不与 today 冲突
+    - 周视图：列头「今天」小标签（`bg-primary/15 text-primary`）+ 实心日期圆点 + 整列 `bg-primary/[0.03]`，列头 `bg-primary/[0.06]`，全天区由 `bg-muted/20` 改为 `bg-primary/[0.05]`
+    - 所有 today 底色都比 hover（`bg-secondary/30`）更轻，且不使用 ring/border 选中态的样式，两类状态可同时辨认
+- **测试**：
+  - `calendarGrid.test.ts` 新增 5 个注入 `today` 用例（月 / 年 / 周 / 日程 + 默认当前时间）
+  - `CalendarYearView` 更新 2 个用例（新 today 标记样式、今天有任务时不套热度类）；`CalendarMonthView` 新增 3 个（圆点样式 / 非今天无圆点 / 今天整格淡底）；`CalendarWeekView` 新增 2 个（今天标签与圆点 / 今天整列淡底且相邻列不受影响）
+  - 日历相关 6 个测试文件 **186/186**；全量 `pnpm test:run` **1755/1755（126 文件）**；`pnpm tsc -b --force` 0 错误
+- **影响范围**：仅前端日历视图与 `calendarGrid` 纯函数（新增可选参数，调用契约不变）；无 IPC / API / MCP / CLI 变更
+- **完成时间**：2026-11-06
 
 ---
 
@@ -6359,6 +6381,70 @@ McpSection (设置 → MCP 工具 v2.13.0)
 - CLI / REST / MCP 路径**不改造**（D-147 决策：这些不直接调 `ai_chat`）
 - 依赖变更：`reqwest` 新增 `stream` 特性（兼容旧调用方）；`futures-util` / `tokio-util` / `wiremock` 新增（dev-deps 不影响二进制）
 - **数据库 schema 无变更**（仅 IPC 层升级）
+
+---
+
+### T-3121：全项目优化第一批（v2.30.8 / 2026-11-04）
+
+- [x] **T-3121-1**（修改）：[`src-tauri/src/backup/zipper.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs) 备份前 `VACUUM INTO` 生成一致性快照（`SnapshotGuard` 清理临时文件）+ WAL 回归测试
+- [x] **T-3121-2**（修改）：[`src-tauri/src/commands/backup.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/backup.rs) 备份创建 / 指定路径备份 / 恢复准备改走 `spawn_blocking`
+- [x] **T-3121-3**（修改）：[`src-tauri/src/services/task_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs) `list` 批量 `tags_map_for`（消除 N+1）；`create` / `update` 事务化 + `on_conflict_do_nothing`
+- [x] **T-3121-4**（修改）：[`src/hooks/useTasks.ts`](file:///d:/Code/Rust/Vada/src/hooks/useTasks.ts) 轮询降频（任务 15s / 计数 30s）；[`src/routes/Tasks.tsx`](file:///d:/Code/Rust/Vada/src/routes/Tasks.tsx) 过滤 + 排序合并 `useMemo`
+- [x] **T-3121-5**（修改）：[`src-tauri/src/utils/logger.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/utils/logger.rs) + [`src-tauri/src/lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 文件日志 / panic hook / 启动失败对话框；[`src/App.tsx`](file:///d:/Code/Rust/Vada/src/App.tsx) 移除生产 `console.log`
+- [x] **T-3121-6**（修改）：[`src-tauri/src/commands/quick_add.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/quick_add.rs) 拖动写库 400ms 防抖；[`src-tauri/src/api/error.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/error.rs) `AppError::Conflict` → 409
+- [x] **T-3121-7**（修改）：[`src/routes/__tests__/Calendar.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/Calendar.test.tsx) 固定系统时间；新增 [`.github/workflows/ci.yml`](file:///d:/Code/Rust/Vada/.github/workflows/ci.yml)；`.gitignore` 取消忽略 `Cargo.lock`
+- [x] **T-3121-8**（修改）：[`src-tauri/src/commands/util.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/util.rs) 改 `explorer.exe`；[`src-tauri/tauri.conf.json`](file:///d:/Code/Rust/Vada/src-tauri/tauri.conf.json) 补 CSP / devCsp；[`src-tauri/capabilities/default.json`](file:///d:/Code/Rust/Vada/src-tauri/capabilities/default.json) 收敛到 `main`
+- [x] **T-3121-9**（修改）：[`src-tauri/src/services/tag_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/tag_service.rs) 测试夹具补 `progress` 列（修 v2.30.7 遗留的 NOT NULL 失败）
+- [x] **T-3121-10**（修改）：文档与版本同步：PLAN D-163、ChangeLog `[2.30.8]`、API 409 错误码、README badge、三处版本号 2.30.8
+
+### 总验证（T-3121）
+
+- `cargo check --all-targets`：✅ 0 error / 0 warning
+- `cargo test --lib`：✅ **572/572**
+- `pnpm tsc -b --force`：✅ 0 error
+- `pnpm test:run`：✅ **1730/1730**（124 个测试文件）
+
+---
+
+### T-3122：结构化错误体 + 冲突判定去文案化（v2.30.8 / 2026-11-04）✅
+
+- [x] **T-3122-1**（修改）：[`src-tauri/src/utils/error.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/utils/error.rs) `AppError::code()` 稳定枚举 + 自定义 `Serialize` 输出 `{code, message}`（旧客户端只读 `message` 不受影响）
+- [x] **T-3122-2**（修改）：[`src-tauri/src/api/error.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/error.rs) `ApiErrorBody` 新增可选 `details`，`Invalid` code 收敛为 `invalid_argument`，状态码映射保持 409 / 404 / 400 / 401 / 500 单一来源
+- [x] **T-3122-3**（修改）：[`src-tauri/src/api/mcp/error.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/error.rs) 新增 `string_code()`；[`handlers.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/mcp/handlers.rs) 工具失败改 MCP 标准 `isError:true` + content 文本 JSON，JSON-RPC 错误补 `error.data.code`
+- [x] **T-3122-4**（修改）：[`src-tauri/src/cli/error.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/cli/error.rs) 新增 `CliError::Conflict`（exit 7）、`code()`、`render_error`；[`src/bin/vada.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/bin/vada.rs) `--json` 模式 stderr 纯 JSON、不打 `[vada]` 启动行
+- [x] **T-3122-5**（新增）：[`src/lib/errors.ts`](file:///d:/Code/Rust/Vada/src/lib/errors.ts) 统一错误解析（`parseAppError` / `errorCode` / `errorMessage` / `classifyDocSaveError`）；[`src/hooks/useDocAutosave.ts`](file:///d:/Code/Rust/Vada/src/hooks/useDocAutosave.ts) 冲突判定改读 `code`；全仓 23 处错误提取改用 `errorMessage`
+- [x] **T-3122-6**（新增测试）：`src/lib/__tests__/errors.test.ts`（11 例）；Rust 侧序列化 / 409 映射 / CLI 退出码 / MCP 工具错误共 12 例
+- [x] **T-3122-7**（实测）：CLI `health` / `task list` / 错误调用；REST `health` / `tasks` / 401 / 404 / 400；MCP `initialize` / `tools/list` / `tools/call` 成功与失败；真实 axum harness 验证 409 + `code:"conflict"`
+- [x] **T-3122-8**（文档）：PLAN D-164、API 错误结构 + 错误码表、CLI 错误输出 + 退出码表、ChangeLog `[2.30.8]` Changed
+- [x] **T-3122-9**（实测后修复 P1–P4）：`health` 改用实际 DB 路径（`--db-path` 正确）；`--priority` clap 范围 0..=3；缺必填参数不再先打 warn 行（`--json` stderr 单条 JSON）；所有 ID 参数在 clap 层校验 UUID（非法 → `invalid_argument`/3）
+- [x] **T-3122-10**（文档同步）：`docs/CLI.md` 新增 §6.5 参数校验 + 退出码语义修正；`docs/ChangeLog.md` `[2.30.8]` Fixed / Added 补充
+
+### 总验证（T-3122）
+
+- `cargo check --all-targets`：✅ 0 error / 0 warning
+- `cargo test --lib`：✅ **587/587**（修复 P1–P4 后；`cargo test --bin vada-cli` 10/10）
+- `pnpm tsc -b --force`：✅ 0 error
+- `pnpm test:run`：✅ **1741/1741**（125 个测试文件）
+- `cargo build --release`：✅ 成功
+- `pnpm tauri build`：✅ 生成 `Vada_2.30.8_x64-setup.exe`
+
+---
+
+### T-3123：时间轴「今天」跨天自动刷新（v2.30.9 / 2026-11-06）✅
+
+- [x] **T-3123-1**（新增）：[`src/hooks/useToday.ts`](file:///d:/Code/Rust/Vada/src/hooks/useToday.ts) 返回本地「今天」基准；60s 轮询 + `visibilitychange` / `focus` / `pageshow` 校准，本地日期键变化才更新 state（同日保持引用，避免重渲染）
+- [x] **T-3123-2**（修改）：[`src/components/features/tasks/TimelineView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TimelineView.tsx) 将 `useMemo(() => new Date(), [])` 快照改为 `useToday()`，日期范围 / 分组 / 今日高亮 / 今日到期筛选随基准一起刷新
+- [x] **T-3123-3**（新增测试）：[`src/hooks/__tests__/useToday.test.tsx`](file:///d:/Code/Rust/Vada/src/hooks/__tests__/useToday.test.tsx) 4 例（跨天推进 / 同日引用稳定 / 可见性校准 / 聚焦校准 / 卸载清理）
+- [x] **T-3123-4**（排查）：后端 `dashboard_service` / `payment_service` / `energy_service` 的 today 均为调用时求值，非启动快照，无需改动
+- [x] **T-3123-5**（文档 / 版本）：PLAN D-165、ChangeLog `[2.30.9]`、`tauri.conf.json` / `Cargo.toml` / `package.json` 版本同步
+
+### 总验证（T-3123）
+
+- `pnpm test:run`：✅ **1745/1745**（126 个测试文件）
+- `pnpm tsc -b --force`：✅ 0 error
+- `cargo check --all-targets`：✅ 0 error / 0 warning
+- `cargo build --release`：✅ 成功
+- `pnpm tauri build`：✅ 生成 `Vada_2.30.9_x64-setup.exe`
 
 ---
 

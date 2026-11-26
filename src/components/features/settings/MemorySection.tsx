@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { call } from "@/lib/tauri";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 import type {
   AiMemory, AiMemoryFilter, AiMemoryInput, AiMemoryMeta, AiMemoryPromptItem, AiMemoryUpdate, AiMemoryKindStats,
 } from "@/types/aiMemory";
@@ -393,7 +394,7 @@ function MemoryEditorDialog({
       qc.invalidateQueries({ queryKey: ["ai-memory-stats"] });
       onOpenChange(false);
     },
-    onError: (e) => setError(String(e)),
+    onError: (e) => setError(errorMessage(e)),
   });
 
   return (

@@ -24,12 +24,14 @@ pub enum SubTaskAction {
     /// 列出任务的所有子任务
     List {
         /// 所属任务 ID
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         task: String,
     },
     /// 创建子任务
     Create(CreateArgs),
     /// 更新子任务
     Update {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         #[command(flatten)]
         args: CreateArgs,
@@ -41,9 +43,13 @@ pub enum SubTaskAction {
         sort_order: Option<i32>,
     },
     /// 切换完成状态
-    Toggle { id: String },
+    Toggle {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 删除子任务
     Delete {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         /// 跳过确认提示
         #[arg(long)]
@@ -55,7 +61,7 @@ pub enum SubTaskAction {
 #[derive(Args, Debug, Clone)]
 pub struct CreateArgs {
     /// 所属任务 ID
-    #[arg(long)]
+    #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
     pub task: Option<String>,
     /// 子任务标题
     #[arg(long)]

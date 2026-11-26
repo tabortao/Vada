@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-11-04（v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组 / 工具栏精简（优先级图标筛选、分页贴底）+ 列表视图图标化控件；时间轴任务信息改为显示所属项目 + 复用列表视图右键菜单；详见 ChangeLog / D-157 ~ D-162）
+> 上次更新：2026-11-06（v2.30.9：时间轴「今天」基准跨天自动刷新（D-165）+ 日历年/月/周视图接入 useToday 与「今天」视觉标记（D-166）；2026-11-04：结构化错误体 + 冲突判定去文案化（D-164）与全项目优化第一批 —— 一致性备份 / 写路径事务 / 可观测性 / 安全加固 / CI 基线（D-163）；v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组 / 工具栏精简 + 列表视图图标化控件；详见 D-157 ~ D-162）
 
 ---
 
@@ -1217,6 +1217,72 @@ src-tauri/src/
   - 在 `ScrollArea` 内用固定 `calc(100vh - Npx)` 给时间轴定高：头部（标题栏 / 顶栏 / 输入栏）高度可变，硬编码会随缩放 / 换肤错位
   - 只为列表视图传 `iconOnly`、看板 / 项目保留文字：同一顶栏在不同视图间外观跳变，体验不一致
 - **影响**：前端时间轴 / 任务台顶栏 / 3 个选择器组件；无 IPC / API / MCP / CLI 变更
+
+---
+
+### D-163：全项目优化第一批 — 一致性备份 / 写事务 / 可观测性 / 安全加固（v2.30.8 / T-3121）
+
+- **日期**：2026-11-04
+- **场景**：对全仓做只读评估后确认 5 类高收益问题：备份在 WAL 下不一致、任务列表 N+1 + 全量轮询、release 无日志无 panic 记录、写路径无事务且吞错、Tauri 侧 CSP 缺失 / 权限过宽 / `util_open` 命令注入面
+- **决策**：
+  1. **备份改为 `VACUUM INTO` 快照**：`backup::zipper` 在打包前把 `vada.db` 导出为 `.vada_backup_snapshot.db`（`.` 开头，遍历时天然跳过），zip 内条目仍名 `vada.db`；导出失败若是 `NotADatabase`（测试夹具）则退化为字节拷贝，其余错误直接失败（拒绝产出不一致备份）。备份/恢复命令改 `spawn_blocking`
+  2. **任务列表批量取标签**：新增 `tags_map_for(ids)` 一条 `IN` 查询替代逐任务 `tags_of`；创建/更新任务的“主表 + 标签关联”包进 `DatabaseConnection::begin()` 事务，重复关联用 `on_conflict_do_nothing()`（保持“静默忽略重复”语义），真实错误上抛
+  3. **日志落盘 + panic hook**：`<data_dir>/logs/vada.log` 按天滚动，同时保留控制台层；启动链 5 处 `expect` 改为 `fatal_startup`（写日志 + 原生错误框 + 退出），保证 GUI 子系统下崩溃可见
+  4. **CSP + 最小权限**：`tauri.conf.json` 补齐 `csp` / `devCsp`（生产 `script-src 'self'`，dev 额外放开 HMR 与 `unsafe-eval`）；`capabilities/default.json` 的 windows 收敛为 `["main"]`，提醒弹窗只保留 `reminder-popup.json` 的窗口/事件最小集
+  5. **`util_open` 改 `explorer.exe`**：绕开 `cmd /c start`（`&` 会被 cmd 当命令分隔符）并省去 `CREATE_NO_WINDOW`
+  6. **轮询降频**：任务 5s→15s、视图计数 5s→30s；应用内变更仍由 mutation / 事件即时失效，轮询只作为 CLI/API 外部写入兜底
+  7. **CI 基线**：新增 `.github/workflows/ci.yml`（前端 `tsc` + `vitest`，Windows `cargo check` + `cargo test`）；`Cargo.lock` 不再忽略（锁依赖、可复现构建）；Calendar 用例固定系统时钟
+- **备选方案（未选 / 待决策）**：
+  - `assetProtocol.scope` 收敛：项目目录由用户任选（`convertFileSrc` 需读任意项目路径），收敛会破坏缩略图 / Markdown 图片预览，先保留 `**`，需产品侧定义“允许根目录”后再收
+  - `api_key` 加密（DPAPI / keyring）：涉及密钥管理，列入待决策（结构化错误体已于 D-164 落地）
+  - 双连接池（r2d2）清理、`report_service::aggregate`（约 534 行）拆分：属结构性重构，风险高，单独排期
+- **影响**：备份/恢复、任务 CRUD、设置页与快捷录入拖拽、API 错误码（新增 409）、启动与打包配置；API 契约仅新增 `conflict`（409），`docs/API.md` 已同步
+
+---
+
+### D-164：结构化错误体 + 冲突判定去文案化（v2.30.8 / T-3122）
+
+- **日期**：2026-11-04
+- **场景**：错误在 IPC / HTTP / MCP / CLI 四层各成一套形态——IPC 只丢裸字符串、HTTP 用 `{error:{code,message}}`、MCP 走 JSON-RPC 错误码、CLI 打印 `❌` 文本；前端只能靠中文文案判定（`msg.includes("版本冲突")`），文案一改即断
+- **决策**：
+  1. **统一错误信封 `{ code, message, details? }`**：`code` 为稳定枚举字符串（`not_found` / `invalid_argument` / `conflict` / `unauthorized` / `internal` / `storage` / `pool` / `io` / `ai` 等），`message` 保留原中文文案不动（不影响日志与用户可读）；`details` 可选，无内容时省略
+  2. **四层落地**：IPC 由 `AppError::code()` + 自定义 `Serialize` 产出 `{code,message}`（旧前端只读 `message` 不崩）；HTTP 沿用 `api/error.rs` 单一映射源，新增 `details`，`ApiError::Invalid` 的 code 由 `invalid` 收敛为 `invalid_argument`，状态码映射保持 Conflict→409 / NotFound→404 / Invalid→400 / Unauthorized→401 / 其余 500；MCP 同时提供 JSON-RPC `error.data.code` 与工具结果 `isError:true` + content 文本 JSON（含 `code`）；CLI 在 `--json` 模式输出 `{"error":{"code","message"},"ok":false}` 到 stderr，默认模式保持 `❌ 中文消息`
+  3. **前端去文案判定**：新增 `src/lib/errors.ts`（`parseAppError` / `errorCode` / `errorMessage` / `classifyDocSaveError`），`useDocAutosave` 冲突判定改读 `code`，全仓 23 处错误提取统一走 `errorMessage(e)`，不再 `String(e)` / `instanceof Error` 逐个拼
+  4. **CLI 稳定退出码**：新增 `CliError::Conflict`（exit 7），与既有 2/3/4/5/6 语义对齐并在 `docs/CLI.md` 说明；`--json` 模式不打印 `[vada]` 启动行，保证 stderr 为纯 JSON
+- **备选方案（未选）**：
+  - 顶层改成 `{ok:false,error:{...}}`（全响应包裹）：会破坏既有成功响应形状，向后兼容代价大
+  - 前端继续用 `message` 正则匹配：文案属展示层，会随措辞调整失效，违反“机器可判定”原则
+- **影响**：`utils/error.rs`、`api/error.rs`、`api/mcp/{error,handlers}.rs`、`cli/error.rs`、`bin/vada.rs`、`src/lib/errors.ts`（新增）与 23 个前端文件的错误提取；API 契约新增可选 `details`、400 code 更名 `invalid_argument`（已在 `docs/API.md` 标注向后兼容）；无版本号变更
+
+### D-165：「今天」基准跨天自动刷新（v2.30.9 / T-3123）
+
+- **日期**：2026-11-06
+- **场景**：时间轴视图在组件挂载时用 `useMemo(() => new Date(), [])` 取一次时间快照并长期持有，应用长时间不关闭（跨天、休眠唤醒、系统时间 / 时区变化）后「今天」仍停留在打开当天，只能重启恢复
+- **决策**：
+  1. **新增 `src/hooks/useToday.ts`**：返回本地「今天」基准；本地日期键（`getFullYear/getMonth/getDate`，避免 `toISOString` 的 UTC 偏移）变化时更新 state
+  2. **刷新触发**：60 秒轮询 + `visibilitychange`（可见时）/ `focus` / `pageshow` 立即校准；覆盖长时间运行、休眠唤醒、系统时间/时区变化，最迟 1 分钟内生效，切回前台时立即生效
+  3. **同日不重渲染**：同日回调返回原 `Date` 引用（`Object.is` 相等），避免每分钟重算时间轴；接口与数据结构不变，仅替换时间基准的来源
+  4. **后端不改**：今日统计均查询时求值（`dashboard_service` 用 `date('now','localtime')`，`payment/energy` 用 `today_iso()`），非启动快照；Dashboard 前端已有 5s 轮询
+- **备选方案（未选）**：
+  - 仅监听午夜 `setTimeout`：休眠期间定时器冻结，唤醒后可能错过触发，且不覆盖时区变化
+  - 每秒轮询：收益为零、徒增渲染与 CPU 开销
+- **影响**：`src/hooks/useToday.ts`（新增）、`src/components/features/tasks/TimelineView.tsx`（1 行基准来源替换 + import）、`src/hooks/__tests__/useToday.test.tsx`（新增 4 例）；无 API / MCP / CLI 契约变化；版本 `2.30.8` → `2.30.9`
+
+### D-166：日历「今天」基准注入 + 今天视觉标记（v2.30.9 / T-3124）
+
+- **日期**：2026-11-06
+- **场景**：
+  1. 日历的年 / 月 / 周视图在 `buildYearMonths` / `buildMonthGrid` / `buildWeekColumns` 内部各自 `new Date()` 判定 `isToday`，视图 `useMemo` 只依赖 `[year, tasks]` / `[cursor, tasks]` → 跨天后不重算，与 D-165 同类缺陷
+  2. 年视图今天的 `bg-primary` 被任务热度类（`cal-year-heat-*`，同属 utilities 层且后定义）覆盖，有任务的日子反而看不出今天；月视图仅 `font-semibold text-primary` 过于含蓄
+- **决策**：
+  1. **构建器新增可选 `today` 参数**（默认 `new Date()`）：`buildMonthGrid` / `buildYearMonths` / `buildWeekColumns` / `groupAgendaByDay`；`buildYearMonths` 透传给 12 个小月历；现有调用方与单测无需改动（向后兼容）
+  2. **视图统一接入 `useToday()`** 并把 `today` 加入 `useMemo` 依赖；同日返回同一 `Date` 引用，不产生额外重算
+  3. **今天优先于热度**：年视图今天格不再套 `cal-year-heat-*`，避免 CSS 同层覆盖；改用 `ring-inset` 替代 `ring-offset`，避免被父级 `overflow-hidden` 裁切
+  4. **视觉标记统一为「实心主色 + 反色文字 + 极淡主色底」**：年视图整格实心；月视图日期实心圆点 + 整格 `bg-primary/[0.04]`；周视图列头「今天」小标签 + 实心圆点 + 整列 `bg-primary/[0.03]`（列头与全天区略深）；today 底色始终比 hover（`bg-secondary/30`）更轻且不复用 ring/border 选中态，保证两类状态同时可辨
+- **备选方案（未选）**：
+  - 各视图内直接 `new Date()` 再按当前时间判断：会破坏 `useMemo` 稳定性（每次渲染新 `Date`），且无法覆盖「无交互时跨天」
+  - 给今天加粗字体/仅改文字颜色：在密集格子里辨识度不足（用户已反馈「看不出是哪一格」）
+- **影响**：`src/lib/calendarGrid.ts`（4 个构建器新增可选参数）、4 个日历视图组件（接入 `useToday` + 样式）、对应单测（新增 10 例、更新 2 例）；无 IPC / API / MCP / CLI 契约变化；仍归属当天 `2.30.9` 版本
 
 ---
 

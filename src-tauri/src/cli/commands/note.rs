@@ -24,21 +24,26 @@ pub enum NoteAction {
     /// 列出备注
     List {
         /// 按项目过滤
-        #[arg(long)]
+        #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
         project: Option<String>,
     },
     /// 获取备注详情
-    Get { id: String },
+    Get {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 创建备注
     Create(CreateArgs),
     /// 更新备注
     Update {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         #[command(flatten)]
         args: CreateArgs,
     },
     /// 删除备注
     Delete {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         /// 跳过确认提示
         #[arg(long)]
@@ -50,7 +55,7 @@ pub enum NoteAction {
 #[derive(Args, Debug, Clone)]
 pub struct CreateArgs {
     /// 所属项目 ID
-    #[arg(long)]
+    #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
     pub project: Option<String>,
     /// 备注内容
     #[arg(long)]

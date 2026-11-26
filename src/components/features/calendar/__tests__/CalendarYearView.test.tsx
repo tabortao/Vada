@@ -168,7 +168,7 @@ describe("CalendarYearView (v2.6.13 增强)", () => {
     expect(day.className).toMatch(/cal-year-heat-5/);
   });
 
-  it("任务热度：今天有任务时，热度色与 today 高亮可叠加（today 优先级最高）", () => {
+  it("任务热度：今天有任务时不再套热度色（today 优先，v2.30.9）", () => {
     const today = new Date();
     if (today.getFullYear() === 2026) {
       const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -177,6 +177,8 @@ describe("CalendarYearView (v2.6.13 增强)", () => {
       const cell = screen.getByTestId(`cal-year-day-${key}`);
       // today 仍然高亮（primary 色）
       expect(cell.className).toMatch(/bg-primary/);
+      // 关键修复：热度类会覆盖 bg-primary → 今天格不套热度，否则看不出今天
+      expect(cell.className).not.toMatch(/cal-year-heat-/);
     }
   });
 });
@@ -213,17 +215,16 @@ describe("CalendarYearView (v2.6.14 增强)", () => {
     }
   });
 
-  it("v2.6.14：今天的明确颜色框（ring-2 + ring-offset + shadow）", () => {
+  it("v2.30.9：今天的明确标记（实心主色 + 内嵌 ring + 阴影 + 反色文字）", () => {
     render(<CalendarYearView year={2026} tasks={[]} />);
     const today = new Date();
     if (today.getFullYear() === 2026) {
       const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
       const cell = screen.getByTestId(`cal-year-day-${key}`);
-      // 今天的样式：bg-primary + ring-2 + ring-offset-1 + shadow-sm
+      // 今天的样式：实心主色 + ring-inset（旧 ring-offset 会被 overflow-hidden 裁掉）
       expect(cell.className).toMatch(/bg-primary/);
-      expect(cell.className).toMatch(/ring-2/);
-      expect(cell.className).toMatch(/ring-primary/);
-      expect(cell.className).toMatch(/ring-offset-1/);
+      expect(cell.className).toMatch(/ring-1/);
+      expect(cell.className).toMatch(/ring-inset/);
       expect(cell.className).toMatch(/shadow-sm/);
       // 反色文字保证可读
       expect(cell.className).toMatch(/text-primary-foreground/);

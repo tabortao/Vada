@@ -200,9 +200,20 @@ export interface MonthCell {
  * - 第一列是周一（周一-周日）
  * - 任务按 dayKey 桶
  * - 周末列：isWeekend = true（用于样式高亮）
+ *
+ * **v2.30.9**：`today` 允许注入（默认当前本地时间）。
+ * 视图从 `useToday()` 传入同一基准，应用长期不关闭也能在跨天后重新计算 `isToday`，
+ * 不再把「今天」固化在组件挂载时的快照里。
+ *
+ * @param today 「今天」基准（用于判定 isToday）；默认 `new Date()`
  */
-export function buildMonthGrid(year: number, monthIdx: number, tasks: Task[]): MonthCell[] {
-  const todayKey = dateKey(new Date());
+export function buildMonthGrid(
+  year: number,
+  monthIdx: number,
+  tasks: Task[],
+  today: Date = new Date(),
+): MonthCell[] {
+  const todayKey = dateKey(today);
   // 任务按 dayKey 桶
   const bucket = new Map<string, Task[]>();
   for (const t of tasks) {
@@ -251,15 +262,23 @@ export interface YearMonth {
   cells: MonthCell[];
 }
 
-/** 生成某年 12 个月的小月历（用于年视图 4×3 网格） */
-export function buildYearMonths(year: number, tasks: Task[]): YearMonth[] {
+/**
+ * 生成某年 12 个月的小月历（用于年视图 4×3 网格）
+ *
+ * @param today 「今天」基准（透传给 buildMonthGrid，v2.30.9 起由 useToday 注入）
+ */
+export function buildYearMonths(
+  year: number,
+  tasks: Task[],
+  today: Date = new Date(),
+): YearMonth[] {
   const out: YearMonth[] = [];
   for (let m = 0; m < 12; m++) {
     out.push({
       monthIdx: m,
       label: MONTH_LABELS[m],
       shortLabel: `${m + 1}月`,
-      cells: buildMonthGrid(year, m, tasks),
+      cells: buildMonthGrid(year, m, tasks, today),
     });
   }
   return out;
@@ -283,9 +302,17 @@ export interface WeekColumn {
   tasks: Task[];
 }
 
-/** 给定 weekStart（周一 00:00），返回 7 列周视图 */
-export function buildWeekColumns(weekStart: Date, tasks: Task[]): WeekColumn[] {
-  const todayKey = dateKey(new Date());
+/**
+ * 给定 weekStart（周一 00:00），返回 7 列周视图
+ *
+ * @param today 「今天」基准（用于判定 isToday）；默认 `new Date()`，v2.30.9 起由 useToday 注入
+ */
+export function buildWeekColumns(
+  weekStart: Date,
+  tasks: Task[],
+  today: Date = new Date(),
+): WeekColumn[] {
+  const todayKey = dateKey(today);
   const cols: WeekColumn[] = [];
   for (let i = 0; i < 7; i++) {
     const d = new Date(weekStart);
@@ -447,17 +474,19 @@ export interface AgendaDay {
  * - v2.6.13 增强：按日期**倒序**（最新任务在前）+ 同日任务按时间**倒序**（最晚在前）
  * - 相对标签：今天 / 明天 / 昨天
  *
+ * **v2.30.9**：`today` 允许注入（默认当前本地时间），由日程视图的 `useToday()` 传入，
+ * 保证「今天」标签在跨天 / 休眠唤醒后自动校准。
+ *
  * @returns AgendaDay[]（日期倒序 + 同日时间倒序）
  */
-export function groupAgendaByDay(tasks: Task[]): AgendaDay[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const todayKey = dateKey(today);
-  const tomorrow = new Date(today);
-  tomorrow.setDate(today.getDate() + 1);
+export function groupAgendaByDay(tasks: Task[], today: Date = new Date()): AgendaDay[] {
+  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const todayKey = dateKey(base);
+  const tomorrow = new Date(base);
+  tomorrow.setDate(base.getDate() + 1);
   const tomorrowKey = dateKey(tomorrow);
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
+  const yesterday = new Date(base);
+  yesterday.setDate(base.getDate() - 1);
   const yesterdayKey = dateKey(yesterday);
 
   const bucket = new Map<string, Task[]>();

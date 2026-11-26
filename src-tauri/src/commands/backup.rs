@@ -30,7 +30,10 @@ pub async fn backup_create(
     let data_dir = state.settings.data_dir().clone();
     let now = time::OffsetDateTime::now_utc();
     let target = PathBuf::from(&target_dir);
-    create_backup(&data_dir, &target, &now)
+    // v2.30.8：ZIP 打包是同步 IO/CPU，放到阻塞线程池，避免占用 Tokio worker
+    tauri::async_runtime::spawn_blocking(move || create_backup(&data_dir, &target, &now))
+        .await
+        .map_err(|e| AppError::Other(format!("备份任务执行失败: {e}")))?
 }
 
 /// T-3030 / v2.12.0：备份到用户指定的完整 zip 路径
@@ -57,7 +60,13 @@ pub async fn backup_create_to_path(
         return Err(AppError::Invalid("备份文件必须以 .zip 结尾".into()));
     }
 
-    let result = create_backup_to_path(&data_dir, &zip)?;
+    // v2.30.8：ZIP 打包放到阻塞线程池（同步 IO/CPU，避免阻塞 Tokio worker）
+    let zip_for_task = zip.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        create_backup_to_path(&data_dir, &zip_for_task)
+    })
+    .await
+    .map_err(|e| AppError::Other(format!("备份任务执行失败: {e}")))??;
 
     // T-3031 / v2.12.1：写入最近备份历史
     let file_name = zip
@@ -135,7 +144,14 @@ pub async fn backup_restore(
     let zip = PathBuf::from(&zip_path);
 
     // 阶段 1：解压 + 写标记（不再直接替换 vada.db）
-    let result = prepare_restore(&zip, &data_dir)?;
+    // v2.30.8：解压是同步 IO，放到阻塞线程池
+    let zip_for_task = zip.clone();
+    let data_dir_for_task = data_dir.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        prepare_restore(&zip_for_task, &data_dir_for_task)
+    })
+    .await
+    .map_err(|e| AppError::Other(format!("恢复任务执行失败: {e}")))??;
 
     // 关闭 sea-orm 连接（释放部分文件锁）
     // r2d2 连接池不关闭，避免影响其他 IPC 命令

@@ -54,8 +54,14 @@
  * - 工具函数升级：`layoutWeekTasks` 返回的 `WeekTaskLayout` 字段从 `colInSlot / totalInSlot`
  *   改为 `rowInSlot / totalRows / hiddenCount`，任务块用 `top: rowInSlot * rowHeight` 定位
  * - 任务块左侧 3px 色条 + 顶部 3px 色块保留（视觉一致性）
+ *
+ * v2.30.9 增强：
+ * - 「今天」基准改由 `useToday()` 注入 `buildWeekColumns`，跨天 / 休眠唤醒 / 时区变化后自动刷新
+ * - 今天更醒目：列头日期圆点（实心主色）+「今天」小标签 + 整列极淡主色底，
+ *   与任务色块、hover 等其他状态保持可区分
  */
 import { useMemo } from "react";
+import { useToday } from "@/hooks/useToday";
 import {
   buildWeekColumns,
   dateKey,
@@ -116,8 +122,13 @@ export function CalendarWeekView({
   onOpenDetail,
   onSlotClick,
 }: Props) {
+  // v2.30.9：跨天 / 休眠唤醒后自动刷新「今天」基准（旧实现挂载时取一次快照）
+  const today = useToday();
   const weekStart = useMemo(() => startOfWeek(cursor), [cursor]);
-  const cols = useMemo(() => buildWeekColumns(weekStart, tasks), [weekStart, tasks]);
+  const cols = useMemo(
+    () => buildWeekColumns(weekStart, tasks, today),
+    [weekStart, tasks, today]
+  );
   const weekNum = useMemo(() => isoWeekNumber(weekStart), [weekStart]);
 
   const projectColorMap = useMemo(() => {
@@ -141,15 +152,29 @@ export function CalendarWeekView({
         {cols.map((col) => (
           <div
             key={col.key}
-            className="border-r border-border px-2 py-1 text-center last:border-r-0"
+            className={cn(
+              "border-r border-border px-2 py-1 text-center last:border-r-0",
+              // v2.30.9：今天列头淡主色底（柔和，不抢任务色）
+              col.isToday && "bg-primary/[0.06]"
+            )}
             data-testid={`cal-week-header-${col.key}`}
           >
-            <div className="text-[10px] text-muted-foreground">{col.weekdayLabel}</div>
+            <div className="text-[10px] text-muted-foreground">
+              {col.weekdayLabel}
+              {col.isToday && (
+                <span
+                  className="ml-1 rounded bg-primary/15 px-1 text-[9px] font-medium text-primary"
+                  data-testid={`cal-week-today-badge-${col.key}`}
+                >
+                  今天
+                </span>
+              )}
+            </div>
             <div
               className={cn(
                 "mt-0.5 text-sm font-medium",
                 col.isToday &&
-                  "mx-auto inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground"
+                  "mx-auto inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
               )}
             >
               {col.date.getDate()}
@@ -186,12 +211,20 @@ export function CalendarWeekView({
           return (
             <div
               key={col.key}
-              className="relative border-r border-border last:border-r-0"
+              className={cn(
+                "relative border-r border-border last:border-r-0",
+                // v2.30.9：今天整列极淡主色底（比 hover 更轻，任务块仍可读）
+                col.isToday && "bg-primary/[0.03]"
+              )}
               data-testid={`cal-week-col-${col.key}`}
             >
               {/* 全天任务区 */}
               <div
-                className="border-b border-border bg-muted/20"
+                className={cn(
+                  "border-b border-border",
+                  // v2.30.9：今天全天区用主色淡底（替代 muted，保持整列一致）
+                  col.isToday ? "bg-primary/[0.05]" : "bg-muted/20"
+                )}
                 style={{ minHeight: ALL_DAY_HEIGHT }}
               >
                 {allDay.map((t) => {

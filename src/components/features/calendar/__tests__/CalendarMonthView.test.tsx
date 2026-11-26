@@ -17,6 +17,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CalendarMonthView } from "../CalendarMonthView";
+import { dateKey } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import type { Project } from "@/types/project";
 
@@ -183,6 +184,36 @@ describe("CalendarMonthView (v2.6.12)", () => {
     const btn = screen.getByTestId("cal-month-task-t1");
     // 无 project_id 时不设置 borderLeft（避免假色条）
     expect(btn.style.borderLeft).toBe("");
+  });
+});
+
+describe("CalendarMonthView (v2.30.9 今天标记)", () => {
+  /** 当前本地日期的 YYYY-MM-DD */
+  function todayKey(): string {
+    return dateKey(new Date());
+  }
+
+  it("今天的日期数字有实心主色圆点（反色文字）", () => {
+    render(<CalendarMonthView cursor={new Date()} tasks={[]} />);
+    const badge = screen.getByTestId(`cal-month-today-badge-${todayKey()}`);
+    expect(badge.className).toMatch(/bg-primary/);
+    expect(badge.className).toMatch(/text-primary-foreground/);
+    expect(badge.className).toMatch(/rounded-full/);
+  });
+
+  it("非今天日期不渲染今天圆点", () => {
+    const now = new Date();
+    const other = new Date(now.getFullYear(), now.getMonth(), now.getDate() === 1 ? 2 : 1);
+    render(<CalendarMonthView cursor={now} tasks={[]} />);
+    expect(
+      screen.queryByTestId(`cal-month-today-badge-${dateKey(other)}`)
+    ).not.toBeInTheDocument();
+  });
+
+  it("今天整格有极淡主色底（与其他日期可区分）", () => {
+    render(<CalendarMonthView cursor={new Date()} tasks={[]} />);
+    const cell = screen.getByTestId(`cal-month-day-${todayKey()}`);
+    expect(cell.className).toMatch(/bg-primary\/\[0\.04\]/);
   });
 });
 

@@ -1,4 +1,4 @@
-﻿/**
+﻿﻿﻿﻿/**
  * TimelineView 任务甘特时间轴视图（v2.30.6）
  *
  * 布局参考（用户提供截图）：
@@ -35,6 +35,7 @@ import { TimelinePager } from "@/components/features/tasks/TimelinePager";
 import { TimelineHeader, TimelineRow } from "@/components/features/tasks/TimelineRow";
 import { TimelineGroupHeader } from "@/components/features/tasks/TimelineGroupHeader";
 import { useTaskDnd } from "@/hooks/useTaskDnd";
+import { useToday } from "@/hooks/useToday";
 import type { SortKey, SortOrder } from "@/lib/sort";
 import { groupTimelineTasks, type TimelineGroupKey } from "@/lib/timelineGroup";
 import {
@@ -78,7 +79,8 @@ export function TimelineView({
   onDelete,
   onMove,
 }: Props) {
-  const now = useMemo(() => new Date(), []);
+  // v2.30.9：跨天 / 休眠唤醒后自动刷新「今天」基准（旧实现挂载时取一次快照，长期不更新）
+  const now = useToday();
   const [filter, setFilter] = useState<TimelineFilterKey>("all");
   const [priority, setPriority] = useState<number | "all">("all");
   const [keyword, setKeyword] = useState("");

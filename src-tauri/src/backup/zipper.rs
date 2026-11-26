@@ -6,8 +6,9 @@
 //!   2. 遍历传入的项目文件夹列表，每个文件夹作为 ZIP 根下的子目录
 //!   3. 跳过 `.tmp` / 系统隐藏文件
 //!
-//! V1.0 简化版：直接复制数据库文件（要求应用无活跃写入）。
-//! 调度场景（T-1006）需升级为 `VACUUM INTO` 防止锁冲突。
+//! v2.30.8：数据库打包前先用 `VACUUM INTO` 生成一致性快照，
+//! 避免 WAL 模式下「已提交但未 checkpoint」的事务丢失（详见 [`snapshot_database`]）。
+//! 快照文件以 `.` 开头，位于 `data_dir` 内不会被 [`collect_files`] 再次收进备份。
 //!
 //! T-3030 / v2.12.0：新增 [`extract_backup`] 用于数据恢复；
 //!                   文件名格式从 `vada-backup-YYYYMMDD-HHmmss.zip`
@@ -16,7 +17,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use zip::read::ZipArchive;
@@ -151,6 +152,72 @@ fn write_zip_file<W: Write + std::io::Seek>(
     Ok(())
 }
 
+/// 快照文件在 `data_dir` 内的固定名字（`.` 开头 → 备份遍历会跳过）
+fn snapshot_path_for(db_path: &Path) -> PathBuf {
+    db_path.with_file_name(".vada_backup_snapshot.db")
+}
+
+/// 生成数据库一致性快照，返回快照路径；无数据库文件时返回 `None`
+///
+/// ## 为什么必须快照（v2.30.8）
+/// 应用以 WAL 模式运行，最近提交的事务可能仍在 `vada.db-wal` 中。
+/// 直接拷贝 `vada.db`（旧实现）会丢掉这部分数据，恢复后表现为「最近写入消失」。
+/// `VACUUM INTO` 通过 SQLite 自身的读事务导出完整数据库（含 WAL 中已提交页），
+/// 导出的文件是自包含的（无 WAL），可安全打包。
+///
+/// ## 回退策略
+/// - `vada.db` 不是合法 SQLite 文件（例如测试夹具）→ `NotADatabase` → 直接拷贝原文件；
+/// - 数据库被长时间占用（`SQLITE_BUSY`）→ 返回错误（宁可备份失败，也不产出不一致备份）。
+fn snapshot_database(db_path: &Path) -> CmdResult<Option<PathBuf>> {
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    let snap = snapshot_path_for(db_path);
+    let _ = fs::remove_file(&snap); // 上次异常残留
+
+    let conn = match rusqlite::Connection::open(db_path) {
+        Ok(c) => c,
+        Err(e) if is_not_a_database(&e) => {
+            // 非法 SQLite 文件（测试夹具/损坏文件）：退化为字节拷贝，保持旧行为
+            fs::copy(db_path, &snap)?;
+            return Ok(Some(snap));
+        }
+        Err(e) => return Err(AppError::Other(format!("打开数据库失败: {e}"))),
+    };
+    conn.busy_timeout(Duration::from_secs(5))?;
+
+    let dest = snap.to_string_lossy().to_string();
+    match conn.execute("VACUUM INTO ?1", [dest.as_str()]) {
+        Ok(_) => Ok(Some(snap)),
+        Err(e) if is_not_a_database(&e) => {
+            fs::copy(db_path, &snap)?;
+            Ok(Some(snap))
+        }
+        Err(e) => Err(AppError::Other(format!(
+            "生成数据库快照失败（请关闭其他占用应用后重试）: {e}"
+        ))),
+    }
+}
+
+fn is_not_a_database(e: &rusqlite::Error) -> bool {
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::NotADatabase
+    )
+}
+
+/// 快照文件守卫：离开作用域时删除，保证异常路径也不留垃圾文件
+struct SnapshotGuard(Option<PathBuf>);
+
+impl Drop for SnapshotGuard {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
 /// 创建一键备份到指定目录
 ///
 /// 参数：
@@ -178,7 +245,9 @@ pub fn create_backup(
     let mut zip = ZipWriter::new(zip_file);
 
     // 写入整个 data_dir（T-3031 / v2.12.1）
-    let total_files = write_backup_contents(&mut zip, data_dir)?;
+    // v2.30.8：先做数据库一致性快照，zip 内仍以 `vada.db` 命名
+    let snapshot = SnapshotGuard(snapshot_database(&data_dir.join("vada.db"))?);
+    let total_files = write_backup_contents(&mut zip, data_dir, snapshot.0.as_deref())?;
 
     zip.finish()?;
     let total_bytes = std::fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
@@ -220,7 +289,9 @@ pub fn create_backup_to_path(
     let zip_file = File::create(zip_path)?;
     let mut zip = ZipWriter::new(zip_file);
 
-    let total_files = write_backup_contents(&mut zip, data_dir)?;
+    // v2.30.8：数据库一致性快照（避免 WAL 未 checkpoint 导致备份丢数据）
+    let snapshot = SnapshotGuard(snapshot_database(&data_dir.join("vada.db"))?);
+    let total_files = write_backup_contents(&mut zip, data_dir, snapshot.0.as_deref())?;
 
     zip.finish()?;
     let total_bytes = std::fs::metadata(zip_path).map(|m| m.len()).unwrap_or(0);
@@ -249,18 +320,28 @@ pub fn create_backup_to_path(
 /// 现在直接遍历整个 data_dir，覆盖更全面，恢复时也更简单（无需逐个还原项目）。
 ///
 /// ## 返回写入的文件总数（不含目录条目）。
+///
+/// `db_snapshot` 为 [`snapshot_database`] 产出的快照路径；zip 内条目名仍是
+/// `vada.db`，只有数据来源换成快照，从而保证备份包含 WAL 中已提交的数据。
 fn write_backup_contents<W: Write + std::io::Seek>(
     zip: &mut ZipWriter<W>,
     data_dir: &Path,
+    db_snapshot: Option<&Path>,
 ) -> CmdResult<usize> {
     let mut total_files = 0usize;
     let mut all_files = Vec::new();
     collect_files(data_dir, &mut all_files)?;
+    let live_db = data_dir.join("vada.db");
     for f in &all_files {
         // 计算相对路径：data_dir 下的相对路径（统一正斜杠）
         let rel = f.strip_prefix(data_dir).unwrap_or(f);
         let zip_name = rel.to_string_lossy().replace('\\', "/");
-        write_zip_file(zip, f, &zip_name)?;
+        // 数据库文件优先使用快照源，但 zip 内名字保持 vada.db
+        let source = match db_snapshot {
+            Some(snap) if f == &live_db => snap,
+            _ => f.as_path(),
+        };
+        write_zip_file(zip, source, &zip_name)?;
         total_files += 1;
     }
     Ok(total_files)
@@ -609,6 +690,40 @@ mod tests {
         assert!(names.contains(&"ai/cache.json".to_string()));
         assert!(names.contains(&"skill/todo.md".to_string()));
         assert!(names.contains(&"soul/self.md".to_string()));
+    }
+
+    #[test]
+    fn create_backup_snapshots_wal_committed_data() {
+        // v2.30.8：WAL 模式下「已提交但未 checkpoint」的数据必须进备份，
+        // 否则恢复会丢最近写入（旧实现只拷贝 vada.db 主文件）。
+        let data = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        let db_path = data.path().join("vada.db");
+
+        // 保持连接存活 → 事务只落在 vada.db-wal，不 checkpoint 到主文件
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+            .unwrap();
+        conn.execute("INSERT INTO t (v) VALUES ('after-wal')", [])
+            .unwrap();
+
+        let result = create_backup(data.path(), target.path(), &fixed_now()).unwrap();
+        let zip_path = Path::new(&result.zip_path);
+
+        // 解出 zip 内的 vada.db，打开后必须能读到刚才提交的行
+        let restored_dir = tempdir().unwrap();
+        let restored_db = restored_dir.path().join("vada.db");
+        std::fs::write(&restored_db, unzip_read(zip_path, "vada.db")).unwrap();
+        let restored = rusqlite::Connection::open(&restored_db).unwrap();
+        let count: i64 = restored
+            .query_row("SELECT COUNT(*) FROM t WHERE v = 'after-wal'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "备份必须包含 WAL 中已提交的数据");
+
+        // 快照临时文件必须被清理
+        assert!(!data.path().join(".vada_backup_snapshot.db").exists());
+        drop(conn);
     }
 
     #[test]

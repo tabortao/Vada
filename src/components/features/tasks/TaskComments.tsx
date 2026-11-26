@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
+import { errorMessage } from "@/lib/errors";
 import { useCreateTaskComment, useDeleteTaskComment, useTaskComments } from "@/hooks/useTaskComments";
 import type { TaskComment } from "@/types/taskComment";
 
@@ -211,5 +212,5 @@ function CommentItem({
 }
 
 function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return errorMessage(e);
 }

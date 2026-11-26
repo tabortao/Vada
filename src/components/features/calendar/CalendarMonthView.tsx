@@ -20,8 +20,14 @@
  *   保证"点任务 → 任务详情；点空白 → 新建任务"。
  *
  * 数据流：tasks / projects / cursor / onEdit / onOpenDetail / onDayClick
+ *
+ * v2.30.9 增强：
+ * - 「今天」基准改由 `useToday()` 注入 `buildMonthGrid`，跨天 / 休眠唤醒 / 时区变化后自动刷新
+ * - 今天视觉标记：日期数字加**实心主色圆点**（反色文字）+ 整格极淡主色底，
+ *   与 hover（`bg-secondary/30`）、任务色块等其他状态可区分
  */
 import { useMemo } from "react";
+import { useToday } from "@/hooks/useToday";
 import {
   buildMonthGrid,
   WEEKDAY_LABELS,
@@ -56,9 +62,11 @@ export function CalendarMonthView({
   onOpenDetail,
   onDayClick,
 }: Props) {
+  // v2.30.9：跨天 / 休眠唤醒后自动刷新「今天」基准（旧实现挂载时取一次快照）
+  const today = useToday();
   const cells = useMemo(
-    () => buildMonthGrid(cursor.getFullYear(), cursor.getMonth(), tasks),
-    [cursor, tasks]
+    () => buildMonthGrid(cursor.getFullYear(), cursor.getMonth(), tasks, today),
+    [cursor, tasks, today]
   );
 
   // v2.6.12：项目 ID → 颜色映射（含未设置颜色时的兜底哈希色）
@@ -116,8 +124,11 @@ function MonthCell({ cell, onEdit, onOpenDetail, onDayClick, projectColorMap }: 
       // - 仅本月格允许点击（inMonth=false 的填充格不响应）
       // - 任务按钮 onClick 已 stopPropagation，所以点任务不会冒泡到此处
       className={cn(
-        "flex min-h-[80px] flex-col gap-0.5 bg-background p-1 text-xs",
+        "flex min-h-[80px] flex-col gap-0.5 p-1 text-xs",
+        // v2.30.9：今天整格极淡主色底（比 hover 更轻，且与 bg-background 互斥，避免同类覆盖）
         !cell.inMonth && "bg-muted/30 text-muted-foreground",
+        cell.inMonth && cell.isToday && "bg-primary/[0.04]",
+        cell.inMonth && !cell.isToday && "bg-background",
         cell.inMonth && onDayClick && "cursor-pointer hover:bg-secondary/30 transition-colors"
       )}
       onClick={cell.inMonth ? () => onDayClick?.(cell.date) : undefined}
@@ -132,7 +143,17 @@ function MonthCell({ cell, onEdit, onOpenDetail, onDayClick, projectColorMap }: 
           )}
           data-testid={`cal-month-day-label-${cell.key}`}
         >
-          {cell.date.getDate()}
+          {cell.isToday ? (
+            // v2.30.9：今天的实心主色圆点（反色文字，一眼可辨）
+            <span
+              className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1 text-primary-foreground shadow-sm"
+              data-testid={`cal-month-today-badge-${cell.key}`}
+            >
+              {cell.date.getDate()}
+            </span>
+          ) : (
+            cell.date.getDate()
+          )}
         </span>
       </div>
       <div className="flex flex-col gap-0.5 overflow-hidden">

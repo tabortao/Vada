@@ -6,6 +6,73 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.30.9] - 2026-11-06
+
+### Fixed
+
+- **修复时间轴视图「今天」不随系统日期刷新**：`TimelineView` 原用 `useMemo(() => new Date(), [])` 在组件挂载时取一次快照并长期持有，应用长期不关闭（跨天、休眠唤醒、系统时间 / 时区变化）后日期区仍停留在启动当天（如 11.4 打开、11.6 仍显示 11.4），只能重启恢复；现新增 [`src/hooks/useToday.ts`](src/hooks/useToday.ts)，通过「每分钟轮询 + `visibilitychange` / `focus` / `pageshow` 立即校准」检测本地日期变化，跨天时推进「今天」基准，日期范围、今日高亮与「今日到期」筛选同步刷新，无需重启；新增 4 个回归单测（跨天推进 / 同日引用稳定 / 可见性校准 / 聚焦校准 / 卸载清理）
+- **排查确认后端「今天」不是启动快照**：`dashboard_service` 的今日统计使用 `date('now','localtime')` 在查询时计算，`payment_service` / `energy_service` 的 `today_iso()` / `today_date_prefix()` 均为调用时求值；Dashboard 前端查询 5s 轮询，因此本缺陷仅存在于时间轴前端的时间基准快照
+- **修复日历年/月/周视图「今天」不随系统日期刷新**：`buildYearMonths` / `buildMonthGrid` / `buildWeekColumns` / `groupAgendaByDay` 内部各自调用 `new Date()` 判定 `isToday`，视图又用 `useMemo` 依赖 `[year, tasks]` / `[cursor, tasks]`，跨天后不会重算；现构建器新增可选 `today` 参数（默认 `new Date()`，接口向后兼容），[`CalendarYearView`](src/components/features/calendar/CalendarYearView.tsx) / [`CalendarMonthView`](src/components/features/calendar/CalendarMonthView.tsx) / [`CalendarWeekView`](src/components/features/calendar/CalendarWeekView.tsx) / [`CalendarAgendaView`](src/components/features/calendar/CalendarAgendaView.tsx) 统一从 [`useToday`](src/hooks/useToday.ts) 取值并纳入 `useMemo` 依赖，跨天 / 休眠唤醒 / 系统时间或时区变化后自动校准
+- **修复年视图「今天」被任务热度色覆盖**：`cal-year-heat-*` 与 `bg-primary` 同属 utilities 层且热度类在 `globals.css` 中后定义，今天格有任务时热度底色会盖住 today 高亮（反而看不出今天）；现今天格不再套热度类（today 优先），并改用 `ring-inset` 避免旧 `ring-offset` 被父级 `overflow-hidden` 裁切
+
+### Changed
+
+- **版本号**：`2.30.8` → `2.30.9`（`src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `package.json` 同步）
+
+### Added
+
+- **日历「今天」视觉标记（年 / 月 / 周）**：统一采用「实心主色 + 反色文字」的今日标记，配合极淡主色底（`bg-primary/[0.03~0.06]`），在浅淡暖色主题下也能一眼定位且不与 hover（`bg-secondary/30`）等状态混淆 —— 年视图今天整格实心主色 + 内嵌 ring + 阴影；月视图日期数字实心圆点 + 整格极淡底；周视图列头「今天」小标签 + 实心日期圆点 + 整列极淡底（全天区同步替换 `bg-muted/20`）
+
+## [2.30.8] - 2026-11-04
+
+> 全项目只读评估后的第一批优化落地（D-163 / T-3121）：一致性备份、写路径事务化、可观测性、安全加固与 CI 基线；以及结构化错误体 + 冲突判定去文案化（D-164 / T-3122）。
+> 行为等价优先：除下述「Fixed」明确标注的缺陷外，用户可见交互保持不变。
+>
+> **未在本版本实施（待决策）**：`assetProtocol.scope` 由 `["**"]` 收敛到白名单根目录（会破坏任意项目路径的缩略图 / Markdown 预览，需产品定义允许根）；AI `api_key` / API Token 加密存储（DPAPI 或 `keyring`）；双连接池（r2d2）清理、`report_service::aggregate`（约 534 行）拆分、NSIS `perMachine` → `currentUser`、接入 updater。
+
+### Fixed
+
+- **修复 WAL 未 checkpoint 导致备份不一致 / 恢复丢数据**：备份打包前改用 SQLite `VACUUM INTO` 生成一致性快照（`backup/zipper.rs`），快照位于 `data_dir/.vada_backup_snapshot.db`（`.` 开头，遍历时自动跳过），zip 内条目仍为 `vada.db`；WAL 中已提交但未落主文件的事务现在会完整进入备份。非法 SQLite 文件（测试夹具）退化为字节拷贝，其余快照失败直接报错（拒绝产出不一致备份），异常路径由 `SnapshotGuard` 清理临时文件
+- **修复任务标签可能丢失**：`TaskService::create` / `update` 的「主表写入 + 标签关联重建」改为同一数据库事务；原来逐条 `let _ = insert()` 吞掉错误，现改为 `on_conflict_do_nothing()`（保留「重复关联静默忽略」语义）+ 真实错误上抛
+- **修复快捷录入窗口拖动时高频写库 + 位置被回滚**：`WindowEvent::Moved` 持久化改为 400ms 防抖（只保留最新坐标、拖动停止后写一次），避免每个移动事件都「读整份设置 + 整对象覆盖写」
+- **修复 REST API 无法区分并发冲突**：`AppError::Conflict` 由 500 改为 **409**（新增 `ApiError::Conflict` / `code: "conflict"`），`docs/API.md` 错误码表已同步
+- **修复 release 崩溃无迹可查**：`windows_subsystem = "windows"` 下 stdout 日志全部丢失，现同时写入 `<data_dir>/logs/vada.log`（按天滚动）并安装 panic hook；启动链 5 处 `expect`（建池 / 迁移 / SeaORM / 设置引导）改为「写日志 + 原生错误框 + 退出」，用户不再只看到「双击无反应」
+- **修复 Calendar 用例日期敏感必红**：`Calendar.test.tsx` 固定系统时间为 2026-07-15（原实现依赖真实「今天」，跨月后 `cal-month-task-t1` 不再渲染）
+- **修复标签聚合测试夹具漏写 `progress` 导致既有 3 个用例必红**：`tag_service` 测试用原始 SQL 插入任务，而测试库由实体 Schema 建表（无 SQL DEFAULT），v2.30.7 新增 `tasks.progress` 后触发 NOT NULL 约束；夹具补 `progress` 列（仅测试代码，运行时行为不变）
+- **修复 `vada health` 在 `--db-path` 下输出错误的库路径（P1）**：`cli/commands/health.rs` 原用 `default_db_path()`，导致 `db_path` / `db_size_bytes` / `runtime_data_dir` 与实际连接（`--db-path` 或 `VADA_DB_PATH`）不一致；现由 `bin/vada.rs` 把实际路径传入 `cli::run` → `health::execute`，路径四字段统一按实际库推导；新增 3 个单测（自定义路径 / 无父目录回退 / Windows 路径）
+- **修复 `--priority` 接受越界值（P2）**：`task list` / `task create` / `task update` 的 `--priority` 改为 clap `value_parser!(i32).range(0..=3)`；越界在解析阶段拒绝并输出结构化 `invalid_argument` + 退出码 `3`；新增越界 / 边界值单测
+- **修复 `--json` 模式下 stderr 混入 `{"level":"warn",...}`（P3）**：`task create` 缺 `--title` 时不再先打 warn 行，而是直接返回 `CliError::Arg`；`--json` 下 stderr 保证是**单条**合法 JSON（新增归一化与渲染单测）
+- **修复非法 UUID 被误判为 `not_found`（P4）**：`task` / `project` / `tag` / `sub-task` / `note` / `review` / `payment` 的 ID 参数（位置参数与 `--project` / `--task` / `--tag` / `--parent` / `create --project`）统一在 clap 层用 `parse_uuid_arg` 校验；`project reorder --items` 在命令内校验；格式非法 → `invalid_argument` + 退出码 `3`，格式合法但不存在仍为 `not_found` + 退出码 `4`
+
+### Changed
+
+- **任务列表由 N+1 改批量查询**：`TaskService::list` 新增 `tags_map_for(ids)`，一次 `IN` 查询取回全部标签关联（原实现每条任务一次 `tags_of`）
+- **轮询降频**：任务列表 5s → 15s、视图计数 5s → 30s（应用内变更仍由 mutation / 事件即时失效，轮询仅作为 CLI/API 外部写入兜底）
+- **任务台过滤/排序 memo 化**：`Tasks.tsx` 的 `filterByView` + `filterByExtra` + `sortTasks` 合并进一个 `useMemo`，避免每次渲染对全量任务做 O(n log n) 排序
+- **备份/恢复命令改异步阻塞池**：`backup_create` / `backup_create_to_path` / `backup_restore_prepare` 的 ZIP 打包与解压改走 `spawn_blocking`，不再占用 Tokio worker
+- **`util_open` 不再经 `cmd /c start`**：改用 `explorer.exe`，消除路径中 `&` 被 cmd 当作命令分隔符的注入面，同时省去 `CREATE_NO_WINDOW`
+- **结构化错误体（IPC / HTTP / MCP / CLI 四层统一）**：错误响应统一为 `{ code, message, details? }`，`code` 为稳定枚举字符串（`not_found` / `invalid_argument` / `conflict` / `unauthorized` / `internal` / `storage` / `pool` / `io` / `ai`），`message` 保留原中文文案（向后兼容，旧客户端只读 `message` 不受影响）；HTTP 沿用 `api/error.rs` 单一映射源（Conflict→409 / NotFound→404 / Invalid→400 / Unauthorized→401 / 其余 500），`ApiError::Invalid` 的 code 由 `invalid` 收敛为 `invalid_argument`；MCP 同时暴露 JSON-RPC `error.data.code` 与工具结果 `isError:true` + content 文本 JSON；CLI `--json` 模式向 stderr 输出 `{"error":{"code","message"},"ok":false}`，默认模式保持 `❌ 中文消息`
+- **冲突判定去文案化**：新增前端统一错误解析 [`src/lib/errors.ts`](src/lib/errors.ts)（`parseAppError` / `errorCode` / `errorMessage` / `classifyDocSaveError`）；`useDocAutosave` 的冲突判定由 `msg.includes("版本冲突")` 改为读取结构化 `code === "conflict"`；全仓 23 处错误提取统一改用 `errorMessage(e)`，不再依赖 `String(e)` / `instanceof Error` 逐个拼接
+- **CLI 稳定退出码**：新增 `CliError::Conflict`（exit 7），退出码语义 2（用法 / DB 路径不可用）/ 3（参数值非法）/ 4（未找到）/ 5（存储·服务）/ 6（解析）/ 7（冲突）在 `docs/CLI.md` 说明；`--json` 模式不再打印 `[vada]` 启动行，保证 stderr 为纯 JSON
+- **`Cargo.lock` 入库**：`.gitignore` 不再忽略 `src-tauri/Cargo.lock`，锁定 Rust 依赖、保证可复现构建
+- **前端 `package.json` 版本对齐**：`0.1.0` → `2.30.8`，与 `tauri.conf.json` / `Cargo.toml` 一致
+
+### Security
+
+- **补齐 CSP**：`tauri.conf.json` 由 `csp: null` 改为显式策略（生产 `script-src 'self'`、`object-src 'none'`、`frame-ancestors 'none'`，`connect-src` 仅 `ipc:` + `http://ipc.localhost`）；新增 `devCsp` 为 Vite HMR 放开 `unsafe-eval` 与 1420 端口
+- **收敛窗口权限**：`capabilities/default.json` 的 `windows` 由 `["main", "reminder-popup"]` 改为 `["main"]`，提醒弹窗仅保留 `reminder-popup.json` 的窗口 / Webview / 事件 / 路径最小集（不再继承 `fs` / `shell` / `store` / `dialog` / `autostart`）
+
+### Added
+
+- **CI 最小流水线**：新增 `.github/workflows/ci.yml` —— 前端 `tsc -b --force` + `vitest`，Windows `cargo check` + `cargo test`（含 rust-cache）
+- **备份一致性回归测试**：`create_backup_snapshots_wal_committed_data`（构造 WAL 中未 checkpoint 的已提交行，断言恢复后的 `vada.db` 能读到该行，并断言快照临时文件被清理）
+- **API 409 单测**：`from_app_error_conflict_to_409`（断言状态码与 `code`）
+- **结构化错误体单测**：`utils/error.rs` 的 `code_mapping_is_stable` / `serializes_to_structured_object` / `serializes_not_found_with_both_fields`；`api/error.rs` 的 `ApiErrorBody` 序列化（断言 `details` 省略）；`api/mcp/handlers.rs` 的 `tool_error_result_is_structured_and_marked_error`（断言 `isError:true` 且 content 文本含 `code` / `message`）；`cli/error.rs` 的退出码 2/3/4/5/6/7、`AppError::Conflict` 映射、JSON / 人类可读渲染共 10 个用例
+- **前端错误解析单测**：新增 [`src/lib/__tests__/errors.test.ts`](src/lib/__tests__/errors.test.ts) 11 个用例（IPC 结构化 / HTTP 信封 / `details` / `Error` / 裸字符串 / `null` 兜底 / `errorMessage` 等价 / `isErrorCode` / `classifyDocSaveError` 读取 `{code:"conflict"}` 判定冲突）
+- **CLI 参数校验单测**：`cli/commands/health.rs` 的 3 个路径推导用例；`bin/vada.rs` 新增 7 个用例（`--priority` 越界拒绝 / 边界接受 / 非法 UUID 拒绝 / 合法 UUID 接受 / clap 消息首行归一化 / 值错误映射 `invalid_argument`+3 / smoke 用例改用合法 UUID）；`cli` 全量 + `vada-cli` bin 测试共 597 个用例通过
+
+---
+
 ## [2.30.7] - 2026-11-03
 
 ### Added（时间轴任务信息显示所属项目 + 右键菜单）

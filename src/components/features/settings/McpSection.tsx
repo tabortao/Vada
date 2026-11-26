@@ -46,6 +46,7 @@ import {
   Server,
 } from "lucide-react";
 import { useRestartApiServer } from "@/hooks/useMcpServer";
+import { errorMessage } from "@/lib/errors";
 import type { ApiConfig, McpConfig } from "@/types/settings";
 
 interface Props {
@@ -185,7 +186,7 @@ export function McpSection({ api, mcp, onChange, onApiChange }: Props) {
           : "已停止",
       );
     } catch (err) {
-      setRestartError(err instanceof Error ? err.message : String(err));
+      setRestartError(errorMessage(err));
     }
   }
 

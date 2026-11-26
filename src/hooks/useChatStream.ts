@@ -20,6 +20,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { call } from "@/lib/tauri";
+import { errorMessage } from "@/lib/errors";
 import { useAIStore } from "@/stores/feature";
 import type { AiStreamEvent, ChatInput, ChatOutput } from "@/types/ai";
 
@@ -178,12 +179,12 @@ export function useChatStream(): UseChatStreamReturn {
     }).catch((e) => {
       // invoke 抛错（网络 / 鉴权等 channel 收不到 error 事件的情况）
       // 把错误也路由到 donePromise，让 send() 报错
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = errorMessage(e);
       useAIStore.getState().failStream({ message: msg, code: "unknown" });
       setIsStreaming(false);
       activeConvIdRef.current = null;
       setError({ message: msg, code: "unknown" });
-      rejectDone?.(e instanceof Error ? e : new Error(msg));
+      rejectDone?.(new Error(msg));
     });
 
     return donePromise;

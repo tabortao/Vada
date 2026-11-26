@@ -13,28 +13,29 @@ use crate::utils::error::{AppError, CmdResult};
 
 /// 调用系统默认程序打开一个本地文件或目录。
 ///
-/// - Windows：`cmd /c start "" "<path>"`
+/// - Windows：`explorer.exe "<path>"`（v2.30.8 起不再走 `cmd /c start`）
 /// - macOS：`open "<path>"`
 /// - Linux：`xdg-open "<path>"`
 ///
 /// 对文件：调起系统默认应用（图片查看器 / Word / PDF 等）。
 /// 对目录：在文件管理器中打开该目录。
-/// Windows 进程创建标志：不创建控制台窗口（消除 cmd 黑框闪烁）。
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-
+///
+/// ## 为什么不再用 `cmd /c start`（v2.30.8）
+/// `cmd` 会把参数中的 `&` 当命令分隔符：路径形如 `C:\a & calc.exe`
+/// 时第二条命令会被执行（命令注入）。`explorer.exe` 不经 cmd 解析，
+/// 且属于 GUI 子系统，不会闪黑框。
+///
+/// ## 安全说明
+/// 该命令接受渲染层传入的任意路径，调用方（前端）必须只传用户已选择/已登记的
+/// 文件或目录；后续如需更强约束，应改为白名单校验 + `tauri-plugin-opener`。
 #[tauri::command]
 pub async fn util_open(path: String) -> CmdResult<()> {
     #[cfg(target_os = "windows")]
     {
-        // CREATE_NO_WINDOW 防止 cmd 进程弹出黑色控制台窗口（"一闪而过"）
-        let _ = std::os::windows::process::CommandExt::creation_flags(
-            std::process::Command::new("cmd")
-                .args(["/c", "start", "", &path]),
-            CREATE_NO_WINDOW,
-        )
-        .spawn()
-        .map_err(|e| AppError::Io(e))?;
+        std::process::Command::new("explorer.exe")
+            .arg(&path)
+            .spawn()
+            .map_err(AppError::Io)?;
     }
     #[cfg(target_os = "macos")]
     {

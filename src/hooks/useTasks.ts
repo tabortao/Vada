@@ -13,8 +13,9 @@ export function useTasks(
     queryKey: ["tasks", filter],
     queryFn: () => call<Task[]>("task_list", { filter }),
     // v2.10.0（T-2043）：CLI 创建/修改任务后主程序需要近实时刷新
-    // 与 useProjects 保持一致的轮询策略（5s/仅前台/窗口焦点）
-    refetchInterval: 5_000,
+    // v2.30.8：轮询间隔 5s → 15s（应用内变更已由 mutation 主动失效/事件驱动，
+    // 轮询仅作为 CLI/API 外部写入的兜底，降低全表拉取频率）
+    refetchInterval: 15_000,
     refetchOnWindowFocus: true,
     refetchIntervalInBackground: false,
     ...extra,
@@ -177,13 +178,13 @@ export function useMoveTask() {
  *
  * - 调用后端 `task_count_by_view`（IPC）/ `GET /api/v1/tasks/counts`（RESTful）
  * - 5 个视图数量一次返回，避免 5 次 N+1 轮询
- * - 与 useTasks 共享相同的 5s 轮询策略（创建/更新任务后立即失效）
+ * - 与 useTasks 同属轮询兜底（v2.30.8：30s；创建/更新任务后立即失效）
  */
 export function useTaskCounts(extra: ExtraOptions = {}) {
   return useQuery({
     queryKey: ["task", "counts"],
     queryFn: () => call<TaskViewCounts>("task_count_by_view", {}),
-    refetchInterval: 5_000,
+    refetchInterval: 30_000,
     refetchOnWindowFocus: true,
     refetchIntervalInBackground: false,
     ...extra,

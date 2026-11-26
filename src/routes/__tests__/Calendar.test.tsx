@@ -14,7 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CalendarPage } from "../Calendar";
 
@@ -111,9 +111,17 @@ function wrap(initialPath = "/calendar") {
 }
 
 beforeEach(() => {
+  // v2.30.8：固定系统时间为 2026-07-15（夹具 due_date 所在月份），
+  // 否则日历默认 cursor 跟随真实"今天"，跨月后 cal-month-task-t1 不再渲染 → 用例必红。
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(2026, 6, 15, 10, 0, 0));
   mockList.mockReturnValue(sampleTasks);
   mockCreate.mockResolvedValue({});
   mockUpdate.mockResolvedValue({});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("Calendar route - 4 视图切换 (v2.6.12)", () => {

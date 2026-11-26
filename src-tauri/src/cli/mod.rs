@@ -19,6 +19,7 @@
 //!
 //! 调用方：`src/bin/vada.rs`（`#[tokio::main] fn main` 入口）。
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -32,6 +33,22 @@ pub mod output;
 
 pub use error::{CliError, CliResult};
 pub use output::Output;
+
+/// clap 值解析器：校验资源 ID 必须是合法 UUID（v2.30.8 · P4）
+///
+/// ## 契约
+/// - 合法 UUID：原样返回（不做大小写 / 连字符规范化）
+/// - 非法格式：返回 Err → clap `ErrorKind::ValueValidation`
+///   → `bin/vada.rs` 统一渲染为 `invalid_argument` + 退出码 3
+///
+/// ## 为什么在 clap 层做
+/// 所有子命令共享同一校验点，避免每个 `cmd_*` 重复写前置检查；
+/// 同时保证「非法 UUID」不会落到 service 层被误判为 `not_found`。
+pub fn parse_uuid_arg(s: &str) -> Result<String, String> {
+    uuid::Uuid::parse_str(s)
+        .map(|_| s.to_string())
+        .map_err(|_| format!("非法 UUID: {s}"))
+}
 
 /// 全部子命令枚举
 ///
@@ -75,6 +92,7 @@ pub enum Command {
 ///
 /// ## 参数
 /// - `db`：sea-orm 异步连接（由 `bin/vada.rs` 通过 `db::connect()` 创建）
+/// - `db_path`：**实际连接**的 DB 文件路径（health 等子命令据此输出真实路径，v2.30.8 · P1）
 /// - `output`：输出层（`--json` 切换 JSON 模式）
 /// - `command`：clap 解析后的子命令
 ///
@@ -86,11 +104,12 @@ pub enum Command {
 /// run() 已是 async + 接收 db 连接；T-2022 ~ T-2029 填充各子命令实际逻辑。
 pub async fn run(
     db: Arc<DatabaseConnection>,
+    db_path: &Path,
     output: Output,
     command: Command,
 ) -> Result<()> {
     match command {
-        Command::Health => commands::health::execute(db, &output).await,
+        Command::Health => commands::health::execute(db, &output, db_path).await,
         Command::Project(action) => commands::project::execute(db, &output, action).await,
         Command::Task(action) => commands::task::execute(db, &output, action).await,
         Command::Tag(action) => commands::tag::execute(db, &output, action).await,

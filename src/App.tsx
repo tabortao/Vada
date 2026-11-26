@@ -168,8 +168,6 @@ function App() {
     const unlisten = listen<string>("single-instance-navigate", (e) => {
       const path = e.payload || "/projects";
       if (ALLOWED.has(path)) {
-        // eslint-disable-next-line no-console
-        console.log("[single-instance] 收到 navigate 事件 →", path);
         navigate(path);
       } else {
         // eslint-disable-next-line no-console
@@ -197,8 +195,6 @@ function App() {
         const s = await call<SettingsPayload>("settings_get");
         const target = s.default_route ?? "/";
         if (DEFAULT_ROUTE_ALLOWED.has(target) && target !== "/") {
-          // eslint-disable-next-line no-console
-          console.log("[default_route] 启动后跳转 →", target);
           navigate(target, { replace: true });
         }
       } catch (e) {

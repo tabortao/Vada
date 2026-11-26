@@ -54,6 +54,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 import { call } from "@/lib/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
@@ -387,7 +388,7 @@ export function QuickAddWindow() {
         await hideWindow();
         return true;
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = errorMessage(e);
         toast.error(`任务创建失败：${msg}`);
         return false;
       } finally {
@@ -489,7 +490,7 @@ export function QuickAddWindow() {
       // 立即关闭窗口（不等待 AI 响应）
       await hideWindow();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = errorMessage(e);
       toast.error(`AI 处理失败：${msg}`);
     } finally {
       setParsing(false);

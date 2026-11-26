@@ -35,17 +35,22 @@ pub enum ProjectAction {
     /// 列出项目
     List(ListArgs),
     /// 获取项目详情
-    Get { id: String },
+    Get {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 创建项目
     Create(CreateArgs),
     /// 更新项目
     Update {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         #[command(flatten)]
         args: CreateArgs,
     },
     /// 删除项目
     Delete {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         /// 跳过确认提示
         #[arg(long)]
@@ -55,9 +60,15 @@ pub enum ProjectAction {
         with_folder: bool,
     },
     /// 归档项目
-    Archive { id: String },
+    Archive {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 取消归档
-    Unarchive { id: String },
+    Unarchive {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// v2.25.0：批量重排项目（拖拽排序，CSV 格式 `id:order,id:order,...`）
     Reorder {
         /// 重排项，格式 `id:sort_order` 逗号分隔，如 `aaa:0,bbb:1,ccc:2`
@@ -254,6 +265,12 @@ async fn cmd_reorder(svc: &ProjectService, output: &Output, items: &str) -> Resu
     let parsed = parse_reorder_items(items)?;
     if parsed.is_empty() {
         return Err(CliError::Arg("--items 不能为空（至少 1 个 id:order）".into()).into());
+    }
+    // v2.30.8 · P4：CSV 中的 ID 也必须是合法 UUID（非法 → invalid_argument / 退出码 3）
+    for item in &parsed {
+        if crate::cli::parse_uuid_arg(&item.id).is_err() {
+            return Err(CliError::Arg(format!("--items 中 ID 非法（应为 UUID）: {}", item.id)).into());
+        }
     }
     let n = parsed.len();
     svc.reorder(parsed).await.map_err(CliError::from)?;

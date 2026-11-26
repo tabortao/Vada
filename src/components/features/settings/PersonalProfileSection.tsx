@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useSettings, useUploadAvatar, useClearAvatar } from "@/hooks/useSettings";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/errors";
 
 const AVATAR_SIZE = 80; // 头像预览尺寸 80×80
 
@@ -83,7 +84,7 @@ export function PersonalProfileSection() {
         await upload.mutateAsync(picked);
         toast.success("头像已更新");
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = errorMessage(e);
         toast.error(`头像上传失败：${msg}`);
       } finally {
         setBusy(false);
@@ -100,7 +101,7 @@ export function PersonalProfileSection() {
       await clear.mutateAsync();
       toast.success("头像已清除");
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = errorMessage(e);
       toast.error(`清除失败：${msg}`);
     } finally {
       setBusy(false);

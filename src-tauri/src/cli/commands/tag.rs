@@ -27,6 +27,7 @@ pub enum TagAction {
     Create(CreateArgs),
     /// 更新标签
     Update {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         #[command(flatten)]
         args: CreateArgs,
@@ -36,6 +37,7 @@ pub enum TagAction {
     },
     /// 删除标签
     Delete {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         /// 跳过确认提示
         #[arg(long)]
@@ -59,7 +61,7 @@ pub struct CreateArgs {
     #[arg(long)]
     pub icon: Option<String>,
     /// 父级标签 ID（二级标签）
-    #[arg(long)]
+    #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
     pub parent: Option<String>,
     /// 排序
     #[arg(long)]

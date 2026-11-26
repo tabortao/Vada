@@ -591,12 +591,14 @@ mod tests {
         use sea_orm::{ConnectionTrait, DbBackend, Statement};
         let now = "2026-07-26T10:00:00Z";
         let deleted_at = if deleted { format!("'{}'", now) } else { "NULL".to_string() };
+        // v2.30.7：tasks.progress 为非空列。本测试库由实体 Schema 建表（无 SQL DEFAULT），
+        // 原始 INSERT 必须显式给出 progress，否则触发 NOT NULL 约束（与业务逻辑无关）
         let sql = format!(
             "INSERT INTO tasks (id, project_id, title, description, priority, status, \
              due_date, started_at, completed_at, estimated_minutes, actual_minutes, \
-             is_favorite, inbox, created_at, updated_at, deleted_at, sort_order) \
+             is_favorite, inbox, created_at, updated_at, deleted_at, sort_order, progress) \
              VALUES ('{id}', NULL, '{title}', NULL, 2, '{status}', NULL, NULL, NULL, \
-             NULL, 0, 0, 0, '{now}', '{now}', {deleted_at}, 0)"
+             NULL, 0, 0, 0, '{now}', '{now}', {deleted_at}, 0, 0)"
         );
         let stmt = Statement::from_string(DbBackend::Sqlite, sql);
         db.execute(stmt).await.unwrap();

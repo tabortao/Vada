@@ -403,6 +403,43 @@ describe("groupAgendaByDay", () => {
   });
 });
 
+describe("v2.30.9：今天基准可注入（跨天 / 休眠唤醒刷新）", () => {
+  it("buildMonthGrid 使用注入的 today 判定 isToday", () => {
+    const cells = buildMonthGrid(2026, 10, [], new Date(2026, 10, 6, 9, 30));
+    expect(cells.find((c) => c.key === "2026-11-06")?.isToday).toBe(true);
+    // 同月其他日期不应被误判为今天（旧快照 11.4 场景）
+    expect(cells.find((c) => c.key === "2026-11-04")?.isToday).toBe(false);
+    expect(cells.filter((c) => c.isToday)).toHaveLength(1);
+  });
+
+  it("buildMonthGrid 不传 today 时默认取当前本地时间", () => {
+    const now = new Date();
+    const cells = buildMonthGrid(now.getFullYear(), now.getMonth(), []);
+    expect(cells.find((c) => c.key === dateKey(now))?.isToday).toBe(true);
+  });
+
+  it("buildYearMonths 透传 today 到 12 个小月历", () => {
+    const months = buildYearMonths(2026, [], new Date(2026, 10, 6, 9, 30));
+    const nov = months[10].cells;
+    expect(nov.find((c) => c.key === "2026-11-06")?.isToday).toBe(true);
+    expect(nov.find((c) => c.key === "2026-11-04")?.isToday).toBe(false);
+  });
+
+  it("buildWeekColumns 使用注入的 today 判定 isToday", () => {
+    const today = new Date(2026, 10, 6, 9, 30);
+    const cols = buildWeekColumns(startOfWeek(today), [], today);
+    expect(cols.find((c) => c.key === "2026-11-06")?.isToday).toBe(true);
+    expect(cols.filter((c) => c.isToday)).toHaveLength(1);
+  });
+
+  it("groupAgendaByDay 使用注入的 today 生成相对标签", () => {
+    const task = makeTask({ id: "t1", due_date: "2026-11-06T08:00:00" });
+    expect(groupAgendaByDay([task], new Date(2026, 10, 6))[0].relativeLabel).toBe("今天");
+    // 基准仍停在 11.4（旧快照）时，11.6 不该被标成今天
+    expect(groupAgendaByDay([task], new Date(2026, 10, 4))[0].relativeLabel).toBeNull();
+  });
+});
+
 describe("中文辅助函数", () => {
   it("cnWeekday", () => {
     expect(cnWeekday(new Date(2026, 6, 13))).toBe("周一");

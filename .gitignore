@@ -30,7 +30,7 @@ dist-ssr
 
 # Tauri
 src-tauri/target
-src-tauri/Cargo.lock
+# v2.30.8：应用项目必须锁定依赖（保证可复现构建/供应链可审计），不再忽略 Cargo.lock
 src-tauri/WixTools
 
 # Env
@@ -47,3 +47,4 @@ test-output.txt
 temp_kanban_orig.txt
 .trae/documents/*.txt
 cargo_out.txt
+src-tauri/bin/*

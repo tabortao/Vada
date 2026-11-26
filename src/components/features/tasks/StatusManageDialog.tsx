@@ -45,6 +45,7 @@ import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ColorPicker } from "@/components/features/projects/ColorPicker";
 import type { TaskStatus, TaskStatusKind } from "@/types/taskStatus";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 import { resolveStatusDisplay, type StatusDisplay } from "@/lib/statusDisplay";
 
 interface Props {
@@ -131,7 +132,7 @@ export function StatusManageDialog({ open, onOpenChange }: Props) {
       reset();
     } catch (err) {
       // eslint-disable-next-line no-alert
-      alert(`新增失败：${err instanceof Error ? err.message : String(err)}`);
+      alert(`新增失败：${errorMessage(err)}`);
     }
   };
 
@@ -155,7 +156,7 @@ export function StatusManageDialog({ open, onOpenChange }: Props) {
       });
     } catch (err) {
       // eslint-disable-next-line no-alert
-      alert(`更新失败：${err instanceof Error ? err.message : String(err)}`);
+      alert(`更新失败：${errorMessage(err)}`);
     }
   };
 
@@ -171,7 +172,7 @@ export function StatusManageDialog({ open, onOpenChange }: Props) {
       await deleteMut.mutateAsync(s.id);
     } catch (err) {
       // eslint-disable-next-line no-alert
-      alert(`删除失败：${err instanceof Error ? err.message : String(err)}`);
+      alert(`删除失败：${errorMessage(err)}`);
     }
   };
 

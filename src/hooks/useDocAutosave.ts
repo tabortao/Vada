@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useUpdateProjectDoc } from "@/hooks/useProjectDocs";
+import { classifyDocSaveError } from "@/lib/errors";
 import type { ProjectDoc } from "@/types/projectDoc";
 
 export type DocSaveStatus = "saved" | "dirty" | "saving" | "conflict" | "error";
@@ -152,13 +153,14 @@ export function useDocAutosave(doc: ProjectDoc | undefined) {
           }
           return result;
         } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (msg.includes("版本冲突")) {
+          // v2.30.8：按结构化 code 判定冲突，不再匹配中文文案
+          const { status, message } = classifyDocSaveError(e);
+          if (status === "conflict") {
             setSaveStatus("conflict");
-            setError(msg);
+            setError(message);
           } else {
             setSaveStatus("error");
-            setError(msg || "保存失败");
+            setError(message || "保存失败");
           }
           return null;
         }

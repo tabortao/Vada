@@ -4,11 +4,17 @@
 //! | 退出码 | 含义 | 例子 |
 //! | --- | --- | --- |
 //! | 0 | 成功 | 正常完成 |
-//! | 2 | 数据库未找到 | 路径无效 / 文件不存在 |
-//! | 3 | 参数错误 | 必填字段缺失；enum 值非法 |
+//! | 2 | 用法错误 / 数据库未找到 | clap 参数解析失败；路径无效 / 文件不存在 |
+//! | 3 | 参数值非法 | 必填字段缺失；enum 值非法 |
 //! | 4 | 资源不存在 | 项目 / 任务 ID 不存在 |
 //! | 5 | 数据库 / 服务错误 | 连接失败 / 写失败 / 业务错误 |
 //! | 6 | 解析错误 | JSON / ISO-8601 解析失败 |
+//! | 7 | 版本冲突 | 乐观锁 `base_version` 不一致（v2.30.8 新增） |
+//!
+//! ## 结构化错误输出（v2.30.8）
+//! - `--json` 模式：stderr 输出 `{"ok":false,"error":{"code":"...","message":"..."}}`
+//! - 默认模式：stderr 输出人类可读 `❌ ...`（中文文案与旧版一致）
+//! - 退出码由 [CliError::exit_code] 统一决定；非 CliError（如 anyhow 包装）退化为 1 / `internal`
 
 use std::path::PathBuf;
 
@@ -46,20 +52,21 @@ pub enum CliError {
     #[error("服务错误: {0}")]
     Service(String),
 
+    /// 乐观锁版本冲突（v2.30.8）
+    #[error("版本冲突: {0}")]
+    Conflict(String),
+
     /// 用户中断（Ctrl+C）
     #[error("操作被用户中断")]
     Interrupted,
 }
 
-/// AppError → CliError 转换
-///
-/// CLI 调 service 层时，service 返回 `CmdResult<T> = Result<T, AppError>`。
-/// 直接 `?` 会报 trait bound 错误，统一走这个转换。
 impl From<AppError> for CliError {
     fn from(e: AppError) -> Self {
         match e {
             AppError::NotFound(msg) => CliError::NotFound(msg),
             AppError::Invalid(msg) => CliError::Arg(msg),
+            AppError::Conflict(msg) => CliError::Conflict(msg),
             AppError::Sqlite(_) | AppError::Pool(_) => {
                 CliError::Service(format!("DB 底层错误: {e}"))
             }
@@ -79,8 +86,43 @@ impl CliError {
             CliError::NotFound(_) => 4,
             CliError::Db(_) | CliError::Service(_) | CliError::Interrupted => 5,
             CliError::Parse(_) => 6,
+            CliError::Conflict(_) => 7,
         }
     }
+
+    /// 稳定错误码（写入结构化输出）
+    pub fn code(&self) -> &'static str {
+        match self {
+            CliError::Db(_) => "storage",
+            CliError::DbNotFound { .. } => "not_found",
+            CliError::NotFound(_) => "not_found",
+            CliError::Arg(_) => "invalid_argument",
+            CliError::Parse(_) => "parse_error",
+            CliError::Service(_) => "internal",
+            CliError::Conflict(_) => "conflict",
+            CliError::Interrupted => "interrupted",
+        }
+    }
+}
+
+/// 把 `main()` 捕获到的 anyhow 错误渲染为「一行输出 + 退出码」
+///
+/// - 能从 anyhow 链上 downcast 出 [CliError] 时，使用其 code / exit_code
+/// - 否则退化为 `internal` / 退出码 1
+pub fn render_error(e: &anyhow::Error, json_mode: bool) -> (String, i32) {
+    let cli_err = e.downcast_ref::<CliError>();
+    let code = cli_err.map(CliError::code).unwrap_or("internal");
+    let exit = cli_err.map(CliError::exit_code).unwrap_or(1);
+    let line = if json_mode {
+        serde_json::json!({
+            "ok": false,
+            "error": { "code": code, "message": e.to_string() }
+        })
+        .to_string()
+    } else {
+        format!("❌ {e}")
+    };
+    (line, exit)
 }
 
 pub type CliResult<T> = Result<T, CliError>;
@@ -121,5 +163,48 @@ mod tests {
     fn exit_code_for_parse_error_is_6() {
         let e = CliError::Parse("JSON 错误".to_string());
         assert_eq!(e.exit_code(), 6);
+    }
+
+    #[test]
+    fn exit_code_for_conflict_is_7() {
+        let e = CliError::Conflict("文档已被其他端更新".to_string());
+        assert_eq!(e.exit_code(), 7);
+        assert_eq!(e.code(), "conflict");
+    }
+
+    #[test]
+    fn app_error_conflict_maps_to_cli_conflict() {
+        let e: CliError = AppError::Conflict("版本不一致".into()).into();
+        assert!(matches!(e, CliError::Conflict(_)));
+        assert_eq!(e.exit_code(), 7);
+    }
+
+    #[test]
+    fn render_error_json_mode_is_structured() {
+        let err = anyhow::Error::new(CliError::Conflict("版本不一致".into()));
+        let (line, code) = render_error(&err, true);
+        assert_eq!(code, 7);
+        let v: serde_json::Value = serde_json::from_str(&line).expect("应为合法 JSON");
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["error"]["code"], "conflict");
+        assert!(v["error"]["message"].as_str().unwrap().contains("版本不一致"));
+    }
+
+    #[test]
+    fn render_error_human_mode_is_readable() {
+        let err = anyhow::Error::new(CliError::NotFound("任务不存在".into()));
+        let (line, code) = render_error(&err, false);
+        assert_eq!(code, 4);
+        assert!(line.starts_with('❌'));
+        assert!(line.contains("任务不存在"));
+    }
+
+    #[test]
+    fn render_error_unknown_falls_back_to_internal() {
+        let err = anyhow::anyhow!("裸错误");
+        let (line, code) = render_error(&err, true);
+        assert_eq!(code, 1);
+        let v: serde_json::Value = serde_json::from_str(&line).expect("应为合法 JSON");
+        assert_eq!(v["error"]["code"], "internal");
     }
 }

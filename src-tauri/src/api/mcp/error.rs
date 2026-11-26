@@ -50,12 +50,28 @@ impl McpError {
         }
     }
 
+    /// v2.30.8：稳定字符串错误码（写入 JSON-RPC `error.data.code`）
+    ///
+    /// 与 IPC / HTTP / CLI 共用同一套语义（`not_found` / `invalid_argument` / `internal` …），
+    /// 让 agent 无需解析中文文案即可分支处理。
+    pub fn string_code(&self) -> &'static str {
+        match self {
+            McpError::Parse(_) => "parse_error",
+            McpError::InvalidRequest(_) => "invalid_request",
+            McpError::MethodNotFound(_) => "not_found",
+            McpError::InvalidParams(_) => "invalid_argument",
+            McpError::Internal(_) => "internal",
+        }
+    }
+
     /// 转 JSON-RPC 错误对象（用于响应体）
+    ///
+    /// v2.30.8：`data` 携带 `{ "code": "<稳定字符串>" }`，`code`/`message` 仍按 JSON-RPC 标准。
     pub fn to_json_rpc_error(&self) -> crate::api::mcp::protocol::JsonRpcError {
         crate::api::mcp::protocol::JsonRpcError {
             code: self.code(),
             message: self.to_string(),
-            data: None,
+            data: Some(serde_json::json!({ "code": self.string_code() })),
         }
     }
 }
@@ -109,7 +125,27 @@ mod tests {
         let j = e.to_json_rpc_error();
         assert_eq!(j.code, -32602);
         assert!(j.message.contains("缺少 name"));
-        assert!(j.data.is_none());
+        // v2.30.8：data 带稳定字符串 code，供 agent 识别
+        let data = j.data.expect("data 应存在");
+        assert_eq!(data["code"], "invalid_argument");
+    }
+
+    #[test]
+    fn string_code_mapping() {
+        assert_eq!(McpError::Parse("x".into()).string_code(), "parse_error");
+        assert_eq!(
+            McpError::InvalidRequest("x".into()).string_code(),
+            "invalid_request"
+        );
+        assert_eq!(
+            McpError::MethodNotFound("x".into()).string_code(),
+            "not_found"
+        );
+        assert_eq!(
+            McpError::InvalidParams("x".into()).string_code(),
+            "invalid_argument"
+        );
+        assert_eq!(McpError::Internal("x".into()).string_code(), "internal");
     }
 
     #[test]

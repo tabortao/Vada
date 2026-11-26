@@ -29,24 +29,29 @@ pub enum PaymentAction {
     /// 列出收款节点
     List {
         /// 按项目过滤
-        #[arg(long)]
+        #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
         project: Option<String>,
         /// 按状态过滤（pending/received/overdue）
         #[arg(long)]
         status: Option<String>,
     },
     /// 获取收款节点详情
-    Get { id: String },
+    Get {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 创建收款节点
     Create(CreateArgs),
     /// 更新收款节点
     Update {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         #[command(flatten)]
         args: CreateArgs,
     },
     /// 删除收款节点
     Delete {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         /// 跳过确认提示
         #[arg(long)]
@@ -57,7 +62,7 @@ pub enum PaymentAction {
     /// 项目收款汇总
     Summary {
         /// 所属项目 ID
-        #[arg(long)]
+        #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
         project: String,
     },
     /// 跨项目逾期提醒
@@ -72,7 +77,7 @@ pub enum PaymentAction {
 #[derive(Args, Debug, Clone, Default)]
 pub struct CreateArgs {
     /// 所属项目 ID
-    #[arg(long)]
+    #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
     pub project: Option<String>,
     /// 节点名称
     #[arg(long = "name")]
@@ -98,6 +103,7 @@ pub struct CreateArgs {
 #[derive(Args, Debug, Clone)]
 pub struct ReceiveArgs {
     /// 节点 ID
+    #[arg(value_parser = crate::cli::parse_uuid_arg)]
     pub id: String,
     /// 实收金额
     #[arg(long)]

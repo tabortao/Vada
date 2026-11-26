@@ -61,6 +61,8 @@
 //!
 //! ## 复用 `reminder.rs` 的子窗口创建 / 位置持久化模式。
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -163,12 +165,38 @@ pub async fn quick_add_show(
         })?;
 
     // 4. 监听拖动事件 → 持久化位置
+    //
+    // v2.30.8：拖动过程 `WindowEvent::Moved` 会高频触发（每帧一次），
+    // 旧实现每次事件都 `settings.get()` + 整对象 `update()`，既是写放大，
+    // 又容易与设置页的整对象写入互相覆盖（丢更新）。
+    // 这里改为 400ms 防抖：只保留最新位置，等拖动停止后写一次。
+    let pending_pos: Arc<std::sync::Mutex<Option<(f64, f64)>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let app_handle_for_event = app.clone();
+    let pending_for_event = pending_pos.clone();
+    let generation_for_event = generation.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Moved(pos) = event {
-            let new_pos = (pos.x as f64, pos.y as f64);
+            if let Ok(mut guard) = pending_for_event.lock() {
+                *guard = Some((pos.x as f64, pos.y as f64));
+            }
+            let my_generation =
+                generation_for_event.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             let app_handle = app_handle_for_event.clone();
+            let pending = pending_for_event.clone();
+            let generation = generation_for_event.clone();
             tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                // 拖动仍在进行（有更新的事件）→ 本次放弃，由最后一次事件负责落库
+                if generation.load(std::sync::atomic::Ordering::SeqCst) != my_generation {
+                    return;
+                }
+                let new_pos = match pending.lock() {
+                    Ok(mut p) => p.take(),
+                    Err(_) => None,
+                };
+                let Some(new_pos) = new_pos else { return };
                 let st = app_handle.state::<AppState>();
                 let mut settings = match st.settings.get().await {
                     Ok(s) => s,

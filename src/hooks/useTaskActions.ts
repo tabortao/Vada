@@ -25,6 +25,7 @@ import { useCallback } from "react";
 import { useFocusStats, useStartFocus, useStopFocus } from "@/hooks/useFocus";
 import { useSettings } from "@/hooks/useSettings";
 import { sendFloatingBallState } from "@/lib/floatingBall";
+import { errorMessage } from "@/lib/errors";
 import { POMODORO_MINUTES } from "@/types/focus";
 import type { Task } from "@/types/task";
 import { toast } from "sonner";
@@ -116,7 +117,7 @@ export function useTaskActions(): UseTaskActionsResult {
           });
         }, 300);
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = errorMessage(e);
         // eslint-disable-next-line no-console
         console.error("[useTaskActions] startFocus failed:", e);
         // 真实错误显示出来，方便用户反馈具体原因

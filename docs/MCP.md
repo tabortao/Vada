@@ -127,10 +127,30 @@ MCP 在 v2.13.0 实现为 **JSON-RPC 2.0 over Streamable HTTP**（规范版本 `
   "id": 1,
   "error": {
     "code": -32601,
-    "message": "方法不存在: tools/foo"
+    "message": "方法不存在: tools/foo",
+    "data": { "code": "not_found" }
   }
 }
 ```
+
+> v2.30.8 起，`error.data.code` 提供与 IPC / HTTP / CLI 一致的**稳定枚举字符串**（`parse_error` / `invalid_request` / `not_found` / `invalid_argument` / `internal`），agent 可据此分支而无需解析中文 `message`。
+
+**工具执行失败**（HTTP 200，结果走 MCP 标准的 `isError: true`）：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      { "type": "text", "text": "{\n  \"code\": \"not_found\",\n  \"message\": \"资源不存在: 任务不存在: xxx\"\n}" }
+    ],
+    "isError": true
+  }
+}
+```
+
+（上例 `text` 为 JSON 字符串的实际转义形态；agent 解析 `content[0].text` 即可拿到 `{ code, message }`）
 
 ### 2.3 流式响应（SSE）
 

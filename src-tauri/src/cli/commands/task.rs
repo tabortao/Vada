@@ -50,21 +50,32 @@ pub enum TaskAction {
     /// 列出任务
     List(ListArgs),
     /// 获取任务详情
-    Get { id: String },
+    Get {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 创建任务
     Create(CreateArgs),
     /// 更新任务
     Update {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         #[command(flatten)]
         args: CreateArgs,
     },
     /// 标记任务为已完成
-    Complete { id: String },
+    Complete {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 重新打开已完成任务
-    Reopen { id: String },
+    Reopen {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// 删除任务（v2.18.0：软删除，进入垃圾桶，可用 restore 恢复）
     Delete {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         /// 跳过确认提示
         #[arg(long)]
@@ -72,13 +83,17 @@ pub enum TaskAction {
     },
     /// v2.18.0：永久删除任务（不可逆，从数据库物理删除）
     Purge {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
         /// 跳过确认提示
         #[arg(long)]
         yes: bool,
     },
     /// v2.18.0：恢复软删除任务（从垃圾桶还原到正常视图）
-    Restore { id: String },
+    Restore {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+    },
     /// v2.18.0：清空垃圾桶（永久删除所有软删除任务）
     EmptyTrash {
         /// 跳过确认提示
@@ -86,11 +101,16 @@ pub enum TaskAction {
         yes: bool,
     },
     /// 设置任务状态（短词：doing/short_term/long_term/done/cancelled）
-    SetStatus { id: String, status: String },
+    SetStatus {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
+        id: String,
+        status: String,
+    },
     /// 跨项目移动任务（指定 --project 或 --inbox 移到收件箱）
     Move {
+        #[arg(value_parser = crate::cli::parse_uuid_arg)]
         id: String,
-        #[arg(long, conflicts_with = "inbox")]
+        #[arg(long, conflicts_with = "inbox", value_parser = crate::cli::parse_uuid_arg)]
         project: Option<String>,
         /// 移到收件箱
         #[arg(long, conflicts_with = "project")]
@@ -104,16 +124,16 @@ pub enum TaskAction {
 #[derive(Args, Debug, Default)]
 pub struct ListArgs {
     /// 按项目过滤
-    #[arg(long)]
+    #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
     pub project: Option<String>,
     /// 按状态过滤（short_term/doing/long_term/done/cancelled）
     #[arg(long)]
     pub status: Option<String>,
     /// 按优先级过滤（0=P0 紧急 / 1=P1 高 / 2=P2 中 / 3=P3 低）
-    #[arg(long)]
+    #[arg(long, value_parser = clap::value_parser!(i32).range(0..=3))]
     pub priority: Option<i32>,
     /// 按标签过滤
-    #[arg(long)]
+    #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
     pub tag: Option<String>,
     /// 仅收件箱任务
     #[arg(long)]
@@ -139,13 +159,13 @@ pub struct CreateArgs {
     #[arg(long)]
     pub title: Option<String>,
     /// 所属项目 ID
-    #[arg(long)]
+    #[arg(long, value_parser = crate::cli::parse_uuid_arg)]
     pub project: Option<String>,
     /// 任务描述
     #[arg(long)]
     pub description: Option<String>,
     /// 优先级（0=P0 紧急 / 1=P1 高 / 2=P2 中 / 3=P3 低）
-    #[arg(long)]
+    #[arg(long, value_parser = clap::value_parser!(i32).range(0..=3))]
     pub priority: Option<i32>,
     /// 截止时间（ISO-8601）
     #[arg(long)]
@@ -157,7 +177,7 @@ pub struct CreateArgs {
     #[arg(long)]
     pub estimate: Option<i32>,
     /// 标签 ID 列表（逗号分隔）
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',', value_parser = crate::cli::parse_uuid_arg)]
     pub tag: Vec<String>,
     /// 加入收件箱
     #[arg(long)]
@@ -228,13 +248,12 @@ async fn cmd_get(svc: &TaskService, output: &Output, id: &str) -> Result<()> {
 
 /// task create
 async fn cmd_create(svc: &TaskService, output: &Output, args: CreateArgs) -> Result<()> {
-    let title = args.title.unwrap_or_else(|| {
-        output.warn("--title 必填");
-        String::new()
-    });
-    if title.is_empty() {
-        return Err(CliError::Arg("--title 必填".into()).into());
-    }
+    // v2.30.8 · P3：必填缺失只输出一条结构化错误，不再先打 warn 行
+    // （旧实现会先写 `{"level":"warn"...}`，破坏 `--json` 下 stderr 单条 JSON 的契约）
+    let title = match args.title {
+        Some(t) if !t.trim().is_empty() => t,
+        _ => return Err(CliError::Arg("--title 必填".into()).into()),
+    };
     let input = TaskInput {
         title,
         project_id: args.project,

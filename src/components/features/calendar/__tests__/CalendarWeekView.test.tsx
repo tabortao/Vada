@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 import { CalendarWeekView } from "../CalendarWeekView";
 import {
   WEEK_TIME_SLOTS,
+  dateKey,
   hhmmToSlot,
   hourToSlotIndex,
   toLocalDateTimeInputValue,
@@ -564,6 +565,31 @@ describe("CalendarWeekView (v2.6.16 增强：标签防换行 + 点击 slot 创�
     expect(onOpenDetail).toHaveBeenCalledWith("t1");
     // 不应触发 onSlotClick
     expect(onSlotClick).not.toHaveBeenCalled();
+  });
+});
+
+describe("CalendarWeekView (v2.30.9 今天标记)", () => {
+  it("今天列头有「今天」标签 + 实心主色圆点", () => {
+    const today = new Date();
+    render(<CalendarWeekView cursor={today} tasks={[]} />);
+    const key = dateKey(today);
+    const header = screen.getByTestId(`cal-week-header-${key}`);
+    expect(within(header).getByTestId(`cal-week-today-badge-${key}`)).toBeInTheDocument();
+    expect(header.textContent).toContain("今天");
+    // 列头淡主色底
+    expect(header.className).toMatch(/bg-primary\/\[0\.06\]/);
+  });
+
+  it("今天整列有极淡主色底（与相邻列可区分）", () => {
+    const today = new Date();
+    render(<CalendarWeekView cursor={today} tasks={[]} />);
+    const col = screen.getByTestId(`cal-week-col-${dateKey(today)}`);
+    expect(col.className).toMatch(/bg-primary\/\[0\.03\]/);
+    // 非今天列不带今天底色
+    const other = new Date(today);
+    other.setDate(today.getDate() + (today.getDate() === 1 ? 1 : -1));
+    const otherCol = screen.getByTestId(`cal-week-col-${dateKey(other)}`);
+    expect(otherCol.className).not.toMatch(/bg-primary\/\[0\.03\]/);
   });
 });
 

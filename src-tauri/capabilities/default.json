@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Vada 默认权限集",
-  "windows": ["main", "reminder-popup"],
+  "description": "Vada 默认权限集（仅主窗口；子窗口各自有最小权限集，v2.30.8）",
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:default",

@@ -20,6 +20,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Terminal, Copy, FolderOpen, CheckCircle2, AlertCircle } from "lucide-react";
+import { errorMessage } from "@/lib/errors";
 import {
   Card,
   CardContent,
@@ -128,7 +129,7 @@ export function CLISection() {
     try {
       await call("util_open", { path: cliDir });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = errorMessage(e);
       toast.error(`打开目录失败：${msg}`);
     }
   }
