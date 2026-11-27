@@ -302,3 +302,30 @@ describe("CalendarMonthView (v2.6.14 增强)", () => {
     await expect(user.click(cell)).resolves.not.toThrow();
   });
 });
+
+describe("CalendarMonthView (v2.32.2 隐藏周末)", () => {
+  it("hideWeekends=true → 只渲染周一至周五列头", () => {
+    render(<CalendarMonthView cursor={new Date(2026, 6, 1)} tasks={[]} hideWeekends />);
+    for (const w of ["一", "二", "三", "四", "五"]) {
+      expect(screen.getByText(w, { exact: false })).toBeInTheDocument();
+    }
+    // 周六 / 周日列头不渲染
+    expect(screen.queryByText("六", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText("日", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("hideWeekends=true → 6×5 = 30 格（不含周六周日）", () => {
+    render(<CalendarMonthView cursor={new Date(2026, 6, 1)} tasks={[]} hideWeekends />);
+    const cells = screen.getAllByTestId(/^cal-month-day-2026-/);
+    expect(cells).toHaveLength(30);
+    // 2026-07-04 是周六，不应渲染
+    expect(screen.queryByTestId("cal-month-day-2026-07-04")).not.toBeInTheDocument();
+    // 2026-07-05 是周日，不应渲染
+    expect(screen.queryByTestId("cal-month-day-2026-07-05")).not.toBeInTheDocument();
+  });
+
+  it("hideWeekends=false（默认）→ 仍渲染 42 格", () => {
+    render(<CalendarMonthView cursor={new Date(2026, 6, 1)} tasks={[]} />);
+    expect(screen.getAllByTestId(/^cal-month-day-2026-/)).toHaveLength(42);
+  });
+});

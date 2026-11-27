@@ -593,6 +593,35 @@ describe("CalendarWeekView (v2.30.9 今天标记)", () => {
   });
 });
 
+describe("CalendarWeekView (v2.32.2 隐藏周末)", () => {
+  it("hideWeekends=true → 只渲染周一至周五 5 个列头", () => {
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} hideWeekends />);
+    // 7/13-7/17 周一至周五
+    for (const d of ["13", "14", "15", "16", "17"]) {
+      expect(screen.getByTestId(`cal-week-header-2026-07-${d}`)).toBeInTheDocument();
+    }
+    // 7/18 周六、7/19 周日不渲染
+    expect(screen.queryByTestId("cal-week-header-2026-07-18")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("cal-week-header-2026-07-19")).not.toBeInTheDocument();
+  });
+
+  it("hideWeekends=true → 列体也不渲染周六周日", () => {
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} hideWeekends />);
+    for (const d of ["13", "14", "15", "16", "17"]) {
+      expect(screen.getByTestId(`cal-week-col-2026-07-${d}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByTestId("cal-week-col-2026-07-18")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("cal-week-col-2026-07-19")).not.toBeInTheDocument();
+  });
+
+  it("hideWeekends=false（默认）→ 仍渲染 7 列", () => {
+    render(<CalendarWeekView cursor={new Date(2026, 6, 15)} tasks={[]} />);
+    for (const d of ["13", "14", "15", "16", "17", "18", "19"]) {
+      expect(screen.getByTestId(`cal-week-col-2026-07-${d}`)).toBeInTheDocument();
+    }
+  });
+});
+
 describe("calendarGrid WEEK_TIME_SLOTS (v2.6.15)", () => {
   it("WEEK_TIME_SLOTS 共 15 段（合并夜间 + 上午 + 正午 + 下午 + 合并夜间）", () => {
     expect(WEEK_TIME_SLOTS).toHaveLength(15);

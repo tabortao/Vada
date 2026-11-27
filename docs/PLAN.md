@@ -1349,6 +1349,18 @@ src-tauri/src/
 - **备选方案（未选）**：前端全局读取 settings 决定时长（多一次 IPC，且弹窗首帧可能拿不到）；按提醒类型硬编码（不满足「可设置」）。
 - **影响**：`db/models/settings.rs`、`services/work_reminder_service.rs`、`db/models/water_log.rs`、`commands/{work,water}_reminder.rs`、`lib.rs`、`types/{settings,workReminder,waterReminder}.ts`、`routes/{Work,Water}ReminderPopup.tsx`、`components/features/settings/{WorkHours,WaterReminder}Section.tsx`、`globals.css`；版本 `2.32.0` → `2.32.1`
 
+### D-171：水提醒贴任务栏 + 日历隐藏周末（v2.32.2 / T-3128）
+
+- **日期**：2026-11-27
+- **场景**：① 用户反馈喝水 / 站立提醒弹窗应与作息提醒同尺寸，且底部紧邻 Windows 任务栏；② 希望在设置中关闭周六、周日在「日历-月视图」「日历-周视图」中的显示。
+- **决策**：
+  1. **尺寸统一**：`water-reminder` 与 `work-reminder` 均保持 420×189 逻辑像素，卡片铺满窗口（无额外留白），避免两者视觉尺寸不一致。
+  2. **贴任务栏**：右下角定位改用 `Monitor::work_area()`（已扣除任务栏 / 停靠栏），`y = work_area 底边 - 窗口高度`，即卡片底边与任务栏上沿零间隙；右侧仍留 16px。相比硬编码 48px，可正确适配任务栏在上 / 下 / 左 / 右、自动隐藏与高 DPI。
+  3. **日历开关**：settings 新增 `calendar_hide_weekends`（默认 false，serde 默认向后兼容，无需 migration）；前端在 `Calendar` 路由读取后下发给月 / 周视图。
+  4. **渲染策略**：月视图过滤掉周六 / 周日格（42 → 30 格，列头 5 个）；周视图过滤周末列（7 → 5 列，`grid-cols-[80px_repeat(5,1fr)]`）；周范围副标题同步截止到周五。任务数据本身不变，仅影响展示。
+- **备选方案（未选）**：仅在列上做 `hidden` 隐藏（网格仍占位，出现空白列）；后端过滤任务（会误删周末任务的展示能力，用户关闭开关后无法恢复）。
+- **影响**：`commands/water_reminder.rs`、`db/models/settings.rs`、`types/settings.ts`、`routes/Calendar.tsx`、`components/features/calendar/{CalendarMonthView,CalendarWeekView}.tsx`、`components/features/settings/GeneralSection.tsx`、`routes/Settings.tsx` 及相关测试；版本 `2.32.1` → `2.32.2`
+
 ---
 
 ## 八、风险与缓解

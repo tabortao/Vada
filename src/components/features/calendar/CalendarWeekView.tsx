@@ -59,6 +59,10 @@
  * - 「今天」基准改由 `useToday()` 注入 `buildWeekColumns`，跨天 / 休眠唤醒 / 时区变化后自动刷新
  * - 今天更醒目：列头日期圆点（实心主色）+「今天」小标签 + 整列极淡主色底，
  *   与任务色块、hover 等其他状态保持可区分
+ *
+ * v2.32.2：
+ * - 新增 `hideWeekends`（来自 设置 → 通用 → 日历隐藏周末）：
+ *   开启后只渲染周一至周五列（网格模板 80px + repeat(5, 1fr)）
  */
 import { useMemo } from "react";
 import { useToday } from "@/hooks/useToday";
@@ -91,6 +95,8 @@ interface Props {
    * - 由 Calendar 路由接收后打开 TaskFormDialog 并预填 due_date
    */
   onSlotClick?: (date: Date, slot: WeekTimeSlot) => void;
+  /** v2.32.2：是否隐藏周六、周日（设置 → 通用 → 日历隐藏周末） */
+  hideWeekends?: boolean;
 }
 
 /** 每个 slot 行高（像素）—— 1 行 = 1 个 slot，v2.6.15 增强 */
@@ -121,14 +127,27 @@ export function CalendarWeekView({
   onEdit,
   onOpenDetail,
   onSlotClick,
+  hideWeekends = false,
 }: Props) {
   // v2.30.9：跨天 / 休眠唤醒后自动刷新「今天」基准（旧实现挂载时取一次快照）
   const today = useToday();
   const weekStart = useMemo(() => startOfWeek(cursor), [cursor]);
-  const cols = useMemo(
+  const allCols = useMemo(
     () => buildWeekColumns(weekStart, tasks, today),
     [weekStart, tasks, today]
   );
+  // v2.32.2：隐藏周末 → 只保留周一至周五列
+  const cols = useMemo(
+    () =>
+      hideWeekends
+        ? allCols.filter((c) => c.date.getDay() !== 0 && c.date.getDay() !== 6)
+        : allCols,
+    [allCols, hideWeekends]
+  );
+  /** 网格模板：左侧 80px 时间轴 + 5/7 列 */
+  const gridColsClass = hideWeekends
+    ? "grid-cols-[80px_repeat(5,1fr)]"
+    : "grid-cols-[80px_repeat(7,1fr)]";
   const weekNum = useMemo(() => isoWeekNumber(weekStart), [weekStart]);
 
   const projectColorMap = useMemo(() => {
@@ -145,7 +164,12 @@ export function CalendarWeekView({
       data-testid="calendar-week-view"
     >
       {/* 顶部表头：周数 | 周一-周日 日期 */}
-      <div className="grid grid-cols-[80px_repeat(7,1fr)] flex-shrink-0 border-b border-border bg-muted/30">
+      <div
+        className={cn(
+          "grid flex-shrink-0 border-b border-border bg-muted/30",
+          gridColsClass
+        )}
+      >
         <div className="border-r border-border px-2 py-1.5 text-center text-[10px] text-muted-foreground">
           {weekNum}周
         </div>
@@ -184,7 +208,7 @@ export function CalendarWeekView({
       </div>
 
       {/* 主体：左侧 15 段时间轴 + 7 列任务块 */}
-      <div className="grid flex-1 grid-cols-[80px_repeat(7,1fr)] overflow-y-auto">
+      <div className={cn("grid flex-1 overflow-y-auto", gridColsClass)}>
         {/* 左侧时间轴（v2.6.15：15 个 slot） */}
         <div className="border-r border-border">
           {WEEK_TIME_SLOTS.map((slot, idx) => (

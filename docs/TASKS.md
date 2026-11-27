@@ -3,7 +3,21 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-27（v2.32.1：提醒卡片停留时长可配置（T-3127）；详见 ChangeLog / PLAN D-170）
+> 上次更新：2026-11-27（v2.32.2：喝水/站立弹窗贴任务栏 + 日历隐藏周末（T-3128）；详见 ChangeLog / PLAN D-171）
+
+---
+
+## T-3128 / v2.32.2：水提醒贴任务栏 + 日历隐藏周末 ✅
+
+- **需求**：① 喝水 / 站立提醒弹窗与作息提醒同尺寸（420×189），窗口底部紧邻 Windows 任务栏；② 设置中可关闭周六、周日在「日历-月视图」「日历-周视图」中的显示。
+- **状态**：✅ 完成（2026-11-27）
+
+- [x] **T-3128-1**（窗口定位）：[`commands/water_reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/water_reminder.rs) 的 `get_bottom_right_position` 改用 `Monitor::work_area()`，卡片底边与任务栏上沿零间隙、右侧保留 16px；自动适配任务栏位置 / 自动隐藏 / 高 DPI
+- [x] **T-3128-2**（设置字段）：[`db/models/settings.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) 新增 `calendar_hide_weekends`（serde 默认 false）；[`types/settings.ts`](file:///d:/Code/Rust/Vada/src/types/settings.ts) 同步
+- [x] **T-3128-3**（设置页）：[`GeneralSection.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/GeneralSection.tsx) 新增「日历隐藏周末」开关；[`Settings.tsx`](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 接入 patch
+- [x] **T-3128-4**（日历视图）：[`Calendar.tsx`](file:///d:/Code/Rust/Vada/src/routes/Calendar.tsx) 读取开关并传入两视图；[`CalendarMonthView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarMonthView.tsx) 6×5=30 格、[`CalendarWeekView.tsx`](file:///d:/Code/Rust/Vada/src/components/features/calendar/CalendarWeekView.tsx) 5 列，周范围副标题截止到周五
+- [x] **T-3128-5**（测试）：月视图 / 周视图各 3 例隐藏周末用例；GeneralSection 新增 3 例；`Calendar.test.tsx` 补 `useSettings` mock；`Settings.hotkey.test.tsx` 补字段
+- [x] **T-3128-6**（文档 / 版本）：PLAN D-171、ChangeLog `[2.32.2]`、README 版本、三处版本号同步 `2.32.1` → `2.32.2`
 
 ---
 

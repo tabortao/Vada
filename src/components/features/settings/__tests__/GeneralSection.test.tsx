@@ -60,21 +60,31 @@ function renderSection(overrides: Partial<{
   defaultRoute: Settings["default_route"];
   autostartEnabled: boolean;
   taskDefaultView: Settings["task_default_view"];
+  hideWeekends: boolean;
 }> = {}) {
   const onDefaultRouteChange = vi.fn();
   const onAutostartChange = vi.fn();
   const onTaskDefaultViewChange = vi.fn();
+  const onHideWeekendsChange = vi.fn();
   const utils = render(
     <GeneralSection
       defaultRoute={overrides.defaultRoute ?? "/"}
       onDefaultRouteChange={onDefaultRouteChange}
       taskDefaultView={overrides.taskDefaultView ?? "list"}
       onTaskDefaultViewChange={onTaskDefaultViewChange}
+      hideWeekends={overrides.hideWeekends ?? false}
+      onHideWeekendsChange={onHideWeekendsChange}
       autostartEnabled={overrides.autostartEnabled ?? false}
       onAutostartChange={onAutostartChange}
     />,
   );
-  return { ...utils, onDefaultRouteChange, onAutostartChange, onTaskDefaultViewChange };
+  return {
+    ...utils,
+    onDefaultRouteChange,
+    onAutostartChange,
+    onTaskDefaultViewChange,
+    onHideWeekendsChange,
+  };
 }
 
 beforeEach(() => {
@@ -179,6 +189,25 @@ describe("GeneralSection（v2.24.0）", () => {
       fireEvent.click(screen.getByTestId(`general-default-route-${r}`));
       expect(onDefaultRouteChange).toHaveBeenCalledWith(r);
     }
+  });
+});
+
+describe("GeneralSection - 日历隐藏周末（v2.32.2）", () => {
+  it("渲染隐藏周末开关", () => {
+    renderSection();
+    expect(screen.getByTestId("settings-general-hide-weekends-switch")).toBeInTheDocument();
+  });
+
+  it("切换开关 → 调 onHideWeekendsChange(true)", () => {
+    const { onHideWeekendsChange } = renderSection({ hideWeekends: false });
+    fireEvent.click(screen.getByTestId("settings-general-hide-weekends-switch"));
+    expect(onHideWeekendsChange).toHaveBeenCalledWith(true);
+  });
+
+  it("已开启时再次切换 → 调 onHideWeekendsChange(false)", () => {
+    const { onHideWeekendsChange } = renderSection({ hideWeekends: true });
+    fireEvent.click(screen.getByTestId("settings-general-hide-weekends-switch"));
+    expect(onHideWeekendsChange).toHaveBeenCalledWith(false);
   });
 });
 

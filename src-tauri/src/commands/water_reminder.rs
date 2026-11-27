@@ -4,8 +4,9 @@
 //! （前端 mount 后主动拉取）、`water_reminder_dismiss`（关闭并等待销毁）、
 //! `water_log_add`（记录一次饮水）、`water_summary_today` / `water_summary_recent`（统计）。
 //!
-//! 窗口：420×189、无边框 + 透明背景、**主屏右下角**（16px 边距 + 48px 任务栏）、置顶、
-//! 不进任务栏、不抢焦点；`visible(false)` 后由 main.tsx 统一 show。
+//! 窗口：420×189（与作息提醒卡片完全一致）、无边框 + 透明背景、**主屏右下角**、
+//! 右侧留 16px 边距、**底部紧邻 Windows 任务栏**（按工作区 work_area 计算，不额外留白）、
+//! 置顶、不进任务栏、不抢焦点；`visible(false)` 后由 main.tsx 统一 show。
 
 use std::sync::Mutex;
 
@@ -25,9 +26,9 @@ const WINDOW_LABEL: &str = "water-reminder";
 const POPUP_WIDTH: f64 = 420.0;
 /// 弹窗高度（与作息卡片一致）
 const POPUP_HEIGHT: f64 = 189.0;
-/// 距屏幕边缘的边距（逻辑像素）
+/// 距屏幕右侧边缘的边距（逻辑像素）
 const EDGE_MARGIN: f64 = 16.0;
-/// 任务栏高度兜底（逻辑像素），避免被任务栏遮挡
+/// 任务栏高度兜底（逻辑像素）：仅在拿不到显示器工作区时使用
 const TASKBAR_HEIGHT: f64 = 48.0;
 
 /// 弹窗待取数据 + 窗口创建锁
@@ -222,20 +223,31 @@ async fn create_popup_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     Err(format!("创建水提醒窗口失败: {last_error}"))
 }
 
-/// 计算主显示器右下角位置（逻辑像素；预留任务栏高度）
+/// 计算主显示器「工作区」右下角位置（逻辑像素）
+///
+/// 使用 `Monitor::work_area()`（已扣除任务栏 / 停靠栏占据的区域）：
+/// - 右侧：距工作区右边 16px（`EDGE_MARGIN`）
+/// - 底部：卡片底边与工作区底边（即任务栏上沿）**零间隙贴合**
+///
+/// 相比硬编码 `TASKBAR_HEIGHT`，work_area 能正确适配任务栏位置（上/下/左/右）、
+/// 自动隐藏、以及高 DPI 缩放，避免弹窗与任务栏之间出现多余空隙。
+/// 仅在拿不到显示器信息时退回 1920×1080 + 48px 任务栏兜底。
 fn get_bottom_right_position(app: &AppHandle, width: f64, height: f64) -> (f64, f64) {
-    let offset_x = width + EDGE_MARGIN;
-    let offset_y = height + TASKBAR_HEIGHT + EDGE_MARGIN;
     let Some(monitor) = app.primary_monitor().ok().flatten() else {
-        // 兜底：假设 1920×1080 主屏
-        return (1920.0 - offset_x, 1080.0 - offset_y);
+        // 兜底：假设 1920×1080 主屏 + 48px 任务栏
+        return (
+            1920.0 - width - EDGE_MARGIN,
+            1080.0 - height - TASKBAR_HEIGHT,
+        );
     };
     let scale = monitor.scale_factor();
-    let size = monitor.size();
-    let pos = monitor.position();
-    let logical_w = size.width as f64 / scale;
-    let logical_h = size.height as f64 / scale;
-    let x = pos.x as f64 / scale + logical_w - offset_x;
-    let y = pos.y as f64 / scale + logical_h - offset_y;
+    let work = monitor.work_area();
+    let logical_x = work.position.x as f64 / scale;
+    let logical_y = work.position.y as f64 / scale;
+    let logical_w = work.size.width as f64 / scale;
+    let logical_h = work.size.height as f64 / scale;
+    let x = logical_x + logical_w - width - EDGE_MARGIN;
+    // 底部零间隙：work_area 底边就是任务栏上沿
+    let y = logical_y + logical_h - height;
     (x.max(0.0), y.max(0.0))
 }

@@ -38,18 +38,20 @@ import {
   useMoveTask,
 } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
+import { useSettings } from "@/hooks/useSettings";
 import { cnMonth, cnMonthRange, dateKey, startOfWeek, type WeekTimeSlot } from "@/lib/calendarGrid";
 import type { Task } from "@/types/task";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 /** 当前视图的指示标签（用于 TopBar 副标题） */
-function viewLabel(mode: CalendarViewMode, cursor: Date): string {
+function viewLabel(mode: CalendarViewMode, cursor: Date, hideWeekends = false): string {
   if (mode === "year") return `${cursor.getFullYear()} 年`;
   if (mode === "month") return cnMonth(cursor);
   if (mode === "week") {
     const s = startOfWeek(cursor);
     const e = new Date(s);
-    e.setDate(s.getDate() + 6);
+    // v2.32.2：隐藏周末时本周只到周五
+    e.setDate(s.getDate() + (hideWeekends ? 4 : 6));
     return cnMonthRange(s, e);
   }
   return "日程";
@@ -58,6 +60,9 @@ function viewLabel(mode: CalendarViewMode, cursor: Date): string {
 export function CalendarPage() {
   const { data: projects = [] } = useProjects();
   const { data: tasks = [] } = useTasks();
+  // v2.32.2：设置 → 通用 → 日历隐藏周末（月视图 / 周视图按此开关过滤周六、周日）
+  const { data: settings } = useSettings();
+  const hideWeekends = settings?.calendar_hide_weekends ?? false;
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
@@ -237,7 +242,7 @@ export function CalendarPage() {
               className="ml-2 text-sm font-semibold tabular-nums"
               data-testid="cal-cursor-label"
             >
-              {viewLabel(viewMode, cursor)}
+              {viewLabel(viewMode, cursor, hideWeekends)}
             </span>
           </div>
           <CalendarViewSwitcher value={viewMode} onChange={setViewMode} />
@@ -260,6 +265,7 @@ export function CalendarPage() {
                 projects={projects}
                 onEdit={handleEdit}
                 onDayClick={handleDayClick}
+                hideWeekends={hideWeekends}
               />
             )}
             {viewMode === "week" && (
@@ -269,6 +275,7 @@ export function CalendarPage() {
                 projects={projects}
                 onEdit={handleEdit}
                 onSlotClick={handleSlotClick}
+                hideWeekends={hideWeekends}
               />
             )}
             {viewMode === "agenda" && (

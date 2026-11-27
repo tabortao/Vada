@@ -25,6 +25,10 @@
  * - 「今天」基准改由 `useToday()` 注入 `buildMonthGrid`，跨天 / 休眠唤醒 / 时区变化后自动刷新
  * - 今天视觉标记：日期数字加**实心主色圆点**（反色文字）+ 整格极淡主色底，
  *   与 hover（`bg-secondary/30`）、任务色块等其他状态可区分
+ *
+ * v2.32.2：
+ * - 新增 `hideWeekends`（来自 设置 → 通用 → 日历隐藏周末）：
+ *   开启后只渲染周一至周五（列头 5 个 + 6×5=30 格），周末格与任务不展示
  */
 import { useMemo } from "react";
 import { useToday } from "@/hooks/useToday";
@@ -50,6 +54,8 @@ interface Props {
   onOpenDetail?: (taskId: string) => void;
   /** v2.6.12 新增：点击日期格触发（用于打开新建任务对话框并预填 due_date） */
   onDayClick?: (date: Date) => void;
+  /** v2.32.2：是否隐藏周六、周日（设置 → 通用 → 日历隐藏周末） */
+  hideWeekends?: boolean;
 }
 
 const MAX_TASKS_PER_CELL = 3;
@@ -61,6 +67,7 @@ export function CalendarMonthView({
   onEdit,
   onOpenDetail,
   onDayClick,
+  hideWeekends = false,
 }: Props) {
   // v2.30.9：跨天 / 休眠唤醒后自动刷新「今天」基准（旧实现挂载时取一次快照）
   const today = useToday();
@@ -68,6 +75,18 @@ export function CalendarMonthView({
     () => buildMonthGrid(cursor.getFullYear(), cursor.getMonth(), tasks, today),
     [cursor, tasks, today]
   );
+
+  // v2.32.2：隐藏周末 → 只保留周一至周五（列头同步变为 5 列）
+  const weekdayLabels = hideWeekends ? WEEKDAY_LABELS.slice(0, 5) : WEEKDAY_LABELS;
+  const visibleCells = useMemo(
+    () =>
+      hideWeekends
+        ? cells.filter((c) => c.date.getDay() !== 0 && c.date.getDay() !== 6)
+        : cells,
+    [cells, hideWeekends]
+  );
+  /** 网格列数：5 列（隐藏周末）或 7 列 */
+  const gridColsClass = hideWeekends ? "grid-cols-5" : "grid-cols-7";
 
   // v2.6.12：项目 ID → 颜色映射（含未设置颜色时的兜底哈希色）
   const projectColorMap = useMemo(() => {
@@ -82,16 +101,26 @@ export function CalendarMonthView({
 
   return (
     <div className="flex h-full flex-col" data-testid="calendar-month-view">
-      <div className="grid grid-cols-7 border-b border-border text-center text-xs text-muted-foreground">
-        {WEEKDAY_LABELS.map((w) => (
+      <div
+        className={cn(
+          "grid border-b border-border text-center text-xs text-muted-foreground",
+          gridColsClass
+        )}
+      >
+        {weekdayLabels.map((w) => (
           <div key={w} className="py-1.5">
             {w}
           </div>
         ))}
       </div>
 
-      <div className="grid flex-1 grid-cols-7 grid-rows-6 gap-px overflow-hidden rounded border border-border bg-border">
-        {cells.map((c) => (
+      <div
+        className={cn(
+          "grid flex-1 grid-rows-6 gap-px overflow-hidden rounded border border-border bg-border",
+          gridColsClass
+        )}
+      >
+        {visibleCells.map((c) => (
           <MonthCell
             key={c.key}
             cell={c}

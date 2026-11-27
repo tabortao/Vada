@@ -164,6 +164,8 @@ const DEFAULT_SETTINGS: SettingsType = {
   work_reminder_auto_close_seconds: 5,
   water_reminder_auto_close_seconds: 10,
   water_stand_auto_close_seconds: 10,
+  // v2.32.2：日历隐藏周末（测试中不验证，仅补字段以通过类型检查）
+  calendar_hide_weekends: false,
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

@@ -8,7 +8,9 @@
  * 2. **任务台默认视图**（v2.30.7）：列表 / 时间轴 / 看板 / 项目 4 个选项
  *    - 选择后通过 `onTaskDefaultViewChange` patch({ task_default_view })
  *    - 任务台进入时用 `isViewMode` 守卫读取该值作为初始视图
- * 3. **开机自启**：Switch + 调 @tauri-apps/plugin-autostart 的 enable/disable
+ * 3. **日历隐藏周末**（v2.32.2）：Switch → patch({ calendar_hide_weekends })
+ *    - 开启后「日历-月视图」「日历-周视图」不再渲染周六 / 周日列
+ * 4. **开机自启**：Switch + 调 @tauri-apps/plugin-autostart 的 enable/disable
  *    - 切状态时同时调 `onAutostartChange` 触发父组件 patch({ autostart_enabled })
  *    - 失败时 toast.error 反馈（plugin 异常 / OS 拒绝）
  *
@@ -59,6 +61,9 @@ interface Props {
   /** 任务台默认视图（v2.30.7）；缺省按 `DEFAULT_TASK_VIEW` 兜底 */
   taskDefaultView?: ViewMode;
   onTaskDefaultViewChange: (v: ViewMode) => void;
+  /** v2.32.2：日历月/周视图是否隐藏周六、周日 */
+  hideWeekends: boolean;
+  onHideWeekendsChange: (v: boolean) => void;
   autostartEnabled: boolean;
   onAutostartChange: (v: boolean) => void;
 }
@@ -80,6 +85,8 @@ export function GeneralSection({
   onDefaultRouteChange,
   taskDefaultView = DEFAULT_TASK_VIEW,
   onTaskDefaultViewChange,
+  hideWeekends,
+  onHideWeekendsChange,
   autostartEnabled,
   onAutostartChange,
 }: Props) {
@@ -202,6 +209,29 @@ export function GeneralSection({
               </button>
             ))}
           </div>
+        </div>
+
+        <Separator />
+
+        {/* v2.32.2：日历隐藏周末 */}
+        <div
+          className="flex items-center justify-between"
+          data-testid="general-hide-weekends-section"
+        >
+          <div>
+            <Label className="flex items-center gap-1.5 text-xs">
+              <CalendarIcon className="h-3.5 w-3.5" />
+              日历隐藏周末
+            </Label>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              开启后「日历-月视图」「日历-周视图」只显示周一至周五，不渲染周六、周日
+            </p>
+          </div>
+          <Switch
+            checked={hideWeekends}
+            onCheckedChange={onHideWeekendsChange}
+            data-testid="settings-general-hide-weekends-switch"
+          />
         </div>
 
         <Separator />

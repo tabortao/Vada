@@ -80,6 +80,12 @@ vi.mock("@/hooks/useProjects", () => ({
   useProject: () => ({ data: sampleProjects[0] }),
 }));
 
+// v2.32.2：Calendar 读取 settings.calendar_hide_weekends（默认显示完整 7 天）
+vi.mock("@/hooks/useSettings", () => ({
+  useSettings: () => ({ data: undefined }),
+  useUpdateSettings: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+}));
+
 // 简化 TaskFormDialog 子组件（避免 Radix Dialog 在 jsdom 的复杂性）
 vi.mock("@/components/features/tasks/TaskFormDialog", () => ({
   TaskFormDialog: ({ open, onSubmit }: { open: boolean; onSubmit: (input: unknown) => Promise<void> }) => {

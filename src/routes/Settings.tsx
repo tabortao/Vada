@@ -9,6 +9,7 @@
  *
  * **13 个分类**（侧边栏导航）：
  * 1. 通用（GeneralSection）— v2.24.0 新增（默认启动页 + 开机自启）
+ *    v2.32.2：新增「日历隐藏周末」开关（月视图 / 周视图）
  * 2. 个人资料（PersonalProfileSection）— v2.8.0 新增
  * 3. 数据与备份（DataBackupSection）
  * 4. AI 配置（AISection）— v2.7.10 移除「AI 隐私模式」开关
@@ -153,6 +154,9 @@ export function Settings() {
                 onDefaultRouteChange={(v) => patch({ default_route: v })}
                 taskDefaultView={isViewMode(settings.task_default_view) ? settings.task_default_view : DEFAULT_TASK_VIEW}
                 onTaskDefaultViewChange={(v) => patch({ task_default_view: v })}
+                // v2.32.2：日历月视图 / 周视图是否隐藏周末
+                hideWeekends={settings.calendar_hide_weekends ?? false}
+                onHideWeekendsChange={(v) => patch({ calendar_hide_weekends: v })}
                 autostartEnabled={settings.autostart_enabled ?? false}
                 onAutostartChange={(v) => patch({ autostart_enabled: v })}
               />

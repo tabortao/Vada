@@ -340,6 +340,14 @@ pub struct Settings {
     /// 已提醒过站立的最新饮水记录 id（每条记录只提醒一次）
     #[serde(default)]
     pub water_stand_for_log_id: Option<String>,
+
+    /// v2.32.2：日历是否隐藏周末（周六 / 周日）
+    ///
+    /// true = 月视图 / 周视图只展示周一至周五；false = 展示完整 7 天（默认）。
+    /// 仅影响前端渲染，不改动任务数据本身。
+    /// 旧 DB 缺字段 → serde 兜底 false
+    #[serde(default)]
+    pub calendar_hide_weekends: bool,
 }
 
 /// T-3033 / v2.13.0：MCP 端点配置
@@ -595,6 +603,8 @@ impl Default for Settings {
             water_stand_reminder_enabled: true,
             water_stand_delay_minutes: 20,
             water_stand_for_log_id: None,
+            // v2.32.2：日历默认显示完整 7 天（不隐藏周末）
+            calendar_hide_weekends: false,
         }
     }
 }

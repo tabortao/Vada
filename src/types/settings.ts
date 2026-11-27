@@ -160,6 +160,12 @@ export interface Settings {
   water_stand_delay_minutes: number;
   /** v2.32.0 / T-3126：已提醒过站立的最新饮水记录 id（后端写入，前端只读） */
   water_stand_for_log_id: string | null;
+  /** v2.32.2：日历是否隐藏周末（周六 / 周日）
+   *
+   * true = 「日历-月视图」「日历-周视图」只展示周一至周五；false = 展示完整 7 天（默认）。
+   * 由设置 → 通用 → 日历显示 切换后持久化；旧 DB 缺字段时后端 serde 默认 false。
+   */
+  calendar_hide_weekends: boolean;
 }
 
 export interface BackupHistoryEntry {

@@ -2,7 +2,7 @@
 
 > **本地优先的 AI 增强项目全生命周期管理工具** — 面向所有独立工程师与知识工作者（咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等），一站式管理项目、任务、复盘、报告、收款、附件与 AI 助理。
 
-[![version](https://img.shields.io/badge/version-2.32.1-blue)](https://github.com/Tsycur/Vada)
+[![version](https://img.shields.io/badge/version-2.32.2-blue)](https://github.com/Tsycur/Vada)
 [![tauri](https://img.shields.io/badge/Tauri-2.x-FFC131)](https://tauri.app/)
 [![rust](https://img.shields.io/badge/rust-1.77%2B-DEA584)](https://www.rust-lang.org)
 [![react](https://img.shields.io/badge/React-18-61DAFB)](https://react.dev)
@@ -59,7 +59,8 @@
 - 番茄钟 + 自由专注 + 能量自评
 - 快捷录入（全局热键 + 独立子窗口 + AI 解析）
 - 作息搭子：工作日按作息时间（上班 / 午休 / 下午上班 / 下班）自动弹出 420×189 卡通卡片，结合今日任务统计给文案（默认 5 秒自动关闭，可设置）（v2.31.0）
-- 云朵猫补水站：按自定义作息（默认 09:00–18:00）定时提醒喝水并跳过午休，间隔默认 30 分钟、单次 250ml；饮水后 20 分钟提醒站立活动；右下角 420×189 卡片自动关闭（默认 10 秒，可设置），记录今日与最近 7 天饮水历史（v2.32.0）
+- 云朵猫补水站：按自定义作息（默认 09:00–18:00）定时提醒喝水并跳过午休，间隔默认 30 分钟、单次 250ml；饮水后 20 分钟提醒站立活动；右下角 420×189 卡片（与作息搭子同尺寸、底部紧邻任务栏）自动关闭（默认 10 秒，可设置），记录今日与最近 7 天饮水历史（v2.32.0 / v2.32.2）
+- 日历显示：可在「设置 → 通用」中选择隐藏周六、周日，「日历-月视图」「日历-周视图」仅显示工作日（v2.32.2）
 
 ### 🤖 AI 助理（v2.11+）
 
@@ -405,5 +406,5 @@ cd src-tauri && cargo test && cargo clippy
 ***
 
 **项目维护人**：T先生
-**最后更新**：2026-11-27（v2.32.1）
+**最后更新**：2026-11-27（v2.32.2）
 **AI 助手约定**：见 [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md)
