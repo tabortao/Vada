@@ -1284,6 +1284,71 @@ src-tauri/src/
   - 给今天加粗字体/仅改文字颜色：在密集格子里辨识度不足（用户已反馈「看不出是哪一格」）
 - **影响**：`src/lib/calendarGrid.ts`（4 个构建器新增可选参数）、4 个日历视图组件（接入 `useToday` + 样式）、对应单测（新增 10 例、更新 2 例）；无 IPC / API / MCP / CLI 契约变化；仍归属当天 `2.30.9` 版本
 
+### D-167：上下班作息提醒弹窗「作息搭子」（v2.31.0 / T-3125）
+
+- **日期**：2026-11-26
+- **场景**：用户希望在设置中配置上下班时间，工作日到点在主屏幕中上方弹出一张 420×189 的卡通卡片：早上结合今日任务给鼓励，晚间提醒尽早下班休息；需要可爱的宠物形象，交互轻量、不打断工作。
+- **决策**：
+  1. **入口并入「设置 → 通知」**：不新增侧边栏分类（避免导航膨胀），在 `NotificationSection` 下方新增 `WorkHoursSection`。
+  2. **默认关闭**（`work_reminder_enabled = false`），开启后默认 `09:00 / 11:30 / 14:05 / 18:00`；避免未配置的用户被突然弹窗打扰。
+  3. **仅周一至周五**触发；四个时段（上班 `09:00` / 午休 `11:30` / 下午上班 `14:05` / 下班 `18:00`），**宽限 30 分钟**（`[目标时间, +30min)`），既避免深夜开电脑弹「早安」，也让晚 20 分钟启动应用的用户仍能收到提醒；**每个时段每天只触发一次**（`work_reminder_last_fired = "YYYY-MM-DD#morning|lunch|afternoon|evening"` 持久化，重启不重复）。
+  4. **配置异常保护**：`HH:mm` 解析失败仅跳过对应时段并 `tracing::warn!`；已解析的时段必须严格按「上班 → 午休 → 下午上班 → 下班」递增，顺序非法视为整体配置异常，全部不触发。
+  5. **新增子窗口 `work-reminder`**：420×189 逻辑像素、无边框 + 透明背景 + 圆角 20px、置顶、不进任务栏；位置为主显示器「水平居中 + 垂直 12%」（多屏固定主屏）。复用现有「`Mutex` 存 payload + 前端 `*_popup_data` 主动拉取 + 事件兜底」双通道范式，不依赖事件时序。
+  6. **文案前端纯函数生成**（`src/lib/workReminder.ts`）：后端只传 `kind` + 今日待办 / 已完成 / 进行中项目 / 逾期数，文案池按一年中的第几天轮换（同一天打开文案稳定）；便于单测与后续调整。
+  7. **宠物为内联 SVG 云朵猫**（`Mascot.tsx`）：无外部图片资源、离线可用；上班 / 下午上班圆眼 + 挥爪，午休开心眯眼 + 小饭碗，下班困倦 + zZ；动画关键帧限定在 `html.work-reminder-window` 作用域。
+  8. **主按钮仅关闭弹窗**（早安「开工啦」/ 晚间「收工」），不跳转页面、不标记任务，保持零副作用。
+  9. **不新增 API / MCP / CLI 端点**：本功能是桌面 UI 行为 + settings 字段，`docs/API.md` / `MCP.md` / `CLI.md` 无需改动。
+- **备选方案（未选）**：
+  - 新增独立侧边栏分类「作息」：单个设置卡片不值得增加一个导航项
+  - 用 Windows 计划任务在应用未运行时也提醒：安装复杂度高、需要提权写注册表，违背本地轻量原则
+  - 生成 PNG 宠物图片：新增资源文件、需处理多倍图与主题适配，内联 SVG 更可控
+  - 后端生成自然语言文案：把展示层耦合进 Rust，文案迭代与单测成本更高
+- **影响**：`db/models/settings.rs`（6 字段 + serde 默认）、`services/work_reminder_service.rs`（新增，含 13 例单测）、`commands/work_reminder.rs`（新增）、`capabilities/work-reminder.json`（新增）、`lib.rs`（manage + 60s 轮询 + 3 命令）、前端 `types/settings.ts`、`types/workReminder.ts`、`lib/workReminder.ts`、`routes/WorkReminderPopup.tsx`、`components/features/work-reminder/Mascot.tsx`、`settings/WorkHoursSection.tsx`、`App.tsx`、`Settings.tsx`、`globals.css`；版本 `2.30.9` → `2.31.0`
+
+### D-168：备份排除日志 + 日志降噪与 31 天保留（v2.31.0 / T-3126）
+
+- **日期**：2026-11-26
+- **场景**：用户反馈「设置 → 数据与备份」生成的备份包体积异常大，且每日日志文件达几十到上百 MB；希望日志超过一个月自动删除。
+- **决策**：
+  1. **备份跳过数据目录顶层 `logs/`**：日志无恢复价值且体积大；用户项目内同名的 `logs/` 目录仍正常备份（避免误伤项目资料）。
+  2. **默认日志过滤压制噪音**：`info,sqlx=warn,hyper=warn,reqwest=warn,tao=warn,wry=warn`；`sqlx::query` 不再逐条打印完整 SQL。需要排查 SQL 时用 `RUST_LOG=info,sqlx=info` 显式开启。
+  3. **轮询日志降级**：`reminder_service::check_due` 的每任务过程日志改为 DEBUG，仅「有到期提醒」时保留一条 INFO。
+  4. **31 天保留**：文件日志按天滚动 + `max_log_files(31)`，并在启动时按 mtime 清理 31 天前的 `vada.log*`（长期不重启也生效），常量 `LOG_RETENTION_DAYS = 31`。
+- **备选方案（未选）**：
+  - 按文件大小滚动 / 压缩归档：对本项目收益低，增加实现与排障复杂度
+  - 设置页暴露日志级别：增加用户认知成本，默认值已覆盖绝大多数场景
+- **影响**：`utils/logger.rs`（默认过滤 + 保留策略，含 2 例单测）、`services/reminder_service.rs`（日志级别）、`backup/zipper.rs`（跳过 `logs/`，含 1 例单测）
+
+### D-169：喝水 + 站立提醒「云朵猫补水站」（v2.32.0 / T-3126）
+
+- **日期**：2026-11-26
+- **场景**：用户希望按自定义作息定时提醒喝水（跳过午休），并增加「饮水后 20 分钟起身活动」的站立提醒；要求与作息提醒错开、右下角弹窗 5 秒自动关闭、吉祥物动画有区分、保留完整饮水历史。
+- **决策**：
+  1. **独立配置**：喝水提醒自带工作时段（默认 09:00–18:00）与午休跳过时段（默认 13:00–14:00），不复用作息搭子的 11:30/14:05，互不影响。
+  2. **错峰**：当天首次提醒固定为 `start + 5min`（默认 09:05）；与 09:00/11:30/14:05/18:00 相差 ±3 分钟时跳过该 tick 自动顺延（如 14:05 → 14:08）。
+  3. **间隔 / 水量**：间隔默认 30 分钟（UI 10–180）、单次默认 250ml（UI 50–1000），均为 settings 字段。
+  4. **站立提醒**：锚定「今日最新一杯水」，默认延迟 20 分钟（5–60 可调）；每条记录只提醒一次（`water_stand_for_log_id`），落在午休 / 下班后不补弹；可单独关闭。
+  5. **数据模型**：新建 `water_logs` 表（migration 0025），而非塞进 settings JSON；统计在 Rust 侧按本地日期分组，避免 SQL 时区问题。
+  6. **弹窗**：复用作息卡片的 420×189 / 主题令牌 / 双通道范式，位置改为主屏右下角（16px + 48px 任务栏），窗口 `.focused(false)` 且 main.tsx 不主动 setFocus；5 秒自动关闭 + 进度条；`kind = drink | stand` 切换两套吉祥物动画。
+  7. **不抢焦点**：右下角 toast 形态，避免打断用户输入。
+- **备选方案（未选）**：
+  - 与作息搭子共用午休时间：耦合太强，改作息会连带影响喝水。
+  - 提醒时间自由列表 / Cron：配置成本高，固定间隔已满足需求。
+  - 饮水记录存 settings JSON：无法按天查询历史，故建独立表。
+- **影响**：`db/migrations.rs` + `migrations/0025_water_logs.sql`、`db/entities/water_log.rs`、`db/models/water_log.rs`、`db/models/settings.rs`（11 字段）、`services/water_reminder_service.rs`（新增，13 单测）、`commands/water_reminder.rs`（新增 6 命令 + 窗口）、`capabilities/water-reminder.json`、`lib.rs`（state + 60s 轮询 + 命令注册）、前端 `types/settings.ts`、`types/waterReminder.ts`、`lib/waterReminder.ts`、`routes/WaterReminderPopup.tsx`、`components/features/water-reminder/{WaterMascot,StretchMascot}.tsx`、`settings/WaterReminderSection.tsx`、`hooks/useWaterReminder.ts`、`App.tsx`、`main.tsx`、`Settings.tsx`、`globals.css`；版本 `2.31.0` → `2.32.0`
+
+### D-170：提醒卡片停留时长可配置（v2.32.1 / T-3127）
+
+- **日期**：2026-11-27
+- **场景**：用户希望喝水 / 站立提醒默认 10 秒关闭、作息搭子默认 5 秒关闭，且三者都可设置。
+- **决策**：
+  1. 停留秒数放进 settings：`work_reminder_auto_close_seconds`（默认 5）、`water_reminder_auto_close_seconds`（默认 10）、`water_stand_auto_close_seconds`（默认 10）。
+  2. 后端在构造 payload 时统一下发 `auto_close_seconds` 并 `clamp(3, 60)`，前端不重复计算规则。
+  3. 作息弹窗由「仅手动关闭」改为「按时自动关闭 + 底部倒计时条」，与喝水 / 站立视觉一致。
+  4. 倒计时条动画时长由内联 `animationDuration` 驱动（CSS 只负责关键帧），避免为每个秒数生成工具类。
+- **备选方案（未选）**：前端全局读取 settings 决定时长（多一次 IPC，且弹窗首帧可能拿不到）；按提醒类型硬编码（不满足「可设置」）。
+- **影响**：`db/models/settings.rs`、`services/work_reminder_service.rs`、`db/models/water_log.rs`、`commands/{work,water}_reminder.rs`、`lib.rs`、`types/{settings,workReminder,waterReminder}.ts`、`routes/{Work,Water}ReminderPopup.tsx`、`components/features/settings/{WorkHours,WaterReminder}Section.tsx`、`globals.css`；版本 `2.32.0` → `2.32.1`
+
 ---
 
 ## 八、风险与缓解

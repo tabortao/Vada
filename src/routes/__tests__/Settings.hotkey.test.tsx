@@ -141,6 +141,29 @@ const DEFAULT_SETTINGS: SettingsType = {
   task_list_sort_dir: "desc",
   // v2.30.7：任务台默认视图（测试中不验证，仅补字段以通过类型检查）
   task_default_view: "list",
+  // v2.31.0 / T-3125：作息提醒（测试中不验证，仅补字段以通过类型检查）
+  work_start_time: "09:00",
+  work_lunch_time: "11:30",
+  work_afternoon_time: "14:05",
+  work_end_time: "18:00",
+  // v2.32.0 / T-3126：喝水 / 站立提醒（测试中不验证）
+  water_reminder_enabled: false,
+  water_start_time: "09:00",
+  water_end_time: "18:00",
+  water_lunch_start: "13:00",
+  water_lunch_end: "14:00",
+  water_interval_minutes: 30,
+  water_cup_ml: 250,
+  water_reminder_last_fired: null,
+  water_stand_reminder_enabled: true,
+  water_stand_delay_minutes: 20,
+  water_stand_for_log_id: null,
+  work_reminder_enabled: false,
+  work_reminder_last_fired: null,
+  // v2.32.1：卡片停留秒数
+  work_reminder_auto_close_seconds: 5,
+  water_reminder_auto_close_seconds: 10,
+  water_stand_auto_close_seconds: 10,
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

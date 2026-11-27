@@ -185,8 +185,8 @@ fn parse_key_code(s: &str) -> Option<Code> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 日志初始化
-    utils::logger::init();
+    // 日志初始化：文件日志需要数据目录，改到 setup 内解析出 data_dir 之后调用
+    // （见 utils::logger::init 的「调用约定」）
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -241,6 +241,10 @@ pub fn run() {
             let data_dir = utils::paths::resolve_data_dir(app.handle())?;
             std::fs::create_dir_all(&data_dir).ok();
 
+            // 1.2 日志初始化（控制台 + <data_dir>/logs/vada.log 按天滚动）
+            // 必须在解析出数据目录之后调用（logger::init 的调用约定）
+            utils::logger::init(&data_dir.join("logs"));
+
             // 1.5 T-3032 / v2.12.2：检查待恢复标记，在 init_pool 之前完成文件替换
             //   - 此时 SQLite 还未打开，没有文件锁，可以安全替换 vada.db
             //   - 解决「恢复失败：另一个程序正在使用此文件」(os error 32) 问题
@@ -283,6 +287,12 @@ pub fn run() {
 
             // v2.28.6：提醒/稍后提醒弹窗的待取数据 + 窗口创建锁
             app.manage(commands::reminder::PopupPayloads::default());
+
+            // v2.31.0 / T-3125：作息提醒弹窗的待取数据 + 窗口创建锁
+            app.manage(commands::work_reminder::WorkReminderPayloads::default());
+
+            // v2.32.0 / T-3126：喝水 / 站立提醒弹窗的待取数据 + 窗口创建锁
+            app.manage(commands::water_reminder::WaterReminderPayloads::default());
 
             tracing::info!("Vada 核心就绪 - 数据目录: {}", data_dir.display());
 
@@ -344,6 +354,178 @@ pub fn run() {
                             }
                             Err(e) => {
                                 tracing::error!("check_due 轮询失败: {e}");
+                            }
+                        }
+                    }
+                });
+
+                // 6.9 v2.31.0 / T-3125：作息提醒轮询（每 60 秒检查一次）
+                // - 仅周一至周五；上班 / 下班时间后 30 分钟内触发，同一天同一时段只弹一次
+                // - 触发前先写 work_reminder_last_fired（防重启后重复弹）
+                // - 统计从 DashboardService 复用，保证与工作台首页数字一致
+                let app_handle_for_work = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                    // 跳过首次立即触发（给应用启动留缓冲）
+                    interval.tick().await;
+                    loop {
+                        interval.tick().await;
+                        let st = app_handle_for_work.state::<AppState>();
+                        let Ok(s) = st.settings.get().await else {
+                            continue;
+                        };
+                        if !s.work_reminder_enabled {
+                            continue;
+                        }
+                        let now = chrono::Local::now();
+                        let Some(kind) = services::work_reminder_service::should_fire(
+                            now,
+                            &s.work_start_time,
+                            &s.work_lunch_time,
+                            &s.work_afternoon_time,
+                            &s.work_end_time,
+                            s.work_reminder_last_fired.as_deref(),
+                        ) else {
+                            continue;
+                        };
+
+                        // 1) 先写去重标记（失败仅 warn，不阻断本次提醒）
+                        let mut next = s.clone();
+                        next.work_reminder_last_fired =
+                            Some(services::work_reminder_service::fired_mark(
+                                now.date_naive(),
+                                kind,
+                            ));
+                        if let Err(e) = st.settings.update(next).await {
+                            tracing::warn!("作息提醒：写入触发标记失败: {e}");
+                        }
+
+                        // 2) 汇总今日统计 → 弹窗
+                        let stats =
+                            services::work_reminder_service::collect_stats(st.sea.clone()).await;
+                        let payload = services::work_reminder_service::WorkReminderPayload {
+                            kind: kind.as_str().to_string(),
+                            fired_at: crate::utils::id::now_iso(),
+                            stats,
+                            auto_close_seconds: s.work_reminder_auto_close_seconds.clamp(3, 60),
+                        };
+                        if let Err(e) = commands::work_reminder::show_work_reminder(
+                            &app_handle_for_work,
+                            payload,
+                        )
+                        .await
+                        {
+                            tracing::error!("展示作息提醒失败: {e}");
+                        }
+                    }
+                });
+
+                // 6.10 v2.32.0 / T-3126：喝水 / 站立提醒轮询（每 60 秒检查一次）
+                // - 先站立（锚定今日最新一杯水 + 延迟），后喝水（间隔 + 与作息提醒错峰）
+                // - 仅工作日、作息时段内、午休外触发
+                // - 触发前先写去重标记（water_reminder_last_fired / water_stand_for_log_id）
+                let app_handle_for_water = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                    // 跳过首次立即触发（给应用启动留缓冲）
+                    interval.tick().await;
+                    loop {
+                        interval.tick().await;
+                        let st = app_handle_for_water.state::<AppState>();
+                        let Ok(s) = st.settings.get().await else {
+                            continue;
+                        };
+                        if !s.water_reminder_enabled {
+                            continue;
+                        }
+                        let Some(cfg) = services::water_reminder_service::build_config(&s) else {
+                            continue;
+                        };
+                        let now = chrono::Local::now();
+
+                        // 1) 站立提醒（优先于喝水提醒）
+                        if s.water_stand_reminder_enabled {
+                            let latest = services::water_reminder_service::latest_today_log(
+                                st.sea.as_ref(),
+                            )
+                            .await
+                            .ok()
+                            .flatten();
+                            if services::water_reminder_service::should_stand(
+                                now,
+                                &cfg,
+                                true,
+                                latest.as_ref(),
+                                s.water_stand_for_log_id.as_deref(),
+                            ) {
+                                let Some(log) = latest else { continue };
+                                let mut next = s.clone();
+                                next.water_stand_for_log_id = Some(log.id.clone());
+                                if let Err(e) = st.settings.update(next).await {
+                                    tracing::warn!("站立提醒：写入去重标记失败: {e}");
+                                }
+                                let summary =
+                                    services::water_reminder_service::summary_today(st.sea.as_ref())
+                                        .await
+                                        .unwrap_or_default();
+                                let payload =
+                                    crate::db::models::water_log::WaterReminderPayload {
+                                        kind: "stand".to_string(),
+                                        fired_at: crate::utils::id::now_iso(),
+                                        amount_ml: log.amount_ml,
+                                        today_total_ml: summary.total_ml,
+                                        today_cups: summary.cups,
+                                        stand_delay_minutes: s.water_stand_delay_minutes,
+                                        auto_close_seconds: s
+                                            .water_stand_auto_close_seconds
+                                            .clamp(3, 60),
+                                    };
+                                if let Err(e) = commands::water_reminder::show_water_reminder(
+                                    &app_handle_for_water,
+                                    payload,
+                                )
+                                .await
+                                {
+                                    tracing::error!("展示站立提醒失败: {e}");
+                                }
+                                continue;
+                            }
+                        }
+
+                        // 2) 喝水提醒
+                        if services::water_reminder_service::should_fire(
+                            now,
+                            &cfg,
+                            s.water_reminder_last_fired.as_deref(),
+                        ) {
+                            let mut next = s.clone();
+                            next.water_reminder_last_fired =
+                                Some(crate::utils::id::now_iso());
+                            if let Err(e) = st.settings.update(next).await {
+                                tracing::warn!("喝水提醒：写入触发标记失败: {e}");
+                            }
+                            let summary =
+                                services::water_reminder_service::summary_today(st.sea.as_ref())
+                                    .await
+                                    .unwrap_or_default();
+                            let payload = crate::db::models::water_log::WaterReminderPayload {
+                                kind: "drink".to_string(),
+                                fired_at: crate::utils::id::now_iso(),
+                                amount_ml: s.water_cup_ml,
+                                today_total_ml: summary.total_ml,
+                                today_cups: summary.cups,
+                                stand_delay_minutes: s.water_stand_delay_minutes,
+                                auto_close_seconds: s
+                                    .water_reminder_auto_close_seconds
+                                    .clamp(3, 60),
+                            };
+                            if let Err(e) = commands::water_reminder::show_water_reminder(
+                                &app_handle_for_water,
+                                payload,
+                            )
+                            .await
+                            {
+                                tracing::error!("展示喝水提醒失败: {e}");
                             }
                         }
                     }
@@ -743,6 +925,17 @@ pub fn run() {
             commands::reminder::reminder_dismiss_snooze,
             // v2.6.9 / 任务 41-23：仅关闭 snooze 弹窗（不影响主弹窗）
             commands::reminder::reminder_dismiss_snooze_only,
+            // v2.31.0 / T-3125：上下班作息提醒弹窗
+            commands::work_reminder::work_reminder_preview,
+            commands::work_reminder::work_reminder_popup_data,
+            commands::work_reminder::work_reminder_dismiss,
+            // v2.32.0 / T-3126：喝水 / 站立提醒
+            commands::water_reminder::water_reminder_preview,
+            commands::water_reminder::water_reminder_popup_data,
+            commands::water_reminder::water_reminder_dismiss,
+            commands::water_reminder::water_log_add,
+            commands::water_reminder::water_summary_today,
+            commands::water_reminder::water_summary_recent,
             commands::sub_task::sub_task_create,
             commands::sub_task::sub_task_list,
             commands::sub_task::sub_task_update,

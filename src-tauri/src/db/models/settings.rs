@@ -258,6 +258,88 @@ pub struct Settings {
     /// 旧 DB 缺字段 → `default_task_default_view` 兜底为 "list"
     #[serde(default = "default_task_default_view")]
     pub task_default_view: String,
+    /// v2.31.0 / T-3125：作息提醒 — 上班时间（"HH:mm"，24 小时制）
+    ///
+    /// 仅在周一至周五生效；到点后弹出一张 420×189 的鼓励卡片。
+    /// 旧 DB 缺字段 → `default_work_start_time` 兜底为 "09:00"
+    #[serde(default = "default_work_start_time")]
+    pub work_start_time: String,
+    /// v2.31.0 / T-3125：作息提醒 — 午休时间（"HH:mm"，24 小时制）
+    ///
+    /// 上午结束、去吃午饭的提醒；旧 DB 缺字段 → `default_work_lunch_time` 兜底为 "11:30"
+    #[serde(default = "default_work_lunch_time")]
+    pub work_lunch_time: String,
+    /// v2.31.0 / T-3125：作息提醒 — 下午上班时间（"HH:mm"，24 小时制）
+    ///
+    /// 午休结束后回到工位的提醒；旧 DB 缺字段 → `default_work_afternoon_time` 兜底为 "14:05"
+    #[serde(default = "default_work_afternoon_time")]
+    pub work_afternoon_time: String,
+    /// v2.31.0 / T-3125：作息提醒 — 下班时间（"HH:mm"，24 小时制）
+    ///
+    /// 到点后弹出"该下班啦"卡片；四个时间需按 上班 < 午休 < 下午上班 < 下班 递增，
+    /// 顺序非法时整体不触发（见 `work_reminder_service::should_fire`）。
+    /// 旧 DB 缺字段 → `default_work_end_time` 兜底为 "18:00"
+    #[serde(default = "default_work_end_time")]
+    pub work_end_time: String,
+    /// v2.31.0 / T-3125：是否启用作息提醒（默认关闭，避免打扰未配置的用户）
+    ///
+    /// 旧 DB 缺字段 → serde 兜底 false
+    #[serde(default)]
+    pub work_reminder_enabled: bool,
+    /// v2.31.0 / T-3125：最近一次触发标记，格式 `"YYYY-MM-DD#morning"` / `"YYYY-MM-DD#evening"`
+    ///
+    /// 用于同一天同一时段去重（重启应用 / 反复保存设置都不会重复弹窗）。
+    /// 旧 DB 缺字段 → serde 兜底 None
+    #[serde(default)]
+    pub work_reminder_last_fired: Option<String>,
+    /// 作息提醒卡片停留秒数（默认 5，UI 3–60）
+    #[serde(default = "default_work_auto_close_seconds")]
+    pub work_reminder_auto_close_seconds: u32,
+
+    // =========================================================================
+    // v2.32.0 / T-3126：喝水提醒「云朵猫补水站」
+    // =========================================================================
+    /// 是否启用喝水提醒（默认关闭）；仅工作日、作息时段内触发
+    #[serde(default)]
+    pub water_reminder_enabled: bool,
+    /// 喝水提醒 — 作息开始时间（"HH:mm"），默认 "09:00"
+    ///
+    /// 当天首次喝水提醒固定为 `start + 5 分钟`（默认 09:05），与作息提醒错开。
+    #[serde(default = "default_water_start_time")]
+    pub water_start_time: String,
+    /// 喝水提醒 — 作息结束时间（"HH:mm"），默认 "18:00"（不含）
+    #[serde(default = "default_water_end_time")]
+    pub water_end_time: String,
+    /// 喝水提醒 — 午休开始时间（"HH:mm"），默认 "13:00"（该时段不提醒）
+    #[serde(default = "default_water_lunch_start")]
+    pub water_lunch_start: String,
+    /// 喝水提醒 — 午休结束时间（"HH:mm"），默认 "14:00"
+    #[serde(default = "default_water_lunch_end")]
+    pub water_lunch_end: String,
+    /// 喝水提醒间隔（分钟），默认 30；服务端最小按 1 处理，UI 限制 10–180
+    #[serde(default = "default_water_interval_minutes")]
+    pub water_interval_minutes: u32,
+    /// 单次饮水记录水量（ml），默认 250；UI 限制 50–1000
+    #[serde(default = "default_water_cup_ml")]
+    pub water_cup_ml: i32,
+    /// 上次喝水提醒时间（ISO-8601），防重启后重复弹
+    #[serde(default)]
+    pub water_reminder_last_fired: Option<String>,
+    /// 喝水提醒卡片停留秒数（默认 10，UI 3–60）
+    #[serde(default = "default_water_auto_close_seconds")]
+    pub water_reminder_auto_close_seconds: u32,
+    /// 站立提醒卡片停留秒数（默认 10，UI 3–60）
+    #[serde(default = "default_water_auto_close_seconds")]
+    pub water_stand_auto_close_seconds: u32,
+    /// 是否启用「饮水后站立提醒」，默认开启
+    #[serde(default = "default_true")]
+    pub water_stand_reminder_enabled: bool,
+    /// 饮水后多少分钟提醒站立，默认 20；UI 限制 5–60
+    #[serde(default = "default_water_stand_delay_minutes")]
+    pub water_stand_delay_minutes: u32,
+    /// 已提醒过站立的最新饮水记录 id（每条记录只提醒一次）
+    #[serde(default)]
+    pub water_stand_for_log_id: Option<String>,
 }
 
 /// T-3033 / v2.13.0：MCP 端点配置
@@ -366,6 +448,75 @@ fn default_task_default_view() -> String {
     "list".to_string()
 }
 
+/// v2.31.0 / T-3125：作息提醒默认上班时间（09:00）
+///
+/// 旧 settings JSON 缺该字段时兜底为 "09:00"（仅在用户开启开关后才实际触发）。
+fn default_work_start_time() -> String {
+    "09:00".to_string()
+}
+
+/// v2.31.0 / T-3125：作息提醒默认下班时间（18:00）
+///
+/// 旧 settings JSON 缺该字段时兜底为 "18:00"（仅在用户开启开关后才实际触发）。
+fn default_work_end_time() -> String {
+    "18:00".to_string()
+}
+
+/// v2.31.0 / T-3125：作息提醒默认午休时间（11:30）
+fn default_work_lunch_time() -> String {
+    "11:30".to_string()
+}
+
+/// v2.31.0 / T-3125：作息提醒默认下午上班时间（14:05）
+fn default_work_afternoon_time() -> String {
+    "14:05".to_string()
+}
+
+/// v2.32.0 / T-3126：喝水提醒默认作息开始（09:00）
+fn default_water_start_time() -> String {
+    "09:00".to_string()
+}
+
+/// v2.32.0 / T-3126：喝水提醒默认作息结束（18:00）
+fn default_water_end_time() -> String {
+    "18:00".to_string()
+}
+
+/// v2.32.0 / T-3126：喝水提醒默认午休开始（13:00）
+fn default_water_lunch_start() -> String {
+    "13:00".to_string()
+}
+
+/// v2.32.0 / T-3126：喝水提醒默认午休结束（14:00）
+fn default_water_lunch_end() -> String {
+    "14:00".to_string()
+}
+
+/// v2.32.0 / T-3126：喝水提醒默认间隔（30 分钟）
+fn default_water_interval_minutes() -> u32 {
+    30
+}
+
+/// v2.32.0 / T-3126：默认单次饮水量（250ml）
+fn default_water_cup_ml() -> i32 {
+    250
+}
+
+/// v2.32.0 / T-3126：饮水后默认 20 分钟提醒站立
+fn default_water_stand_delay_minutes() -> u32 {
+    20
+}
+
+/// v2.32.1：作息提醒卡片默认停留 5 秒
+fn default_work_auto_close_seconds() -> u32 {
+    5
+}
+
+/// v2.32.1：喝水 / 站立提醒卡片默认停留 10 秒
+fn default_water_auto_close_seconds() -> u32 {
+    10
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -422,6 +573,28 @@ impl Default for Settings {
             task_list_sort_dir: "desc".to_string(),
             // v2.30.7：任务台默认视图（默认 "list" 列表）
             task_default_view: "list".to_string(),
+            // v2.31.0 / T-3125：作息提醒默认 09:00 / 11:30 / 14:05 / 18:00，默认关闭
+            work_start_time: "09:00".to_string(),
+            work_lunch_time: "11:30".to_string(),
+            work_afternoon_time: "14:05".to_string(),
+            work_end_time: "18:00".to_string(),
+            work_reminder_enabled: false,
+            work_reminder_last_fired: None,
+            work_reminder_auto_close_seconds: 5,
+            // v2.32.0 / T-3126：喝水提醒默认 09:00–18:00、午休 13:00–14:00、每 30 分钟、250ml、默认关闭
+            water_reminder_enabled: false,
+            water_start_time: "09:00".to_string(),
+            water_end_time: "18:00".to_string(),
+            water_lunch_start: "13:00".to_string(),
+            water_lunch_end: "14:00".to_string(),
+            water_interval_minutes: 30,
+            water_cup_ml: 250,
+            water_reminder_last_fired: None,
+            water_reminder_auto_close_seconds: 10,
+            water_stand_auto_close_seconds: 10,
+            water_stand_reminder_enabled: true,
+            water_stand_delay_minutes: 20,
+            water_stand_for_log_id: None,
         }
     }
 }

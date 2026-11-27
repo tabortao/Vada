@@ -32,6 +32,10 @@ export { FocusSection } from "./FocusSection";
 // v2.24.0：板块改名为「快捷键」，新增 show_window_hotkey 第二块
 export { HotkeySection } from "./HotkeySection";
 export { NotificationSection } from "./NotificationSection";
+// v2.31.0 / T-3125：作息搭子（上下班时间 + 到点弹窗）
+export { WorkHoursSection, type WorkHoursPatch } from "./WorkHoursSection";
+// v2.32.0 / T-3126：喝水 / 站立提醒「云朵猫补水站」
+export { WaterReminderSection, type WaterReminderPatch } from "./WaterReminderSection";
 export { AppearanceSection } from "./AppearanceSection";
 export { ApiSection } from "./ApiSection";
 // v2.10.1：CLI 工具（手动启用说明；NSIS 取消自动改 PATH 后新增）

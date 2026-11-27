@@ -34,3 +34,5 @@ pub mod project_doc_version;
 pub mod task_comment;
 // v2.30.7：任务进展记录（工作区「活动时间线」）
 pub mod task_progress_log;
+// v2.32.0 / T-3126：喝水记录（喝水提醒「云朵猫补水站」）
+pub mod water_log;

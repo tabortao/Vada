@@ -5894,7 +5894,7 @@ dependencies = [
 
 [[package]]
 name = "vada"
-version = "2.30.9"
+version = "2.32.1"
 dependencies = [
  "anyhow",
  "async-trait",

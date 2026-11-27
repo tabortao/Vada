@@ -3,7 +3,68 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-06（v2.30.9：时间轴「今天」跨天刷新（T-3123）+ 日历年/月/周/日程视图接入 useToday 并加「今天」视觉标记（T-3124）；详见 ChangeLog / PLAN D-165 ~ D-166）
+> 上次更新：2026-11-27（v2.32.1：提醒卡片停留时长可配置（T-3127）；详见 ChangeLog / PLAN D-170）
+
+---
+
+## T-3127 / v2.32.1：提醒卡片停留时长可配置 ✅
+
+- **需求**：喝水 / 站立提醒默认 10 秒关闭、作息搭子默认 5 秒关闭，三者均需可设置。
+- **状态**：✅ 完成（2026-11-27）
+
+- [x] **T-3127-1**（设置字段）：[`db/models/settings.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) 新增 `work_reminder_auto_close_seconds`（5）/ `water_reminder_auto_close_seconds`（10）/ `water_stand_auto_close_seconds`（10）
+- [x] **T-3127-2**（payload）：[`WorkReminderPayload`](file:///d:/Code/Rust/Vada/src-tauri/src/services/work_reminder_service.rs) / [`WaterReminderPayload`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/water_log.rs) 增加 `auto_close_seconds`；预览与轮询均按设置下发并 `clamp(3, 60)`
+- [x] **T-3127-3**（前端弹窗）：[`WorkReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/WorkReminderPopup.tsx) 新增按设置自动关闭（默认 5 秒）；[`WaterReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/WaterReminderPopup.tsx) 改为按 payload 秒数关闭（默认 10 秒）；两者倒计时条时长同步
+- [x] **T-3127-4**（设置页）：[`WorkHoursSection.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/WorkHoursSection.tsx) 新增「卡片停留」；[`WaterReminderSection.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/WaterReminderSection.tsx) 新增「喝水卡片停留 / 站立卡片停留」
+- [x] **T-3127-5**（测试 / 文档）：更新 4 个前端测试文件（含 5 秒 / 10 秒自动关闭与秒数输入），版本 `2.32.1` 三处同步 + README / ChangeLog / PLAN
+
+---
+
+## T-3126 / v2.32.0：喝水 + 站立提醒「云朵猫补水站」✅
+
+- **需求**：按自定义作息（默认 09:00–18:00）定时提醒喝水，跳过午休（默认 13:00–14:00），间隔默认 30 分钟、单次 250ml；与作息提醒错开（首次 09:05）；饮水后 20 分钟提醒站立活动且动画不同；右下角 420×189 弹窗，5 秒自动关闭；需要完整的饮水历史。
+- **状态**：✅ 完成（2026-11-26）
+
+- [x] **T-3126-1**（新增表）：[`migrations/0025_water_logs.sql`](file:///d:/Code/Rust/Vada/src-tauri/migrations/0025_water_logs.sql) + [`db/migrations.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/migrations.rs) 登记；[`db/entities/water_log.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/entities/water_log.rs)、[`db/models/water_log.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/water_log.rs)（DTO）
+- [x] **T-3126-2**（设置字段）：[`db/models/settings.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) 新增 11 个 `water_*` 字段（serde 默认向后兼容；间隔 30 / 水量 250 / 站立延迟 20 / 默认关闭）
+- [x] **T-3126-3**（服务）：[`services/water_reminder_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/water_reminder_service.rs) `should_fire`（首次 start+5、±3 分钟错峰、间隔）、`should_stand`（锚定最新一杯）、今日 / 最近 N 天统计、写入记录；13 例单测
+- [x] **T-3126-4**（命令 / 窗口）：[`commands/water_reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/water_reminder.rs) 6 个 IPC + 420×189 右下角子窗口（不抢焦点）；[`capabilities/water-reminder.json`](file:///d:/Code/Rust/Vada/src-tauri/capabilities/water-reminder.json)
+- [x] **T-3126-5**（轮询）：[`lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 注册 payload state + 60 秒轮询（先站立、后喝水；触发前写去重标记）+ 6 命令注册
+- [x] **T-3126-6**（前端类型 / 文案）：[`types/waterReminder.ts`](file:///d:/Code/Rust/Vada/src/types/waterReminder.ts)、[`lib/waterReminder.ts`](file:///d:/Code/Rust/Vada/src/lib/waterReminder.ts)（复用 `dayOfYear` / `pickByDay` / `formatCaption`）+ 5 例单测
+- [x] **T-3126-7**（吉祥物）：[`WaterMascot.tsx`](file:///d:/Code/Rust/Vada/src/components/features/water-reminder/WaterMascot.tsx)（抱水杯 + 水滴下落）、[`StretchMascot.tsx`](file:///d:/Code/Rust/Vada/src/components/features/water-reminder/StretchMascot.tsx)（高举伸展 + 星星脉冲）
+- [x] **T-3126-8**（弹窗）：[`routes/WaterReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/WaterReminderPopup.tsx) 5 秒自动关闭 + 倒计时条 + 双通道；[`App.tsx`](file:///d:/Code/Rust/Vada/src/App.tsx) `/water-reminder` 路由；[`main.tsx`](file:///d:/Code/Rust/Vada/src/main.tsx) 水提醒窗口不抢焦点；[`globals.css`](file:///d:/Code/Rust/Vada/src/styles/globals.css) 主题令牌与 4 组新动画
+- [x] **T-3126-9**（设置页）：[`WaterReminderSection.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/WaterReminderSection.tsx)（开关 / 4 时间 / 间隔 / 水量 / 站立 / 今日与 7 日统计 / 双预览）、[`hooks/useWaterReminder.ts`](file:///d:/Code/Rust/Vada/src/hooks/useWaterReminder.ts)（查询 + 记录 + 预览）、接入 [`Settings.tsx`](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx)「通知」页
+- [x] **T-3126-10**（测试）：[`src/routes/__tests__/WaterReminderPopup.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/WaterReminderPopup.test.tsx)（9 例，含 5 秒自动关闭）、[`WaterReminderSection.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/WaterReminderSection.test.tsx)（7 例）、[`waterReminder.test.ts`](file:///d:/Code/Rust/Vada/src/lib/__tests__/waterReminder.test.ts)（5 例）
+- [x] **T-3126-11**（文档 / 版本）：PLAN D-169、ChangeLog `[2.32.0]`、README 特性与版本、三处版本号同步 `2.31.0` → `2.32.0`
+
+---
+
+## T-3125 / v2.31.0：上下班作息提醒弹窗「作息搭子」✅
+
+- **需求**：设置中配置上下班时间（周一至周五），到点在主屏幕中上方弹出 420×189 卡通卡片；早间给鼓励、晚间提醒下班；需要可爱的宠物形象、界面卡通好看。
+- **状态**：✅ 完成（2026-11-26）
+
+- [x] **T-3125-1**（修改）：[`src-tauri/src/db/models/settings.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/settings.rs) 新增 `work_start_time` / `work_end_time` / `work_reminder_enabled` / `work_reminder_last_fired`（serde 默认向后兼容，默认 09:00 / 18:00、关闭）
+- [x] **T-3125-2**（新增）：[`src-tauri/src/services/work_reminder_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/work_reminder_service.rs) 纯时间判定（工作日 / 30 分钟宽限 / 同日去重 / 配置异常保护）+ 今日统计汇总 + 11 例单测
+- [x] **T-3125-3**（新增）：[`src-tauri/src/commands/work_reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/work_reminder.rs)（预览 / 拉取 / 关闭 3 命令 + 420×189 子窗口创建、主屏「居中 + 垂直 12%」）；[`src-tauri/capabilities/work-reminder.json`](file:///d:/Code/Rust/Vada/src-tauri/capabilities/work-reminder.json) 最小权限集
+- [x] **T-3125-4**（修改）：[`src-tauri/src/lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 注册 payload state + 60 秒轮询（先写去重标记再弹窗）+ 3 个 IPC；顺带修复 `logger::init` 调用签名（移到 setup 解析 data_dir 之后）
+- [x] **T-3125-5**（新增）：[`src/types/workReminder.ts`](file:///d:/Code/Rust/Vada/src/types/workReminder.ts) / [`src/lib/workReminder.ts`](file:///d:/Code/Rust/Vada/src/lib/workReminder.ts) 类型 + 文案纯函数（早/晚文案池按天轮换，结合今日待办 / 完成 / 项目 / 逾期）+ 11 例单测
+- [x] **T-3125-6**（新增）：[`src/components/features/work-reminder/Mascot.tsx`](file:///d:/Code/Rust/Vada/src/components/features/work-reminder/Mascot.tsx) 内联 SVG 云朵猫（挥爪 / 眨眼 / zZ 动画）、[`src/routes/WorkReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/WorkReminderPopup.tsx) 卡片弹窗 + 双通道数据；[`src/App.tsx`](file:///d:/Code/Rust/Vada/src/App.tsx) 新增 `/work-reminder` 路由；[`src/styles/globals.css`](file:///d:/Code/Rust/Vada/src/styles/globals.css) 透明窗口 + 动画关键帧
+- [x] **T-3125-7**（新增）：[`src/components/features/settings/WorkHoursSection.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/WorkHoursSection.tsx) 设置卡片（开关 / 上班·午休·下午上班·下班四个时间选择 / 预览）；接入 [`src/routes/Settings.tsx`](file:///d:/Code/Rust/Vada/src/routes/Settings.tsx) 的「通知」页
+- [x] **T-3125-8**（新增测试）：[`src/routes/__tests__/WorkReminderPopup.test.tsx`](file:///d:/Code/Rust/Vada/src/routes/__tests__/WorkReminderPopup.test.tsx)（8 例）、[`src/components/features/settings/__tests__/WorkHoursSection.test.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/__tests__/WorkHoursSection.test.tsx)（6 例）
+- [x] **T-3125-13**（日志 / 备份）：[`backup/zipper.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs) 备份跳过顶层 `logs/`（新增单测）；[`utils/logger.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/utils/logger.rs) 默认过滤压制 `sqlx` 等噪音源、按天滚动 `max_log_files(31)` + 启动时清理 31 天前日志（2 例单测）；[`services/reminder_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/reminder_service.rs) 轮询过程日志降为 DEBUG
+- [x] **T-3125-11**（新增时段）：作息提醒扩展为四时段——上班 / 午休（默认 11:30）/ 下午上班（默认 14:05）/ 下班；[`work_reminder_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/work_reminder_service.rs) 支持 `lunch` / `afternoon` 两种 kind、四时间严格递增校验与单日去重（13 例单测）；[`workReminder.ts`](file:///d:/Code/Rust/Vada/src/lib/workReminder.ts) 新增午休 / 下午上班文案池与统计文案；[`WorkHoursSection.tsx`](file:///d:/Code/Rust/Vada/src/components/features/settings/WorkHoursSection.tsx) 改为 2×2 四时间输入；[`Mascot.tsx`](file:///d:/Code/Rust/Vada/src/components/features/work-reminder/Mascot.tsx) 新增午休「开心眯眼 + 小饭碗」表情
+- [x] **T-3125-12**（主题修复）：[`globals.css`](file:///d:/Code/Rust/Vada/src/styles/globals.css) 为 `:root` / `.dark` 增加 `color-scheme`，并统一时间 / 日期输入框 `::-webkit-calendar-picker-indicator` 样式，原生时间选择面板与图标颜色随主题
+- [x] **T-3125-9**（文档 / 版本）：PLAN D-167、ChangeLog `[2.31.0]`、README 特性与版本、三处版本号同步 `2.30.9` → `2.31.0`
+- [x] **T-3125-10**（主题适配）：[`WorkReminderPopup.tsx`](file:///d:/Code/Rust/Vada/src/routes/WorkReminderPopup.tsx) 改用 `bg-card` / `text-card-foreground` / `text-muted-foreground` / `border-border` / `bg-accent` 与主题渐变光晕；[`Mascot.tsx`](file:///d:/Code/Rust/Vada/src/components/features/work-reminder/Mascot.tsx) 颜色改由 `--mascot-*` CSS 变量驱动（派生自主题令牌），深色 / 动森 / 莫兰迪主题自动协调；圆角改用 `calc(var(--radius) + 0.5rem)`
+
+### 总验证（T-3125）
+
+- `cargo check --all-targets`：✅ 0 error / 0 warning
+- `cargo test --lib`：✅ **598/598**（新增 11 例作息提醒单测）
+- `pnpm tsc -b --force`：✅ 0 error
+- `pnpm test:run`：✅ **1780/1780**（129 个测试文件；新增 25 例）
+- `pnpm build`：✅ 成功
 
 ---
 

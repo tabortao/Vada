@@ -50,7 +50,10 @@ function Root() {
         );
         if (cancelled) return;
         await getCurrentWindow().show();
-        await getCurrentWindow().setFocus();
+        // v2.32.0 / T-3126：喝水提醒是右下角 toast，不抢焦点，避免打断输入
+        if (getCurrentWindow().label !== "water-reminder") {
+          await getCurrentWindow().setFocus();
+        }
       } catch {
         // 非 Tauri 环境（vitest / 浏览器开发）静默忽略
       }

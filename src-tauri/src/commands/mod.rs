@@ -35,3 +35,7 @@ pub mod task_comment;
 pub mod task_progress;
 pub mod task_status;
 pub mod util;
+// v2.31.0 / T-3125：上下班作息提醒弹窗
+pub mod work_reminder;
+// v2.32.0 / T-3126：喝水 / 站立提醒弹窗
+pub mod water_reminder;

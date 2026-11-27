@@ -59,6 +59,10 @@ import {
   FocusSection,
   HotkeySection,
   NotificationSection,
+  // v2.31.0：作息搭子（上下班时间 + 到点弹窗）
+  WorkHoursSection,
+  // v2.32.0 / T-3126：喝水 / 站立提醒
+  WaterReminderSection,
   AppearanceSection,
   ApiSection,
   CLISection,
@@ -190,10 +194,37 @@ export function Settings() {
               />
             )}
             {category === "notification" && (
-              <NotificationSection
-                enabled={settings.notification_enabled}
-                onChange={(v) => patch({ notification_enabled: v })}
-              />
+              <div className="space-y-4">
+                <NotificationSection
+                  enabled={settings.notification_enabled}
+                  onChange={(v) => patch({ notification_enabled: v })}
+                />
+                {/* v2.31.0 / T-3125：作息搭子（上下班时间 + 到点弹窗） */}
+                <WorkHoursSection
+                  enabled={settings.work_reminder_enabled ?? false}
+                  startTime={settings.work_start_time ?? "09:00"}
+                  lunchTime={settings.work_lunch_time ?? "11:30"}
+                  afternoonTime={settings.work_afternoon_time ?? "14:05"}
+                  endTime={settings.work_end_time ?? "18:00"}
+                  autoCloseSeconds={settings.work_reminder_auto_close_seconds ?? 5}
+                  onChange={(v) => patch(v)}
+                />
+                {/* v2.32.0 / T-3126：云朵猫补水站（喝水 + 站立提醒） */}
+                <WaterReminderSection
+                  enabled={settings.water_reminder_enabled ?? false}
+                  startTime={settings.water_start_time ?? "09:00"}
+                  endTime={settings.water_end_time ?? "18:00"}
+                  lunchStart={settings.water_lunch_start ?? "13:00"}
+                  lunchEnd={settings.water_lunch_end ?? "14:00"}
+                  intervalMinutes={settings.water_interval_minutes ?? 30}
+                  cupMl={settings.water_cup_ml ?? 250}
+                  drinkCloseSeconds={settings.water_reminder_auto_close_seconds ?? 10}
+                  standCloseSeconds={settings.water_stand_auto_close_seconds ?? 10}
+                  standEnabled={settings.water_stand_reminder_enabled ?? true}
+                  standDelayMinutes={settings.water_stand_delay_minutes ?? 20}
+                  onChange={(v) => patch(v)}
+                />
+              </div>
             )}
             {category === "appearance" && (
                 <AppearanceSection

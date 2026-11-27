@@ -104,6 +104,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0024_task_progress_log_percent.sql"),
         None,
     ),
+    // v2.32.0 / T-3126：喝水提醒记录（water_logs 表 + 时间索引）
+    (
+        "0025_water_logs",
+        include_str!("../../migrations/0025_water_logs.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

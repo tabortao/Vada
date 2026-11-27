@@ -25,3 +25,5 @@ pub mod project_doc;
 pub mod task_comment;
 // v2.30.7：任务进展记录 DTO
 pub mod task_progress_log;
+// v2.32.0 / T-3126：喝水提醒 DTO
+pub mod water_log;

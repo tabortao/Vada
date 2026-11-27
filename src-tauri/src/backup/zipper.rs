@@ -1,10 +1,10 @@
 //! 备份 ZIP 打包 / 解压
 //!
-//! 把数据目录下的 `vada.db` + 所有项目文件夹打成带时间戳的 ZIP。
+//! 把数据目录下的 `vada.db` + 所有项目文件夹打成带时间戳的 ZIP（T-3126 起不包含 `logs/`）。
 //! 算法：
 //!   1. 复制 `vada.db` 到 ZIP 根
 //!   2. 遍历传入的项目文件夹列表，每个文件夹作为 ZIP 根下的子目录
-//!   3. 跳过 `.tmp` / 系统隐藏文件
+//!   3. 跳过 `.tmp` / 系统隐藏文件 / 数据目录顶层的 `logs/`
 //!
 //! v2.30.8：数据库打包前先用 `VACUUM INTO` 生成一致性快照，
 //! 避免 WAL 模式下「已提交但未 checkpoint」的事务丢失（详见 [`snapshot_database`]）。
@@ -93,7 +93,12 @@ pub fn backup_file_name(now: &time::OffsetDateTime) -> String {
 /// - **运行时锁文件**：`*.db-journal` / `*.db-wal` / `*.db-shm`
 /// - **临时目录**：`*.tmp` / `.restore_tmp_*` / `.migrating_tmp_*`
 /// - **Vada 备份自身**：`vada.*.zip`（避免把旧备份打包进新备份）
-fn collect_files(root: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// - **日志目录**（T-3126）：`<data_dir>/logs`（日志动辄上百 MB，不应进入备份）
+fn collect_files(
+    root: &Path,
+    data_root: &Path,
+    out: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
     if !root.exists() {
         return Ok(());
     }
@@ -120,7 +125,11 @@ fn collect_files(root: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         }
 
         if path.is_dir() {
-            collect_files(&path, out)?;
+            // T-3126：只跳过数据目录顶层的 logs/，用户项目内的同名目录照常备份
+            if path == data_root.join("logs") {
+                continue;
+            }
+            collect_files(&path, data_root, out)?;
         } else if path.is_file() {
             out.push(path);
         }
@@ -313,6 +322,7 @@ pub fn create_backup_to_path(
 /// - 跳过运行时锁文件（`*.db-journal` / `*.db-wal` / `*.db-shm`）
 /// - 跳过临时目录（`.restore_tmp_*` / `.migrating_tmp_*` / `.tmp`）
 /// - 跳过开发残留（`.git` / `node_modules`）
+/// - 跳过日志目录 `<data_dir>/logs`（T-3126，日志可达上百 MB 且无恢复价值）
 ///
 /// ## 为什么不依赖 `project::Entity::find()` 拿 folder_path
 /// v2.12.0 旧版只备份 `vada.db` + projects 表里 `folder_path` 引用的文件夹，
@@ -330,7 +340,7 @@ fn write_backup_contents<W: Write + std::io::Seek>(
 ) -> CmdResult<usize> {
     let mut total_files = 0usize;
     let mut all_files = Vec::new();
-    collect_files(data_dir, &mut all_files)?;
+    collect_files(data_dir, data_dir, &mut all_files)?;
     let live_db = data_dir.join("vada.db");
     for f in &all_files {
         // 计算相对路径：data_dir 下的相对路径（统一正斜杠）
@@ -779,6 +789,26 @@ mod tests {
         assert!(names.contains(&"项目/正常.txt".to_string()));
         assert!(!names.iter().any(|n| n.contains(".DS_Store")));
         assert!(!names.iter().any(|n| n.contains("Thumbs.db")));
+    }
+
+    #[test]
+    fn create_backup_skips_logs_dir() {
+        // T-3126：数据目录顶层 logs/ 不进入备份（日志体积大、无恢复价值）；
+        // 但用户项目内同名的 logs/ 目录必须保留
+        let data = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        write_file(&data.path().join("vada.db"), b"x");
+        write_file(
+            &data.path().join("logs").join("vada.log.2026-11-26"),
+            &vec![b'x'; 4096],
+        );
+        write_file(&data.path().join("项目").join("logs").join("keep.txt"), b"keep");
+
+        create_backup(data.path(), target.path(), &fixed_now()).unwrap();
+        let names = unzip_list(&target.path().join("vada.202607081430.zip"));
+
+        assert!(!names.iter().any(|n| n.starts_with("logs/")), "顶层 logs/ 必须被跳过");
+        assert!(names.contains(&"项目/logs/keep.txt".to_string()), "项目内 logs/ 必须保留");
     }
 
     #[test]

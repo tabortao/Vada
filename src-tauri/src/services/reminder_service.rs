@@ -126,7 +126,8 @@ impl ReminderService {
         use time::format_description::well_known::Rfc3339;
 
         let now = OffsetDateTime::now_utc();
-        tracing::info!(
+        // T-3126：轮询每 30s 执行一次，过程日志降到 DEBUG（避免刷屏与日志膨胀）
+        tracing::debug!(
             now_iso = %now.format(&Rfc3339).unwrap_or_default(),
             "check_due: 开始检查到期提醒"
         );
@@ -135,7 +136,7 @@ impl ReminderService {
             .all(self.db.as_ref())
             .await?;
 
-        tracing::info!(count = reminders.len(), "check_due: 找到提醒记录");
+        tracing::debug!(count = reminders.len(), "check_due: 找到提醒记录");
 
         let mut result = Vec::new();
         for r in &reminders {
@@ -143,7 +144,7 @@ impl ReminderService {
             let parsed = parse_remind_at(&r.remind_at);
             let is_due = parsed.map(|t| t <= now).unwrap_or(false);
 
-            tracing::info!(
+            tracing::debug!(
                 task_id = %r.task_id,
                 sub_task_id = ?r.sub_task_id,
                 remind_at = %r.remind_at,
@@ -166,7 +167,7 @@ impl ReminderService {
                     sub_task_title = Some(sub.title.clone());
                 } else {
                     // 子任务已删除，跳过此提醒
-                    tracing::info!(
+                    tracing::debug!(
                         sub_task_id = %sid,
                         "check_due: 子任务已删除，跳过提醒"
                     );
@@ -199,7 +200,7 @@ impl ReminderService {
                         app_icon_data_url: String::new(),
                     });
                 } else {
-                    tracing::info!(
+                    tracing::debug!(
                         task_id = %r.task_id,
                         status = %task.status,
                         kind = %kind,
@@ -209,7 +210,12 @@ impl ReminderService {
             }
         }
 
-        tracing::info!(due_count = result.len(), "check_due: 到期提醒数");
+        // 有到期提醒时保留一条 INFO（便于用户排障），常态（0 条）只写 DEBUG
+        if result.is_empty() {
+            tracing::debug!("check_due: 无到期提醒");
+        } else {
+            tracing::info!(due_count = result.len(), "check_due: 到期提醒数");
+        }
 
         // 触发后删除已到期的提醒（避免重复提醒）
         for d in &result {

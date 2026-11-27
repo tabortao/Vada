@@ -1,6 +1,6 @@
 {
   "name": "vada",
-  "version": "2.30.9",
+  "version": "2.32.1",
   "private": true,
   "description": "Vada - 智能项目管理软件（本地优先）",
   "type": "module",

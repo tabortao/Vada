@@ -105,6 +105,61 @@ export interface Settings {
    * - 旧 DB 缺字段时后端 serde 默认 "list"
    */
   task_default_view: ViewMode;
+  /** v2.31.0 / T-3125：作息提醒上班时间（"HH:mm"，24 小时制），默认 "09:00"
+   *
+   * 到点后（工作日）在主屏幕中上方弹出鼓励卡片，30 分钟宽限内只触发一次。
+   */
+  work_start_time: string;
+  /** v2.31.0 / T-3125：作息提醒午休时间（"HH:mm"），默认 "11:30"
+   *
+   * 上午结束提醒：去吃午饭。
+   */
+  work_lunch_time: string;
+  /** v2.31.0 / T-3125：作息提醒下午上班时间（"HH:mm"），默认 "14:05"
+   *
+   * 午休结束提醒：回到工位继续推进。
+   */
+  work_afternoon_time: string;
+  /** v2.31.0 / T-3125：作息提醒下班时间（"HH:mm"，24 小时制），默认 "18:00"
+   *
+   * 到点后弹出"该下班啦"卡片；四个时间需按 上班 < 午休 < 下午上班 < 下班 递增。
+   */
+  work_end_time: string;
+  /** v2.31.0 / T-3125：是否启用作息提醒（仅周一至周五；默认关闭） */
+  work_reminder_enabled: boolean;
+  /** v2.31.0 / T-3125：最近一次触发标记 "YYYY-MM-DD#morning|evening"（同日去重用）
+   *
+   * 由后端写入，前端只读（设置页不需要展示 / 修改）。
+   */
+  work_reminder_last_fired: string | null;
+  /** v2.32.1：作息提醒卡片停留秒数（默认 5，3–60） */
+  work_reminder_auto_close_seconds: number;
+  /** v2.32.0 / T-3126：是否启用喝水提醒（仅工作日 / 作息时段内；默认关闭） */
+  water_reminder_enabled: boolean;
+  /** v2.32.0 / T-3126：喝水提醒作息开始时间（"HH:mm"），默认 "09:00" */
+  water_start_time: string;
+  /** v2.32.0 / T-3126：喝水提醒作息结束时间（"HH:mm"），默认 "18:00"（不含） */
+  water_end_time: string;
+  /** v2.32.0 / T-3126：午休开始时间（"HH:mm"），默认 "13:00"（该时段不提醒） */
+  water_lunch_start: string;
+  /** v2.32.0 / T-3126：午休结束时间（"HH:mm"），默认 "14:00" */
+  water_lunch_end: string;
+  /** v2.32.0 / T-3126：提醒间隔（分钟），默认 30；UI 限制 10–180 */
+  water_interval_minutes: number;
+  /** v2.32.0 / T-3126：单次饮水记录水量（ml），默认 250；UI 限制 50–1000 */
+  water_cup_ml: number;
+  /** v2.32.0 / T-3126：上次喝水提醒时间（ISO，后端写入，前端只读） */
+  water_reminder_last_fired: string | null;
+  /** v2.32.1：喝水提醒卡片停留秒数（默认 10，3–60） */
+  water_reminder_auto_close_seconds: number;
+  /** v2.32.1：站立提醒卡片停留秒数（默认 10，3–60） */
+  water_stand_auto_close_seconds: number;
+  /** v2.32.0 / T-3126：是否启用「饮水后站立提醒」，默认开启 */
+  water_stand_reminder_enabled: boolean;
+  /** v2.32.0 / T-3126：饮水后多少分钟提醒站立，默认 20；UI 限制 5–60 */
+  water_stand_delay_minutes: number;
+  /** v2.32.0 / T-3126：已提醒过站立的最新饮水记录 id（后端写入，前端只读） */
+  water_stand_for_log_id: string | null;
 }
 
 export interface BackupHistoryEntry {

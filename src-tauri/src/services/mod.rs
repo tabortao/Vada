@@ -31,3 +31,7 @@ mod project_doc_support;
 pub mod task_comment_service;
 // v2.30.7：任务进展记录（活动时间线）
 pub mod task_progress_service;
+// v2.31.0 / T-3125：上下班作息提醒（时间判定 + 今日统计）
+pub mod work_reminder_service;
+// v2.32.0 / T-3126：喝水 / 站立提醒
+pub mod water_reminder_service;

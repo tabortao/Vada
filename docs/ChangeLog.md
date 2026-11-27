@@ -6,6 +6,68 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.32.1] - 2026-11-27
+
+### Changed
+
+- **提醒卡片停留时长可配置**：新增 `work_reminder_auto_close_seconds`（默认 5 秒）、`water_reminder_auto_close_seconds`（默认 10 秒）、`water_stand_auto_close_seconds`（默认 10 秒），均可在设置页调整（3–60 秒），后端统一夹取范围
+- **作息搭子自动关闭**：此前只能手动关闭，现按设置自动关闭（默认 5 秒），并新增底部倒计时进度条
+- **喝水 / 站立提醒**：自动关闭从固定 5 秒调整为默认 10 秒（喝水与站立分别配置），倒计时条动画时长跟随设置（`vada-reminder-countdown` 内联 `animationDuration`）
+- 版本号 `2.32.0` → `2.32.1`（PATCH：体验优化，无数据结构变更）
+
+---
+
+## [2.32.0] - 2026-11-26
+
+### Added
+
+- **云朵猫补水站：喝水提醒（设置 → 通知）**：新增 `water_reminder_enabled` 等 11 个设置字段与「云朵猫补水站」设置卡片；工作时段默认 `09:00–18:00`、午休默认 `13:00–14:00`（独立配置）、间隔默认 **30 分钟**（10–180 可调）、单次水量默认 **250ml**（50–1000 可调）；仅周一至周五、工作时段内、午休外触发
+- **与作息提醒自动错峰**：当天首次喝水提醒固定为工作开始后 5 分钟（默认 **09:05**），与 09:00 早安弹窗相差 5 分钟；与 09:00 / 11:30 / 14:05 / 18:00 相差 ±3 分钟时自动顺延（如 14:05 → 14:08），避免两张卡片同时出现
+- **站立提醒**：每次记录饮水后默认 **20 分钟**（5–60 可调）提醒起身活动 2 分钟；锚定今日最新一杯水、每条记录只提醒一次、落在午休 / 下班后不补弹；可在设置中单独关闭
+- **喝水历史（新表 `water_logs`）**：迁移 `0025_water_logs` + Entity / DTO + 3 个统计命令（今日 / 最近 N 天 / 新增记录）；设置页展示「今日已饮 750ml（3 杯）」与最近 7 天每日累计
+- **主屏右下角 420×189 弹窗**：新增 Tauri 子窗口 `water-reminder`（16px 边距 + 48px 任务栏避让、置顶、不进任务栏、**不抢焦点**）；**5 秒自动关闭** + 底部倒计时进度条；「喝了 250ml」写入记录后关闭，「稍后」仅关闭；数据沿用「payload 缓存 + 主动拉取 + 事件兜底」双通道
+- **两套独立吉祥物动画**：喝水为云朵猫抱水杯 + 水滴下落（`vada-water-drop`）；站立为双臂高举伸展 + squash & stretch + 星星脉冲（`vada-mascot-stretch` / `vada-stretch-sparkle`），全部基于主题令牌，自动适配深浅色与 8 套主题
+- **新增 IPC**（6 个）：`water_reminder_preview` / `water_reminder_popup_data` / `water_reminder_dismiss` / `water_log_add` / `water_summary_today` / `water_summary_recent`；新增能力文件 `capabilities/water-reminder.json`；无 REST API / MCP / CLI 变更
+
+### Fixed
+
+- 无
+
+### Changed
+
+- 版本号 `2.31.0` → `2.32.0`（MINOR：新增喝水 / 站立提醒功能）
+
+---
+
+## [2.31.0] - 2026-11-26
+
+### Added
+
+- **作息搭子：作息时间自动提醒（设置 → 通知）**：新增「作息搭子」卡片，可启用开关并配置**上班 / 午休 / 下午上班 / 下班**四个时间（默认 `09:00` / `11:30` / `14:05` / `18:00`，默认关闭）；仅在周一至周五、到点后 30 分钟宽限内触发，每个时段每天最多一次（`work_reminder_last_fired` 持久化，重启不重复弹）；四个时间需严格递增，非法 `HH:mm` 仅跳过该时段，顺序非法则整体不触发
+- **420×189 卡通提醒卡片（主屏幕中上方）**：新增 Tauri 子窗口 `work-reminder`，无边框 + 透明背景 + 主题圆角（`calc(var(--radius) + 0.5rem)`）、置顶、不进任务栏；位置为主显示器「水平居中 + 垂直 12%」（多屏固定主屏）；数据沿用「payload 缓存 + 前端主动拉取 + 事件兜底」双通道，避免事件时序丢失导致空白
+- **内联 SVG 云朵猫吉祥物**：四个时段四种表情——上班 / 下午上班圆眼微笑 + 挥爪，午休开心眯眼 + 小饭碗，下班困倦眯眼 + 打哈欠 + `zZ`；浮动 / 眨眼 / 挥爪动画关键帧限定在 `html.work-reminder-window` 作用域，无外部图片资源、离线可用
+- **结合今日任务数据的文案**：上班展示今日待办 / 进行中项目 / 逾期提示并给行动建议；午休展示上午完成数并提醒去吃饭；下午上班展示剩余待办 / 逾期并给推进建议；下班展示今日完成数与剩余待办，提醒尽早收工；标题文案池按一年中的第几天轮换（同一天文案稳定）；主按钮分别为「开工啦」「去吃饭」「开始下午场」「收工」，点击仅关闭弹窗
+- **设置页「预览效果」**：无需等待到点即可弹出当前时段的卡片（预览不受开关状态限制，也不会写入触发标记）
+
+### Fixed
+
+- **备份不再打包日志**：`create_backup` / `create_backup_to_path` 遍历数据目录时跳过顶层的 `logs/`（[`zipper.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/backup/zipper.rs)），备份体积不再被几十上百 MB 的日志撑大；用户项目内同名的 `logs/` 目录仍会正常备份（含单测）
+- **日志体积异常（单日 100MB+）**：定位到两个主要来源——`sqlx::query` 以 INFO 打印每条完整 SQL（约占 80%）、提醒轮询每 30s 对每个任务打印多条 INFO。默认过滤改为 `info,sqlx=warn,hyper=warn,reqwest=warn,tao=warn,wry=warn`；`reminder_service::check_due` 过程日志降为 DEBUG，仅「有到期提醒」时保留一条 INFO（[`logger.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/utils/logger.rs) / [`reminder_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/reminder_service.rs)）
+- **日志超过一个月自动删除**：文件日志改为 `RollingFileAppender` 按天滚动 + `max_log_files(31)`，并在启动时按 mtime 清理 31 天前的 `vada.log*`（长期不重启也能生效），保留期常量 `LOG_RETENTION_DAYS = 31`
+- **原生时间选择器配色与主题不符**：`:root` 增加 `color-scheme: light`、`.dark` 增加 `color-scheme: dark`，并统一 `input[type="time"]` / `date` 的 `::-webkit-calendar-picker-indicator` 透明度与悬停样式；WebView2 的时间选择面板与时钟图标现在随深浅主题切换，不再出现深色界面里弹出浅色面板 / 深色图标看不清的问题
+
+### Changed
+
+- **作息提醒弹窗与吉祥物适配全主题**：卡片改用主题令牌（`bg-card` / `text-card-foreground` / `text-muted-foreground` / `border-border` / `bg-accent`）与主题渐变光晕，8 套主题（light / dark / animal-island / 莫兰迪 ×2 / 暖色 ×2）下自动协调；吉祥物颜色改为 `--mascot-*` CSS 变量（派生自 card / border / accent / destructive / foreground），深色主题下自动呈现「夜晚小猫」，动森 / 莫兰迪主题下耳朵与腮红跟随主题强调色；圆角改用 `calc(var(--radius) + 0.5rem)`，随动森主题的大圆角一并变化
+- **作息提醒窗口代码合并**：将 `commands/work_reminder_window.rs` 的窗口创建 / 定位逻辑内联回 [`work_reminder.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/work_reminder.rs)（198 行），消除 IDE（rust-analyzer）对跨模块 `pub(crate)` 符号的 `dead_code` 误报，行为与窗口规格完全不变
+- **版本号**：`2.30.9` → `2.31.0`（`src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `package.json` 同步）
+- **修复日志初始化调用**：`utils::logger::init` 需要数据目录参数，调用从 `run()` 入口移到 `setup()` 解析出 `data_dir` 之后（`<data_dir>/logs/vada.log`），与 logger 的调用约定一致
+
+### Notes
+
+- 本功能为桌面 UI 行为 + `settings` 字段，**未新增 REST API / MCP / CLI 端点**，`docs/API.md` / `MCP.md` / `CLI.md` 无需变更
+- 应用需保持运行（可最小化到系统托盘）才能触发；不引入系统计划任务，完全退出应用时不提醒
+
 ## [2.30.9] - 2026-11-06
 
 ### Fixed

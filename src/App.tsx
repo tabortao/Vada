@@ -32,6 +32,14 @@ const ReminderPopup = lazy(() =>
 const SnoozePopup = lazy(() =>
   import("@/routes/SnoozePopup").then((m) => ({ default: m.SnoozePopup })),
 );
+// v2.31.0 / T-3125：上下班作息提醒子窗口
+const WorkReminderPopup = lazy(() =>
+  import("@/routes/WorkReminderPopup").then((m) => ({ default: m.WorkReminderPopup })),
+);
+// v2.32.0 / T-3126：喝水 / 站立提醒子窗口
+const WaterReminderPopup = lazy(() =>
+  import("@/routes/WaterReminderPopup").then((m) => ({ default: m.WaterReminderPopup })),
+);
 const QuickAddWindow = lazy(() =>
   import("@/routes/QuickAddWindow").then((m) => ({ default: m.QuickAddWindow })),
 );
@@ -314,6 +322,10 @@ function App() {
       <Route path="/reminder-popup" element={<ReminderPopup />} />
       {/* v2.6.8 / 任务 41-22：稍后提醒独立子窗口（Tauri WebviewUrl::App("snooze-popup")） */}
       <Route path="/snooze-popup" element={<SnoozePopup />} />
+      {/* v2.31.0 / T-3125：上下班作息提醒子窗口（Tauri WebviewUrl::App("work-reminder")） */}
+      <Route path="/work-reminder" element={<WorkReminderPopup />} />
+      {/* v2.32.0 / T-3126：喝水 / 站立提醒子窗口（Tauri WebviewUrl::App("water-reminder")） */}
+      <Route path="/water-reminder" element={<WaterReminderPopup />} />
       {/* v2.7.0 / T-1100：快捷录入子窗口（Tauri WebviewUrl::App("quick-add")）
        * 极简布局：无 AppShell / 无侧栏，仅圆角卡片 + 透明背景
        *
