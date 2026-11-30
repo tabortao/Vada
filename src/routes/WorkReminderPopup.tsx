@@ -2,17 +2,17 @@
  * 上下班作息提醒弹窗（Tauri 子窗口，v2.31.0 / T-3125）
  *
  * 窗口规格（与后端 `commands/work_reminder.rs` 常量保持一致）：
- * - 420×189 逻辑像素，无边框 + 透明背景 → 整个窗口呈现为一张圆角卡片
+ * - 350×180 逻辑像素（v2.32.2 由 420×189 缩小），无边框 + 透明背景 → 整个窗口呈现为一张圆角卡片
  * - 位置：主显示器「水平居中 + 垂直 12%」（多屏时固定主屏）
  * - 置顶 / 不进任务栏；`show()` 由 main.tsx 在 React mount 后统一调用
  *
- * 布局：
- * ┌──────────────────────────────────────────────┐
- * │  [云朵猫]   11月26日 周四 · 20:28        [X] │  ← caption + 关闭
- * │   104px     今天辛苦啦                        │  ← 主标题
- * │             今天已完成 5 件，早点下班～       │  ← 副文案
- * │                                     [收工]   │  ← 橙色渐变按钮
- * └──────────────────────────────────────────────┘
+ * 布局（v2.32.2 整体等比缩小：吉祥物 104 → 88、标题 24 → 20、按钮 32 → 28）：
+ * ┌────────────────────────────────────────┐
+ * │  [云朵猫]   11月26日 周四 · 20:28  [X] │  ← caption + 关闭
+ * │   88px      今天辛苦啦                  │  ← 主标题
+ * │             今天已完成 5 件，早点下班～ │  ← 副文案
+ * │                               [收工]   │  ← 橙色渐变按钮
+ * └────────────────────────────────────────┘
  *
  * 数据送达：事件 `work-reminder:popup-data` + 主动拉取 `work_reminder_popup_data`
  * 双通道（消除 webview 加载慢导致事件永久丢失的竞态，与 ReminderPopup 一致）。
@@ -130,7 +130,7 @@ export function WorkReminderPopup() {
     return (
       <div
         data-testid="work-reminder-loading"
-        className="work-reminder-card flex h-[189px] w-[420px] items-center justify-center border border-border/60 bg-card"
+        className="work-reminder-card flex h-[180px] w-[350px] items-center justify-center border border-border/60 bg-card"
       >
         <div className="text-xs text-muted-foreground">加载中…</div>
       </div>
@@ -142,14 +142,14 @@ export function WorkReminderPopup() {
   return (
     <div
       data-testid="work-reminder-popup"
-      className="work-reminder-card relative flex h-[189px] w-[420px] items-center gap-3 overflow-hidden border border-border/60 bg-card px-4 py-3 text-card-foreground shadow-lg"
+      className="work-reminder-card relative flex h-[180px] w-[350px] items-center gap-2.5 overflow-hidden border border-border/60 bg-card px-3.5 py-3 text-card-foreground shadow-lg"
     >
       {/* 主题渐变光晕：主色（左上）+ 强调色（右下），随 8 套主题自动变化 */}
       <div className="work-reminder-glow pointer-events-none absolute inset-0" />
 
       {/* 左：吉祥物 */}
-      <div className="relative z-10 flex w-[104px] shrink-0 items-center justify-center">
-        <Mascot kind={payload.kind} size={104} />
+      <div className="relative z-10 flex w-[88px] shrink-0 items-center justify-center">
+        <Mascot kind={payload.kind} size={88} />
       </div>
 
       {/* 右：文案 + 按钮 */}
@@ -175,7 +175,7 @@ export function WorkReminderPopup() {
 
         <h2
           data-testid="work-reminder-title"
-          className="mt-0.5 truncate text-[24px] font-bold leading-tight text-card-foreground"
+          className="mt-0.5 truncate text-[20px] font-bold leading-tight text-card-foreground"
           data-tauri-drag-region
         >
           {copy.title}
@@ -183,7 +183,7 @@ export function WorkReminderPopup() {
 
         <p
           data-testid="work-reminder-message"
-          className="mt-1 line-clamp-2 text-[12.5px] leading-snug text-muted-foreground"
+          className="mt-1 line-clamp-2 text-[12px] leading-snug text-muted-foreground"
           data-tauri-drag-region
         >
           {copy.message}
@@ -195,7 +195,7 @@ export function WorkReminderPopup() {
             data-testid="work-reminder-action"
             onClick={handleClose}
             disabled={closing}
-            className="work-reminder-cta h-8 rounded-full bg-accent px-5 text-[13px] font-semibold text-accent-foreground transition-transform hover:scale-[1.03] active:scale-95 disabled:opacity-70"
+            className="work-reminder-cta h-7 rounded-full bg-accent px-4 text-[12.5px] font-semibold text-accent-foreground transition-transform hover:scale-[1.03] active:scale-95 disabled:opacity-70"
           >
             {copy.actionLabel}
           </button>

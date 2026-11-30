@@ -587,7 +587,8 @@ describe("CalendarWeekView (v2.30.9 今天标记)", () => {
     expect(col.className).toMatch(/bg-primary\/\[0\.03\]/);
     // 非今天列不带今天底色
     const other = new Date(today);
-    other.setDate(today.getDate() + (today.getDate() === 1 ? 1 : -1));
+    // 取同周的另一天：今天是周一时取 +1（否则 -1 会落到上一周的周日）
+    other.setDate(today.getDate() + (today.getDay() === 1 ? 1 : -1));
     const otherCol = screen.getByTestId(`cal-week-col-${dateKey(other)}`);
     expect(otherCol.className).not.toMatch(/bg-primary\/\[0\.03\]/);
   });

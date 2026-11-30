@@ -260,7 +260,7 @@ pub struct Settings {
     pub task_default_view: String,
     /// v2.31.0 / T-3125：作息提醒 — 上班时间（"HH:mm"，24 小时制）
     ///
-    /// 仅在周一至周五生效；到点后弹出一张 420×189 的鼓励卡片。
+    /// 仅在周一至周五生效；到点后弹出一张 350×180 的鼓励卡片（v2.32.2 起）。
     /// 旧 DB 缺字段 → `default_work_start_time` 兜底为 "09:00"
     #[serde(default = "default_work_start_time")]
     pub work_start_time: String,

@@ -4,7 +4,7 @@
 //! （前端 mount 后主动拉取）、`water_reminder_dismiss`（关闭并等待销毁）、
 //! `water_log_add`（记录一次饮水）、`water_summary_today` / `water_summary_recent`（统计）。
 //!
-//! 窗口：420×189（与作息提醒卡片完全一致）、无边框 + 透明背景、**主屏右下角**、
+//! 窗口：350×180（与作息提醒卡片完全一致）、无边框 + 透明背景、**主屏右下角**、
 //! 右侧留 16px 边距、**底部紧邻 Windows 任务栏**（按工作区 work_area 计算，不额外留白）、
 //! 置顶、不进任务栏、不抢焦点；`visible(false)` 后由 main.tsx 统一 show。
 
@@ -22,10 +22,10 @@ use crate::AppState;
 
 /// 窗口 label（与前端 `WebviewUrl::App("water-reminder")` 对应）
 const WINDOW_LABEL: &str = "water-reminder";
-/// 弹窗宽度（与作息卡片一致）
-const POPUP_WIDTH: f64 = 420.0;
-/// 弹窗高度（与作息卡片一致）
-const POPUP_HEIGHT: f64 = 189.0;
+/// 弹窗宽度（与作息卡片一致，v2.32.2 起 350）
+const POPUP_WIDTH: f64 = 350.0;
+/// 弹窗高度（与作息卡片一致，v2.32.2 起 180）
+const POPUP_HEIGHT: f64 = 180.0;
 /// 距屏幕右侧边缘的边距（逻辑像素）
 const EDGE_MARGIN: f64 = 16.0;
 /// 任务栏高度兜底（逻辑像素）：仅在拿不到显示器工作区时使用

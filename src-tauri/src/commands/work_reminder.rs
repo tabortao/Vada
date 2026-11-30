@@ -3,7 +3,7 @@
 //! 命令：`work_reminder_preview`（预览当前时段卡片）、`work_reminder_popup_data`
 //! （前端 mount 后主动拉取，消除事件时序竞态）、`work_reminder_dismiss`（关闭并等待销毁）。
 //!
-//! 窗口：420×189 逻辑像素、无边框 + 透明背景、主屏「水平居中 + 垂直 12%」、置顶、
+//! 窗口：350×180 逻辑像素、无边框 + 透明背景、主屏「水平居中 + 垂直 12%」、置顶、
 //! 不进任务栏；圆角由前端 CSS 控制，`visible(false)` 后由 main.tsx mount 后统一 show。
 //! 数据送达与 `commands::reminder` 一致：先写 payload 缓存供前端拉取，事件仅作兜底。
 
@@ -18,10 +18,10 @@ use crate::utils::id::now_iso;
 use crate::AppState;
 /// 窗口 label（与前端 `WebviewUrl::App("work-reminder")` 对应）
 const WINDOW_LABEL: &str = "work-reminder";
-/// 弹窗宽度（逻辑像素，用户要求 420）
-const POPUP_WIDTH: f64 = 420.0;
-/// 弹窗高度（逻辑像素，用户要求 189）
-const POPUP_HEIGHT: f64 = 189.0;
+/// 弹窗宽度（逻辑像素，v2.32.2 起统一为 350）
+const POPUP_WIDTH: f64 = 350.0;
+/// 弹窗高度（逻辑像素，v2.32.2 起统一为 180）
+const POPUP_HEIGHT: f64 = 180.0;
 /// 垂直位置比例：主屏高度的 12%（"中间偏上"）
 const TOP_RATIO: f64 = 0.12;
 

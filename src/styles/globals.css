@@ -205,7 +205,7 @@
   /* v2.31.0 / T-3125：作息提醒弹窗 — 透明背景 + 禁止滚动条
    * WorkReminderPopup.tsx 在挂载时给 <html> 加 `work-reminder-window` class
    * 窗口通过 .decorations(false).transparent(true) + 圆角卡片实现
-   * 卡片尺寸固定 420×189，内容不应溢出 → overflow:hidden 彻底去掉 WebView 滚动条
+   * 卡片尺寸固定 350×180（v2.32.2 起），内容不应溢出 → overflow:hidden 彻底去掉 WebView 滚动条
    */
   html.work-reminder-window,
   html.work-reminder-window body,
