@@ -298,6 +298,10 @@ async fn cmd_update(
         sort_order: None,
         // v2.30.7：CLI 暂无进度参数（不随更新覆盖任务进度）
         progress: None,
+        // v2.35.0：CLI 不提供清空标志（显式传空值的既有语义保持不变）
+        clear_description: None,
+        clear_due_date: None,
+        clear_project_id: None,
     };
     let t = svc.update(id, upd).await.map_err(CliError::from)?;
     if output.is_json() {

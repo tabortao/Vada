@@ -33,8 +33,12 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
-    include: ["src/**/*.{test,spec}.{ts,tsx}"],
-    exclude: ["node_modules", "dist", "src-tauri"],
+    include: [
+      "src/**/*.{test,spec}.{ts,tsx}",
+      // v2.35.0：Web 端原生 SPA 的纯逻辑单测（task / date 工具）
+      "src-tauri/src/api/web/assets/**/*.test.js",
+    ],
+    exclude: ["node_modules", "dist", "src-tauri/target"],
     pool: "threads",
     fileParallelism: true,
     poolOptions: {

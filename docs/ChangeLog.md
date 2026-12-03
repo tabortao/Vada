@@ -6,6 +6,33 @@
 > 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
 ---
 
+## [2.35.0] - 2026-12-03
+
+### Added
+
+- **Web 端移动 PWA 任务台**：`127.0.0.1:1422` 从单页列表升级为手机 App 形态，底部 4 Tab（今天 / 任务 / 项目 / 我的）；今天页分「已逾期 / 今天到期 / 进行中」并展示今日完成进度；任务页支持全部 / 收件箱 / 本周 / 进行中 / 已完成、时间桶分组与已完成折叠
+- **任务完整编辑**：新增任务详情底部弹层（标题 / 描述 / 状态 / 项目 / 优先级 / 截止时间 / 标签）与快速新增弹层；支持完成 / 重开、软删除进垃圾桶、撤销与恢复；所有写操作携带 `expected_updated_at`，冲突返回 409
+- **搜索与筛选**：全屏搜索（标题 / 描述）、筛选弹层（状态 / 优先级 / 标签 / 项目 / 仅逾期）、排序（截止 / 优先级 / 创建）与分组（时间桶 / 项目 / 优先级 / 状态）
+- **PWA 支持**：`manifest.webmanifest`、Service Worker 应用壳缓存、192/512/180/32 图标；可添加到主屏幕、standalone 启动、断网打开应用壳；`/api/*` 不缓存，业务数据使用本地快照只读兜底
+- **Web 白名单接口扩展**：新增 `PATCH /api/v1/tasks/:id`（显式字段白名单）、`DELETE /api/v1/tasks/:id`（软删除）、`POST /api/v1/tasks/:id/restore`、`GET /api/v1/web/statuses`；`GET /api/v1/tasks` 支持 `deleted=true`
+- **任务清空语义**：`TaskUpdate` 新增 `clear_description / clear_due_date / clear_project_id`，`clear_project_id` 同时把任务移回收件箱
+
+### Changed
+
+- **Web 前端拆分**：内嵌单文件 `app.html` 拆为 `assets/app.js / api.js / store.js / router.js / ui.js / icons.js`、`assets/views/*`、`assets/components/*`、`assets/utils/*` 与三份 CSS；静态资源经 `/assets/*`、`/icons/*` 提供
+- **CSP 收紧**：移除 `script-src 'unsafe-inline'`，改为 `script-src 'self'`，并新增 `worker-src 'self'` / `manifest-src 'self'` / `font-src 'self'`
+- **Web 健康检查**：`GET /api/v1/health` 返回 `version`，供「我的」页展示
+- **Web 新建任务弹窗位置**：新建任务改为**屏幕居中弹窗**（宽度自适应手机，`dvh` 限高内部滚动），任务详情 / 筛选 / 确认仍使用底部弹层
+- 版本号 `2.34.0` → `2.35.0`（MINOR：Web 端移动 PWA 任务台重构）
+
+### Fixed
+
+- **Web 新增任务收件箱归属**：`project_id` 为空时显式写入 `inbox = true`，任务正确出现在收件箱
+- **桌面端清空字段无效**：编辑任务时清空描述 / 截止时间 / 项目现在生效（此前 `Option` 无法表达「清空」）
+- **静态资源 404 边界**：`/assets/*`、`/icons/*`、`/sw.js`、`/manifest.webmanifest` 未命中返回 404，不再落入 SPA
+
+---
+
 ## [2.34.0] - 2026-12-02
 
 ### Added

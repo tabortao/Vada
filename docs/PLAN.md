@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-02（v2.33.0：AI 智能解析自动匹配项目 + 提前 10 分钟提醒 + 任务台 AI 按钮 + 默认截止 18:00，见 D-172；此前 2026-11-27：水提醒贴任务栏 + 日历隐藏周末，见 D-171）
+> 上次更新：2026-12-03（v2.35.0：Web 端移动 PWA 任务台重构：底部 4 Tab + 完整任务编辑 + 可安装，见 D-173；此前 2026-12-02：AI 智能解析匹配项目 + 提前 10 分钟提醒，见 D-172）
 
 ---
 
@@ -1373,6 +1373,22 @@ src-tauri/src/
   5. **复用 IPC**：任务台 AI 按钮直接复用 `quick_add_ai_process`（立即创建 + 后台解析更新），不新增命令；前端通过 `task:updated` / mutation 失效刷新列表。
 - **备选方案（未选）**：前端做项目模糊匹配（拿不到完整项目语义，跨项目关键词易误判）；AI 直接返回 project_id（模型容易编造 UUID）；新增独立 AI 命令（与快捷录入逻辑重复）。
 - **影响**：`ai/prompts.rs`、`commands/ai_extract.rs`、`commands/quick_add.rs`、`hooks/useTasks.ts`、`types/task.ts`、`lib/format.ts`、`components/features/tasks/TaskInputBar.tsx`、`routes/QuickAddWindow.tsx`、`routes/ProjectDetail.tsx` 及相关测试；版本 `2.32.2` → `2.33.0`
+
+### D-173：Web 端移动 PWA 任务台重构（v2.35.0 / T-3130）
+
+- **日期**：2026-12-03
+- **场景**：本机 Web 端（`127.0.0.1:1422`）当前只有单页平铺列表与「改状态 / 新增」，无法按「今天 / 收件箱 / 项目 / 已完成」分类，不能编辑任务字段、不能删除，也无法安装到手机主屏。用户希望它像微软 To Do / 滴答清单的手机 App：底部 4 Tab、分类清晰、功能简单。
+- **决策**：
+  1. **技术路线**：继续原生轻量 SPA（无框架、无构建），但拆分为多文件 ES Module + 独立 CSS，由 Rust `include_str! / include_bytes!` 内嵌并通过 `/assets/*`、`/icons/*` 暴露；CSP 同步收紧为 `script-src 'self'`（新增 `worker-src 'self'`），移除 `script-src 'unsafe-inline'`。
+  2. **信息架构**：底部 4 Tab = **今天 / 任务 / 项目 / 我的**。今天页分「已逾期 / 今天到期 / 进行中」；任务页分「全部 / 收件箱 / 本周 / 进行中 / 已完成」并按时间桶分组；项目页按项目浏览；我的页含标签、已完成、垃圾桶、主题、安装、退出。路由使用 Hash，返回键可退回上级。
+  3. **编辑能力**：任务详情做完整底部弹层（标题 / 描述 / 项目 / 优先级 / 截止时间 / 标签 / 状态 / 完成 / 删除），快速新增为独立底部弹层；所有写操作携带 `expected_updated_at`，冲突返回 409。
+  4. **Web 白名单接口扩展**：新增 `PATCH /api/v1/tasks/:id`（显式字段白名单，不含 status）、`DELETE /api/v1/tasks/:id`（软删除）、`POST /api/v1/tasks/:id/restore`、`GET /api/v1/web/statuses`（状态字典）；`GET /api/v1/tasks` 支持 `deleted=true`；`POST /tasks` 修复 `inbox = project_id.is_none()` 并支持 `description` / `tag_ids`。不新增设置 / AI / 附件 / 备份等任何路由。
+  5. **清空语义**：`TaskUpdate` 增加 `clear_description / clear_due_date / clear_project_id`，由 `TaskService::update` 处理（`clear_project_id` 同时置 `inbox = 1`）；同时修复桌面端编辑「清空字段无效」问题。
+  6. **离线策略**：PWA 应用壳由 Service Worker 缓存；`/api/*` 不缓存；业务数据用 `localStorage` 快照做只读兜底，**不做离线写队列**。退出登录时清空本地快照。
+  7. **图标**：由现有 `src-tauri/icons/icon.png`（512）缩放生成 192 / 180 / 32 并提交为静态资源，不引入图像处理依赖。
+  8. **测试**：纯逻辑（日期 / 视图归类 / 时间桶 / 排序 / 分组 / 搜索 / 计数）放 `assets/utils/**/*.test.js` 由 Vitest 覆盖；后端补 `asset_for`、PATCH 校验、清空语义、`deleted` 查询单测。
+- **备选方案（未选）**：引入 React/Vite 单独构建移动端（与 Tauri 前端构建耦合、包体与复杂度上升）；直接改现有单文件 `app.html`（550 行已到维护上限，无法承载 4 Tab + 弹层）；做离线写队列（冲突合并复杂、收益低）。
+- **影响**：`src-tauri/src/api/web/{mod.rs,handlers.rs,assets.rs,app.html,manifest.webmanifest,sw.js}`、`src-tauri/src/api/web/{assets,icons}/**`、`src-tauri/src/db/models/task.rs`、`src-tauri/src/services/task_service.rs`、`vitest.config.ts` 及相关测试；`docs/{PLAN,TASKS,ChangeLog,API}.md`、`README.md`；版本 `2.33.0` → `2.35.0`
 
 ---
 

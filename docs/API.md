@@ -926,3 +926,48 @@ for t in plan:
 ## 8. 版本变更
 
 - **v2.9.0**（2026-07-20）：首发版本，包含项目 / 任务 / 标签 / 子任务 / 项目备注 / 项目复盘 / 合同与收款 7 个资源的完整 CRUD
+
+---
+
+## 9. 本机 Web 端白名单接口（1422）
+
+> 与 1421 RESTful API **完全隔离**：不接受 Bearer Token，使用登录口令 + HttpOnly 会话 Cookie；
+> 所有写请求需携带 `X-Requested-With: vada-web`；仅挂载下列端点，其余 `/api/*` 一律 404。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/health` | 健康检查（公开，含 `version`） |
+| GET/POST | `/api/v1/web/auth/{state,setup,login,logout}` | 登录态 / 首次设置口令 / 登录 / 退出 |
+| GET | `/api/v1/tasks` | 任务列表；`deleted=true` 查询垃圾桶 |
+| GET | `/api/v1/tasks/:id` | 任务详情 |
+| POST | `/api/v1/tasks` | 新增任务（客户端 UUID 幂等；`project_id` 为空自动进收件箱） |
+| PATCH | `/api/v1/tasks/:id` | 白名单字段更新（标题 / 描述 / 项目 / 优先级 / 截止 / 标签 / 清空标志） |
+| PATCH | `/api/v1/tasks/:id/status` | 改状态（带 `expected_updated_at` 乐观锁，冲突 409） |
+| DELETE | `/api/v1/tasks/:id` | 软删除（进入垃圾桶） |
+| POST | `/api/v1/tasks/:id/restore` | 从垃圾桶恢复 |
+| GET | `/api/v1/web/statuses` | 任务状态字典（含自定义状态） |
+| GET | `/api/v1/projects` | 项目（只读，含 `task_count` / `color`） |
+| GET | `/api/v1/tags` | 标签（只读，含 `task_count`） |
+| GET | `/api/v1/events` | SSE 事件流（`task:updated`） |
+
+**PATCH `/api/v1/tasks/:id` 请求体**（`deny_unknown_fields`，显式白名单）：
+
+```json
+{
+  "expected_updated_at": "2026-12-03T10:00:00Z",
+  "title": "标题",
+  "description": "描述",
+  "project_id": "项目 ID",
+  "priority": 1,
+  "due_date": "2026-12-03T18:00",
+  "tag_ids": ["tag-1"],
+  "clear_description": true,
+  "clear_due_date": true,
+  "clear_project_id": true
+}
+```
+
+- `clear_* = true` 优先于对应字段值；`clear_project_id` 同时把任务移回收件箱（`inbox = 1`）
+- `priority` 必须在 `0..=3`；标题 1–200 字符；描述 ≤ 5000；标签 ≤ 50；`due_date` ≤ 32 字符
+- 成功后广播 `task:updated`（Web SSE + 桌面 Tauri 事件）
+

@@ -118,6 +118,16 @@ pub struct TaskUpdate {
     /// v2.30.7：完成进度（0-100；service 侧 clamp，任务详情进度条写入）
     #[serde(default)]
     pub progress: Option<i32>,
+    // ===== v2.35.0：清空语义（Option 无法区分「未传」与「传 null」）=====
+    /// 为 true 时清空描述（优先于 `description`）
+    #[serde(default)]
+    pub clear_description: Option<bool>,
+    /// 为 true 时清空截止时间（优先于 `due_date`）
+    #[serde(default)]
+    pub clear_due_date: Option<bool>,
+    /// 为 true 时清空项目并回到收件箱（同时 `inbox = 1`）
+    #[serde(default)]
+    pub clear_project_id: Option<bool>,
 }
 
 /// 任务查询过滤

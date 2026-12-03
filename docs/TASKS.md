@@ -3,9 +3,24 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-12-02（v2.33.0：AI 智能解析匹配项目 + 提前 10 分钟提醒（T-3129）；详见 ChangeLog / PLAN D-172）
+> 上次更新：2026-12-03（v2.35.0：Web 端移动 PWA 任务台重构（T-3130）；详见 ChangeLog / PLAN D-173）
 
 ---
+
+## T-3130 / v2.35.0：Web 端移动 PWA 任务台重构 ✅
+
+- **需求**：`127.0.0.1:1422` Web 端从单页平铺列表升级为手机 App 形态 PWA：底部 4 Tab（今天 / 任务 / 项目 / 我的）、完整任务详情编辑、软删除 + 撤销、搜索 / 筛选 / 排序 / 分组、可安装到主屏与离线应用壳。计划见 [`.trae/documents/web端移动PWA任务台重构计划.md`](file:///d:/Code/Rust/Vada/.trae/documents/web%E7%AB%AF%E7%A7%BB%E5%8A%A8PWA%E4%BB%BB%E5%8A%A1%E5%8F%B0%E9%87%8D%E6%9E%84%E8%AE%A1%E5%88%92.md)。
+- **状态**：✅ 完成（2026-12-03）
+
+- [x] **T-3130-0**（文档）：PLAN 新增 D-173；本清单建立（计划见 `.trae/documents/`）
+- [x] **T-3130-1**（静态资源）：新增 [`web/assets.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets.rs)（`asset_for` + MIME + 内嵌）；重写 [`app.html`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/app.html) 为壳；新增 `assets/styles/*.css`、`assets/*.js`、`manifest.webmanifest`、`sw.js`、`icons/*`；`mod.rs` 挂 `/assets/*`、`/icons/*`、`/manifest.webmanifest`、`/sw.js` 并收紧 CSP（`script-src 'self'` / `worker-src 'self'`）
+- [x] **T-3130-2**（后端接口）：[`db/models/task.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/db/models/task.rs) `TaskUpdate` 增加 `clear_description / clear_due_date / clear_project_id`；[`services/task_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/task_service.rs) 处理清空语义；[`web/handlers.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/handlers.rs) 新增 PATCH / DELETE / restore / statuses、`deleted` 查询，修复 create `inbox`；补 Rust 单测
+- [x] **T-3130-3**（前端骨架）：`api.js / store.js / router.js / ui.js / icons.js`、`utils/date.js`、`views/auth.js`、登录态恢复、SSE、可见性刷新、离线快照、底部导航
+- [x] **T-3130-4**（今天 + 任务）：`utils/task.js` 纯逻辑 + 单测；`views/today.js`、`views/tasks.js`、`components/task-row.js`、`filter-sheet.js`、`views/search.js`；完成 / 重开乐观更新与 409 回滚
+- [x] **T-3130-5**（弹层）：`components/task-detail.js`、`quick-add.js`；PATCH 更新、清空字段、软删除 + 撤销、冲突提示
+- [x] **T-3130-6**（项目 / 我的 / PWA）：`views/projects.js`、`me.js`；manifest / `sw.js` / 图标生成；Service Worker 注册、安装引导、主题持久化
+- [x] **T-3130-7**（验证 / 文档 / 版本）：`cargo check`（0 警告）/ `cargo test` / `pnpm tsc -b` / `pnpm test:run` / `pnpm build`；ChangeLog `[2.35.0]`、PLAN D-173、API.md Web 白名单、README；三处版本号同步 `2.33.0` → `2.35.0`
+- [x] **T-3130-8**（体验修正）：新建任务改为**屏幕居中弹窗**（[`ui.js`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/ui.js) 新增 `openModal`、[`components.css`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/styles/components.css) 新增 `.modal*`、[`quick-add.js`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/components/quick-add.js) 改用居中弹窗）；浏览器实测水平 / 垂直偏差 < 1px、宽度 422px、不遮挡底部导航；`sw.js` 缓存版本递增
 
 ## T-3129 / v2.33.0：AI 智能解析匹配项目 + 提前提醒 ✅
 

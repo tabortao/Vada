@@ -303,6 +303,17 @@ impl TaskService {
         if let Some(p) = input.progress {
             active.progress = Set(p.clamp(0, 100));
         }
+        // v2.35.0：清空语义（clear_* 优先于同名字段；project 清空同时回到收件箱）
+        if input.clear_project_id == Some(true) {
+            active.project_id = Set(None);
+            active.inbox = Set(1);
+        }
+        if input.clear_due_date == Some(true) {
+            active.due_date = Set(None);
+        }
+        if input.clear_description == Some(true) {
+            active.description = Set(None);
+        }
         active.updated_at = Set(now);
 
         active.update(self.db.as_ref()).await?;
@@ -1737,5 +1748,94 @@ mod tests {
             .unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "T1");
+    }
+
+    /// v2.35.0：clear_* 生效，且 clear_project_id 同时把 inbox 置为真
+    #[tokio::test]
+    async fn update_clear_fields_resets_to_inbox_and_nulls() {
+        use crate::db::entities::project::ActiveModel as ProjectActive;
+        let db = build_test_db().await;
+        let pid = new_uuid();
+        let now = now_iso();
+        let tmp = tempdir().unwrap();
+        ProjectActive {
+            id: Set(pid.clone()),
+            name: Set("P-clear".to_string()),
+            code: Set(None),
+            project_type: Set("sponge".to_string()),
+            phase: Set("scheme".to_string()),
+            client: Set(None),
+            start_date: Set(None),
+            end_date: Set(None),
+            status: Set("active".to_string()),
+            archived_at: Set(None),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+            notes: Set(None),
+            folder_path: Set(tmp.path().to_string_lossy().to_string()),
+            color: Set(None),
+            thumbnail_path: Set(None),
+            sort_order: Set(0),
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("清空字段")).await.unwrap();
+        let set = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    project_id: Some(pid.clone()),
+                    due_date: Some("2026-12-05T18:00".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(set.project_id.as_deref(), Some(pid.as_str()));
+        assert!(!set.inbox, "设置项目后 inbox=false");
+        assert!(set.description.is_some());
+
+        let cleared = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    clear_project_id: Some(true),
+                    clear_due_date: Some(true),
+                    clear_description: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(cleared.project_id.is_none(), "clear_project_id 应清空项目");
+        assert!(cleared.inbox, "clear_project_id 应回到收件箱");
+        assert!(cleared.due_date.is_none(), "clear_due_date 应清空截止时间");
+        assert!(cleared.description.is_none(), "clear_description 应清空描述");
+    }
+
+    /// v2.35.0：clear_* 与同名字段同时出现时 clear 优先
+    #[tokio::test]
+    async fn update_clear_takes_precedence_over_value() {
+        let db = build_test_db().await;
+        let svc = TaskService::new(db);
+        let t = svc.create(sample_input("优先级")).await.unwrap();
+        let updated = svc
+            .update(
+                &t.id,
+                TaskUpdate {
+                    description: Some("不应写入".to_string()),
+                    clear_description: Some(true),
+                    due_date: Some("2026-12-09T18:00".to_string()),
+                    clear_due_date: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(updated.description.is_none());
+        assert!(updated.due_date.is_none());
     }
 }

@@ -14,8 +14,10 @@
 //! 模块拆分：
 //! - [auth]    口令设置 / 登录 / 会话 / Cookie
 //! - [handlers] 任务、项目、标签、SSE 事件
-//! - `app.html` 内嵌移动优先前端
+//! - [assets]   内嵌前端资源（app.html / JS / CSS / manifest / sw / 图标）
+//! - `app.html` 移动优先 SPA 壳（脚本外置于 `/assets/*`）
 
+mod assets;
 mod auth;
 mod handlers;
 
@@ -24,7 +26,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderName, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -42,8 +44,6 @@ use crate::utils::error::AppError;
 pub const WEB_BIND: &str = "127.0.0.1";
 /// Web 端固定端口（避开 Tauri dev 1420 与 RESTful API 1421）
 pub const WEB_PORT: u16 = 1422;
-
-const INDEX_HTML: &str = include_str!("app.html");
 
 /// 登录失败窗口：5 分钟内最多 5 次
 const LOGIN_WINDOW: Duration = Duration::from_secs(300);
@@ -122,11 +122,21 @@ pub fn build_web_router(state: WebState) -> Router {
             "/api/v1/tasks",
             get(handlers::list_tasks).post(handlers::create_task),
         )
-        .route("/api/v1/tasks/:id", get(handlers::get_task))
+        .route(
+            "/api/v1/tasks/:id",
+            get(handlers::get_task)
+                .patch(handlers::update_task)
+                .delete(handlers::delete_task),
+        )
         .route(
             "/api/v1/tasks/:id/status",
             patch(handlers::set_task_status),
         )
+        .route(
+            "/api/v1/tasks/:id/restore",
+            post(handlers::restore_task),
+        )
+        .route("/api/v1/web/statuses", get(handlers::list_statuses))
         .route("/api/v1/projects", get(handlers::list_projects))
         .route("/api/v1/tags", get(handlers::list_tags))
         .route_layer(middleware::from_fn_with_state(
@@ -142,6 +152,10 @@ pub fn build_web_router(state: WebState) -> Router {
         .route("/api/v1/web/auth/logout", post(auth::logout))
         .route("/api/v1/web/auth/me", get(auth::me))
         .merge(protected)
+        .route("/assets/*path", get(static_asset))
+        .route("/icons/*path", get(static_icon))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/sw.js", get(service_worker))
         .route("/", get(index))
         .fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), csrf_guard))
@@ -151,17 +165,43 @@ pub fn build_web_router(state: WebState) -> Router {
 
 /// 内嵌 SPA 入口
 async fn index() -> Html<&'static str> {
-    Html(INDEX_HTML)
+    Html(assets::INDEX_HTML)
+}
+
+/// `/assets/*` 静态资源
+async fn static_asset(Path(path): Path<String>) -> Response {
+    assets::serve(&format!("/assets/{path}"))
+}
+
+/// `/icons/*` 静态图标
+async fn static_icon(Path(path): Path<String>) -> Response {
+    assets::serve(&format!("/icons/{path}"))
+}
+
+/// PWA manifest
+async fn manifest() -> Response {
+    assets::serve("/manifest.webmanifest")
+}
+
+/// Service Worker（允许根作用域）
+async fn service_worker() -> Response {
+    assets::serve("/sw.js")
 }
 
 /// 未命中路由：
 /// - `/api/*` 明确 404（未挂载的设置 / 附件 / 报告等不能被 SPA 掩盖成 200）
+/// - `/assets`、`/icons`、`/sw.js`、`/manifest.webmanifest` 未命中同样 404
 /// - 其余路径返回 SPA，交给前端
 async fn fallback(uri: axum::http::Uri) -> Response {
-    if uri.path().starts_with("/api/") {
-        ApiError::NotFound("接口不存在".into()).into_response()
+    let path = uri.path();
+    let is_static = path.starts_with("/assets/")
+        || path.starts_with("/icons/")
+        || path == "/sw.js"
+        || path == "/manifest.webmanifest";
+    if path.starts_with("/api/") || is_static {
+        ApiError::NotFound("资源不存在".into()).into_response()
     } else {
-        Html(INDEX_HTML).into_response()
+        Html(assets::INDEX_HTML).into_response()
     }
 }
 
@@ -264,15 +304,19 @@ async fn security_headers(req: Request, next: Next) -> Response {
         HeaderName::from_static("referrer-policy"),
         HeaderValue::from_static("no-referrer"),
     );
-    // 内嵌页面使用内联样式/脚本，因此放开 inline；禁止一切外部资源
+    // v2.35.0：脚本全部外置后收紧为 `script-src 'self'`；样式仍允许内联
+    // （JS 设置项目颜色 / 进度条宽度），并放开 worker / manifest 供 PWA 使用
     headers.insert(
         HeaderName::from_static("content-security-policy"),
         HeaderValue::from_static(
             "default-src 'self'; \
-             script-src 'unsafe-inline'; \
-             style-src 'unsafe-inline'; \
+             script-src 'self'; \
+             style-src 'self' 'unsafe-inline'; \
              img-src 'self' data:; \
              connect-src 'self'; \
+             font-src 'self'; \
+             manifest-src 'self'; \
+             worker-src 'self'; \
              frame-ancestors 'none'; \
              base-uri 'none'; \
              form-action 'self'",
