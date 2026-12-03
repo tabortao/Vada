@@ -10,7 +10,7 @@ use sea_orm::{
 };
 
 use crate::db::models::common::{
-    ActivityItem, DashboardStats, ProjectProgressInfo, ProjectSummary, TaskListItem,
+    DashboardStats, ProjectProgressInfo, ProjectSummary, TaskListItem,
 };
 use crate::utils::error::CmdResult;
 use crate::utils::id::now_iso;
@@ -65,34 +65,19 @@ impl DashboardService {
         )
         .await?;
 
-        // 4) 本周完成
-        let week_done = scalar_count(
-            &self.db,
-            "SELECT COUNT(*) FROM tasks t \
-             JOIN task_statuses ts ON ts.value = t.status \
-             WHERE ts.kind = 'completed' AND t.completed_at >= date('now','localtime','-7 days') \
-             AND t.deleted_at IS NULL",
-        )
-        .await?;
-
-        // 5) 项目总览（最多 6 个）
+        // 4) 项目总览（最多 6 个）
         let project_summaries = self.project_summaries(&now).await?;
 
-        // 6) 今日待办列表
+        // 5) 今日待办列表
         let today_todo_list = self.today_todo_list().await?;
-
-        // 7) 最近动态
-        let recent_activities = self.recent_activities().await?;
 
         Ok(DashboardStats {
             active_projects,
             today_todo,
             today_done,
             overdue_tasks,
-            week_done,
             project_summaries,
             today_todo_list,
-            recent_activities,
         })
     }
 
@@ -141,36 +126,6 @@ impl DashboardService {
                 due_date: r.try_get_by::<Option<String>, _>("due_date").ok().flatten(),
                 priority: r.try_get_by::<i32, _>("priority").unwrap_or(2),
                 status: r.try_get_by::<String, _>("status").unwrap_or_default(),
-            });
-        }
-        Ok(out)
-    }
-
-    async fn recent_activities(&self) -> CmdResult<Vec<ActivityItem>> {
-        let sql = "SELECT t.id, t.title, t.project_id, p.name, t.status, t.updated_at, ts.kind \
-                   FROM tasks t \
-                   LEFT JOIN projects p ON p.id = t.project_id \
-                   JOIN task_statuses ts ON ts.value = t.status \
-                   WHERE t.deleted_at IS NULL \
-                   ORDER BY t.updated_at DESC \
-                   LIMIT 10";
-        let stmt = Statement::from_string(DbBackend::Sqlite, sql);
-        let rows = self.db.query_all(stmt).await?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let kind_str: String = r.try_get_by("kind").unwrap_or_default();
-            let kind = match kind_str.as_str() {
-                "completed" => "task_completed",
-                "active" => "task_updated",
-                _ => "task_created",
-            };
-            out.push(ActivityItem {
-                id: r.try_get_by::<String, _>("id").unwrap_or_default(),
-                title: r.try_get_by::<String, _>("title").unwrap_or_default(),
-                project_id: r.try_get_by::<Option<String>, _>("project_id").ok().flatten(),
-                project_name: r.try_get_by::<Option<String>, _>("name").ok().flatten(),
-                kind: kind.to_string(),
-                at: r.try_get_by::<String, _>("updated_at").unwrap_or_default(),
             });
         }
         Ok(out)
@@ -363,10 +318,8 @@ mod tests {
         assert_eq!(s.today_todo, 0);
         assert_eq!(s.today_done, 0);
         assert_eq!(s.overdue_tasks, 0);
-        assert_eq!(s.week_done, 0);
         assert!(s.project_summaries.is_empty());
         assert!(s.today_todo_list.is_empty());
-        assert!(s.recent_activities.is_empty());
     }
 
     #[tokio::test]

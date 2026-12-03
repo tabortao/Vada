@@ -1,6 +1,6 @@
 [package]
 name = "vada"
-version = "2.32.2"
+version = "2.34.0"
 description = "Vada - 智能项目管理软件（本地优先）"
 authors = ["T先生"]
 edition = "2021"
@@ -89,6 +89,15 @@ dirs = "5"
 axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio", "query"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "cors"] }
+
+# v2.33.1：本机 Web 端登录口令哈希（Argon2id）
+# - argon2/password-hash 提供 SaltString + PasswordHasher/Verifier
+# - sha2/hex 用于会话令牌摘要（内存中只存 SHA-256，避免明文令牌驻留）
+argon2 = "0.5"
+sha2 = "0.10"
+hex = "0.4"
+# Argon2 盐生成需要 OsRng（password-hash 的 rand_core 未默认开启 getrandom）
+rand_core = { version = "0.6", features = ["getrandom"] }
 
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

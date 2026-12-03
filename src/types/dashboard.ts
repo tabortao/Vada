@@ -3,10 +3,8 @@ export interface DashboardStats {
   today_todo: number;
   today_done: number;
   overdue_tasks: number;
-  week_done: number;
   project_summaries: ProjectSummary[];
   today_todo_list: TaskListItem[];
-  recent_activities: ActivityItem[];
 }
 
 export interface ProjectSummary {
@@ -35,13 +33,4 @@ export interface TaskListItem {
   due_date: string | null;
   priority: number;
   status: string;
-}
-
-export interface ActivityItem {
-  id: string;
-  title: string;
-  project_id: string | null;
-  project_name: string | null;
-  kind: string;
-  at: string;
 }

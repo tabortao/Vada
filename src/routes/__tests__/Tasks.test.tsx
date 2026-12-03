@@ -100,6 +100,8 @@ vi.mock("@/hooks/useTasks", () => ({
   // v2.8.1：搜索跳转时单独加载目标任务（默认 undefined，不触发请求）
   useTask: () => ({ data: undefined }),
   useCreateTask: () => ({ mutateAsync: mockCreate, mutate: mockCreate }),
+  // v2.33.0：任务输入栏 AI 智能解析
+  useAiProcessTask: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
   useUpdateTask: () => ({ mutateAsync: mockUpdate, mutate: mockUpdate }),
   useCompleteTask: () => ({ mutate: mockComplete }),
   useDeleteTask: () => ({ mutate: mockDelete }),

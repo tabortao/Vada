@@ -686,7 +686,32 @@ pub fn run() {
                     tracing::info!("show_window_hotkey: 用户禁用");
                 }
 
-                // 6.6 RESTful API 服务启动决策（按 settings.api.enabled）
+                // 6.6 v2.33.1：本机 Web 端（独立端口 1422）
+                // - 无论 settings.api.enabled 如何都启动，仅监听 127.0.0.1
+                // - 桌面端与 Web 写入通过 broadcast 转发给 SSE 订阅者
+                // - 端口被占用时 tracing::error! 明确报错，不静默换端口
+                let (web_events_tx, _) = tokio::sync::broadcast::channel::<String>(64);
+                {
+                    use tauri::Listener;
+                    let tx = web_events_tx.clone();
+                    let _ = app_handle.listen("task:updated", move |_event| {
+                        let _ = tx.send("task:updated".to_string());
+                    });
+                }
+                let web_state = crate::api::ApiState::from_app_state(
+                    state.db.clone(),
+                    state.sea.clone(),
+                    state.settings.clone(),
+                    state.data_dir.clone(),
+                    state.app.clone(),
+                );
+                if let Err(e) =
+                    crate::api::web::start_web_server(web_state, web_events_tx).await
+                {
+                    tracing::error!("Vada Web 端启动失败: {e}");
+                }
+
+                // 6.7 RESTful API 服务启动决策（按 settings.api.enabled）
                 // 启动失败必须 fail-soft（warn），不影响主应用
                 let s = state.settings.get().await.ok();
                 let api_cfg = s.as_ref().map(|s| s.api.clone()).unwrap_or_default();

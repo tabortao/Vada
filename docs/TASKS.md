@@ -3,7 +3,21 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-11-27（v2.32.2：喝水/站立弹窗贴任务栏 + 日历隐藏周末（T-3128）；详见 ChangeLog / PLAN D-171）
+> 上次更新：2026-12-02（v2.33.0：AI 智能解析匹配项目 + 提前 10 分钟提醒（T-3129）；详见 ChangeLog / PLAN D-172）
+
+---
+
+## T-3129 / v2.33.0：AI 智能解析匹配项目 + 提前提醒 ✅
+
+- **需求**：快捷录入点击「AI 智能解析」后，需要根据输入内容判断任务所属项目与提醒时间（如「下午2:20开景观沟通会，上下横朗」→ 项目「P2303上下横朗」，14:10 提醒）；任务台输入栏新增仅图标的 AI 解析按钮（Ctrl+Enter 亦可）；手动创建任务默认截止当天 18:00。
+- **状态**：✅ 完成（2026-12-02）
+
+- [x] **T-3129-1**（提示词）：[`ai/prompts.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/ai/prompts.rs) 的 `TASK_EXTRACT_SYSTEM_PROMPT` 增加 `project_name` 字段与项目匹配规则；新增 `build_task_extract_system_prompt` 注入可选项目列表
+- [x] **T-3129-2**（解析 DTO）：[`commands/ai_extract.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/ai_extract.rs) 的 `ExtractedTask` 增加 `project_name`；命令运行时拉取项目列表并注入 prompt
+- [x] **T-3129-3**（后台落库）：[`commands/quick_add.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/quick_add.rs) 后台解析后按名称 / 编号 / 关键词匹配项目并更新 `project_id`；识别到明确时间时按「提前 10 分钟」创建提醒；无截止时间时默认当天 18:00
+- [x] **T-3129-4**（任务台 UI）：[`TaskInputBar.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskInputBar.tsx) 「添加」左侧新增仅图标 AI 按钮，点击 / `Ctrl+Enter` 调 `quick_add_ai_process`；手动创建默认 `due_date = 当天 18:00`；[`ProjectDetail.tsx`](file:///d:/Code/Rust/Vada/src/routes/ProjectDetail.tsx) 传入锁定项目
+- [x] **T-3129-5**（快捷录入）：[`QuickAddWindow.tsx`](file:///d:/Code/Rust/Vada/src/routes/QuickAddWindow.tsx) 手动创建默认截止当天 18:00
+- [x] **T-3129-6**（测试 / 文档 / 版本）：Rust 侧新增项目匹配 / 时间计算 / prompt 单测，前端新增 AI 按钮 / Ctrl+Enter / 默认截止时间用例；ChangeLog `[2.33.0]`、PLAN D-172、README 版本，三处版本号同步 `2.32.2` → `2.33.0`
 
 ---
 

@@ -110,6 +110,12 @@ const MIGRATIONS: &[(&str, &str, Option<MigrationFn>)] = &[
         include_str!("../../migrations/0025_water_logs.sql"),
         None,
     ),
+    // v2.33.1：本机 Web 端管理口令（单行表，Argon2id 哈希）
+    (
+        "0026_web_auth",
+        include_str!("../../migrations/0026_web_auth.sql"),
+        None,
+    ),
 ];
 
 const SCHEMA_VERSION_TABLE: &str = "schema_version";

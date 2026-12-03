@@ -68,9 +68,13 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 
 use crate::AppState;
 use crate::ai::openai_compat::{build_from_settings, ChatMessage};
-use crate::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
+use crate::ai::prompts::build_task_extract_system_prompt;
 use crate::commands::ai_extract::{parse_extracted_task, ExtractedTask};
+use crate::db::models::project::Project;
+use crate::db::models::reminder::ReminderInput;
 use crate::db::models::task::{TaskInput, TaskUpdate};
+use crate::services::project_service::ProjectService;
+use crate::services::reminder_service::ReminderService;
 use crate::services::task_service::TaskService;
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::now_iso;
@@ -97,6 +101,9 @@ const QUICK_ADD_MIN_HEIGHT: f64 = 120.0;
 ///
 /// 600px 可容纳约 24 行（22*24+16+30+24 ≈ 600），仍能完整显示
 const QUICK_ADD_MAX_HEIGHT: f64 = 600.0;
+
+/// v2.33.0：AI 解析出明确时间后，默认提前多少分钟提醒（用户需求：提前 10 分钟）
+const DEFAULT_REMINDER_ADVANCE_MINUTES: i64 = 10;
 
 // =====================================================================
 // 父窗口命令
@@ -382,6 +389,8 @@ pub async fn quick_add_ai_process(
     // 2. 捕获需要给后台任务用的数据（避免持有 State 跨 await）
     let task_id = created.id.clone();
     let original_text = text.clone();
+    // v2.33.0：用户手动选择的项目优先，仅在未选择项目时才用 AI 匹配结果
+    let locked_project_id = input.project_id.clone();
     let app_handle = app.clone();
 
     // 3. 后台 spawn 异步任务
@@ -406,11 +415,21 @@ pub async fn quick_add_ai_process(
             }
         };
 
+        // v2.33.0：拉取可用项目列表 → 注入 prompt，让 AI 匹配任务归属项目
+        let projects = match ProjectService::new(st.sea.clone()).list(false, None).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!("quick_add_ai_process: 读取项目列表失败: {e}");
+                Vec::new()
+            }
+        };
+        let project_names: Vec<String> = projects.iter().map(|p| p.name.clone()).collect();
+
         // 构造 messages
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let user_msg = format!("当前时间：{}\n\n用户输入：\n{}", now, original_text);
         let messages = vec![
-            ChatMessage::new("system", TASK_EXTRACT_SYSTEM_PROMPT),
+            ChatMessage::new("system", build_task_extract_system_prompt(&project_names)),
             ChatMessage::new("user", user_msg),
         ];
 
@@ -435,9 +454,13 @@ pub async fn quick_add_ai_process(
         // 计算时间
         let now_iso = now_iso();
         let started_at = extracted.started_at.clone().unwrap_or_else(|| now_iso.clone());
+        // v2.33.0：无明确截止时间时，有明确开始时间 → +1h；否则默认当天 18:00
         let due_date = match extracted.due_date.clone() {
             Some(d) => Some(d),
-            None => add_one_hour(&started_at),
+            None => match extracted.started_at.as_deref() {
+                Some(start) => add_one_hour(start),
+                None => Some(default_due_today_18()),
+            },
         };
 
         // 拼接描述：AI 结构化 + 原文
@@ -447,14 +470,28 @@ pub async fn quick_add_ai_process(
             format!("{}\n\n---\n\n原文：{}", extracted.description.trim(), original_text)
         };
 
+        // v2.33.0：项目匹配（仅当用户在快捷录入中未手动选择项目时启用 AI 匹配）
+        let matched_project_id = if locked_project_id.is_none() {
+            extracted
+                .project_name
+                .as_deref()
+                .and_then(|name| resolve_project_id(&projects, name))
+        } else {
+            None
+        };
+
         // 更新任务
-        let update = TaskUpdate {
+        let mut update = TaskUpdate {
             title: Some(extracted.title.clone()),
             description: Some(description),
-            started_at: Some(started_at),
+            started_at: Some(started_at.clone()),
             due_date,
             ..Default::default()
         };
+        if let Some(pid) = matched_project_id {
+            update.project_id = Some(pid);
+            update.inbox = Some(false);
+        }
         match task_service.update(&task_id, update).await {
             Ok(updated) => {
                 tracing::info!(
@@ -468,6 +505,26 @@ pub async fn quick_add_ai_process(
                     task_id = %task_id,
                     "quick_add_ai_process: 更新任务失败: {e}"
                 );
+            }
+        }
+
+        // v2.33.0：AI 识别出明确时间 → 默认提前 10 分钟提醒
+        if let Some(start) = extracted.started_at.as_deref() {
+            if let Some(remind_at) =
+                subtract_minutes_rfc3339(start, DEFAULT_REMINDER_ADVANCE_MINUTES)
+            {
+                let reminder_svc = ReminderService::new(st.sea.clone());
+                let input = ReminderInput {
+                    task_id: task_id.clone(),
+                    remind_at,
+                    sub_task_id: None,
+                };
+                if let Err(e) = reminder_svc.set(input).await {
+                    tracing::warn!(
+                        task_id = %task_id,
+                        "quick_add_ai_process: 创建提前提醒失败: {e}"
+                    );
+                }
             }
         }
     });
@@ -494,6 +551,78 @@ fn add_one_hour(iso: &str) -> Option<String> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(iso) {
         let dt_plus = dt + Duration::hours(1);
         return Some(dt_plus.format("%Y-%m-%dT%H:%M:%S").to_string());
+    }
+    None
+}
+
+/// v2.33.0：把本地 ISO 时间减去指定分钟，返回带本地时区偏移的 RFC3339 字符串
+///
+/// `check_due` 用 RFC3339 与 UTC 比较；若直接传无时区的本地时间会被误当作 UTC，
+/// 因此这里统一转成 `Local` 时区后再序列化（如 `2026-07-18T14:10:00+08:00`）。
+fn subtract_minutes_rfc3339(iso: &str, minutes: i64) -> Option<String> {
+    use chrono::{DateTime, Duration, Local, NaiveDateTime, TimeZone};
+
+    let to_local = |naive: NaiveDateTime| Local.from_local_datetime(&naive).single();
+
+    let dt: DateTime<Local> = if let Ok(naive) =
+        NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S")
+    {
+        to_local(naive)?
+    } else if let Ok(naive) = NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M") {
+        to_local(naive)?
+    } else if let Ok(dt) = DateTime::parse_from_rfc3339(iso) {
+        dt.with_timezone(&Local)
+    } else {
+        return None;
+    };
+
+    Some((dt - Duration::minutes(minutes)).to_rfc3339())
+}
+
+/// v2.33.0：默认截止时间 = 当天 18:00（本地时间，`YYYY-MM-DDTHH:mm:ss`）
+fn default_due_today_18() -> String {
+    use chrono::{Local, TimeZone};
+    let date = Local::now().date_naive();
+    match date.and_hms_opt(18, 0, 0) {
+        Some(naive) => {
+            let dt = Local.from_local_datetime(&naive).single();
+            dt.map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string())
+                .unwrap_or_else(|| format!("{}T18:00:00", date))
+        }
+        None => format!("{}T18:00:00", date),
+    }
+}
+
+/// v2.33.0：把 AI 返回的项目名称解析为项目 ID
+///
+/// 匹配优先级：完整名称 → 项目编号 → 名称包含关系（双向，忽略大小写）。
+/// 无法匹配时返回 None（保持任务在收件箱 / 用户选择的项目）。
+fn resolve_project_id(projects: &[Project], name: &str) -> Option<String> {
+    let needle = name.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let lower = needle.to_lowercase();
+
+    // 1) 完整名称
+    if let Some(p) = projects.iter().find(|p| p.name == needle) {
+        return Some(p.id.clone());
+    }
+    // 2) 项目编号
+    if let Some(p) = projects.iter().find(|p| {
+        p.code
+            .as_deref()
+            .map(|c| c.eq_ignore_ascii_case(needle))
+            .unwrap_or(false)
+    }) {
+        return Some(p.id.clone());
+    }
+    // 3) 名称包含关系（如 "上下横朗" 匹配 "P2303上下横朗"）
+    if let Some(p) = projects.iter().find(|p| {
+        let n = p.name.to_lowercase();
+        n.contains(&lower) || lower.contains(&n)
+    }) {
+        return Some(p.id.clone());
     }
     None
 }
@@ -610,5 +739,86 @@ mod tests {
         let parsed: AiProcessResult = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.task_id, "task-uuid-1234");
         assert!(parsed.ai_dispatched);
+    }
+
+    // =====================================================================
+    // v2.33.0：项目匹配 / 提前提醒 / 默认截止时间
+    // =====================================================================
+
+    fn project(id: &str, name: &str, code: Option<&str>) -> Project {
+        Project {
+            id: id.to_string(),
+            name: name.to_string(),
+            code: code.map(|c| c.to_string()),
+            project_type: "other".to_string(),
+            phase: "scheme".to_string(),
+            client: None,
+            start_date: None,
+            end_date: None,
+            status: "active".to_string(),
+            archived_at: None,
+            created_at: "2026-07-18T00:00:00".to_string(),
+            updated_at: "2026-07-18T00:00:00".to_string(),
+            notes: None,
+            folder_path: String::new(),
+            color: None,
+            thumbnail_path: None,
+            task_count: None,
+            sort_order: 0,
+        }
+    }
+
+    #[test]
+    fn resolve_project_exact_name() {
+        let ps = vec![
+            project("p1", "P2303上下横朗", Some("P2303")),
+            project("p2", "Vada", None),
+        ];
+        assert_eq!(
+            resolve_project_id(&ps, "P2303上下横朗").as_deref(),
+            Some("p1")
+        );
+    }
+
+    #[test]
+    fn resolve_project_by_keyword_contains() {
+        let ps = vec![
+            project("p1", "P2303上下横朗", Some("P2303")),
+            project("p2", "Vada", None),
+        ];
+        // AI 返回短关键词 → 名称包含匹配
+        assert_eq!(resolve_project_id(&ps, "上下横朗").as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn resolve_project_by_code() {
+        let ps = vec![project("p1", "P2303上下横朗", Some("P2303"))];
+        assert_eq!(resolve_project_id(&ps, "p2303").as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn resolve_project_no_match_returns_none() {
+        let ps = vec![project("p1", "Vada", None)];
+        assert!(resolve_project_id(&ps, "不存在的项目").is_none());
+        assert!(resolve_project_id(&ps, "  ").is_none());
+        assert!(resolve_project_id(&[], "Vada").is_none());
+    }
+
+    #[test]
+    fn subtract_minutes_for_advance_reminder() {
+        // v2.33.0：14:20 的会议 → 提前 10 分钟 = 14:10（带本地时区偏移）
+        let out = subtract_minutes_rfc3339("2026-07-18T14:20:00", 10).unwrap();
+        assert!(out.contains("2026-07-18T14:10:00"), "实际输出: {out}");
+        // 短格式（无秒）也应支持
+        let out = subtract_minutes_rfc3339("2026-07-18T14:20", 10).unwrap();
+        assert!(out.contains("2026-07-18T14:10:00"), "实际输出: {out}");
+        // 非法输入
+        assert!(subtract_minutes_rfc3339("not a date", 10).is_none());
+    }
+
+    #[test]
+    fn default_due_is_today_18() {
+        let due = default_due_today_18();
+        assert!(due.ends_with("T18:00:00"), "实际输出: {due}");
     }
 }

@@ -136,9 +136,23 @@ impl ProjectService {
     pub async fn create(&self, input: ProjectInput, data_dir: &Path) -> CmdResult<Project> {
         let now = now_iso();
         let id = new_uuid();
-        let folder_name = sanitize_folder_name(&input.name);
+        let folder_name = sanitize_folder_name(&input.name)?;
         let folder_path = data_dir.join(&folder_name);
-        std::fs::create_dir_all(&folder_path).ok();
+
+        // 路径越界断言：先创建目录，再用 canonicalize 校验它确实位于 data_dir 之内。
+        // 即使 sanitize 出现回归，也不会把文件写到数据目录之外。
+        // 错误消息不包含绝对路径，避免通过 API/IPC 泄露本机目录结构。
+        let canonical_root = data_dir
+            .canonicalize()
+            .map_err(|_| AppError::Invalid("项目数据目录不可用".into()))?;
+        std::fs::create_dir_all(&folder_path)
+            .map_err(|_| AppError::Invalid("无法创建项目目录".into()))?;
+        let canonical_child = folder_path
+            .canonicalize()
+            .map_err(|_| AppError::Invalid("无法创建项目目录".into()))?;
+        if !canonical_child.starts_with(&canonical_root) {
+            return Err(AppError::Invalid("项目名称导致目录越界，已拒绝".into()));
+        }
 
         for sub in ["资料", "任务附件", "周报", "月报", "备注", "复盘"] {
             let _ = std::fs::create_dir_all(folder_path.join(sub));
@@ -369,16 +383,60 @@ fn model_to_dto(m: Model) -> Project {
     }
 }
 
-/// 把文件名中的非法字符替换为下划线
-fn sanitize_folder_name(name: &str) -> String {
-    name.chars()
+/// 把用户输入的项目名转换为**单个安全目录名**
+///
+/// v2.33.1 安全修复：原实现只替换 Windows 非法字符，不处理 `..`。
+/// 用户输入 `".."` / `"../x"` 时 `data_dir.join(name)` 可越界到数据目录之外。
+///
+/// 现在的规则：
+/// 1. 路径分隔符与 Windows 非法字符替换为 `_`（`..` 因此失去目录语义）
+/// 2. 去掉控制字符（NUL / 换行等）
+/// 3. 去掉首尾空白与尾部点号/空格（Windows 不允许目录名以 `.` 或空格结尾）
+/// 4. 拒绝空名、纯点号、Windows 保留设备名（CON / NUL / COM1 ...）
+///
+/// 调用方仍需在 `create_dir_all` 后用 `canonicalize` 断言目录位于 data_dir 内。
+fn sanitize_folder_name(name: &str) -> Result<String, AppError> {
+    let replaced: String = name
+        .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
             _ => c,
         })
-        .collect::<String>()
+        .collect();
+
+    let cleaned: String = replaced.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = cleaned
         .trim()
-        .to_string()
+        .trim_end_matches(|c: char| c == ' ' || c == '.');
+
+    if trimmed.is_empty() || trimmed.chars().all(|c| c == '.') {
+        return Err(AppError::Invalid(
+            "项目名称不能为空或仅由点号组成".into(),
+        ));
+    }
+
+    // Windows 保留设备名（大小写不敏感；`con.txt` 同样非法）
+    let stem = trimmed
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if RESERVED.contains(&stem.as_str()) {
+        return Err(AppError::Invalid(format!(
+            "项目名称不能使用系统保留名: {trimmed}"
+        )));
+    }
+
+    // 双保险：结果必须是单个路径段
+    if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err(AppError::Invalid("项目名称包含非法路径片段".into()));
+    }
+
+    Ok(trimmed.to_string())
 }
 
 #[cfg(test)]
@@ -391,21 +449,60 @@ mod tests {
 
     #[test]
     fn sanitize_replaces_illegal_chars() {
-        let n = sanitize_folder_name("a/b\\c:d*e?f\"g<h>i|j");
+        let n = sanitize_folder_name("a/b\\c:d*e?f\"g<h>i|j").unwrap();
         assert!(!n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']));
         assert_eq!(n, "a_b_c_d_e_f_g_h_i_j");
     }
 
     #[test]
     fn sanitize_trims_whitespace() {
-        let n = sanitize_folder_name("  hello  ");
+        let n = sanitize_folder_name("  hello  ").unwrap();
         assert_eq!(n, "hello");
     }
 
     #[test]
     fn sanitize_keeps_chinese() {
-        let n = sanitize_folder_name("海绵城市项目");
+        let n = sanitize_folder_name("海绵城市项目").unwrap();
         assert_eq!(n, "海绵城市项目");
+    }
+
+    /// v2.33.1 安全回归：`..` 必须被拒绝，而不是变成可越界的目录名
+    #[test]
+    fn sanitize_rejects_dotdot() {
+        assert!(sanitize_folder_name("..").is_err());
+        assert!(sanitize_folder_name("...").is_err());
+        assert!(sanitize_folder_name(" . ").is_err());
+    }
+
+    /// 分隔符被替换后，`../x` 只能是单个安全目录名
+    #[test]
+    fn sanitize_neutralizes_parent_segments() {
+        let n = sanitize_folder_name("../escape").unwrap();
+        assert_eq!(n, ".._escape");
+        assert!(!n.contains('/') && !n.contains('\\'));
+    }
+
+    #[test]
+    fn sanitize_rejects_empty_and_controls() {
+        assert!(sanitize_folder_name("   ").is_err());
+        assert!(sanitize_folder_name("\0\n\t").is_err());
+    }
+
+    /// Windows 保留设备名不能作为目录名（`con` / `CON.txt` 等）
+    #[test]
+    fn sanitize_rejects_windows_reserved_names() {
+        assert!(sanitize_folder_name("con").is_err());
+        assert!(sanitize_folder_name("NUL.txt").is_err());
+        assert!(sanitize_folder_name("com1").is_err());
+        assert!(sanitize_folder_name("lpt9").is_err());
+        assert!(sanitize_folder_name("console").is_ok());
+    }
+
+    /// Windows 目录名不能以点号/空格结尾
+    #[test]
+    fn sanitize_strips_trailing_dots_and_spaces() {
+        assert_eq!(sanitize_folder_name("项目.").unwrap(), "项目");
+        assert_eq!(sanitize_folder_name("项目 . ").unwrap(), "项目");
     }
 
     /// 构造内存 SQLite + 应用 schema 的 SeaORM 连接
@@ -457,6 +554,28 @@ mod tests {
         // get 回来
         let got = svc.get(&p.id).await.unwrap();
         assert_eq!(got.id, p.id);
+    }
+
+    /// v2.33.1 安全回归：恶意项目名不能把目录写到 data_dir 之外
+    #[tokio::test]
+    async fn create_rejects_path_traversal_name() {
+        let db = build_test_db().await;
+        let svc = ProjectService::new(db.clone());
+        let dir = tempdir().unwrap();
+
+        // `..` 直接拒绝
+        assert!(svc.create(sample_input(".."), dir.path()).await.is_err());
+
+        // `../escape` 被中和为单段目录，最终仍位于 data_dir 内
+        let p = svc
+            .create(sample_input("../escape"), dir.path())
+            .await
+            .unwrap();
+        let folder = PathBuf::from(&p.folder_path);
+        let root = dir.path().canonicalize().unwrap();
+        let child = folder.canonicalize().unwrap();
+        assert!(child.starts_with(&root));
+        assert_eq!(child.parent(), Some(root.as_path()));
     }
 
     #[tokio::test]

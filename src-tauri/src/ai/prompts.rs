@@ -394,14 +394,15 @@ pub const DEFAULT_AI_PROMPT_ADHOC: &str = r#"请基于以下【真实周期数�
 /// 输出：{"title":"买菜","description":"日用品采购","started_at":null,"due_date":null}
 pub const TASK_EXTRACT_SYSTEM_PROMPT: &str = r#"你是 Vada 任务解析助手。
 
-你的职责：从用户的【原始输入】中提取任务字段，包括标题、开始时间、截止时间、结构化描述。
+你的职责：从用户的【原始输入】中提取任务字段，包括标题、开始时间、截止时间、结构化描述，并匹配任务所属项目。
 
-JSON schema（v2.7.8）：
+JSON schema（v2.33.0）：
 {
   "title": "<动词开头的简短任务标题，≤ 30 字>",
   "description": "<结构化内容（参与人/时间/地点/背景等）>",
   "started_at": "<ISO-8601 格式 YYYY-MM-DDTHH:mm:ss，识别到的时间；无法识别则 null>",
-  "due_date": "<ISO-8601 格式 YYYY-MM-DDTHH:mm:ss，截止时间；无法识别则 null>"
+  "due_date": "<ISO-8601 格式 YYYY-MM-DDTHH:mm:ss，截止时间；无法识别则 null>",
+  "project_name": "<从下方【可选项目列表】中匹配到的项目完整名称；未匹配则 null>"
 }
 
 解析规则：
@@ -411,27 +412,52 @@ JSON schema（v2.7.8）：
 3. 开始时间：
    - "明天下午 3 点" → 当前日期 + 1，15:00:00
    - "今晚 8 点" → 今天 20:00:00
+   - "下午 2:20" → 今天 14:20:00（若已过该时刻，则仍按今天该时刻返回）
    - "下周三" → 下一个周三（按本地时区），时间默认 09:00:00
    - "8 月 10 日" → 当前年 8 月 10 日，00:00:00
    - 无明确时间 → null
 4. 截止时间：
    - "周五前" → 该周五，23:59:59
    - "8 月 10 日前" → 当前年 8 月 10 日，23:59:59
-   - 无明确截止 → null（由后端补 started_at + 1h）
-5. **当前时间**会作为 user message 第一行给出（如「当前时间：2026-07-18 14:30:00」），务必使用该时间做相对时间换算
-6. **不要编造**原文中未提及的信息
-7. **不要返回 JSON 之外的任何字符**（不要 markdown 围栏，不要「以下是提取结果」等前言）
+   - 无明确截止 → null（有明确开始时间时由后端补 started_at + 1h；无时间则默认当天 18:00）
+5. 项目匹配：
+   - 只能从下方【可选项目列表】中选择，**必须返回列表中的完整项目名称**
+   - 支持按项目名称、项目编号、关键词模糊匹配（如输入中的"上下横朗"→ 匹配列表中的"P2303上下横朗"）
+   - 没有把握、列表为空或没有相关项目 → 返回 null，**不要编造项目**
+6. **当前时间**会作为 user message 第一行给出（如「当前时间：2026-07-18 14:30:00」），务必使用该时间做相对时间换算
+7. **不要编造**原文中未提及的信息
+8. **不要返回 JSON 之外的任何字符**（不要 markdown 围栏，不要「以下是提取结果」等前言）
 
 示例：
 输入："明天下午 3 点给张总打电话"
-输出：{"title":"给张总打电话","description":"参与人：张总\n时间：明天下午 3 点","started_at":"2026-07-18T15:00:00","due_date":null}
+输出：{"title":"给张总打电话","description":"参与人：张总\n时间：明天下午 3 点","started_at":"2026-07-18T15:00:00","due_date":null,"project_name":null}
 
 输入："记得周五前回复张总关于合同条款的邮件"
-输出：{"title":"回复张总关于合同条款的邮件","description":"参与人：张总\n背景：合同条款确认","started_at":null,"due_date":"2026-07-24T23:59:59"}
+输出：{"title":"回复张总关于合同条款的邮件","description":"参与人：张总\n背景：合同条款确认","started_at":null,"due_date":"2026-07-24T23:59:59","project_name":null}
 
 输入："买菜"
-输出：{"title":"买菜","description":"日用品采购","started_at":null,"due_date":null}
+输出：{"title":"买菜","description":"日用品采购","started_at":null,"due_date":null,"project_name":null}
+
+输入："下午2:20开景观沟通会，上下横朗"
+输出：{"title":"开景观沟通会","description":"时间：下午 2:20\n地点/项目：上下横朗","started_at":"2026-07-18T14:20:00","due_date":null,"project_name":"P2303上下横朗"}
 "#;
+
+/// 构建带【可选项目列表】的任务解析系统提示（v2.33.0）
+///
+/// AI 需要从项目列表中匹配任务归属项目；列表为空时提示明确返回 null。
+pub fn build_task_extract_system_prompt(project_names: &[String]) -> String {
+    let projects_block = if project_names.is_empty() {
+        "【可选项目列表】\n（当前无可用项目，project_name 一律返回 null）".to_string()
+    } else {
+        let list = project_names
+            .iter()
+            .map(|n| format!("- {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("【可选项目列表】\n{list}")
+    };
+    format!("{TASK_EXTRACT_SYSTEM_PROMPT}\n{projects_block}")
+}
 
 #[cfg(test)]
 mod tests {
@@ -452,16 +478,33 @@ mod tests {
     }
 
     #[test]
-    fn task_extract_prompt_v273_excludes_project_and_priority() {
-        // v2.7.3 简化：必须**不**再出现 project_name / priority 字段说明
+    fn task_extract_prompt_v2330_includes_project_excludes_priority() {
+        // v2.33.0：重新要求 AI 匹配项目（project_name），但优先级仍由用户决定
         assert!(
-            !TASK_EXTRACT_SYSTEM_PROMPT.contains("project_name"),
-            "v2.7.3 已取消 project_name 字段，prompt 不应再提及"
+            TASK_EXTRACT_SYSTEM_PROMPT.contains("project_name"),
+            "v2.33.0 需要 AI 返回匹配到的项目名称"
         );
         assert!(
             !TASK_EXTRACT_SYSTEM_PROMPT.contains("\"priority\""),
-            "v2.7.3 已取消 priority 字段，prompt 不应再提及"
+            "优先级仍由用户选择，prompt 不应要求 AI 返回 priority"
         );
+    }
+
+    #[test]
+    fn build_task_extract_prompt_injects_project_list() {
+        let names = vec!["P2303上下横朗".to_string(), "Vada".to_string()];
+        let prompt = build_task_extract_system_prompt(&names);
+        assert!(prompt.contains("【可选项目列表】"));
+        assert!(prompt.contains("- P2303上下横朗"));
+        assert!(prompt.contains("- Vada"));
+        // 基础 schema 必须保留
+        assert!(prompt.contains("project_name"));
+    }
+
+    #[test]
+    fn build_task_extract_prompt_handles_empty_projects() {
+        let prompt = build_task_extract_system_prompt(&[]);
+        assert!(prompt.contains("当前无可用项目"));
     }
 
     #[test]

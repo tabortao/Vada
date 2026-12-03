@@ -96,6 +96,17 @@ function App() {
     };
   }, [qc]);
 
+  // 喝水记录写入后刷新工作台补水站
+  useEffect(() => {
+    const unlisten = listen<void>("water:logged", () => {
+      qc.invalidateQueries({ queryKey: ["water-today"] });
+      qc.invalidateQueries({ queryKey: ["water-recent"] });
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [qc]);
+
   // v2.9.1：监听项目更新事件（API 写操作后触发 UI 刷新）
   useEffect(() => {
     const unlisten = listen<void>("project:updated", () => {

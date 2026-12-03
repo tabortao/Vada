@@ -120,6 +120,7 @@ pub async fn water_reminder_dismiss(app: AppHandle) -> Result<(), String> {
 /// 记录一次饮水并返回今日汇总
 #[tauri::command]
 pub async fn water_log_add(
+    app: AppHandle,
     state: State<'_, AppState>,
     amount_ml: i32,
 ) -> Result<WaterTodaySummary, String> {
@@ -128,10 +129,19 @@ pub async fn water_log_add(
     }
     svc::add_log(state.sea.as_ref(), amount_ml)
         .await
-        .map_err(|e| e.to_string())?;
-    svc::summary_today(state.sea.as_ref())
+        .map_err(|e| {
+            tracing::error!(amount_ml, "写入饮水记录失败: {e}");
+            e.to_string()
+        })?;
+    let summary = svc::summary_today(state.sea.as_ref())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| {
+            tracing::error!("读取今日饮水汇总失败: {e}");
+            e.to_string()
+        })?;
+    // 通知主窗口失效 water-today / water-recent 查询
+    let _ = app.emit("water:logged", ());
+    Ok(summary)
 }
 
 /// 今日饮水汇总

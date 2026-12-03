@@ -20,6 +20,8 @@ pub mod mcp;
 pub mod routes;
 pub mod server;
 pub mod state;
+// v2.33.1：本机 Web 端（独立端口 1422，登录 Cookie 认证）
+pub mod web;
 
 pub use error::ApiError;
 pub use server::ApiServer;

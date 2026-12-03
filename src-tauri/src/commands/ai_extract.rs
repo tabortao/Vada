@@ -6,8 +6,12 @@
 //! 与 `ai_chat` 的区别：`ai_chat` 返回原始 LLM 文本；`ai_extract_task` 强制 JSON 输出
 //! 并自带 markdown 围栏容错，适合结构化字段提取场景。
 //!
-//! v2.7.3 简化（用户反馈：v2.7.2 的 project_name / priority 字段）：
-//! - **取消 project_name**：AI 不再自动匹配项目（用户手动通过 picker 选择）
+//! v2.33.0（用户反馈"AI 需要智能判断任务所属项目"）：
+//! - **恢复 `project_name`**：AI 从注入的【可选项目列表】中匹配项目名称，后端再转为项目 ID
+//! - **仍不返回 priority**：优先级由用户手动通过 picker 选择
+//!
+//! v2.7.3 简化（已部分回退）：
+//! - ~~取消 project_name~~ → v2.33.0 恢复
 //! - **取消 priority**：AI 不再自动识别优先级（用户手动通过 picker 选择）
 //! - **保留 description**：AI 主动结构化补充（参与人 / 时间 / 地点 / 背景）
 //! - **保留 title**：动词开头的简短标题
@@ -33,7 +37,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::ai::openai_compat::{build_from_settings, ChatMessage};
-use crate::ai::prompts::TASK_EXTRACT_SYSTEM_PROMPT;
+use crate::ai::prompts::build_task_extract_system_prompt;
+use crate::services::project_service::ProjectService;
 use crate::utils::error::{AppError, CmdResult};
 use crate::AppState;
 
@@ -60,6 +65,9 @@ pub struct ExtractedTask {
     /// AI 从原文识别到的截止时间；无法识别则 null（由调用方补 started_at + 1h）
     #[serde(default)]
     pub due_date: Option<String>,
+    /// v2.33.0：AI 匹配到的项目名称（必须来自【可选项目列表】；无匹配则 null）
+    #[serde(default)]
+    pub project_name: Option<String>,
 }
 
 /// AI 解析入参（v2.7.8：保持与之前兼容，仅含 text）
@@ -94,11 +102,17 @@ pub async fn ai_extract_task(
     let settings = state.settings.get().await?;
     let client = build_from_settings(&settings)?;
 
-    // 3. 拼装 messages（v2.7.8：移除 available_projects，prompt 更短）
+    // 3. 拉取可用项目列表（v2.33.0：让 AI 匹配任务归属项目）
+    let projects = ProjectService::new(state.sea.clone())
+        .list(false, None)
+        .await?;
+    let project_names: Vec<String> = projects.into_iter().map(|p| p.name).collect();
+
+    // 4. 拼装 messages（v2.33.0：注入可选项目列表）
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let user_msg = format!("当前时间：{}\n\n用户输入：\n{}", now, text);
     let messages = vec![
-        ChatMessage::new("system", TASK_EXTRACT_SYSTEM_PROMPT),
+        ChatMessage::new("system", build_task_extract_system_prompt(&project_names)),
         ChatMessage::new("user", user_msg),
     ];
 
@@ -256,15 +270,28 @@ mod tests {
 
     #[test]
     fn extracted_task_serializes_back() {
-        let raw = r#"{"title":"x","description":"y","started_at":"2026-07-18T15:00:00","due_date":"2026-07-18T16:00:00"}"#;
+        let raw = r#"{"title":"x","description":"y","started_at":"2026-07-18T15:00:00","due_date":"2026-07-18T16:00:00","project_name":"P2303上下横朗"}"#;
         let parsed = parse_extracted_task(raw).unwrap();
         let json = serde_json::to_string(&parsed).unwrap();
         assert!(json.contains("\"title\":\"x\""));
         assert!(json.contains("\"description\":\"y\""));
         assert!(json.contains("\"started_at\":\"2026-07-18T15:00:00\""));
         assert!(json.contains("\"due_date\":\"2026-07-18T16:00:00\""));
-        // v2.7.3：不应包含 project_name / priority 字段
-        assert!(!json.contains("project_name"));
+        assert!(json.contains("\"project_name\":\"P2303上下横朗\""));
+        // 优先级仍由用户选择，不应出现 priority 字段
         assert!(!json.contains("priority"));
+    }
+
+    #[test]
+    fn parse_project_name_optional() {
+        // 旧格式无 project_name → None（向后兼容）
+        let raw = r#"{"title":"开会","description":"","started_at":null,"due_date":null}"#;
+        let parsed = parse_extracted_task(raw).unwrap();
+        assert_eq!(parsed.project_name, None);
+
+        // 新格式带 project_name
+        let raw = r#"{"title":"开会","project_name":"P2303上下横朗"}"#;
+        let parsed = parse_extracted_task(raw).unwrap();
+        assert_eq!(parsed.project_name.as_deref(), Some("P2303上下横朗"));
     }
 }

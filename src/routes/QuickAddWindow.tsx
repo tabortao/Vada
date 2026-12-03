@@ -60,7 +60,7 @@ import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { useProjects } from "@/hooks/useProjects";
 import { useTags, useCreateTag } from "@/hooks/useTags";
-import { PRIORITY_LABELS, PRIORITY_COLORS } from "@/lib/format";
+import { PRIORITY_LABELS, PRIORITY_COLORS, todayDefaultDueDate } from "@/lib/format";
 // v2.7.12：复用主窗口 TagSuggestPopover（与 TaskInputBar 一致）+ 标签工具函数
 import { TagSuggestPopover } from "@/components/features/tasks/TagSuggestPopover";
 import { detectTagTrigger, parseHashInput, isValidTagName } from "@/lib/tags";
@@ -437,7 +437,11 @@ export function QuickAddWindow() {
       finalTagIds = [tag.id];
     }
 
-    await createTask(titleFromHash ?? text, null, { tagIds: finalTagIds });
+    // v2.33.0：用户手动创建的任务默认截止时间 = 当天 18:00
+    await createTask(titleFromHash ?? text, null, {
+      tagIds: finalTagIds,
+      due_date: todayDefaultDueDate(),
+    });
   }, [input, submitting, parsing, createTask, tagIds, resolveParentId, findOrCreateTag]);
 
   /**

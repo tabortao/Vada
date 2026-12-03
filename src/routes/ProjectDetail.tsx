@@ -391,6 +391,7 @@ export function ProjectDetail() {
               <div className="rounded-md border border-border bg-card p-3">
                 <TaskInputBar
                   projects={[project]}
+                  defaultProjectId={project.id}
                   onCreate={async (input) => {
                     await createTask.mutateAsync({ ...input, project_id: project.id, inbox: false });
                   }}

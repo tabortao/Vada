@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<title>Vada</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --card: #ffffff;
+    --text: #1d1f27;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --accent: #5b5bd6;
+    --danger: #d92d20;
+    --radius: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14151a;
+      --card: #1e2028;
+      --text: #e8e9ee;
+      --muted: #9aa0ac;
+      --line: #2c2f3a;
+      --accent: #8b8bf0;
+      --danger: #ff6b5e;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Microsoft YaHei", sans-serif;
+    min-height: 100dvh;
+    -webkit-text-size-adjust: 100%;
+  }
+  #app {
+    max-width: 720px;
+    margin: 0 auto;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--card);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .brand { font-weight: 700; letter-spacing: .5px; }
+  button {
+    font: inherit;
+    border: 0;
+    border-radius: 10px;
+    background: var(--accent);
+    color: #fff;
+    min-height: 44px;
+    padding: 0 16px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .55; }
+  button.ghost {
+    background: transparent;
+    color: var(--muted);
+    padding: 0 12px;
+  }
+  main { flex: 1; padding: 16px; }
+  .auth {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    min-height: 70dvh;
+  }
+  .auth h1 { margin: 0; font-size: 28px; }
+  .auth p { margin: 0; color: var(--muted); }
+  .auth form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+  input, select {
+    font: inherit;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    min-height: 44px;
+    padding: 0 12px;
+    width: 100%;
+  }
+  .error { color: var(--danger); min-height: 1.2em; margin: 4px 0 0; font-size: 14px; }
+  .hint { color: var(--muted); font-size: 13px; text-align: center; }
+  #composer {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+  #add-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  #add-form #task-title { grid-column: 1 / -1; }
+  #add-form #task-project { grid-column: 1; }
+  #add-form #task-due { grid-column: 1; }
+  #add-form button { grid-column: 2; grid-row: 2 / span 2; align-self: stretch; }
+  .task {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+  .task input[type="checkbox"] {
+    width: 24px; height: 24px; min-height: 24px;
+    margin: 4px 0 0; flex: 0 0 auto; accent-color: var(--accent);
+  }
+  .task-body { flex: 1; min-width: 0; }
+  .task-title { word-break: break-word; }
+  .task.done .task-title { color: var(--muted); text-decoration: line-through; }
+  .task-meta { color: var(--muted); font-size: 13px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 12px;
+  }
+  .status-line {
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar" hidden>
+    <span class="brand">Vada</span>
+    <button id="logout" class="ghost" type="button">退出登录</button>
+  </header>
+
+  <main id="auth-view" class="auth">
+    <h1>Vada</h1>
+    <p id="auth-hint">正在检查登录状态…</p>
+    <form id="auth-form" hidden>
+      <label for="password" id="password-label">管理口令</label>
+      <input id="password" type="password" autocomplete="current-password" required />
+      <p id="auth-error" class="error" role="alert"></p>
+      <button type="submit" id="auth-submit">登录</button>
+    </form>
+  </main>
+
+  <main id="list-view" hidden>
+    <section id="composer">
+      <form id="add-form">
+        <input id="task-title" placeholder="新增任务…" maxlength="200" autocomplete="off" />
+        <select id="task-project"><option value="">收件箱</option></select>
+        <input id="task-due" type="datetime-local" />
+        <button type="submit">添加</button>
+      </form>
+      <p id="add-error" class="error" role="alert"></p>
+    </section>
+    <section id="tasks"></section>
+    <p id="list-status" class="hint"></p>
+  </main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (sel) { return document.querySelector(sel); };
+
+  // ==========================================================================
+  // Transport 抽象：Web 端只映射白名单命令，未映射命令直接拒绝
+  // ==========================================================================
+  var commandMap = {
+    task_list: function (args) { return http("GET", "/api/v1/tasks" + qs(args)); },
+    task_get: function (args) { return http("GET", "/api/v1/tasks/" + encodeURIComponent(args.id)); },
+    task_create: function (args) { return http("POST", "/api/v1/tasks", args); },
+    task_set_status: function (args) {
+      return http("PATCH", "/api/v1/tasks/" + encodeURIComponent(args.id) + "/status", {
+        status: args.status,
+        expected_updated_at: args.expected_updated_at || null
+      });
+    },
+    project_list: function () { return http("GET", "/api/v1/projects"); },
+    tag_list: function () { return http("GET", "/api/v1/tags"); }
+  };
+
+  function Transport() {}
+  Transport.prototype.call = function (op, args) {
+    var handler = commandMap[op];
+    if (!handler) {
+      var err = new Error("unsupported_on_web: " + op);
+      err.code = "unsupported_on_web";
+      return Promise.reject(err);
+    }
+    return handler(args || {});
+  };
+  var transport = new Transport();
+
+  function qs(args) {
+    var params = new URLSearchParams();
+    Object.keys(args || {}).forEach(function (k) {
+      var v = args[k];
+      if (v !== undefined && v !== null && v !== "") params.set(k, v);
+    });
+    var s = params.toString();
+    return s ? "?" + s : "";
+  }
+
+  function http(method, url, body) {
+    var headers = { "X-Requested-With": "vada-web" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    return fetch(url, {
+      method: method,
+      credentials: "same-origin",
+      headers: headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    }).then(function (res) {
+      if (res.status === 401) {
+        // 登录接口本身返回 401 时保留在登录页，交给表单展示「口令错误」
+        if (url.indexOf("/api/v1/web/auth/login") !== 0) {
+          showAuth("登录已失效，请重新登录");
+        }
+        var e401 = new Error("unauthorized");
+        e401.code = "unauthorized";
+        throw e401;
+      }
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (_) { data = null; }
+        if (!res.ok) {
+          var err = new Error((data && data.error && data.error.message) || ("HTTP " + res.status));
+          err.code = (data && data.error && data.error.code) || "http_error";
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  // ==========================================================================
+  // 状态
+  // ==========================================================================
+  var state = {
+    initialized: false,
+    tasks: [],
+    projects: [],
+    evtSource: null,
+    pollTimer: null,
+    refreshTimer: null
+  };
+
+  var STATUS_LABELS = {
+    short_term: "短期",
+    doing: "进行中",
+    long_term: "长期",
+    done: "已完成",
+    cancelled: "已取消",
+    todo: "待办",
+    inbox: "收件箱"
+  };
+
+  function statusLabel(s) { return STATUS_LABELS[s] || s; }
+
+  function projectName(pid) {
+    if (!pid) return "收件箱";
+    for (var i = 0; i < state.projects.length; i++) {
+      if (state.projects[i].id === pid) return state.projects[i].name;
+    }
+    return "项目";
+  }
+
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      var r = (Math.random() * 16) | 0;
+      var v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  // ==========================================================================
+  // 视图切换
+  // ==========================================================================
+  function showAuth(message) {
+    stopEvents();
+    $("#topbar").hidden = true;
+    $("#list-view").hidden = true;
+    $("#auth-view").hidden = false;
+    $("#auth-form").hidden = false;
+    $("#auth-error").textContent = "";
+    $("#auth-hint").textContent = message || "";
+  }
+
+  function showList() {
+    $("#auth-view").hidden = true;
+    $("#topbar").hidden = false;
+    $("#list-view").hidden = false;
+  }
+
+  // ==========================================================================
+  // 登录 / 设置口令
+  // ==========================================================================
+  function configureAuthForm() {
+    if (state.initialized) {
+      $("#password-label").textContent = "管理口令";
+      $("#password").setAttribute("autocomplete", "current-password");
+      $("#auth-submit").textContent = "登录";
+      $("#auth-hint").textContent = "输入管理口令以登录";
+    } else {
+      $("#password-label").textContent = "设置管理口令（至少 8 位）";
+      $("#password").setAttribute("autocomplete", "new-password");
+      $("#auth-submit").textContent = "设置并进入";
+      $("#auth-hint").textContent = "首次使用，请先设置管理口令";
+    }
+  }
+
+  function submitAuth(event) {
+    event.preventDefault();
+    var password = $("#password").value;
+    var path = state.initialized ? "/api/v1/web/auth/login" : "/api/v1/web/auth/setup";
+    $("#auth-error").textContent = "";
+    $("#auth-submit").disabled = true;
+    http("POST", path, { password: password })
+      .then(function () {
+        $("#password").value = "";
+        return enterApp();
+      })
+      .catch(function (err) {
+        $("#auth-error").textContent = err.message || "操作失败";
+        if (err.code === "conflict" && !state.initialized) {
+          return bootstrapAuth();
+        }
+      })
+      .finally(function () { $("#auth-submit").disabled = false; });
+  }
+
+  // ==========================================================================
+  // 主流程
+  // ==========================================================================
+  function bootstrapAuth() {
+    return http("GET", "/api/v1/web/auth/state")
+      .then(function (s) {
+        state.initialized = !!(s && s.initialized);
+        if (s && s.authenticated) return enterApp();
+        showAuth("");
+        configureAuthForm();
+      })
+      .catch(function (err) {
+        showAuth("无法连接本机服务：" + (err.message || err));
+      });
+  }
+
+  function enterApp() {
+    return loadProjects()
+      .then(function () { return refresh(); })
+      .then(function () {
+        showList();
+        connectEvents();
+      });
+  }
+
+  function loadProjects() {
+    return transport.call("project_list").then(function (rows) {
+      state.projects = rows || [];
+      var select = $("#task-project");
+      while (select.options.length > 1) select.remove(1);
+      state.projects.forEach(function (p) {
+        var opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.name;
+        select.appendChild(opt);
+      });
+    });
+  }
+
+  function refresh() {
+    return transport.call("task_list").then(function (rows) {
+      state.tasks = rows || [];
+      renderTasks();
+      setListStatus("");
+    }).catch(function (err) {
+      if (err.code !== "unauthorized") setListStatus("刷新失败：" + err.message);
+    });
+  }
+
+  function setListStatus(text) { $("#list-status").textContent = text || ""; }
+
+  // ==========================================================================
+  // 渲染
+  // ==========================================================================
+  function renderTasks() {
+    var container = $("#tasks");
+    container.textContent = "";
+    if (!state.tasks.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "还没有任务，先添加一个吧。";
+      container.appendChild(empty);
+      return;
+    }
+    state.tasks.forEach(function (task) {
+      container.appendChild(renderTask(task));
+    });
+  }
+
+  function renderTask(task) {
+    var row = document.createElement("article");
+    row.className = "task" + (task.status === "done" ? " done" : "");
+
+    var checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = task.status === "done";
+    checkbox.setAttribute("aria-label", "切换完成状态");
+    checkbox.addEventListener("change", function () { toggleTask(task, checkbox); });
+
+    var body = document.createElement("div");
+    body.className = "task-body";
+
+    var title = document.createElement("div");
+    title.className = "task-title";
+    title.textContent = task.title;
+    body.appendChild(title);
+
+    var meta = document.createElement("div");
+    meta.className = "task-meta";
+    var p = document.createElement("span");
+    p.className = "pill";
+    p.textContent = projectName(task.project_id);
+    meta.appendChild(p);
+    var s = document.createElement("span");
+    s.textContent = statusLabel(task.status);
+    meta.appendChild(s);
+    if (task.due_date) {
+      var d = document.createElement("span");
+      d.textContent = "截止 " + String(task.due_date).replace("T", " ").slice(0, 16);
+      meta.appendChild(d);
+    }
+    body.appendChild(meta);
+
+    row.appendChild(checkbox);
+    row.appendChild(body);
+    return row;
+  }
+
+  // ==========================================================================
+  // 改状态（乐观更新 + 乐观锁）
+  // ==========================================================================
+  function toggleTask(task, checkbox) {
+    var prevStatus = task.status;
+    var prevUpdated = task.updated_at;
+    var nextStatus = task.status === "done" ? "short_term" : "done";
+
+    task.status = nextStatus;
+    renderTasks();
+
+    transport.call("task_set_status", {
+      id: task.id,
+      status: nextStatus,
+      expected_updated_at: prevUpdated
+    }).then(function (updated) {
+      Object.assign(task, updated);
+      renderTasks();
+    }).catch(function (err) {
+      task.status = prevStatus;
+      renderTasks();
+      if (err.code === "conflict") {
+        setListStatus("任务已被其他端更新，已刷新");
+      } else {
+        setListStatus("修改失败：" + err.message);
+      }
+      refresh();
+    });
+  }
+
+  // ==========================================================================
+  // 新增任务（客户端 UUID 幂等 + 乐观插入）
+  // ==========================================================================
+  function addTask(event) {
+    event.preventDefault();
+    var title = $("#task-title").value.trim();
+    var addError = $("#add-error");
+    addError.textContent = "";
+    if (!title) return;
+
+    var id = uuid();
+    var projectId = $("#task-project").value || null;
+    var dueDate = $("#task-due").value || null;
+    var payload = { id: id, title: title, project_id: projectId, due_date: dueDate };
+
+    var temp = {
+      id: id,
+      title: title,
+      project_id: projectId,
+      due_date: dueDate,
+      status: "short_term",
+      updated_at: ""
+    };
+    state.tasks.unshift(temp);
+    renderTasks();
+    $("#task-title").value = "";
+    $("#task-due").value = "";
+
+    transport.call("task_create", payload).then(function (created) {
+      Object.assign(temp, created);
+      renderTasks();
+    }).catch(function (err) {
+      state.tasks = state.tasks.filter(function (t) { return t !== temp; });
+      renderTasks();
+      addError.textContent = "新增失败：" + err.message;
+    });
+  }
+
+  // ==========================================================================
+  // SSE + 轮询降级
+  // ==========================================================================
+  function scheduleRefresh() {
+    if (state.refreshTimer) clearTimeout(state.refreshTimer);
+    state.refreshTimer = setTimeout(function () {
+      state.refreshTimer = null;
+      refresh();
+    }, 250);
+  }
+
+  function connectEvents() {
+    stopEvents();
+    if (!("EventSource" in window)) {
+      startPolling();
+      return;
+    }
+    try {
+      var es = new EventSource("/api/v1/events");
+      es.onmessage = function () { scheduleRefresh(); };
+      es.onerror = function () {
+        stopEvents();
+        startPolling();
+      };
+      state.evtSource = es;
+    } catch (_) {
+      startPolling();
+    }
+  }
+
+  function stopEvents() {
+    if (state.evtSource) {
+      try { state.evtSource.close(); } catch (_) { /* ignore */ }
+      state.evtSource = null;
+    }
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function startPolling() {
+    if (state.pollTimer) return;
+    state.pollTimer = setInterval(refresh, 15000);
+  }
+
+  // ==========================================================================
+  // 事件绑定
+  // ==========================================================================
+  $("#auth-form").addEventListener("submit", submitAuth);
+  $("#add-form").addEventListener("submit", addTask);
+  $("#logout").addEventListener("click", function () {
+    http("POST", "/api/v1/web/auth/logout", {})
+      .catch(function () { /* 即使失败也回到登录页 */ })
+      .finally(function () {
+        state.initialized = true;
+        showAuth("已退出登录");
+        configureAuthForm();
+      });
+  });
+
+  bootstrapAuth();
+})();
+</script>
+</body>
+</html>

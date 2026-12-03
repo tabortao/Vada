@@ -32,7 +32,7 @@
  */
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Plus } from "lucide-react";
+import { Loader2, Plus, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -42,8 +42,11 @@ import {
   SelectItem,
 } from "@/components/ui/select";
 import { useTags, useCreateTag } from "@/hooks/useTags";
+import { useAiProcessTask } from "@/hooks/useTasks";
 import { TagSuggestPopover } from "@/components/features/tasks/TagSuggestPopover";
 import { detectTagTrigger, parseHashInput, isValidTagName } from "@/lib/tags";
+import { todayDefaultDueDate } from "@/lib/format";
+import { errorMessage } from "@/lib/errors";
 import { toast } from "sonner";
 import type { Project } from "@/types/project";
 import type { TaskInput } from "@/types/task";
@@ -52,14 +55,23 @@ import type { Tag } from "@/types/tag";
 interface Props {
   projects: Project[];
   onCreate: (input: TaskInput) => Promise<void> | void;
+  /**
+   * v2.33.0：锁定项目 ID（项目详情页使用）
+   *
+   * 未选择项目时作为默认项目；AI 解析也使用该值，避免被跨项目匹配覆盖。
+   */
+  defaultProjectId?: string;
 }
 
 const DEFAULT_TAG_COLOR = "#A7D8F0"; // macaron 首位
 
-export function TaskInputBar({ projects, onCreate }: Props) {
+export function TaskInputBar({ projects, onCreate, defaultProjectId }: Props) {
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  // v2.33.0：AI 智能解析（立即创建 + 后台解析）
+  const [parsing, setParsing] = useState(false);
+  const aiProcessTask = useAiProcessTask();
 
   // 标签选择 popover 状态
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -212,16 +224,19 @@ export function TaskInputBar({ projects, onCreate }: Props) {
    * - 支持 #xxx / A/a / 文内 #xxx / 末尾 #xxx / 普通 title 5 种格式
    * - v2.6.24 第八次重构：弹窗选二级标签时，用 `selectedTagRef` 补回 parentTag
    */
-  const submit = async () => {
-    const raw = title.trim();
-    if (!raw) return;
+  /** v2.33.0：有效项目（手动选择优先，其次页面锁定项目） */
+  const effectiveProjectId = projectId || defaultProjectId || "";
 
+  /**
+   * v2.33.0：解析 `#标签` 段并找到/创建标签，返回 tag_id（无标签时返回 null）
+   * 手动提交与 AI 提交共用。
+   */
+  const resolveTagId = async (raw: string): Promise<{ title: string; tagId: string | null } | null> => {
     const parsed = parseHashInput(raw);
     let { tag: tagName, parentTag, title: titleFromHash } = parsed;
 
     // v2.6.24 第八次重构：弹窗选二级标签时，input 仅显示 `#a`（不带父级前缀），
-    // `parseHashInput` 不会返回 parentTag。这里用 selectedTagRef 里的 parent_id
-    // 反查父标签名并补到 parentTag，让 findOrCreateTag 能复用已有 child tag。
+    // 用 selectedTagRef 里的 parent_id 反查父标签名并补到 parentTag
     if (tagName && selectedTagRef.current) {
       const remembered = selectedTagRef.current;
       if (remembered.name === tagName && remembered.parent_id) {
@@ -231,35 +246,35 @@ export function TaskInputBar({ projects, onCreate }: Props) {
         }
       }
     }
-    // 提交后清空 ref，避免影响下一个任务
     selectedTagRef.current = null;
 
-    // 仅有 #xxx 无 title：提示用户补充
     if (tagName && !titleFromHash) {
       toast.error("标签后需要任务标题（例：#标签A 任务名）");
-      return;
+      return null;
     }
 
-    let finalTitle: string;
-    let useTagId: string | null = null;
-
-    if (tagName) {
-      finalTitle = titleFromHash!;
-      // 处理 parentTag：先创建/找到一级标签
-      let parentTagId: string | null = null;
-      if (parentTag) {
-        const parent = await findOrCreateTag(parentTag, null);
-        if (!parent) return;
-        parentTagId = parent.id;
-      }
-      // 找到/创建子标签
-      const tag = await findOrCreateTag(tagName, parentTagId);
-      if (!tag) return;
-      useTagId = tag.id;
-    } else {
-      // 普通 title，无标签
-      finalTitle = titleFromHash!;
+    if (!tagName) {
+      return { title: titleFromHash ?? raw, tagId: null };
     }
+
+    let parentTagId: string | null = null;
+    if (parentTag) {
+      const parent = await findOrCreateTag(parentTag, null);
+      if (!parent) return null;
+      parentTagId = parent.id;
+    }
+    const tag = await findOrCreateTag(tagName, parentTagId);
+    if (!tag) return null;
+    return { title: titleFromHash!, tagId: tag.id };
+  };
+
+  const submit = async () => {
+    const raw = title.trim();
+    if (!raw) return;
+
+    const resolved = await resolveTagId(raw);
+    if (!resolved) return;
+    const { title: finalTitle, tagId: useTagId } = resolved;
 
     if (!finalTitle) {
       toast.error("任务标题不能为空");
@@ -270,14 +285,50 @@ export function TaskInputBar({ projects, onCreate }: Props) {
     try {
       await onCreate({
         title: finalTitle,
-        project_id: projectId || null,
+        project_id: effectiveProjectId || null,
         priority: 2,
-        inbox: !projectId,
+        // v2.33.0：默认截止时间 = 当天 18:00
+        due_date: todayDefaultDueDate(),
+        inbox: !effectiveProjectId,
         tag_ids: useTagId ? [useTagId] : undefined,
       });
       setTitle("");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  /**
+   * v2.33.0：AI 智能解析创建任务
+   *
+   * 点击 AI 图标或 Ctrl+Enter 触发：
+   * 1. 解析 `#标签` 段（保持与手动提交一致）
+   * 2. 调 `quick_add_ai_process`：后端立即创建任务，后台 AI 判断项目 / 时间并建提前提醒
+   * 3. 成功后清空输入框（任务列表通过 `task:updated` / mutation 失效刷新）
+   */
+  const submitWithAi = async () => {
+    const raw = title.trim();
+    if (!raw) return;
+    if (submitting || parsing) return;
+
+    const resolved = await resolveTagId(raw);
+    if (!resolved) return;
+    const { tagId: useTagId } = resolved;
+
+    setParsing(true);
+    try {
+      await aiProcessTask.mutateAsync({
+        text: raw,
+        project_id: effectiveProjectId || null,
+        priority: 2,
+        tag_ids: useTagId ? [useTagId] : [],
+      });
+      setTitle("");
+      toast.success("AI 正在解析任务…");
+    } catch (e) {
+      toast.error(`AI 处理失败：${errorMessage(e)}`);
+    } finally {
+      setParsing(false);
     }
   };
 
@@ -298,7 +349,12 @@ export function TaskInputBar({ projects, onCreate }: Props) {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                submit();
+                // v2.33.0：Ctrl+Enter / Cmd+Enter → AI 智能解析创建
+                if (e.ctrlKey || e.metaKey) {
+                  void submitWithAi();
+                } else {
+                  void submit();
+                }
               } else if (e.key === "Escape" && popoverOpen) {
                 e.preventDefault();
                 setPopoverOpen(false);
@@ -307,7 +363,7 @@ export function TaskInputBar({ projects, onCreate }: Props) {
             }}
             placeholder="准备做什么？"
             className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm outline-none focus:ring-1 focus:ring-ring"
-            disabled={submitting}
+            disabled={submitting || parsing}
             data-testid="task-input"
           />
           <TagSuggestPopover
@@ -331,9 +387,26 @@ export function TaskInputBar({ projects, onCreate }: Props) {
             ))}
           </SelectContent>
         </Select>
+        {/* v2.33.0：AI 智能解析按钮（仅图标，位于「添加」左侧） */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={() => void submitWithAi()}
+          disabled={!title.trim() || submitting || parsing}
+          title="AI 智能解析（Ctrl+Enter）"
+          aria-label="AI 智能解析"
+          data-testid="task-input-ai"
+        >
+          {parsing ? (
+            <Loader2 className="h-4 w-4 animate-spin text-yellow-500" />
+          ) : (
+            <Sparkles className="h-4 w-4 text-yellow-500" />
+          )}
+        </Button>
         <Button
           onClick={submit}
-          disabled={!title.trim() || submitting}
+          disabled={!title.trim() || submitting || parsing}
           data-testid="task-input-submit"
         >
           <Plus className="mr-1 h-4 w-4" />

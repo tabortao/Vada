@@ -9,7 +9,7 @@
  *   - 「本周周报」→ /reports
  * - 本周周报 StatCard 显示状态：当前周已生成 / 未生成
  * - 移除 v2.6.18 之前的"本周周报"大卡片 + "最近动态"卡片
- * - EnergyPanel 紧凑模式启用（data-testid="energy-panel-compact"）
+ * - 底部展示云朵猫补水站卡片（data-testid="water-station-card"）
  * - 单屏布局：外层无 ScrollArea（data-testid="dashboard-root" 是 flex 容器）
  *
  * 防御 v2.6.18 之前的"v1.2.0 bug"：组件存在 ≠ 实际生效，路由层必须真实断言。
@@ -27,7 +27,6 @@ const SAMPLE_DASHBOARD = {
   today_todo: 5,
   today_done: 2,
   overdue_tasks: 1,
-  week_done: 4,
   project_summaries: [
     {
       id: "p1",
@@ -72,7 +71,6 @@ const SAMPLE_DASHBOARD = {
       status: "todo",
     },
   ],
-  recent_activities: [],
 };
 
 const SAMPLE_WEEKLY_REPORT_CURRENT = {
@@ -121,12 +119,10 @@ vi.mock("@/hooks/useReports", () => ({
   useReportStats: () => ({ data: mockReportStats() }),
 }));
 
-// 简化 EnergyPanel（不拉真实能量数据）
-vi.mock("@/components/features/energy/EnergyPanel", () => ({
-  EnergyPanel: ({ compact }: { compact?: boolean }) => (
-    <div data-testid={compact ? "energy-panel-compact" : "energy-panel"}>
-      {compact ? "EnergyPanel(compact)" : "EnergyPanel"}
-    </div>
+// 简化 WaterStationCard（不拉真实补水数据）
+vi.mock("@/components/features/water-reminder/WaterStationCard", () => ({
+  WaterStationCard: () => (
+    <div data-testid="water-station-card">WaterStationCard</div>
   ),
 }));
 
@@ -178,7 +174,7 @@ beforeEach(() => {
 });
 
 describe("Dashboard route - v2.6.19 单屏布局 + 区域点击跳转 + 周报对接", () => {
-  it("默认渲染 TopBar + 4 个 StatCard + 中部两栏 + 紧凑 EnergyPanel", () => {
+  it("默认渲染 TopBar + 4 个 StatCard + 中部两栏 + 补水站卡片", () => {
     render(wrap());
     // TopBar
     expect(screen.getByText("工作台")).toBeInTheDocument();
@@ -190,8 +186,8 @@ describe("Dashboard route - v2.6.19 单屏布局 + 区域点击跳转 + 周报�
     // 中部两栏
     expect(screen.getByTestId("dashboard-projects")).toBeInTheDocument();
     expect(screen.getByTestId("dashboard-todo")).toBeInTheDocument();
-    // 紧凑 EnergyPanel
-    expect(screen.getByTestId("energy-panel-compact")).toBeInTheDocument();
+    // 补水站卡片
+    expect(screen.getByTestId("water-station-card")).toBeInTheDocument();
     // 旧版"最近动态"已移除
     expect(screen.queryByText("最近动态")).not.toBeInTheDocument();
   });

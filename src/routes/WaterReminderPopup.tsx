@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { X as XIcon } from "lucide-react";
 import { call } from "@/lib/tauri";
+import { cn } from "@/lib/cn";
 import { buildWaterReminderCopy } from "@/lib/waterReminder";
 import { WaterMascot } from "@/components/features/water-reminder/WaterMascot";
 import { StretchMascot } from "@/components/features/water-reminder/StretchMascot";
@@ -54,6 +55,7 @@ function toPayload(raw: unknown): WaterReminderPayload | null {
 export function WaterReminderPopup() {
   const [payload, setPayload] = useState<WaterReminderPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const closingRef = useRef(false);
 
   // 透明背景 class
@@ -101,23 +103,26 @@ export function WaterReminderPopup() {
     Math.max(3, payload?.auto_close_seconds || 10),
   );
   useEffect(() => {
-    if (!payload) return;
+    if (!payload || busy) return;
     const timer = setTimeout(() => {
       void dismiss();
     }, autoCloseSeconds * 1000);
     return () => clearTimeout(timer);
-  }, [payload, autoCloseSeconds, dismiss]);
+  }, [payload, autoCloseSeconds, dismiss, busy]);
 
   /** 记录饮水 + 关闭 */
   const handleDrink = async () => {
     if (!payload || busy) return;
     setBusy(true);
+    setError(null);
     try {
       await call("water_log_add", { amountMl: payload.amount_ml });
-    } catch {
-      // 记录失败仍然关闭，避免卡片停留遮挡
-    } finally {
       await dismiss();
+    } catch {
+      // 写入失败：保持卡片可见，让用户重试，而不是静默关闭
+      setError("记录失败，请重试");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -179,10 +184,13 @@ export function WaterReminderPopup() {
 
         <p
           data-testid="water-reminder-message"
-          className="mt-1 line-clamp-2 text-[12px] leading-snug text-muted-foreground"
+          className={cn(
+            "mt-1 line-clamp-2 text-[12px] leading-snug",
+            error ? "text-destructive" : "text-muted-foreground",
+          )}
           data-tauri-drag-region
         >
-          {copy.message}
+          {error ?? copy.message}
         </p>
 
         <div className="mt-auto flex items-center justify-end gap-2">

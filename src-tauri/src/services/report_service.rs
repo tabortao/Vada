@@ -1291,16 +1291,23 @@ pub fn build_file_name(report_type: &str, period_start: &str, project_name: Opti
     };
     let scope = project_name.unwrap_or("全局");
     let safe_scope = sanitize_filename_segment(scope);
-    format!("{}_{}_{}.md", period_start, type_label, safe_scope)
+    // v2.33.1 安全修复：period_start 来自用户输入，未清洗时可含 `../`
+    // 导致 `dir.join(file_name)` 越界写到数据目录之外。
+    let safe_period = sanitize_filename_segment(period_start);
+    format!("{}_{}_{}.md", safe_period, type_label, safe_scope)
 }
 
 /// 把字符串中文件系统不安全的字符替换为 `_`
+///
+/// v2.33.1：补充控制字符过滤，确保返回值不含路径分隔符或控制字符，
+/// 调用方可以安全地把它作为**单个路径段**拼接到目录上。
 fn sanitize_filename_segment(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' ' | '\t' => '_',
             _ => c,
         })
+        .filter(|c| !c.is_control())
         .collect()
 }
 
@@ -1424,6 +1431,17 @@ fn iso_week_key_from_date(date: &str) -> String {
 mod tests {
     use super::*;
     use sea_orm::{ConnectionTrait, DbBackend, Schema};
+
+    /// v2.33.1 安全回归：period_start 中的路径分隔符必须被中和，
+    /// 生成的报告文件名只能是单个路径段。
+    #[test]
+    fn build_file_name_neutralizes_path_traversal() {
+        let name = build_file_name("weekly", "../../escape", Some("项目"));
+        assert!(!name.contains('/'), "文件名不应含路径分隔符: {name}");
+        assert!(!name.contains('\\'), "文件名不应含反斜杠: {name}");
+        assert!(name.ends_with(".md"));
+        assert_eq!(name, ".._.._escape_周报_项目.md");
+    }
 
     use crate::db::entities::energy_record::{
         ActiveModel as EnergyActive, Entity as EnergyEntity,

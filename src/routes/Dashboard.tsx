@@ -9,6 +9,8 @@ import {
   ArrowRight,
   ChevronRight,
   Check,
+  FolderKanban,
+  ListTodo,
 } from "lucide-react";
 
 import { useDashboard } from "@/hooks/useDashboard";
@@ -20,7 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { EnergyPanel } from "@/components/features/energy/EnergyPanel";
+import { WaterStationCard } from "@/components/features/water-reminder/WaterStationCard";
 import {
   formatDate,
   isOverdue,
@@ -39,8 +41,8 @@ import type { Report } from "@/types/report";
  *    「今日待办 / 逾期任务」→ /tasks、「本周周报」→ /reports。
  * 3. **本周周报对接报告中心**：从 `useReportList({ report_type: "weekly", limit: 1 })` 拉最新
  *    一份周报，StatCard 内显示「已生成 / 周期范围 / 状态」；没有则显示「未生成，点击生成」。
- * 4. **能力概览紧凑化**：EnergyPanel 新增 `compact` 模式——
- *    概览 2 指标 + 自评按钮合并到 1 行；趋势图 + 最近记录左右并排。
+ * 4. **云朵猫补水站**：工作台底部展示今日饮水量 / 每日目标进度、杯数与最近
+ *    7 天柱状图，并支持「喝一杯」快捷记录（数据来自持久化的 `water_logs`）。
  * 5. **移除冗余区**：取消 v2.6.18 及之前的「本周周报」+「最近动态」2 个大卡片
  *    （周报信息已并入 StatCard；最近动态价值低且占用空间）。
  * 6. **项目总览紧凑化**：去掉每项的描述行，结构改为「项目名 · 阶段 · 完成数/总数 + 进度条」一行。
@@ -57,8 +59,8 @@ import type { Report } from "@/types/report";
  * │ │ 项目总览              │ 今日待办         ││
  * │ │  - 3 项目             │ - 5 任务         ││
  * │ └──────────────────────────────────────────┘│
- * │ ┌─ EnergyPanel 紧凑模式 (固定高 ~200px) ─────┐│
- * │ │ 概览 | 自评按钮  | 趋势图  | 最近记录 5 条  ││
+ * │ ┌─ WaterStationCard 补水站 (今日进度 + 近 7 天) ─┐│
+ * │ │ 1250ml / 2000ml | 柱状图  | 喝一杯 250ml   ││
  * │ └──────────────────────────────────────────┘│
  * └──────────────────────────────────────────────┘
  * ```
@@ -112,7 +114,7 @@ export function Dashboard() {
             - 子 Card 内部用 ScrollArea 接管局部滚动（如项目总览 / 今日待办）
           */}
           <div
-            className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4"
+            className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 overflow-y-auto bg-gradient-to-b from-background via-background to-secondary/20 p-4 lg:overflow-hidden"
             data-testid="dashboard-root"
           >
           {/* 1. 4 个 StatCard（全部可点击） */}
@@ -177,7 +179,10 @@ export function Dashboard() {
               data-testid="dashboard-projects"
             >
               <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pb-2 pt-3">
-                <CardTitle className="text-sm font-semibold">项目总览</CardTitle>
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                  <FolderKanban className="h-4 w-4 text-primary" />
+                  项目总览
+                </CardTitle>
                 <Button asChild variant="ghost" size="sm" className="h-6 px-2 text-[11px]">
                   <Link to="/projects">
                     查看全部 <ArrowRight className="ml-0.5 h-3 w-3" />
@@ -255,7 +260,10 @@ export function Dashboard() {
               data-testid="dashboard-todo"
             >
               <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pb-2 pt-3">
-                <CardTitle className="text-sm font-semibold">今日待办</CardTitle>
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                  <ListTodo className="h-4 w-4 text-emerald-600" />
+                  今日待办
+                </CardTitle>
                 <Button asChild variant="ghost" size="sm" className="h-6 px-2 text-[11px]">
                   <Link to="/tasks">
                     任务台 <ArrowRight className="ml-0.5 h-3 w-3" />
@@ -330,13 +338,10 @@ export function Dashboard() {
             </Card>
           </div>
 
-          {/* 3. 能力概览（紧凑模式：横向布局） */}
-          <div
-            className="shrink-0"
-            data-testid="dashboard-energy"
-          >
-            <EnergyPanel compact />
-            </div>
+          {/* 3. 云朵猫补水站（今日进度 + 近 7 天柱状图 + 快捷记录） */}
+          <div className="shrink-0" data-testid="dashboard-water">
+            <WaterStationCard />
+          </div>
           </div>
         </div>
       )}
@@ -374,18 +379,22 @@ function StatCardLink({
     <Link
       to={to}
       data-testid={testId}
-      className={`group relative block rounded-lg border border-border bg-card p-3 transition-all hover:border-primary/50 hover:shadow-soft ${
+      className={`group relative block overflow-hidden rounded-xl border border-border/70 bg-card p-3.5 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md ${
         highlight ? "border-primary/30 bg-primary/5" : ""
       }`}
     >
-      <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
-        <span className="flex items-center gap-1">
-          <span className={accent}>{icon}</span>
-          <span>{label}</span>
+      <div className="mb-1.5 flex items-start justify-between">
+        <span
+          className={`flex h-7 w-7 items-center justify-center rounded-lg bg-secondary/60 ${accent ?? ""}`}
+        >
+          {icon}
         </span>
-        <ChevronRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
+        <ChevronRight className="mt-1 h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
       </div>
-      <div className={`text-2xl font-semibold tabular-nums leading-tight ${accent ?? ""}`}>
+      <div className="text-[10px] text-muted-foreground">{label}</div>
+      <div
+        className={`mt-0.5 text-2xl font-semibold leading-tight tabular-nums ${accent ?? ""}`}
+      >
         {value}
       </div>
       {sub && (

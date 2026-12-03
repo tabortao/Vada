@@ -11,14 +11,10 @@ pub struct DashboardStats {
     pub today_done: i64,
     /// 逾期任务
     pub overdue_tasks: i64,
-    /// 本周完成
-    pub week_done: i64,
     /// 项目总览
     pub project_summaries: Vec<ProjectSummary>,
     /// 今日待办列表（最多 8 条）
     pub today_todo_list: Vec<TaskListItem>,
-    /// 最近动态（最多 10 条）
-    pub recent_activities: Vec<ActivityItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,14 +46,4 @@ pub struct TaskListItem {
     pub due_date: Option<String>,
     pub priority: i32,
     pub status: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ActivityItem {
-    pub id: String,
-    pub title: String,
-    pub project_id: Option<String>,
-    pub project_name: Option<String>,
-    pub kind: String, // "task_created" | "task_completed" | "task_updated"
-    pub at: String,
 }

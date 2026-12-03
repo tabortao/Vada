@@ -153,8 +153,43 @@ impl TaskService {
     ///     截止时间常常未说明。语义：`remind_at = started_at`（"8 点去跑步" → 8:00 提醒我）
     /// - **v2.20.0**：`sort_order` 自动 = 同组 MAX(sort_order) + 1（新建任务出现在分组底部）
     pub async fn create(&self, input: TaskInput) -> CmdResult<Task> {
+        self.create_impl(input, None).await
+    }
+
+    /// v2.33.1：Web 端幂等创建
+    ///
+    /// 客户端可携带自己生成的 UUID（`crypto.randomUUID()`）：
+    /// - ID 已存在 → 直接返回既有任务（网络重试不会产生重复任务）
+    /// - ID 不存在 → 使用该 ID 创建
+    /// - 未携带 → 回退到服务端生成 UUID
+    pub async fn create_with_id(
+        &self,
+        input: TaskInput,
+        client_id: Option<String>,
+    ) -> CmdResult<Task> {
+        self.create_impl(input, client_id).await
+    }
+
+    async fn create_impl(&self, input: TaskInput, client_id: Option<String>) -> CmdResult<Task> {
         let now = now_iso();
-        let id = new_uuid();
+        let id = match client_id {
+            Some(cid) => {
+                // 只接受安全的 ID 字符，避免异常值进入数据库
+                if cid.is_empty()
+                    || cid.len() > 64
+                    || !cid
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Err(AppError::Invalid("客户端任务 ID 格式非法".into()));
+                }
+                if let Ok(existing) = self.get(&cid).await {
+                    return Ok(existing);
+                }
+                cid
+            }
+            None => new_uuid(),
+        };
         let inbox = if input.project_id.is_none() { 1 } else { input.inbox as i32 };
         // 开始时间默认 = 创建时间
         let started_at = input.started_at.clone().unwrap_or_else(|| now.clone());

@@ -52,6 +52,8 @@ pub enum ApiError {
     Invalid(String),
     /// 409：并发写入冲突（乐观锁）
     Conflict(String),
+    /// 429：请求过于频繁（登录暴力破解防护）
+    TooManyRequests(String),
     /// 500：业务错误透传（来自 service 层 / 数据库）
     Internal(String),
 }
@@ -63,6 +65,7 @@ impl ApiError {
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Invalid(_) => StatusCode::BAD_REQUEST,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -73,6 +76,7 @@ impl ApiError {
             ApiError::NotFound(_) => "not_found",
             ApiError::Invalid(_) => "invalid_argument",
             ApiError::Conflict(_) => "conflict",
+            ApiError::TooManyRequests(_) => "too_many_requests",
             ApiError::Internal(_) => "internal",
         }
     }
@@ -83,6 +87,7 @@ impl ApiError {
             | ApiError::NotFound(m)
             | ApiError::Invalid(m)
             | ApiError::Conflict(m)
+            | ApiError::TooManyRequests(m)
             | ApiError::Internal(m) => m,
         }
     }
@@ -152,6 +157,10 @@ mod tests {
             StatusCode::CONFLICT
         );
         assert_eq!(
+            ApiError::TooManyRequests("x".into()).status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
             ApiError::Internal("x".into()).status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
@@ -162,6 +171,10 @@ mod tests {
         assert_eq!(ApiError::Unauthorized("x".into()).code(), "unauthorized");
         assert_eq!(ApiError::NotFound("x".into()).code(), "not_found");
         assert_eq!(ApiError::Invalid("x".into()).code(), "invalid_argument");
+        assert_eq!(
+            ApiError::TooManyRequests("x".into()).code(),
+            "too_many_requests"
+        );
         assert_eq!(ApiError::Internal("x".into()).code(), "internal");
     }
 

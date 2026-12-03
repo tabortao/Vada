@@ -172,6 +172,8 @@ vi.mock("@/hooks/useProjects", () => ({
 vi.mock("@/hooks/useTasks", () => ({
   useTasks: () => ({ data: mockTaskList(), isLoading: false }),
   useCreateTask: () => ({ mutateAsync: mockCreate, mutate: mockCreate }),
+  // v2.33.0：任务输入栏 AI 智能解析
+  useAiProcessTask: () => ({ mutateAsync: vi.fn(), mutate: vi.fn() }),
   useUpdateTask: () => ({ mutateAsync: mockUpdateTask, mutate: mockUpdateTask }),
   useCompleteTask: () => ({ mutate: mockCompleteTask }),
   useDeleteTask: () => ({ mutate: mockDeleteTask }),

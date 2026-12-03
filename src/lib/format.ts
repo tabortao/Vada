@@ -109,6 +109,16 @@ export function toLocalDatetimeInput(date: Date): string {
 }
 
 /**
+ * v2.33.0：任务默认截止时间 = 当天 18:00（本地时间）
+ * 返回 `YYYY-MM-DDTHH:mm`（与 datetime-local / 后端 due_date 约定一致）。
+ */
+export function todayDefaultDueDate(): string {
+  const d = new Date();
+  d.setHours(18, 0, 0, 0);
+  return toLocalDatetimeInput(d);
+}
+
+/**
  * v2.3.0：项目类型 / 阶段字典从 `lib/format.ts` 迁移到 `stores/taxonomy.ts`，
  * 改为可在「新建/编辑项目」对话框内由用户增删改。
  *

@@ -2,7 +2,7 @@
 
 > **本地优先的 AI 增强项目全生命周期管理工具** — 面向所有独立工程师与知识工作者（咨询师、律师、自由职业者、个人开发者、独立设计师、独立顾问、学者等），一站式管理项目、任务、复盘、报告、收款、附件与 AI 助理。
 
-[![version](https://img.shields.io/badge/version-2.32.2-blue)](https://github.com/Tsycur/Vada)
+[![version](https://img.shields.io/badge/version-2.34.0-blue)](https://github.com/Tsycur/Vada)
 [![tauri](https://img.shields.io/badge/Tauri-2.x-FFC131)](https://tauri.app/)
 [![rust](https://img.shields.io/badge/rust-1.77%2B-DEA584)](https://www.rust-lang.org)
 [![react](https://img.shields.io/badge/React-18-61DAFB)](https://react.dev)
@@ -58,6 +58,7 @@
 - 任务评论：每个任务多条评论，工作区专注下方按时间线展示，支持删除与超过 3 条折叠（v2.30+）
 - 番茄钟 + 自由专注 + 能量自评
 - 快捷录入（全局热键 + 独立子窗口 + AI 解析）
+- AI 智能解析：自动判断任务所属项目（如「上下横朗」→「P2303上下横朗」）并识别时间，默认提前 10 分钟提醒；任务台输入栏支持点击 AI 图标或 `Ctrl+Enter` 直接解析；手动创建任务默认截止当天 18:00（v2.33.0）
 - 作息搭子：工作日按作息时间（上班 / 午休 / 下午上班 / 下班）自动弹出 350×180 卡通卡片，结合今日任务统计给文案（默认 5 秒自动关闭，可设置）（v2.31.0 / v2.32.2）
 - 云朵猫补水站：按自定义作息（默认 09:00–18:00）定时提醒喝水并跳过午休，间隔默认 30 分钟、单次 250ml；饮水后 20 分钟提醒站立活动；右下角 350×180 卡片（与作息搭子同尺寸、底部紧邻任务栏）自动关闭（默认 10 秒，可设置），记录今日与最近 7 天饮水历史（v2.32.0 / v2.32.2）
 - 日历显示：可在「设置 → 通用」中选择隐藏周六、周日，「日历-月视图」「日历-周视图」仅显示工作日（v2.32.2）
@@ -88,6 +89,12 @@
 - 路径 `/mcp`，与 RESTful API **共用端口 1421 + 共享 Token**
 - 供 Claude Desktop / Cursor / Windsurf / Cherry Studio 等 AI 工具直接调用
 - 支持 CORS（用于手机 / 局域网远程连接）
+
+### 📱 本机 Web 端（v2.34.0+）
+
+- 桌面进程内独立端口 `127.0.0.1:1422`，移动优先页面，手机可经内网穿透访问
+- 首次进入设置管理口令；登录使用 HttpOnly + SameSite=Lax 会话 Cookie（https 下 `__Host-` + Secure）
+- 只提供任务列表 / 详情 / 新增 / 改状态 + 项目 / 标签只读，其余接口不挂载
 
 ### 📊 报告与复盘
 
@@ -188,6 +195,31 @@ cargo build --bin vada-cli
 详细 API 文档：[`docs/API.md`](docs/API.md)
 详细 MCP 文档：[`docs/MCP.md`](docs/MCP.md)
 
+### 启用本机 Web 端（手机访问）
+
+Vada 启动后会自动在 `127.0.0.1:1422` 启动本机 Web 端，**无需在设置中开启**，也不占用 RESTful API 的 `1421` 端口。
+
+1. 启动 Vada
+2. 浏览器打开 `http://127.0.0.1:1422`
+3. 首次进入设置管理口令（至少 8 位）
+4. 登录后即可查看任务、新增任务、切换完成状态
+
+**能力范围（MVP）**：
+
+- ✅ 任务列表 / 详情、新增任务、改状态（乐观锁 + 客户端 UUID 幂等）
+- ✅ 项目 / 标签只读
+- ❌ MCP、设置、备份、AI、附件、导入导出、报告、评论、进度、专注、喝水等未挂载；未命中的 `/api/*` 返回 404
+- 登录会话保存在内存，**应用重启后需重新登录**；退出登录立即失效
+- 端口 `1422` 被占用时会在日志中明确报错，**不会静默换端口**
+- 原有 Bearer Token 仍只用于 CLI / 脚本（1421），浏览器不使用 Token
+
+**内网穿透注意事项**：
+
+- 暴露 **1422**，不要暴露 1421（1421 是 Bearer Token API / MCP）
+- 保留原始 `Host` 或设置 `X-Forwarded-Host`，否则写请求的 Origin 校验会返回 400
+- 转发 `X-Forwarded-Proto: https`，Web 端才会使用 `__Host-` + Secure Cookie
+- SSE 端点 `/api/v1/events` 需关闭代理缓冲；若 SSE 不可用，页面会自动降级为 15 秒轮询
+
 ***
 
 ## 目录结构
@@ -237,7 +269,7 @@ vada/
 │       ├── services/             # 业务逻辑层
 │       ├── db/                   # 数据库（entities / models / migrations）
 │       ├── ai/                   # AI 模块（prompts / tools / tool_runner）
-│       ├── api/                  # RESTful API + MCP 路由
+│       ├── api/                  # RESTful API + MCP + Web 端路由
 │       │   ├── routes/           # 7 资源路由 + health
 │       │   └── mcp/              # MCP handler / protocol / error
 │       ├── cli/                  # CLI 子命令（独立可执行）
@@ -406,5 +438,5 @@ cd src-tauri && cargo test && cargo clippy
 ***
 
 **项目维护人**：T先生
-**最后更新**：2026-11-27（v2.32.2）
+**最后更新**：2026-12-02（v2.34.0）
 **AI 助手约定**：见 [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md)

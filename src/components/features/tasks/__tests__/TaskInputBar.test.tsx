@@ -31,6 +31,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { TaskInputBar } from "../TaskInputBar";
+import { call } from "@/lib/tauri";
 import type { Project } from "@/types/project";
 import type { Tag } from "@/types/tag";
 
@@ -86,6 +87,13 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }));
 
+// v2.33.0：AI 智能解析走 quick_add_ai_process IPC
+vi.mock("@/lib/tauri", () => ({
+  call: vi.fn(),
+}));
+
+const mockCall = vi.mocked(call);
+
 const sampleProjects: Project[] = [
   {
     id: "p1",
@@ -116,6 +124,8 @@ function wrap() {
 beforeEach(() => {
   mockCreate.mockReset();
   mockCreateTag.mockReset();
+  mockCall.mockReset();
+  mockCall.mockResolvedValue({ task_id: "task-ai", ai_dispatched: true });
   (toast.error as ReturnType<typeof vi.fn>).mockReset();
   // 默认让 findOrCreateTag 直接返回传入参数的"虚拟 tag"
   mockCreateTag.mockImplementation(async (input: { name: string; parent_id?: string | null }) => ({
@@ -904,5 +914,70 @@ describe("TaskInputBar - 一级二级标签一起筛选（v2.6.25 T-1079 第九�
     expect(screen.getByTestId("tag-suggest-item-tag-A")).toBeInTheDocument();
     expect(screen.getByTestId("tag-suggest-item-tag-zhongdian")).toBeInTheDocument();
     expect(screen.getByTestId("tag-suggest-item-tag-fenxiang")).toBeInTheDocument();
+  });
+});
+
+// ============================================================
+// v2.33.0：AI 智能解析按钮 + Ctrl+Enter
+// ============================================================
+describe("TaskInputBar - AI 智能解析（v2.33.0）", () => {
+  it("点击 AI 按钮 → 调用 quick_add_ai_process（携带输入框内容与锁定项目）", async () => {
+    render(
+      <TaskInputBar
+        projects={sampleProjects}
+        defaultProjectId="p1"
+        onCreate={mockCreate}
+      />,
+      { wrapper: wrap() },
+    );
+    const input = screen.getByTestId("task-input");
+    fireEvent.change(input, {
+      target: { value: "下午2:20开景观沟通会，上下横朗" },
+    });
+
+    fireEvent.click(screen.getByTestId("task-input-ai"));
+
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "quick_add_ai_process",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            text: "下午2:20开景观沟通会，上下横朗",
+            project_id: "p1",
+            priority: 2,
+          }),
+        }),
+      );
+    });
+    // 走 AI 流程时不应再调用普通添加
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("Ctrl+Enter → 触发 AI 智能解析（而非普通添加）", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input");
+    fireEvent.change(input, { target: { value: "明天下午3点开会" } });
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith(
+        "quick_add_ai_process",
+        expect.anything(),
+      );
+    });
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("普通创建任务默认截止时间为当天 18:00", async () => {
+    render(<TaskInputBar projects={sampleProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    const input = screen.getByTestId("task-input");
+    fireEvent.change(input, { target: { value: "普通任务" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    const created = mockCreate.mock.calls[0][0];
+    expect(created.due_date).toMatch(/T18:00$/);
   });
 });

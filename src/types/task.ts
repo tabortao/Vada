@@ -77,6 +77,24 @@ export interface TaskReorderItem {
   sort_order: number;
 }
 
+/**
+ * v2.33.0：AI 智能解析创建任务入参（与后端 `quick_add_ai_process` 对齐）
+ *
+ * 后端会立即创建任务，并在后台调用 AI 解析标题 / 时间 / 项目，再自动更新任务与提醒。
+ */
+export interface AiProcessInput {
+  text: string;
+  project_id: string | null;
+  priority: number;
+  tag_ids: string[];
+}
+
+/** v2.33.0：AI 智能解析创建任务返回值 */
+export interface AiProcessResult {
+  task_id: string;
+  ai_dispatched: boolean;
+}
+
 /** 任务状态枚举（与后端 TaskStatus 对齐） */
 export type TaskStatus = "todo" | "doing" | "done" | "cancelled";
 

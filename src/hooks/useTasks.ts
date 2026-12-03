@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
-import type { Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts } from "@/types/task";
+import type { AiProcessInput, AiProcessResult, Task, TaskFilter, TaskInput, TaskReorderItem, TaskUpdate, TaskViewCounts } from "@/types/task";
 
 /** T-3025 / v2.11.12：hook 二次参数允许外部控制 enabled（如 GlobalSearch 按需加载） */
 type ExtraOptions = { enabled?: boolean };
@@ -40,6 +40,27 @@ export function useCreateTask() {
       // v2.16.0 T-3064：失效侧边栏 5 视图数量
       qc.invalidateQueries({ queryKey: ["task", "counts"] });
       // v2.18.2：失效标签树（task_count 含标签聚合，新建任务可能带 tag_ids）
+      qc.invalidateQueries({ queryKey: ["tags"] });
+    },
+  });
+}
+
+/**
+ * v2.33.0：AI 智能解析创建任务
+ *
+ * - 调后端 `quick_add_ai_process`：立即创建任务（原文占位）+ 后台 AI 解析项目 / 时间 / 提醒
+ * - 后台更新完成后后端会 emit `task:updated`，App.tsx 统一失效缓存
+ * - 这里也在 onSuccess 主动失效一次，保证任务台立即看到新任务
+ */
+export function useAiProcessTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AiProcessInput) =>
+      call<AiProcessResult>("quick_add_ai_process", { input }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      qc.invalidateQueries({ queryKey: ["task", "counts"] });
       qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });

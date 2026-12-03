@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-11-06（v2.30.9：时间轴「今天」基准跨天自动刷新（D-165）+ 日历年/月/周视图接入 useToday 与「今天」视觉标记（D-166）；2026-11-04：结构化错误体 + 冲突判定去文案化（D-164）与全项目优化第一批 —— 一致性备份 / 写路径事务 / 可观测性 / 安全加固 / CI 基线（D-163）；v2.30.7：任务台默认视图设置 + 工作区进展时间线 / 进度条 + 时间轴拖拽排序 / 分组 / 工具栏精简 + 列表视图图标化控件；详见 D-157 ~ D-162）
+> 上次更新：2026-12-02（v2.33.0：AI 智能解析自动匹配项目 + 提前 10 分钟提醒 + 任务台 AI 按钮 + 默认截止 18:00，见 D-172；此前 2026-11-27：水提醒贴任务栏 + 日历隐藏周末，见 D-171）
 
 ---
 
@@ -1360,6 +1360,19 @@ src-tauri/src/
   4. **渲染策略**：月视图过滤掉周六 / 周日格（42 → 30 格，列头 5 个）；周视图过滤周末列（7 → 5 列，`grid-cols-[80px_repeat(5,1fr)]`）；周范围副标题同步截止到周五。任务数据本身不变，仅影响展示。
 - **备选方案（未选）**：仅在列上做 `hidden` 隐藏（网格仍占位，出现空白列）；后端过滤任务（会误删周末任务的展示能力，用户关闭开关后无法恢复）。
 - **影响**：`commands/water_reminder.rs`、`db/models/settings.rs`、`types/settings.ts`、`routes/Calendar.tsx`、`components/features/calendar/{CalendarMonthView,CalendarWeekView}.tsx`、`components/features/settings/GeneralSection.tsx`、`routes/Settings.tsx` 及相关测试；版本 `2.32.1` → `2.32.2`
+
+### D-172：AI 智能解析匹配项目 + 提前提醒（v2.33.0 / T-3129）
+
+- **日期**：2026-12-02
+- **场景**：用户希望快捷录入的 AI 解析能根据输入内容自动判断任务所属项目与提醒时间，例如「下午2:20开景观沟通会，上下横朗」应进入项目「P2303上下横朗」并在 14:10 提醒；任务台输入栏也需要一键 AI 解析；手动创建任务默认截止当天 18:00。
+- **决策**：
+  1. **项目匹配交给 AI**：解析 prompt 新增 `project_name` 字段，运行时注入当前项目名称列表；AI 只返回列表中的完整项目名，后端再做精确 / 编号 / 包含关系兜底匹配，避免 AI 编造项目。
+  2. **手动选择优先**：快捷录入中用户已手动选择项目时不覆盖；仅在未选择（默认收件箱）时应用 AI 匹配结果。
+  3. **提醒规则**：AI 识别到明确开始时间时，以 `started_at - 10 分钟` 创建提醒；时间字符串统一转为本地时区 RFC3339，避免 `check_due` 将本地时间误判为 UTC。
+  4. **默认截止时间**：无明确截止时，有开始时间则沿用 `started_at + 1h`，否则默认当天 18:00；手动创建（快捷录入 / 任务输入栏）统一默认当天 18:00。
+  5. **复用 IPC**：任务台 AI 按钮直接复用 `quick_add_ai_process`（立即创建 + 后台解析更新），不新增命令；前端通过 `task:updated` / mutation 失效刷新列表。
+- **备选方案（未选）**：前端做项目模糊匹配（拿不到完整项目语义，跨项目关键词易误判）；AI 直接返回 project_id（模型容易编造 UUID）；新增独立 AI 命令（与快捷录入逻辑重复）。
+- **影响**：`ai/prompts.rs`、`commands/ai_extract.rs`、`commands/quick_add.rs`、`hooks/useTasks.ts`、`types/task.ts`、`lib/format.ts`、`components/features/tasks/TaskInputBar.tsx`、`routes/QuickAddWindow.tsx`、`routes/ProjectDetail.tsx` 及相关测试；版本 `2.32.2` → `2.33.0`
 
 ---
 
