@@ -166,6 +166,8 @@ const DEFAULT_SETTINGS: SettingsType = {
   water_stand_auto_close_seconds: 10,
   // v2.32.2：日历隐藏周末（测试中不验证，仅补字段以通过类型检查）
   calendar_hide_weekends: false,
+  // v2.35.1：Web 访问配置（测试中不验证）
+  web: { lan_enabled: false },
 };
 
 function renderSettings(overrides: Partial<SettingsType> = {}) {

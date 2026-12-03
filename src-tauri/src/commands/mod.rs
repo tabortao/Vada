@@ -39,3 +39,4 @@ pub mod util;
 pub mod work_reminder;
 // v2.32.0 / T-3126：喝水 / 站立提醒弹窗
 pub mod water_reminder;
+pub mod web;

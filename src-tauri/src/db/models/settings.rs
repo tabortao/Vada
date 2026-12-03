@@ -348,6 +348,27 @@ pub struct Settings {
     /// 旧 DB 缺字段 → serde 兜底 false
     #[serde(default)]
     pub calendar_hide_weekends: bool,
+    /// v2.35.1：Web 端访问配置（局域网开关）
+    #[serde(default)]
+    pub web: WebConfig,
+}
+
+/// v2.35.1：Web 端访问配置
+///
+/// - `lan_enabled = false`（默认）：仅监听 `127.0.0.1:1422`，只有本机可访问
+/// - `lan_enabled = true`：监听 `0.0.0.0:1422`，同局域网设备可通过本机 IP 访问
+///
+/// 修改后由 `commands::web` 立即重启 Web 服务生效（无需重启应用）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebConfig {
+    #[serde(default)]
+    pub lan_enabled: bool,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self { lan_enabled: false }
+    }
 }
 
 /// T-3033 / v2.13.0：MCP 端点配置
@@ -605,6 +626,8 @@ impl Default for Settings {
             water_stand_for_log_id: None,
             // v2.32.2：日历默认显示完整 7 天（不隐藏周末）
             calendar_hide_weekends: false,
+            // v2.35.1：默认仅本机访问 Web 端
+            web: WebConfig::default(),
         }
     }
 }

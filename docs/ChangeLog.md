@@ -16,10 +16,13 @@
 - **PWA 支持**：`manifest.webmanifest`、Service Worker 应用壳缓存、192/512/180/32 图标；可添加到主屏幕、standalone 启动、断网打开应用壳；`/api/*` 不缓存，业务数据使用本地快照只读兜底
 - **Web 白名单接口扩展**：新增 `PATCH /api/v1/tasks/:id`（显式字段白名单）、`DELETE /api/v1/tasks/:id`（软删除）、`POST /api/v1/tasks/:id/restore`、`GET /api/v1/web/statuses`；`GET /api/v1/tasks` 支持 `deleted=true`
 - **任务清空语义**：`TaskUpdate` 新增 `clear_description / clear_due_date / clear_project_id`，`clear_project_id` 同时把任务移回收件箱
+- **Web 局域网访问**：设置 → Web 访问新增「允许局域网访问」开关（默认关闭），开启后监听 `0.0.0.0:1422`，同局域网设备可通过 `http://<本机IP>:1422` 访问；切换即时重启 Web 服务，无需重启应用
+- **Web 管理口令重置**：设置页可重置管理口令（至少 8 位），保存后所有已登录 Web 设备自动失效；同时展示访问地址并支持一键复制
 
 ### Changed
 
 - **Web 前端拆分**：内嵌单文件 `app.html` 拆为 `assets/app.js / api.js / store.js / router.js / ui.js / icons.js`、`assets/views/*`、`assets/components/*`、`assets/utils/*` 与三份 CSS；静态资源经 `/assets/*`、`/icons/*` 提供
+- **Web 服务可重启**：`WebServer` 句柄支持优雅停止 / 重新监听，SSE 广播通道复用；`AppState` 新增 `web_server` / `web_events`
 - **CSP 收紧**：移除 `script-src 'unsafe-inline'`，改为 `script-src 'self'`，并新增 `worker-src 'self'` / `manifest-src 'self'` / `font-src 'self'`
 - **Web 健康检查**：`GET /api/v1/health` 返回 `version`，供「我的」页展示
 - **Web 登录页重构**：桌面 / 平板双栏（品牌渐变区 + 表单区），手机单栏、小屏全屏铺满；新增口令显示 / 隐藏切换与「记住管理口令（仅本机浏览器）」，下次打开自动登录，退出登录时清除

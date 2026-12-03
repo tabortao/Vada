@@ -18,7 +18,7 @@
 //! - `app.html` 移动优先 SPA 壳（脚本外置于 `/assets/*`）
 
 mod assets;
-mod auth;
+pub(crate) mod auth;
 mod handlers;
 
 use std::collections::HashMap;
@@ -40,14 +40,112 @@ use crate::api::error::ApiError;
 use crate::api::state::ApiState;
 use crate::utils::error::AppError;
 
-/// Web 端固定监听地址（仅本机回环，穿透工具在本机转发即可）
-pub const WEB_BIND: &str = "127.0.0.1";
+/// 本机监听地址（仅回环，穿透工具在本机转发即可）
+pub const WEB_BIND_LOCAL: &str = "127.0.0.1";
+/// 局域网监听地址（v2.35.1：设置页开启后使用）
+pub const WEB_BIND_LAN: &str = "0.0.0.0";
 /// Web 端固定端口（避开 Tauri dev 1420 与 RESTful API 1421）
 pub const WEB_PORT: u16 = 1422;
 
 /// 登录失败窗口：5 分钟内最多 5 次
 const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 const LOGIN_MAX_ATTEMPTS: u32 = 5;
+
+/// 根据设置返回监听地址
+pub fn bind_addr(lan_enabled: bool) -> &'static str {
+    if lan_enabled {
+        WEB_BIND_LAN
+    } else {
+        WEB_BIND_LOCAL
+    }
+}
+
+/// 运行中的 Web 服务句柄（支持运行时停止 / 切换监听地址）
+pub struct WebServer {
+    addr: SocketAddr,
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl WebServer {
+    /// 启动 Web 服务；绑定失败返回错误（端口占用 / 地址不可用）
+    pub async fn start(
+        api: ApiState,
+        events: broadcast::Sender<String>,
+        lan_enabled: bool,
+    ) -> Result<Self, AppError> {
+        let bind = bind_addr(lan_enabled);
+        let addr: SocketAddr = format!("{bind}:{WEB_PORT}")
+            .parse()
+            .map_err(|e| AppError::Other(format!("Web 服务地址解析失败: {e}")))?;
+
+        let listener = TcpListener::bind(addr).await.map_err(|e| {
+            AppError::Other(format!(
+                "Web 服务绑定 {addr} 失败（端口可能被占用，请先释放该端口）: {e}"
+            ))
+        })?;
+        let local = listener
+            .local_addr()
+            .map_err(|e| AppError::Other(format!("Web 服务地址读取失败: {e}")))?;
+
+        let router = build_web_router(WebState::new(api, events));
+        let (shutdown, rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let server = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                let _ = rx.await;
+            });
+            if let Err(e) = server.await {
+                error!("Vada Web 端异常退出: {e}");
+            }
+        });
+        info!("Vada Web 端已启动，监听 {local}（局域网开关：{lan_enabled}）");
+        Ok(Self {
+            addr: local,
+            shutdown: Some(shutdown),
+            task: Some(task),
+        })
+    }
+
+    /// 实际监听地址
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// 优雅停止（等待 axum 退出，释放端口）
+    pub async fn stop(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+    }
+}
+
+/// 主网卡 IPv4（UDP connect 不发送数据，仅用于取本机出口地址）
+pub fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_loopback() => Some(ip),
+        _ => None,
+    }
+}
+
+/// 可访问的 Web 地址列表（本机 + 局域网）
+pub fn web_urls(lan_enabled: bool) -> Vec<String> {
+    let mut urls = vec![format!("http://127.0.0.1:{WEB_PORT}")];
+    if lan_enabled {
+        if let Some(ip) = lan_ipv4() {
+            urls.push(format!("http://{ip}:{WEB_PORT}"));
+        }
+    }
+    urls
+}
 
 /// 单 IP 登录失败计数
 #[derive(Clone, Copy)]
@@ -84,35 +182,6 @@ impl WebState {
 }
 
 /// 启动 Web 服务（绑定失败返回错误，由调用方 `tracing::error!` 明确记录）
-pub async fn start_web_server(
-    api: ApiState,
-    events: broadcast::Sender<String>,
-) -> Result<(), AppError> {
-    let addr: SocketAddr = format!("{WEB_BIND}:{WEB_PORT}")
-        .parse()
-        .map_err(|e| AppError::Other(format!("Web 服务地址解析失败: {e}")))?;
-
-    let listener = TcpListener::bind(addr).await.map_err(|e| {
-        AppError::Other(format!(
-            "Web 服务绑定 {addr} 失败（端口可能被占用，请先释放该端口）: {e}"
-        ))
-    })?;
-    let local = listener.local_addr().ok();
-
-    let router = build_web_router(WebState::new(api, events));
-    tokio::spawn(async move {
-        info!("Vada Web 端已启动，监听 {local:?}");
-        let server = axum::serve(
-            listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
-        );
-        if let Err(e) = server.await {
-            error!("Vada Web 端异常退出: {e}");
-        }
-    });
-    Ok(())
-}
-
 /// 构造 Web Router（白名单路由）
 pub fn build_web_router(state: WebState) -> Router {
     // 需要登录才能访问的接口
@@ -329,4 +398,25 @@ async fn security_headers(req: Request, next: Next) -> Response {
         );
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bind_addr_switches_between_local_and_lan() {
+        assert_eq!(bind_addr(false), "127.0.0.1");
+        assert_eq!(bind_addr(true), "0.0.0.0");
+    }
+
+    #[test]
+    fn web_urls_always_contains_local_address() {
+        let local_only = web_urls(false);
+        assert_eq!(local_only, vec![format!("http://127.0.0.1:{WEB_PORT}")]);
+
+        let lan = web_urls(true);
+        assert!(lan[0].contains("127.0.0.1"));
+        assert!(lan.len() <= 2);
+    }
 }

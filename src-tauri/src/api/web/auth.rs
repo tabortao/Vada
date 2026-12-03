@@ -19,7 +19,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use sea_orm::{ConnectionTrait, DbBackend, Statement, Value, Values};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value, Values};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -51,7 +51,7 @@ pub async fn state(
     State(st): State<WebState>,
     headers: HeaderMap,
 ) -> Result<Json<AuthState>, ApiError> {
-    let initialized = load_hash(&st).await?.is_some();
+    let initialized = load_hash(st.api.sea.as_ref()).await?.is_some();
     let authenticated = match extract_session_token(&headers) {
         Some(raw) => session_valid(&st, &raw).await,
         None => false,
@@ -80,12 +80,12 @@ pub async fn setup(
     headers: HeaderMap,
     ApiJson(body): ApiJson<PasswordBody>,
 ) -> Result<Response, ApiError> {
-    if load_hash(&st).await?.is_some() {
+    if load_hash(st.api.sea.as_ref()).await?.is_some() {
         return Err(ApiError::Conflict("管理口令已设置，请直接登录".into()));
     }
     validate_password(&body.password)?;
     let hash = hash_password(&st, body.password).await?;
-    save_hash(&st, &hash).await?;
+    save_hash(st.api.sea.as_ref(), &hash).await?;
 
     let raw = create_session(&st).await;
     let cookie = session_cookie(&headers, &raw);
@@ -105,7 +105,7 @@ pub async fn login(
     let ip = addr.ip().to_string();
     check_rate_limit(&st, &ip).await?;
 
-    let hash = load_hash(&st)
+    let hash = load_hash(st.api.sea.as_ref())
         .await?
         .ok_or_else(|| ApiError::Conflict("尚未设置管理口令".into()))?;
     let matched = verify_password(&st, body.password, hash).await?;
@@ -251,12 +251,8 @@ fn validate_password(password: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn hash_password(st: &WebState, password: String) -> Result<String, ApiError> {
-    let _permit = st
-        .hash_sem
-        .acquire()
-        .await
-        .map_err(|_| ApiError::Internal("口令服务繁忙".into()))?;
+/// 纯哈希（不经过 WebState 并发闸门；桌面设置页重置口令复用）
+async fn hash_password_raw(password: String) -> Result<String, ApiError> {
     let joined = tokio::task::spawn_blocking(move || {
         let salt = SaltString::generate(&mut OsRng);
         Argon2::default()
@@ -266,6 +262,15 @@ async fn hash_password(st: &WebState, password: String) -> Result<String, ApiErr
     .await
     .map_err(|e| ApiError::Internal(format!("口令哈希任务失败: {e}")))?;
     joined.map_err(|e| ApiError::Internal(format!("口令哈希失败: {e}")))
+}
+
+async fn hash_password(st: &WebState, password: String) -> Result<String, ApiError> {
+    let _permit = st
+        .hash_sem
+        .acquire()
+        .await
+        .map_err(|_| ApiError::Internal("口令服务繁忙".into()))?;
+    hash_password_raw(password).await
 }
 
 async fn verify_password(
@@ -296,15 +301,13 @@ async fn verify_password(
 // 存储（web_auth 单行表）
 // ============================================================================
 
-async fn load_hash(st: &WebState) -> Result<Option<String>, ApiError> {
+async fn load_hash(sea: &DatabaseConnection) -> Result<Option<String>, ApiError> {
     let stmt = Statement {
         sql: "SELECT password_hash FROM web_auth WHERE id = 1".to_string(),
         values: None,
         db_backend: DbBackend::Sqlite,
     };
-    let row = st
-        .api
-        .sea
+    let row = sea
         .query_one(stmt)
         .await
         .map_err(AppError::from)?;
@@ -317,7 +320,7 @@ async fn load_hash(st: &WebState) -> Result<Option<String>, ApiError> {
     })
 }
 
-async fn save_hash(st: &WebState, hash: &str) -> Result<(), ApiError> {
+async fn save_hash(sea: &DatabaseConnection, hash: &str) -> Result<(), ApiError> {
     let now = now_iso();
     let stmt = Statement {
         sql: "INSERT INTO web_auth (id, password_hash, created_at, updated_at) \
@@ -333,12 +336,22 @@ async fn save_hash(st: &WebState, hash: &str) -> Result<(), ApiError> {
         ])),
         db_backend: DbBackend::Sqlite,
     };
-    st.api
-        .sea
-        .execute(stmt)
-        .await
-        .map_err(AppError::from)?;
+    sea.execute(stmt).await.map_err(AppError::from)?;
     Ok(())
+}
+
+/// v2.35.1：供桌面设置页查询「是否已设置管理口令」
+pub async fn password_is_set(sea: &DatabaseConnection) -> Result<bool, ApiError> {
+    Ok(load_hash(sea).await?.is_some())
+}
+
+/// v2.35.1：桌面设置页重置管理口令（Argon2id）
+///
+/// 调用方应在成功后重启 Web 服务，使内存中的旧会话全部失效。
+pub async fn reset_password(sea: &DatabaseConnection, password: &str) -> Result<(), ApiError> {
+    validate_password(password)?;
+    let hash = hash_password_raw(password.to_string()).await?;
+    save_hash(sea, &hash).await
 }
 
 // ============================================================================

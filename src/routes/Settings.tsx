@@ -66,6 +66,8 @@ import {
   WaterReminderSection,
   AppearanceSection,
   ApiSection,
+  // v2.35.1：Web 访问（局域网开关 + 重置口令）
+  WebSection,
   CLISection,
   SoulSection,
   McpSection,
@@ -92,6 +94,7 @@ const CATEGORY_FROM_URL: Record<string, SettingsCategory> = {
   notification: "notification",
   appearance: "appearance",
   api: "api",
+  web: "web",
   cli: "cli",
   "ai-assistant": "ai-assistant",
   // T-3033 / v2.13.0：MCP 工具
@@ -247,6 +250,8 @@ export function Settings() {
                 onChange={(api) => patch({ api })}
               />
             )}
+            {/* v2.35.1：Web 访问（局域网开关 + 管理口令重置） */}
+            {category === "web" && <WebSection />}
             {category === "cli" && <CLISection />}
             {/* v2.11.3 T-3010：补上 AI 助理分类渲染（之前侧边栏有但路由未挂载 → 点击空白） */}
             {category === "ai-assistant" && <SoulSection />}

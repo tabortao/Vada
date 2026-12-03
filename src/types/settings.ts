@@ -166,6 +166,26 @@ export interface Settings {
    * 由设置 → 通用 → 日历显示 切换后持久化；旧 DB 缺字段时后端 serde 默认 false。
    */
   calendar_hide_weekends: boolean;
+  /** v2.35.1：Web 端访问配置（局域网开关） */
+  web: WebConfig;
+}
+
+/** v2.35.1：Web 端访问配置
+ *
+ * - lan_enabled = false（默认）：仅监听 127.0.0.1:1422，本机访问
+ * - lan_enabled = true：监听 0.0.0.0:1422，同局域网设备可通过本机 IP 访问
+ */
+export interface WebConfig {
+  lan_enabled: boolean;
+}
+
+/** v2.35.1：Web 端访问信息（web_config_get / web_config_set 返回值） */
+export interface WebConfigInfo {
+  lan_enabled: boolean;
+  port: number;
+  password_set: boolean;
+  urls: string[];
+  lan_ip: string | null;
 }
 
 export interface BackupHistoryEntry {

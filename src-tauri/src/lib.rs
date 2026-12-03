@@ -54,6 +54,10 @@ pub struct AppState {
     /// - 流式任务结束后（无论 Done/Error/Aborted）从表中移除
     /// - 协作式取消：流式循环在每轮开始 + 拉流期间 `cancel.is_cancelled()` 检查
     pub active_ai_cancels: Arc<tokio::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
+    /// v2.35.1：本机 Web 服务句柄（设置页可切换「仅本机 / 局域网」并即时重启）
+    pub web_server: Arc<tokio::sync::Mutex<Option<crate::api::web::WebServer>>>,
+    /// v2.33.1：Web SSE 事件广播（重启 Web 服务时复用，避免丢订阅源）
+    pub web_events: tokio::sync::broadcast::Sender<String>,
 }
 
 /// 解析快捷键字符串为 `Shortcut`（v2.7.0 / T-1100）
@@ -274,6 +278,7 @@ pub fn run() {
             });
 
             // 5. 注入 AppState（close_action 默认 "tray"，后台异步刷新一次）
+            let (web_events, _) = tokio::sync::broadcast::channel::<String>(64);
             app.manage(AppState {
                 db: pool.clone(),
                 sea: Arc::new(sea),
@@ -283,6 +288,8 @@ pub fn run() {
                 app: app.handle().clone(),
                 close_action: Arc::new(std::sync::RwLock::new("tray".to_string())),
                 active_ai_cancels: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                web_server: Arc::new(tokio::sync::Mutex::new(None)),
+                web_events,
             });
 
             // v2.28.6：提醒/稍后提醒弹窗的待取数据 + 窗口创建锁
@@ -687,10 +694,11 @@ pub fn run() {
                 }
 
                 // 6.6 v2.33.1：本机 Web 端（独立端口 1422）
-                // - 无论 settings.api.enabled 如何都启动，仅监听 127.0.0.1
+                // - 无论 settings.api.enabled 如何都启动
+                // - v2.35.1：按 settings.web.lan_enabled 决定监听 127.0.0.1 或 0.0.0.0
                 // - 桌面端与 Web 写入通过 broadcast 转发给 SSE 订阅者
                 // - 端口被占用时 tracing::error! 明确报错，不静默换端口
-                let (web_events_tx, _) = tokio::sync::broadcast::channel::<String>(64);
+                let web_events_tx = state.web_events.clone();
                 {
                     use tauri::Listener;
                     let tx = web_events_tx.clone();
@@ -698,6 +706,13 @@ pub fn run() {
                         let _ = tx.send("task:updated".to_string());
                     });
                 }
+                let web_cfg = state
+                    .settings
+                    .get()
+                    .await
+                    .ok()
+                    .map(|s| s.web.clone())
+                    .unwrap_or_default();
                 let web_state = crate::api::ApiState::from_app_state(
                     state.db.clone(),
                     state.sea.clone(),
@@ -705,10 +720,17 @@ pub fn run() {
                     state.data_dir.clone(),
                     state.app.clone(),
                 );
-                if let Err(e) =
-                    crate::api::web::start_web_server(web_state, web_events_tx).await
+                match crate::api::web::WebServer::start(
+                    web_state,
+                    web_events_tx,
+                    web_cfg.lan_enabled,
+                )
+                .await
                 {
-                    tracing::error!("Vada Web 端启动失败: {e}");
+                    Ok(server) => {
+                        *state.web_server.lock().await = Some(server);
+                    }
+                    Err(e) => tracing::error!("Vada Web 端启动失败: {e}"),
                 }
 
                 // 6.7 RESTful API 服务启动决策（按 settings.api.enabled）
@@ -871,6 +893,10 @@ pub fn run() {
             commands::settings::api_token_toggle,
             commands::settings::api_token_delete,
             commands::settings::api_server_restart,
+            // v2.35.1：Web 端访问配置（局域网开关 / 重置口令）
+            commands::web::web_config_get,
+            commands::web::web_config_set,
+            commands::web::web_password_set,
             commands::backup::backup_create,
               commands::backup::backup_list,
               // T-3030 / v2.12.0：备份到用户指定完整 zip 路径（前端 save dialog 选定）

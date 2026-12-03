@@ -38,6 +38,8 @@ export { WorkHoursSection, type WorkHoursPatch } from "./WorkHoursSection";
 export { WaterReminderSection, type WaterReminderPatch } from "./WaterReminderSection";
 export { AppearanceSection } from "./AppearanceSection";
 export { ApiSection } from "./ApiSection";
+// v2.35.1：Web 访问（局域网开关 + 重置口令）
+export { WebSection } from "./WebSection";
 // v2.10.1：CLI 工具（手动启用说明；NSIS 取消自动改 PATH 后新增）
 export { CLISection } from "./CLISection";
 // v2.11.0：AI 助理（灵魂 + 记忆 + 技能 三合一面板）

@@ -39,6 +39,7 @@ import {
   Cable,
   SlidersHorizontal,
   Info,
+  Globe,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { IconName } from "animal-island-ui";
@@ -58,6 +59,7 @@ export type SettingsCategory =
   | "notification"
   | "appearance"
   | "api"
+  | "web"
   | "cli"
   | "ai-assistant"
   | "mcp"
@@ -89,6 +91,8 @@ const CATEGORIES: Array<{
   { value: "notification", label: "通知", icon: Bell, animalIcon: "icon-critterpedia" },
   { value: "appearance", label: "外观", icon: Palette, animalIcon: "icon-camera" },
   { value: "api", label: "API 接入", icon: Plug, animalIcon: "icon-helicopter" },
+  // v2.35.1：Web 访问（手机 / 局域网 PWA）
+  { value: "web", label: "Web 访问", icon: Globe, animalIcon: "icon-camera" },
   { value: "cli", label: "CLI 工具", icon: Terminal, animalIcon: "icon-design" },
   { value: "ai-assistant", label: "AI 助理", icon: Bot, animalIcon: "icon-chat" },
   // T-3033 / v2.13.0：MCP 端点（用 Cable 图标，区别于 Plug 表示"对接 / 协议层"）

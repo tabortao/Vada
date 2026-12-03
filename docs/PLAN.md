@@ -1390,6 +1390,22 @@ src-tauri/src/
 - **备选方案（未选）**：引入 React/Vite 单独构建移动端（与 Tauri 前端构建耦合、包体与复杂度上升）；直接改现有单文件 `app.html`（550 行已到维护上限，无法承载 4 Tab + 弹层）；做离线写队列（冲突合并复杂、收益低）。
 - **影响**：`src-tauri/src/api/web/{mod.rs,handlers.rs,assets.rs,app.html,manifest.webmanifest,sw.js}`、`src-tauri/src/api/web/{assets,icons}/**`、`src-tauri/src/db/models/task.rs`、`src-tauri/src/services/task_service.rs`、`vitest.config.ts` 及相关测试；`docs/{PLAN,TASKS,ChangeLog,API}.md`、`README.md`；版本 `2.33.0` → `2.35.0`
 
+### D-174：Web 端局域网访问开关 + 设置页重置口令（v2.35.0 / T-3130-10）
+
+- **日期**：2026-12-03
+- **场景**：Web 端固定监听 `127.0.0.1:1422`，手机等局域网设备输入 `本机IP:1422` 无法访问；同时首次设置的口令在忘记后无法在桌面端重置，只能删库或改文件。
+- **决策**：
+  1. **监听地址配置化**：`Settings` 新增 `web.lan_enabled`（默认 `false`）。`false` → `127.0.0.1:1422`；`true` → `0.0.0.0:1422`。旧 DB 缺字段 serde 兜底 `false`，不破坏现有用户。
+  2. **运行时重启而非要求重启应用**：把 Web 启动逻辑重构为 `WebServer { start / stop / addr }`（`oneshot` 优雅关闭），句柄存入 `AppState.web_server`；切换开关时停旧起新，SSE 广播通道（`AppState.web_events`）复用，不丢订阅。
+  3. **新增 IPC 命令**（仅桌面端可用，不对外暴露）：
+     - `web_config_get` → `{ lan_enabled, port, password_set, urls, lan_ip }`
+     - `web_config_set(lan_enabled)` → 持久化 + 重启 Web 服务；绑定失败自动回滚配置
+     - `web_password_set(password)` → 复用 Argon2id 写入 `web_auth`，成功后重启 Web 服务使旧会话全部失效
+  4. **局域网 IP 探测**：`UdpSocket::connect("8.8.8.8:80")` 读取 `local_addr`（不发包、无新依赖），用于展示 `http://<IP>:1422`。
+  5. **安全边界**：开关默认关闭；开启时设置页显示风险提示；认证仍为管理口令 + HttpOnly Cookie + 登录限流 + CSRF 校验，未新增任何匿名接口。
+- **备选方案（未选）**：固定监听 `0.0.0.0`（默认暴露面过大）；要求重启应用才生效（体验差）；新增独立端口 / 反向代理（超出本机工具定位）。
+- **影响**：`db/models/settings.rs`、`api/web/{mod.rs,auth.rs}`、`commands/{web.rs,mod.rs}`、`lib.rs`（AppState / 启动 / 命令注册）、`src/components/features/settings/{WebSection.tsx,SettingsSidebar.tsx,index.ts}`、`src/routes/Settings.tsx`、`src/types/settings.ts` 及相关测试；版本仍为 `2.35.0`（同日合并）
+
 ---
 
 ## 八、风险与缓解
