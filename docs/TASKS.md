@@ -21,6 +21,7 @@
 - [x] **T-3130-6**（项目 / 我的 / PWA）：`views/projects.js`、`me.js`；manifest / `sw.js` / 图标生成；Service Worker 注册、安装引导、主题持久化
 - [x] **T-3130-7**（验证 / 文档 / 版本）：`cargo check`（0 警告）/ `cargo test` / `pnpm tsc -b` / `pnpm test:run` / `pnpm build`；ChangeLog `[2.35.0]`、PLAN D-173、API.md Web 白名单、README；三处版本号同步 `2.33.0` → `2.35.0`
 - [x] **T-3130-8**（体验修正）：新建任务改为**屏幕居中弹窗**（[`ui.js`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/ui.js) 新增 `openModal`、[`components.css`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/styles/components.css) 新增 `.modal*`、[`quick-add.js`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/components/quick-add.js) 改用居中弹窗）；浏览器实测水平 / 垂直偏差 < 1px、宽度 422px、不遮挡底部导航；`sw.js` 缓存版本递增
+- [x] **T-3130-9**（登录体验）：登录页双栏 / 单栏响应式重构（[`layout.css`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/styles/layout.css) + [`app.html`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/app.html)）；[`auth.js`](file:///d:/Code/Rust/Vada/src-tauri/src/api/web/assets/views/auth.js) 新增口令显示切换与「记住管理口令」（`localStorage`，自动登录，退出清除）；离线且有保存口令时进入快照只读模式
 
 ## T-3129 / v2.33.0：AI 智能解析匹配项目 + 提前提醒 ✅
 

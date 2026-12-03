@@ -21,15 +21,47 @@
 <div id="app">
   <!-- 登录 / 首次设置口令 -->
   <main id="auth-view" class="auth" hidden>
-    <h1 class="brand">Vada</h1>
-    <p class="subtitle">本机任务台 · 手机端</p>
-    <p id="auth-hint" class="hint"></p>
-    <form id="auth-form">
-      <label for="password" id="password-label" class="hint">管理口令</label>
-      <input id="password" class="input" type="password" autocomplete="current-password" required />
-      <p id="auth-error" class="inline-error" role="alert"></p>
-      <button type="submit" id="auth-submit" class="btn">登录</button>
-    </form>
+    <div class="auth-shell">
+      <section class="auth-hero">
+        <div class="auth-hero-inner">
+          <img class="auth-logo" src="/icons/icon-192.png" alt="Vada" width="64" height="64" />
+          <h1 class="auth-brand">Vada</h1>
+          <p class="auth-tagline">把今天的任务，装进口袋。</p>
+          <ul class="auth-points">
+            <li>今天 · 任务 · 项目 · 我的，四个入口一目了然</li>
+            <li>与桌面任务台实时同步，离线也能查看</li>
+            <li>可安装到主屏幕，像 App 一样使用</li>
+          </ul>
+        </div>
+      </section>
+      <section class="auth-panel">
+        <div class="auth-panel-head">
+          <h2 id="auth-title">欢迎回来</h2>
+          <p id="auth-hint" class="hint"></p>
+        </div>
+        <form id="auth-form" novalidate>
+          <label for="password" id="password-label" class="field-label">管理口令</label>
+          <div class="password-wrap">
+            <input
+              id="password"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+              placeholder="请输入管理口令"
+              required
+            />
+            <button type="button" id="toggle-password" class="pwd-toggle" aria-label="显示口令">显示</button>
+          </div>
+          <label class="remember-row" for="remember">
+            <input id="remember" type="checkbox" checked />
+            <span>记住管理口令<span class="remember-note">（仅保存在本机浏览器，公用设备请取消）</span></span>
+          </label>
+          <p id="auth-error" class="inline-error" role="alert"></p>
+          <button type="submit" id="auth-submit" class="btn">登录</button>
+        </form>
+        <p class="auth-foot">仅限本机访问 · 数据不出设备</p>
+      </section>
+    </div>
   </main>
 
   <!-- 主壳 -->

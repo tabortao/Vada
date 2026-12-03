@@ -1,5 +1,5 @@
 /* Vada Web Service Worker：应用壳缓存（只缓存静态资源，不缓存 /api/*） */
-const VERSION = "vada-web-v2.35.0-2";
+const VERSION = "vada-web-v2.35.0-3";
 const CACHE = VERSION;
 
 const PRECACHE = [

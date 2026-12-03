@@ -280,6 +280,8 @@ function bindChrome() {
   });
 
   window.addEventListener("vada:unauthorized", () => {
+    // 登录页内的「口令错误 401」不触发全局登出提示（自动登录失败也走这里）
+    if (!$("auth-view").hidden) return;
     stopEvents();
     showAuth("登录已失效，请重新登录");
   });

@@ -6,7 +6,7 @@ import * as store from "../store.js";
 import { el, emptyState, toast } from "../ui.js";
 import { navigate } from "../router.js";
 import { formatDue } from "../utils/date.js";
-import { showAuth } from "./auth.js";
+import { showAuth, clearSavedPassword } from "./auth.js";
 
 function section(title, children) {
   return el("div", { class: "section" }, [
@@ -231,6 +231,7 @@ export function renderMe(root, ctx) {
         } catch (_) {
           /* 即使失败也清本地 */
         }
+        clearSavedPassword();
         store.clearSnapshot();
         showAuth("已退出登录");
         location.hash = "";

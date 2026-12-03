@@ -22,6 +22,7 @@
 - **Web 前端拆分**：内嵌单文件 `app.html` 拆为 `assets/app.js / api.js / store.js / router.js / ui.js / icons.js`、`assets/views/*`、`assets/components/*`、`assets/utils/*` 与三份 CSS；静态资源经 `/assets/*`、`/icons/*` 提供
 - **CSP 收紧**：移除 `script-src 'unsafe-inline'`，改为 `script-src 'self'`，并新增 `worker-src 'self'` / `manifest-src 'self'` / `font-src 'self'`
 - **Web 健康检查**：`GET /api/v1/health` 返回 `version`，供「我的」页展示
+- **Web 登录页重构**：桌面 / 平板双栏（品牌渐变区 + 表单区），手机单栏、小屏全屏铺满；新增口令显示 / 隐藏切换与「记住管理口令（仅本机浏览器）」，下次打开自动登录，退出登录时清除
 - **Web 新建任务弹窗位置**：新建任务改为**屏幕居中弹窗**（宽度自适应手机，`dvh` 限高内部滚动），任务详情 / 筛选 / 确认仍使用底部弹层
 - 版本号 `2.34.0` → `2.35.0`（MINOR：Web 端移动 PWA 任务台重构）
 
