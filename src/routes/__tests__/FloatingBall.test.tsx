@@ -181,6 +181,23 @@ describe("FloatingBall", () => {
     expect(mockCall).toHaveBeenCalledWith("floating_ball_hide");
   });
 
+  /**
+   * v2.37.0 回归：透明窗口点击穿透靠后端轮询 + `set_ignore_cursor_events` 实现，
+   * 前端只负责在菜单开合时同步 `floating_ball_set_menu_open`（菜单展开时整窗可交互）。
+   */
+  it("v2.37.0：右键菜单开合同步 floating_ball_set_menu_open", async () => {
+    render(<FloatingBall />);
+    await pushRunningState();
+
+    fireEvent.pointerDown(screen.getByTestId("floating-ball"), { button: 2 });
+    expect(mockCall).toHaveBeenCalledWith("floating_ball_set_menu_open", { open: true });
+
+    fireEvent.click(screen.getByTestId("floating-ball-menu-stop"));
+    await waitFor(() => {
+      expect(mockCall).toHaveBeenCalledWith("floating_ball_set_menu_open", { open: false });
+    });
+  });
+
   it("暂停态右键菜单显示「恢复」，点击调用 focus_resume", async () => {
     render(<FloatingBall />);
     await pushRunningState({ paused: true });

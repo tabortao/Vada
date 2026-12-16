@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon, X, Pencil, Check } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { utilOpen } from "@/lib/system";
+import { errorMessage } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -172,30 +174,48 @@ export function AttachmentPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [lightboxPath]);
 
-  /** 上传一组文件路径 */
+  /** 上传一组文件路径（v2.36.0：失败必须 toast 提示，避免"点了没反应"） */
   const uploadPaths = async (paths: string[]) => {
     if (paths.length === 0) return;
     setUploading(true);
+    let failed = 0;
+    let lastError: unknown = null;
     try {
       for (const sourcePath of paths) {
-        await uploadMutation.mutateAsync({
-          project_id: projectId,
-          task_id: taskId ?? null,
-          source_path: sourcePath,
-          category: effectiveCategory,
-        });
+        try {
+          await uploadMutation.mutateAsync({
+            project_id: projectId,
+            task_id: taskId ?? null,
+            source_path: sourcePath,
+            category: effectiveCategory,
+          });
+        } catch (e) {
+          failed += 1;
+          lastError = e;
+          // eslint-disable-next-line no-console
+          console.error("上传附件失败:", e);
+        }
       }
     } finally {
       setUploading(false);
+    }
+    if (failed > 0) {
+      const prefix = failed === paths.length ? "附件上传失败" : `${failed} 个附件上传失败`;
+      toast.error(`${prefix}：${errorMessage(lastError)}`);
     }
   };
 
   /** 文件选择器上传 */
   const handlePick = async () => {
-    const selected = await open({ multiple: true, directory: false });
-    if (!selected) return;
-    const paths = Array.isArray(selected) ? selected : [selected];
-    await uploadPaths(paths);
+    try {
+      const selected = await open({ multiple: true, directory: false });
+      if (!selected) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      await uploadPaths(paths);
+    } catch (e) {
+      // 选择器本身失败（权限 / 插件异常）也要给用户明确反馈
+      toast.error(`打开文件选择器失败：${errorMessage(e)}`);
+    }
   };
 
   /**
@@ -305,9 +325,9 @@ export function AttachmentPanel({
 
             <p className="text-[10px] text-muted-foreground">
               提示：点击「选择文件上传」可多选
+              {taskId ? "；也可 Ctrl+V 直接粘贴图片" : ""}
               {categoryLocked ? `（${ATTACHMENT_CATEGORIES.find((c) => c.value === effectiveCategory)?.label ?? effectiveCategory}）` : ""}
-            </p>
-          </>
+            </p>          </>
         )}
 
         {/* 列表 */}

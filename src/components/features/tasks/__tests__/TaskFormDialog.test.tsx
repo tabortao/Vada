@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
@@ -30,6 +30,24 @@ import type { Project } from "@/types/project";
 import type { Task } from "@/types/task";
 import type { Tag } from "@/types/tag";
 import type { TaskReminder } from "@/types/reminder";
+
+/** v2.36.0：粘贴图片测试用（spy toast，避免 jsdom 里真实弹窗） */
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+/** v2.36.0：只替换二进制上传 hook，其余附件 hook 保持真实实现 */
+const mockUploadBytes = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useAttachments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useAttachments")>();
+  return {
+    ...actual,
+    useUploadAttachmentBytes: () => ({
+      mutateAsync: mockUploadBytes,
+      isPending: false,
+    }),
+  };
+});
 
 // v2.15.0 T-3060：mock useReminder 整个模块
 const mockUseReminder = vi.fn<() => { data: TaskReminder | null | undefined }>(
@@ -679,5 +697,96 @@ describe("TaskFormDialog（v2.15.0 T-3060 / v2.16.0 T-3064 提醒时间字段）
     await new Promise((r) => setTimeout(r, 50));
     expect(mockSetReminder.mutateAsync).not.toHaveBeenCalled();
     expect(mockRemoveReminder.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// v2.36.0 T-3131：任务编辑支持 Ctrl+V 粘贴图片
+// =============================================================================
+
+/** 构造剪贴板 paste 事件的 clipboardData（jsdom 不提供真实 DataTransferItem） */
+function pastePayload(file: File) {
+  return {
+    clipboardData: {
+      items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+    },
+  };
+}
+
+describe("TaskFormDialog（v2.36.0 T-3131 粘贴图片）", () => {
+  beforeEach(() => {
+    mockUploadBytes.mockReset();
+    mockUploadBytes.mockResolvedValue({ id: "a1" });
+  });
+
+  it("编辑模式：粘贴图片 → 走二进制上传（task_id / category=task）", async () => {
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const file = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
+    fireEvent.paste(screen.getByPlaceholderText("任务标题"), pastePayload(file));
+
+    await waitFor(() => {
+      expect(mockUploadBytes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project_id: "p1",
+          task_id: "t1",
+          category: "task",
+          file_name: "shot.png",
+        }),
+      );
+    });
+    // 图片字节以 number[] 传给 IPC
+    expect(mockUploadBytes.mock.calls[0][0].data).toEqual([1, 2, 3]);
+  });
+
+  it("新建模式：粘贴图片 → 不上传，提示先保存任务", async () => {
+    const { toast } = await import("sonner");
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={null}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    const file = new File([new Uint8Array([1])], "shot.png", { type: "image/png" });
+    fireEvent.paste(screen.getByPlaceholderText("任务标题"), pastePayload(file));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(mockUploadBytes).not.toHaveBeenCalled();
+  });
+
+  it("粘贴纯文本 → 不拦截、不上传", async () => {
+    render(
+      <TaskFormDialog
+        open
+        onOpenChange={vi.fn()}
+        task={baseTask}
+        projects={sampleProjects}
+        onSubmit={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+
+    fireEvent.paste(screen.getByPlaceholderText("任务标题"), {
+      clipboardData: {
+        items: [{ kind: "string", type: "text/plain", getAsFile: () => null }],
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(mockUploadBytes).not.toHaveBeenCalled();
   });
 });

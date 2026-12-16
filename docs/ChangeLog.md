@@ -1,9 +1,48 @@
 # 变更日志（ChangeLog）
-
 本项目所有显著变更均记录于此文件。格式遵循 [Keep a Changelog 1.0.0](https://keepachangelog.com/zh-CN/1.0.0/)，
+- 版本格式为 `MAJOR.MINOR.PATCH`：不兼容变更为 MAJOR，新增功能为 MINOR，问题修复为 PATCH。
+- 同一批开发中的多次修改合并为一个版本发布，不按每次提交递增版本号。
+- 日常变更先记录在 `[Unreleased]`，发布时整体移动到新版本小节并补上发布日期。
+- 变更按 `Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security` 分类。
+- 每条变更用一句话说清做了什么，同类改动合并为一条，不写实现细节与排查过程。
 > 版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/zh-CN/)。
-> 规则：MAJOR.MINOR.PATCH；同日内所有修改合并到同一版本号。
-> 每次更新 ChangeLog 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
+> 每次更新 版本号 时，必须同步更新 `src-tauri/tauri.conf.json` 中的 `version` 字段，以及 `src-tauri/Cargo.toml` 的 `package.version`。
+
+
+---
+
+## [2.36.1] - 2026-12-15
+
+### Changed
+
+- **悬浮球点击穿透**：后端每 40ms 轮询鼠标位置，球体（或展开菜单）之外透明区域改为鼠标穿透
+- **菜单展开范围**：右键菜单开合通过 `floating_ball_set_menu_open` 同步，展开时整窗可交互
+- 版本号 `2.36.0` → `2.36.1`（PATCH：悬浮球透明区域挡住桌面点击）
+
+### Fixed
+
+- **悬浮球透明框挡点击**：240x240 窗口的透明区域不再拦截球体周围的鼠标点击
+- **鼠标移出关菜单**：菜单展开时指针移出窗口自动关闭，避免菜单常驻
+
+---
+
+## [2.36.0] - 2026-12-15
+
+### Added
+
+- **任务粘贴图片**：任务编辑对话框支持 Ctrl+V 直接粘贴截图 / 复制图片，自动存为任务附件
+
+### Changed
+
+- **粘贴图片命名**：粘贴图片按 `image_<YYYYMMDD_HH_MM_NNN>.<ext>` 落盘，同名截图不会互相覆盖
+- **附件面板提示**：任务编辑附件区新增「支持 Ctrl+V 粘贴图片」说明
+- 版本号 `2.35.0` → `2.36.0`（MINOR：新增粘贴图片附件）
+
+### Fixed
+
+- **附件上传静默失败**：选择文件 / 上传出错现在弹出 toast 提示，不再「点了没反应」
+- **调试测试清理**：移除只打印 DOM 的 `ProjectDetail.debug.test.tsx`
+
 ---
 
 ## [2.35.0] - 2026-12-03

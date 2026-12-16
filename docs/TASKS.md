@@ -3,7 +3,31 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-12-03（v2.35.0：Web 端移动 PWA 任务台重构（T-3130）；详见 ChangeLog / PLAN D-173）
+> 上次更新：2026-12-15（v2.36.1：悬浮球透明区域点击穿透（T-3132）；详见 ChangeLog / PLAN D-176）
+
+---
+
+## T-3132 / v2.36.1：悬浮球透明区域点击穿透 ✅
+
+- **需求**：任务番茄钟悬浮球周边存在透明框，鼠标无法点击球体周围的桌面区域。
+- **状态**：✅ 完成（2026-12-15）
+
+- [x] **T-3132-1**（后端）：[`floating_ball.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/floating_ball.rs) 启动后台线程每 40ms 读取全局鼠标位置，仅球体 64x64 区域可交互，其余区域 `set_ignore_cursor_events(true)`；新增 IPC `floating_ball_set_menu_open` 同步菜单展开态（展开时整窗可交互），隐藏 / 重新弹出复位
+- [x] **T-3132-2**（前端）：[`FloatingBall.tsx`](file:///d:/Code/Rust/Vada/src/routes/FloatingBall.tsx) 菜单开合调用新 IPC；指针移出窗口 / 窗口失焦时兜底关闭菜单
+- [x] **T-3132-3**（测试 / 文档 / 版本）：新增菜单开合 IPC 断言（FloatingBall 16 用例全过）；`cargo check` 0 警告、`pnpm tsc -b`、`pnpm test:run`、`pnpm tauri build`；ChangeLog `[2.36.1]`、PLAN D-176、README；三处版本号同步 `2.36.0` → `2.36.1`
+
+---
+
+## T-3131 / v2.36.0：任务编辑粘贴图片附件 + 上传错误可见化 ✅
+
+- **需求**：任务编辑对话框支持 Ctrl+V 直接粘贴截图 / 复制图片作为任务附件，图片按时间戳命名避免同名覆盖；同时修复附件上传失败无提示（「点了没反应」）的问题。
+- **状态**：✅ 完成（2026-12-15）
+
+- [x] **T-3131-1**（后端）：`AttachmentBytesInput` DTO；[`attachment_service.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/services/attachment_service.rs) 新增 `upload_bytes`（`image_<时间戳>.<ext>` 命名、空内容拒绝），抽出 `resolve_base_path` / `insert_row` 供两种上传共用；新增 4 个单测
+- [x] **T-3131-2**（IPC）：新增 `attachment_upload_bytes` 命令（[`commands/attachment.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/commands/attachment.rs)）并在 [`lib.rs`](file:///d:/Code/Rust/Vada/src-tauri/src/lib.rs) 注册
+- [x] **T-3131-3**（前端纯函数）：新增 [`clipboardImages.ts`](file:///d:/Code/Rust/Vada/src/lib/clipboardImages.ts)（`collectClipboardImages` / `clipboardImageFileName`）+ 7 个单测
+- [x] **T-3131-4**（前端交互）：[`TaskFormDialog.tsx`](file:///d:/Code/Rust/Vada/src/components/features/tasks/TaskFormDialog.tsx) 挂载 `onPaste` 上传（新建模式提示先保存，新增 3 个粘贴用例）；[`AttachmentPanel.tsx`](file:///d:/Code/Rust/Vada/src/components/features/attachments/AttachmentPanel.tsx) 上传 / 选文件异常改为 toast 提示
+- [x] **T-3131-5**（清理 / 验证 / 文档）：删除只打印 DOM 的 `ProjectDetail.debug.test.tsx`；`cargo check`（0 警告）/ `cargo test attachment`（19 passed）/ `pnpm tsc -b` / `pnpm test:run`（1843 passed）/ `pnpm build`；ChangeLog `[2.36.0]`、PLAN D-175、README；三处版本号同步 `2.35.0` → `2.36.0`
 
 ---
 

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/tauri";
 import type {
   Attachment,
+  AttachmentBytesInput,
   AttachmentFilter,
   AttachmentUploadInput,
 } from "@/types/attachment";
@@ -12,6 +13,23 @@ export function useUploadAttachment() {
   return useMutation({
     mutationFn: (input: AttachmentUploadInput) =>
       call<Attachment>("attachment_upload", { input }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["attachments"] });
+    },
+  });
+}
+
+/**
+ * 上传二进制附件（v2.36.0：剪贴板粘贴图片）
+ *
+ * 与 `useUploadAttachment` 的差异：没有源文件路径，直接把内存字节传给后端，
+ * 由后端按 `image_<时间戳>.<ext>` 命名落盘，避免同名截图互相覆盖。
+ */
+export function useUploadAttachmentBytes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AttachmentBytesInput) =>
+      call<Attachment>("attachment_upload_bytes", { input }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["attachments"] });
     },

@@ -2,7 +2,9 @@
 
 use tauri::State;
 
-use crate::db::models::attachment::{Attachment, AttachmentFilter, AttachmentUploadInput};
+use crate::db::models::attachment::{
+    Attachment, AttachmentBytesInput, AttachmentFilter, AttachmentUploadInput,
+};
 use crate::services::attachment_service::AttachmentService;
 use crate::utils::error::CmdResult;
 use crate::AppState;
@@ -14,6 +16,20 @@ pub async fn attachment_upload(
     input: AttachmentUploadInput,
 ) -> CmdResult<Attachment> {
     AttachmentService::new(state.sea.clone(), state.data_dir.clone()).upload(input).await
+}
+
+/// 上传二进制附件（v2.36.0：剪贴板粘贴图片）
+///
+/// 前端把图片读成字节数组传入；后端按 `image_<时间戳>.<ext>` 命名落盘，
+/// 避免多次粘贴同名截图互相覆盖。
+#[tauri::command]
+pub async fn attachment_upload_bytes(
+    state: State<'_, AppState>,
+    input: AttachmentBytesInput,
+) -> CmdResult<Attachment> {
+    AttachmentService::new(state.sea.clone(), state.data_dir.clone())
+        .upload_bytes(input)
+        .await
 }
 
 /// 列出附件

@@ -93,6 +93,23 @@ pub struct AttachmentUploadInput {
     pub category: Option<String>,
 }
 
+/// 二进制附件上传输入（v2.36.0：剪贴板粘贴图片）
+///
+/// 前端把剪贴板图片读成字节数组后直接传给后端，后端按
+/// `image_<YYYYMMDD_HH_MM_NNN>.<ext>` 命名落盘，避免同名覆盖。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentBytesInput {
+    pub project_id: String,
+    pub task_id: Option<String>,
+    /// 分类（reference / task / weekly / monthly / other）
+    #[serde(default)]
+    pub category: Option<String>,
+    /// 建议文件名（仅用于推断扩展名，实际存储名由后端加时间戳生成）
+    pub file_name: String,
+    /// 文件二进制内容
+    pub data: Vec<u8>,
+}
+
 /// 附件过滤
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AttachmentFilter {

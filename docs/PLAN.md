@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-03（v2.35.0：Web 端移动 PWA 任务台重构：底部 4 Tab + 完整任务编辑 + 可安装，见 D-173；此前 2026-12-02：AI 智能解析匹配项目 + 提前 10 分钟提醒，见 D-172）
+> 上次更新：2026-12-15（v2.36.1：悬浮球透明区域点击穿透，见 D-176；同日 2026-12-15：任务编辑粘贴图片附件，见 D-175）
 
 ---
 
@@ -1405,6 +1405,31 @@ src-tauri/src/
   5. **安全边界**：开关默认关闭；开启时设置页显示风险提示；认证仍为管理口令 + HttpOnly Cookie + 登录限流 + CSRF 校验，未新增任何匿名接口。
 - **备选方案（未选）**：固定监听 `0.0.0.0`（默认暴露面过大）；要求重启应用才生效（体验差）；新增独立端口 / 反向代理（超出本机工具定位）。
 - **影响**：`db/models/settings.rs`、`api/web/{mod.rs,auth.rs}`、`commands/{web.rs,mod.rs}`、`lib.rs`（AppState / 启动 / 命令注册）、`src/components/features/settings/{WebSection.tsx,SettingsSidebar.tsx,index.ts}`、`src/routes/Settings.tsx`、`src/types/settings.ts` 及相关测试；版本仍为 `2.35.0`（同日合并）
+
+### D-175：任务编辑支持粘贴图片附件（v2.36.0 / T-3131）
+
+- **日期**：2026-12-15
+- **场景**：用户反馈任务编辑对话框里粘贴截图没有入口，只能先存成文件再「选择文件上传」；同时附件上传失败时界面无任何提示，表现为「点了没反应」。粘贴多张同名截图（如 `image.png`）还存在同名覆盖风险。
+- **决策**：
+  1. **新增二进制上传 IPC**：`attachment_upload_bytes(AttachmentBytesInput { project_id, task_id, category, file_name, data })`。前端把剪贴板图片读成 `Uint8Array` 后传字节数组，后端直接落盘，不再要求先有临时文件。
+  2. **时间戳命名**：粘贴图片统一存为 `image_<YYYYMMDD_HH_MM_NNN>.<ext>`（复用 `attachment_stamp()`），扩展名从建议文件名推断、异常回退 `png`；同一毫秒撞名再走 `resolve_unique_dest` 兜底，绝不覆盖已有文件。
+  3. **前端入口**：`TaskFormDialog` 的滚动容器挂 `onPaste`，仅拦截 `image/*` 条目；新建模式（任务无 id）提示「请先保存任务，再粘贴图片」；上传成功后靠 TanStack Query 失效自动刷新附件列表。
+  4. **错误可见化**：`AttachmentPanel` 的上传 / 选文件异常统一 `toast.error`，不再静默吞错。
+  5. **复用而非重复**：`upload` 与 `upload_bytes` 共用 `resolve_base_path`（收件箱 / 项目目录）与 `insert_row`（写库）两个私有方法，保持单函数 ≤ 50 行。
+- **备选方案（未选）**：前端用 `plugin-fs` 写临时文件再走 `attachment_upload`（需扩大 fs scope，且多一步清理）；只写剪贴板文本到描述（图片无法预览）。
+- **影响**：`db/models/attachment.rs`、`services/attachment_service.rs`、`commands/attachment.rs`、`lib.rs`（命令注册）、`types/attachment.ts`、`hooks/useAttachments.ts`、`lib/clipboardImages.ts`、`components/features/tasks/TaskFormDialog.tsx`、`components/features/attachments/AttachmentPanel.tsx` 及相关测试；版本 `2.35.0` → `2.36.0`
+
+### D-176：悬浮球透明窗口点击穿透（v2.36.1 / T-3132）
+
+- **日期**：2026-12-15
+- **场景**：悬浮球窗口为 240x240（给右键菜单留空间），球体仅 64x64。透明 webview 的整窗都会拦截鼠标，导致球体周围一大片区域点不到桌面 / 其他应用，用户感知为「透明框」。
+- **决策**：
+  1. **轮询 + 动态忽略鼠标事件**：后端线程每 40ms 读取 `AppHandle::cursor_position()` 与窗口 `outer_position/outer_size`，鼠标在左上 64x64 球体区域时 `set_ignore_cursor_events(false)`，否则 `true`（点击穿透）。窗口尺寸保持 240x240，避免菜单裁剪。
+  2. **菜单态同步**：新增 IPC `floating_ball_set_menu_open(open)`；菜单展开时整窗可交互（菜单需要点击），关闭后恢复「仅球体可点」。隐藏 / 重新弹出时后端强制复位，防止状态残留。
+  3. **窗口失焦 / 指针移出兜底**：前端在 `blur` 与 `pointerleave` 时关闭菜单，避免穿透后「点击外部无法关菜单」导致菜单常驻。
+  4. **不选缩小窗口方案**：把窗口缩到 64x64 再按需放大虽然简单，但菜单在屏幕右 / 下边缘会被裁剪，且拖动到屏幕边缘后菜单不可用，属于新回归。
+- **备选方案（未选）**：缩小窗口 + 菜单时 resize（边缘裁剪回归）；独立菜单子窗口（新增窗口 / 路由 / IPC，复杂度高）；Windows 分层窗口逐像素命中（Tauri 无稳定 API）。
+- **影响**：`src-tauri/src/commands/floating_ball.rs`（轮询线程 + 新命令 + 状态复位）、`lib.rs`（命令注册）、`src/routes/FloatingBall.tsx`（菜单态 IPC + 移出兜底）、`src/routes/__tests__/FloatingBall.test.tsx`；版本 `2.36.0` → `2.36.1`
 
 ---
 

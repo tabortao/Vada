@@ -18,7 +18,7 @@ use crate::db::entities::attachment::{
 };
 use crate::db::entities::project::Entity as ProjEntity;
 use crate::db::models::attachment::{
-    Attachment, AttachmentCategory, AttachmentFilter, AttachmentUploadInput,
+    Attachment, AttachmentBytesInput, AttachmentCategory, AttachmentFilter, AttachmentUploadInput,
 };
 use crate::utils::error::{AppError, CmdResult};
 use crate::utils::id::{attachment_stamp, new_uuid, now_iso};
@@ -41,15 +41,7 @@ impl AttachmentService {
     /// 若目标路径已存在同名文件，则附加 `_<YYYYMMDD_HH_MM_NNN>` 后缀避免冲突。
     pub async fn upload(&self, input: AttachmentUploadInput) -> CmdResult<Attachment> {
         // 1. 确定存储基础路径：收件箱用专属目录，其他按项目 folder_path
-        let base_path: PathBuf = if input.project_id == "_inbox_" {
-            self.data_dir.join("收件箱")
-        } else {
-            let project = ProjEntity::find_by_id(input.project_id.clone())
-                .one(self.db.as_ref())
-                .await?
-                .ok_or_else(|| AppError::NotFound(format!("项目不存在: {}", input.project_id)))?;
-            PathBuf::from(&project.folder_path)
-        };
+        let base_path = self.resolve_base_path(&input.project_id).await?;
 
         // 2. 解析分类
         let category = input
@@ -81,25 +73,85 @@ impl AttachmentService {
         // 6. 复制文件
         std::fs::copy(&source, &dest)?;
 
-        // 7. 收集元数据
-        let file_size = std::fs::metadata(&dest).map(|m| m.len() as i64).unwrap_or(0);
-        let mime_type = guess_mime(file_name);
-        let added_at = now_iso();
-        let id = new_uuid();
-        let relative_path = format!("{}/{}", category.subdir(), stored_name);
+        // 7. 收集元数据并写库
+        self.insert_row(UploadRowMeta {
+            project_id: input.project_id,
+            task_id: input.task_id,
+            category,
+            file_name: file_name.to_string(),
+            stored_name,
+            dest,
+            mime_type: guess_mime(file_name),
+        })
+        .await
+    }
 
-        // 8. 写入 DB
+    /// 粘贴图片上传（v2.36.0）：直接把内存字节写入项目子目录
+    ///
+    /// 与 `upload` 的差异：
+    /// - 没有源文件，字节来自前端剪贴板（截图 / 复制的图片）
+    /// - 物理文件名固定为 `image_<YYYYMMDD_HH_MM_NNN>.<ext>`，多次粘贴同名截图不会互相覆盖
+    /// - 默认分类为 task（任务附件），可由调用方指定
+    pub async fn upload_bytes(&self, input: AttachmentBytesInput) -> CmdResult<Attachment> {
+        if input.data.is_empty() {
+            return Err(AppError::Invalid("图片内容为空".into()));
+        }
+        let base_path = self.resolve_base_path(&input.project_id).await?;
+        let category = input
+            .category
+            .as_deref()
+            .and_then(parse_category)
+            .unwrap_or(AttachmentCategory::Task);
+        let subdir = base_path.join(category.subdir());
+        std::fs::create_dir_all(&subdir)?;
+
+        // 时间戳命名 + 去冲突兜底（同一毫秒内连续粘贴仍可能撞名）
+        let suggested = pasted_image_name(&input.file_name);
+        let (stored_name, dest) = resolve_unique_dest(&subdir, &suggested);
+        std::fs::write(&dest, &input.data)?;
+
+        self.insert_row(UploadRowMeta {
+            project_id: input.project_id,
+            task_id: input.task_id,
+            category,
+            // 粘贴图片的用户可见名 = 实际落盘名（时间戳命名）
+            file_name: stored_name.clone(),
+            mime_type: guess_mime(&stored_name),
+            stored_name,
+            dest,
+        })
+        .await
+    }
+
+    /// 解析附件存储根目录：收件箱使用专属目录，其它项目使用 folder_path
+    async fn resolve_base_path(&self, project_id: &str) -> CmdResult<PathBuf> {
+        if project_id == "_inbox_" {
+            return Ok(self.data_dir.join("收件箱"));
+        }
+        let project = ProjEntity::find_by_id(project_id.to_string())
+            .one(self.db.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("项目不存在: {project_id}")))?;
+        Ok(PathBuf::from(&project.folder_path))
+    }
+
+    /// 文件落盘后统一写入 attachments 行（upload / upload_bytes 共用）
+    async fn insert_row(&self, meta: UploadRowMeta) -> CmdResult<Attachment> {
+        let file_size = std::fs::metadata(&meta.dest)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
+        let id = new_uuid();
         let active = AttActive {
             id: Set(id.clone()),
-            task_id: Set(input.task_id),
-            project_id: Set(input.project_id),
-            file_name: Set(file_name.to_string()),
-            relative_path: Set(relative_path.clone()),
-            absolute_path: Set(dest.to_string_lossy().to_string()),
+            task_id: Set(meta.task_id),
+            project_id: Set(meta.project_id),
+            file_name: Set(meta.file_name),
+            relative_path: Set(format!("{}/{}", meta.category.subdir(), meta.stored_name)),
+            absolute_path: Set(meta.dest.to_string_lossy().to_string()),
             file_size: Set(file_size as i32),
-            mime_type: Set(mime_type),
-            category: Set(Some(category.as_str().to_string())),
-            added_at: Set(added_at),
+            mime_type: Set(meta.mime_type),
+            category: Set(Some(meta.category.as_str().to_string())),
+            added_at: Set(now_iso()),
             added_by: Set(None),
         };
         active.insert(self.db.as_ref()).await?;
@@ -282,6 +334,19 @@ impl AttachmentService {
     }
 }
 
+/// 文件落盘后待写入 DB 的附件元数据（`upload` / `upload_bytes` 共用）
+struct UploadRowMeta {
+    project_id: String,
+    task_id: Option<String>,
+    category: AttachmentCategory,
+    /// 展示给用户的文件名
+    file_name: String,
+    /// 实际落盘文件名（同名冲突时可能带时间戳后缀）
+    stored_name: String,
+    dest: PathBuf,
+    mime_type: Option<String>,
+}
+
 fn model_to_dto(m: AttModel) -> Attachment {
     Attachment {
         id: m.id,
@@ -338,6 +403,20 @@ fn resolve_unique_dest(dir: &Path, file_name: &str) -> (String, PathBuf) {
         None => format!("{stem}_{stamp}"),
     };
     (new_name.clone(), dir.join(&new_name))
+}
+
+/// 粘贴图片的存储名：`image_<YYYYMMDD_HH_MM_NNN>.<ext>`
+///
+/// 时间戳命名保证多次粘贴同名截图（如都叫 `image.png`）不会相互覆盖；
+/// 扩展名只接受常见图片格式，缺失或异常时回退 `png`。
+fn pasted_image_name(file_name: &str) -> String {
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"))
+        .unwrap_or_else(|| "png".to_string());
+    format!("image_{}.{ext}", attachment_stamp())
 }
 
 /// 简易 MIME 推断（按扩展名）
@@ -833,5 +912,111 @@ mod tests {
         assert_eq!(filtered[0].id, att.id);
 
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// v2.36.0：粘贴图片按 `image_<时间戳>.<ext>` 落盘，并写入 attachments 行。
+    #[tokio::test]
+    async fn upload_bytes_writes_timestamped_image() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let svc = AttachmentService::new(db, data_dir.clone());
+
+        let att = svc
+            .upload_bytes(AttachmentBytesInput {
+                project_id: pid.clone(),
+                task_id: Some("task-1".into()),
+                category: Some("task".into()),
+                file_name: "screenshot.png".into(),
+                data: b"png-bytes".to_vec(),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(att.project_id, pid);
+        assert_eq!(att.task_id.as_deref(), Some("task-1"));
+        assert_eq!(att.category.as_deref(), Some("task"));
+        // 文件名必须是时间戳命名，不能保留原始名
+        assert!(
+            att.file_name.starts_with("image_") && att.file_name.ends_with(".png"),
+            "unexpected file_name: {}",
+            att.file_name
+        );
+        assert_ne!(att.file_name, "screenshot.png");
+        // 物理文件存在且内容一致
+        let abs = PathBuf::from(&att.absolute_path);
+        assert!(abs.is_file());
+        assert_eq!(std::fs::read(&abs).unwrap(), b"png-bytes");
+        // 落在「任务附件」子目录
+        assert_eq!(
+            abs.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()),
+            Some("任务附件")
+        );
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// v2.36.0：连续粘贴同名图片不会覆盖（每次名字都带时间戳）。
+    #[tokio::test]
+    async fn upload_bytes_never_overwrites_existing_image() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let svc = AttachmentService::new(db, data_dir.clone());
+
+        let first = svc
+            .upload_bytes(AttachmentBytesInput {
+                project_id: pid.clone(),
+                task_id: None,
+                category: Some("task".into()),
+                file_name: "image.png".into(),
+                data: b"first".to_vec(),
+            })
+            .await
+            .unwrap();
+        let second = svc
+            .upload_bytes(AttachmentBytesInput {
+                project_id: pid,
+                task_id: None,
+                category: Some("task".into()),
+                file_name: "image.png".into(),
+                data: b"second".to_vec(),
+            })
+            .await
+            .unwrap();
+
+        assert_ne!(first.absolute_path, second.absolute_path);
+        assert_eq!(std::fs::read(&first.absolute_path).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second.absolute_path).unwrap(), b"second");
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// v2.36.0：空内容直接拒绝，避免产生 0 字节垃圾附件。
+    #[tokio::test]
+    async fn upload_bytes_rejects_empty_payload() {
+        let db = build_test_db().await;
+        let (pid, data_dir) = seed_project(db.as_ref()).await;
+        let svc = AttachmentService::new(db, data_dir.clone());
+        let err = svc
+            .upload_bytes(AttachmentBytesInput {
+                project_id: pid,
+                task_id: None,
+                category: None,
+                file_name: "empty.png".into(),
+                data: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("内容为空"), "unexpected: {err}");
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// v2.36.0：粘贴图片扩展名解析（异常后缀回退 png）。
+    #[test]
+    fn pasted_image_name_normalizes_extension() {
+        let name = pasted_image_name("截图.JPEG");
+        assert!(name.starts_with("image_"), "unexpected: {name}");
+        assert!(name.ends_with(".jpeg"), "unexpected: {name}");
+        let fallback = pasted_image_name("noext");
+        assert!(fallback.ends_with(".png"), "unexpected: {fallback}");
     }
 }

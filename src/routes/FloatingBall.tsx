@@ -3,8 +3,9 @@
  *
  * 形状：圆形（`rounded-full`，64x64）
  * 颜色：半透明浅蓝（`bg-sky-500/50`）+ 白色文字
- * 布局（v2.2.7）：球体位于窗口左上角（m-1），窗口 240x240 给右下方菜单留空间，
- *                这样球体可拖到屏幕最上方/最左方，不会被窗口底部边界限制。
+ * 布局（v2.37.0）：窗口默认与球体等大（64x64），球体位于窗口左上角；
+ *                右键菜单展开时窗口临时扩大到 240x240，关闭后缩回，
+ *                透明区域不再拦截球体周围的鼠标点击。
  *
  * 交互（v2.1.0）：
  * - **双击** = 结束专注（focus_stop）+ 关闭悬浮球
@@ -33,6 +34,17 @@ import {
 import type { FocusStats } from "@/types/focus";
 import { call } from "@/lib/tauri";
 import { POMODORO_MINUTES } from "@/types/focus";
+
+/**
+ * v2.37.0：透明窗口点击穿透
+ *
+ * 窗口 240x240 但球体只有 64x64，透明区域原本会拦截桌面点击。
+ * 后端（`commands/floating_ball.rs`）轮询鼠标位置并动态
+ * `set_ignore_cursor_events`：只有球体（或展开的菜单）区域可交互。
+ * 前端只负责在菜单开合时通过 `floating_ball_set_menu_open` 同步状态。
+ *
+ * 这段注释本身就是约定：窗口尺寸不变，也不要再加"扩大窗口"的逻辑。
+ */
 
 export function FloatingBall() {
   const [state, setState] = useState<FloatingBallState | null>(null);
@@ -141,12 +153,26 @@ export function FloatingBall() {
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const draggedRef = useRef(false);
   const lastClickTs = useRef(0);
+  // v2.37.0：菜单是否展开（避免重复 IPC / updater 副作用）
+  const menuOpenRef = useRef(false);
+
+  /**
+   * 打开右键菜单（v2.37.0）
+   *
+   * 同步通知后端「菜单已展开」→ 整个 240x240 窗口可交互（不再是只有球体区域）。
+   */
+  function openMenu() {
+    if (menuOpenRef.current) return;
+    menuOpenRef.current = true;
+    void call("floating_ball_set_menu_open", { open: true }).catch(() => {});
+    setMenu({ open: true, mounted: true });
+  }
 
   function onPointerDown(e: React.PointerEvent) {
     // v2.2.2：右键（button=2）直接打开菜单，不依赖 contextmenu 事件（Tauri webview 中不可靠）
     if (e.button === 2) {
       e.preventDefault();
-      setMenu({ open: true, mounted: true });
+      openMenu();
       return;
     }
     if (e.button !== 0) return; // 仅响应左键
@@ -199,6 +225,10 @@ export function FloatingBall() {
   }
 
   function closeMenu() {
+    if (!menuOpenRef.current) return;
+    menuOpenRef.current = false;
+    // v2.37.0：恢复「仅球体区域可点击」，透明区域继续穿透
+    void call("floating_ball_set_menu_open", { open: false }).catch(() => {});
     setMenu((m) => (m.open ? { open: false, mounted: m.mounted } : m));
   }
 
@@ -315,6 +345,14 @@ export function FloatingBall() {
     }
   }, [menu.open, menu.mounted]);
 
+  // v2.37.0：窗口失焦 / 被隐藏时兜底关菜单，避免后端停在「整窗可交互」
+  useEffect(() => {
+    const onBlur = () => closeMenu();
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // 点击菜单外关闭菜单（v2.2.1：忽略右键 mousedown，否则右键菜单刚打开就被关闭）
   useEffect(() => {
     if (!menu.open) return;
@@ -334,11 +372,17 @@ export function FloatingBall() {
     const onBlur: EventListener = () => {
       close();
     };
+    // v2.37.0：鼠标移出窗口时关闭菜单（窗口穿透后外部点击不再经过本窗口）
+    const onLeave: EventListener = () => {
+      close();
+    };
     window.addEventListener("mousedown", onMouseDown, true);
     window.addEventListener("blur", onBlur);
+    document.addEventListener("pointerleave", onLeave);
     return () => {
       window.removeEventListener("mousedown", onMouseDown, true);
       window.removeEventListener("blur", onBlur);
+      document.removeEventListener("pointerleave", onLeave);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menu.open]);
@@ -453,7 +497,7 @@ export function FloatingBall() {
           {state.paused ? "paused" : state.running ? "running" : "stopped"}
         </span>
 
-        {/* 右键菜单（v2.2.7：球体改到左上角后，菜单向右下方展开，仍在 240x240 窗口内） */}
+        {/* 右键菜单（v2.37.0：窗口临时扩展到 240x240，菜单向右下方展开） */}
         {menu.mounted && (
           <div
             data-testid="floating-ball-context-menu"

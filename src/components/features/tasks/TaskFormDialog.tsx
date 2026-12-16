@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { ClipboardEvent } from "react";
+import { toast } from "sonner";
 import { Bell, Paperclip, Plus } from "lucide-react";
 import {
   Dialog,
@@ -30,6 +32,9 @@ import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { useTaskStatuses } from "@/hooks/useTaskStatuses";
 import { useTags, useCreateTag } from "@/hooks/useTags";
 import { useReminder, useSetReminder, useRemoveReminder } from "@/hooks/useReminder";
+import { useUploadAttachmentBytes } from "@/hooks/useAttachments";
+import { clipboardImageFileName, collectClipboardImages } from "@/lib/clipboardImages";
+import { errorMessage } from "@/lib/errors";
 
 interface Props {
   open: boolean;
@@ -46,6 +51,9 @@ interface Props {
 
 /** v2.6.23 T-1078.3：新建标签时默认色（与 TaskInputBar / TagManageDialog 保持一致） */
 const DEFAULT_TAG_COLOR = "#A7D8F0";
+
+/** v2.36.0：粘贴图片大小上限（IPC 以 number[] 传字节，过大易卡顿） */
+const MAX_PASTE_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }: Props) {
   const [title, setTitle] = useState("");
@@ -75,6 +83,53 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
   const { data: existingReminder } = useReminder(task?.id);
   const setReminder = useSetReminder();
   const removeReminder = useRemoveReminder();
+
+  // v2.36.0：粘贴图片上传（后端按 image_<时间戳>.<ext> 命名，避免同名覆盖）
+  const uploadBytes = useUploadAttachmentBytes();
+
+  /**
+   * 粘贴剪贴板图片 → 任务附件
+   *
+   * - 仅处理 `image/*` 条目；纯文本粘贴保持浏览器默认行为
+   * - 新建模式下任务尚未落库（没有 task_id），提示用户先保存
+   * - 多张图片按粘贴顺序逐张上传，全部成功后提示数量
+   */
+  const handlePaste = async (e: ClipboardEvent<HTMLDivElement>) => {
+    const files = collectClipboardImages(e.clipboardData?.items ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    if (!task) {
+      toast.error("请先保存任务，再粘贴图片");
+      return;
+    }
+    // IPC 以 number[] 传字节，超大图片会明显卡顿 → 20MB 上限保护
+    const accepted = files.filter((f) => f.size <= MAX_PASTE_IMAGE_BYTES);
+    if (accepted.length === 0) {
+      toast.error("图片过大（上限 20MB）");
+      return;
+    }
+    if (accepted.length < files.length) {
+      toast.error(`${files.length - accepted.length} 张图片超过 20MB，已跳过`);
+    }
+    const targetProjectId = projectId || "_inbox_";
+    try {
+      for (const file of accepted) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await uploadBytes.mutateAsync({
+          project_id: targetProjectId,
+          task_id: task.id,
+          category: "task",
+          file_name: clipboardImageFileName(file),
+          data: Array.from(bytes),
+        });
+      }
+      toast.success(
+        accepted.length > 1 ? `已添加 ${accepted.length} 张图片` : "图片已添加为任务附件",
+      );
+    } catch (err) {
+      toast.error(`图片上传失败：${errorMessage(err)}`);
+    }
+  };
 
   useEffect(() => {
     if (task) {
@@ -208,7 +263,10 @@ export function TaskFormDialog({ open, onOpenChange, task, projects, onSubmit }:
           <DialogTitle>{isEditing ? "编辑任务" : "新建任务"}</DialogTitle>
         </DialogHeader>
 
-        <div className="max-h-[70vh] space-y-3 overflow-y-auto px-0.5">
+        <div
+          className="max-h-[70vh] space-y-3 overflow-y-auto px-0.5"
+          onPaste={handlePaste}
+        >
           <div>
             <Label className="mb-1.5 block">标题</Label>
             <Input
