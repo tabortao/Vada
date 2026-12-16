@@ -147,15 +147,15 @@ export function ProjectReviewsPanel({ projectId }: Props) {
   };
 
   return (
-    <div className="space-y-4" data-testid="project-reviews-panel">
-      {/* 添加复盘区域 */}
-      <div className="rounded-lg border border-border bg-card p-3">
+    <div className="space-y-5" data-testid="project-reviews-panel">
+      {/* 添加复盘区域（v2.37.1：动态发布卡片质感，聚焦主色微高亮） */}
+      <div className="rounded-xl border border-border/60 bg-card p-4 shadow-sm transition-colors focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10">
         <input
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="复盘标题..."
-          className="mb-2 w-full rounded border border-border bg-background px-2 py-1.5 text-sm font-medium outline-none focus:ring-1 focus:ring-primary"
+          className="mb-2 w-full rounded-lg border border-border/50 bg-secondary/20 px-3 py-2 text-sm font-medium outline-none transition-colors focus:border-primary/50 focus:bg-background"
           data-testid="review-title-input"
         />
         <textarea
@@ -163,18 +163,20 @@ export function ProjectReviewsPanel({ projectId }: Props) {
           onChange={(e) => setText(e.target.value)}
           placeholder="复盘内容..."
           rows={3}
-          className="w-full resize-none rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-primary"
+          className="w-full resize-none rounded-lg border border-border/50 bg-secondary/20 px-3 py-2 text-sm outline-none transition-colors focus:border-primary/50 focus:bg-background"
           data-testid="review-content-input"
         />
-        {/* 心情选择 */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-muted-foreground">心情：</span>
+        {/* 心情选择：未选低饱和中性胶囊，仅选中态亮起主色 */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground">心情：</span>
           <button
             type="button"
             onClick={() => setMood("")}
             className={cn(
-              "rounded px-2 py-0.5 text-xs",
-              mood === "" ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-secondary/80"
+              "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+              mood === ""
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-border/60 bg-secondary/30 text-muted-foreground hover:bg-secondary/60",
             )}
             data-testid="review-mood-none"
           >
@@ -186,9 +188,10 @@ export function ProjectReviewsPanel({ projectId }: Props) {
               type="button"
               onClick={() => setMood(m.value)}
               className={cn(
-                "rounded px-2 py-0.5 text-xs",
-                mood === m.value ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-secondary/80",
-                mood === m.value ? "" : m.color
+                "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                mood === m.value
+                  ? "border-primary/40 bg-primary/10 text-primary"
+                  : "border-border/60 bg-secondary/30 text-muted-foreground hover:bg-secondary/60",
               )}
               data-testid={`review-mood-${m.value}`}
             >
@@ -198,13 +201,13 @@ export function ProjectReviewsPanel({ projectId }: Props) {
         </div>
         {/* 已选图片预览 */}
         {selectedPaths.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             {selectedPaths.map((p, idx) => (
               <div key={idx} className="relative">
                 <img
                   src={convertFileSrc(p)}
                   alt={`待上传 ${idx + 1}`}
-                  className="h-16 w-16 rounded border border-border object-cover"
+                  className="h-16 w-16 rounded-lg border border-border/60 object-cover"
                   data-testid={`review-selected-img-${idx}`}
                 />
                 <button
@@ -220,10 +223,11 @@ export function ProjectReviewsPanel({ projectId }: Props) {
           </div>
         )}
         {/* 操作栏 */}
-        <div className="mt-2 flex items-center justify-between">
+        <div className="mt-3 flex items-center justify-between">
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            className="h-8 text-[11px]"
             onClick={handlePickImages}
             disabled={uploading}
           >
@@ -232,6 +236,7 @@ export function ProjectReviewsPanel({ projectId }: Props) {
           </Button>
           <Button
             size="sm"
+            className="h-8 rounded-full px-4 text-[11px]"
             onClick={handlePublish}
             disabled={
               uploading ||
@@ -245,41 +250,51 @@ export function ProjectReviewsPanel({ projectId }: Props) {
         </div>
       </div>
 
-      {/* 复盘列表 */}
+      {/* 复盘列表：时间线纵深排列 */}
       {sortedReviews.length === 0 ? (
         <div
-          className="py-8 text-center text-sm text-muted-foreground"
+          className="rounded-xl border border-dashed border-border/70 bg-secondary/10 px-6 py-10 text-center"
           data-testid="review-empty"
         >
-          还没有复盘，在上方记录第一条吧
+          <div className="text-xs font-medium">还没有复盘记录</div>
+          <div className="mt-1 text-[11px] text-muted-foreground">
+            在上方记录第一条复盘，沉淀项目经验与心情轨迹
+          </div>
         </div>
       ) : (
-        sortedReviews.map((review) => {
-          const { text: reviewText, images } = parseNoteContent(review.content);
-          return (
-            <ReviewCard
-              key={review.id}
-              review={review}
-              text={reviewText}
-              imageIds={images}
-              attachmentMap={attachmentMap}
-              onDelete={() => handleDelete(review)}
-              onImageClick={(src) => setLightboxSrc(src)}
-            />
-          );
-        })
+        <div className="relative space-y-3 border-l border-border/60 pl-5">
+          {sortedReviews.map((review) => {
+            const { text: reviewText, images } = parseNoteContent(review.content);
+            return (
+              <div key={review.id} className="relative">
+                <span
+                  className="absolute -left-[24px] top-4 h-2 w-2 rounded-full bg-primary ring-2 ring-card"
+                  aria-hidden
+                />
+                <ReviewCard
+                  review={review}
+                  text={reviewText}
+                  imageIds={images}
+                  attachmentMap={attachmentMap}
+                  onDelete={() => handleDelete(review)}
+                  onImageClick={(src) => setLightboxSrc(src)}
+                />
+              </div>
+            );
+          })}
+        </div>
       )}
 
       {/* 图片灯箱 */}
       {lightboxSrc && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-foreground/70 backdrop-blur-sm"
           onClick={() => setLightboxSrc(null)}
           data-testid="review-lightbox"
         >
           <button
             type="button"
-            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-card/80 text-foreground hover:bg-card"
             onClick={() => setLightboxSrc(null)}
             title="关闭 (Esc)"
           >
@@ -323,7 +338,7 @@ function ReviewCard({
 
   return (
     <div
-      className="group rounded-lg border border-border bg-card p-3"
+      className="group rounded-xl border border-border/60 bg-card p-3.5 shadow-sm transition-colors hover:border-primary/30"
       data-testid="review-card"
       data-review-id={review.id}
     >
@@ -336,7 +351,7 @@ function ReviewCard({
             </span>
           )}
           {moodLabel && (
-            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <span className="rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 text-[10px] text-muted-foreground">
               {moodLabel}
             </span>
           )}
@@ -389,7 +404,7 @@ function ReviewCard({
         </div>
       )}
       {/* 时间 */}
-      <div className="mt-2 text-[11px] text-muted-foreground">
+      <div className="mt-2 text-[10px] tabular-nums text-muted-foreground">
         {formatDateTime(review.created_at)}
       </div>
     </div>

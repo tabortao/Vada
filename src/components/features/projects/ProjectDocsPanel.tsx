@@ -153,8 +153,11 @@ export function ProjectDocsPanel({
   }
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card" data-testid="project-docs-panel">
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+    <div
+      className="flex h-[calc(100vh-210px)] min-h-[500px] flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm"
+      data-testid="project-docs-panel"
+    >
+      <div className="flex flex-shrink-0 items-center gap-2 border-b border-border/50 px-4 py-2.5">
         <BookOpen className="h-4 w-4 text-muted-foreground" />
         <span className="text-sm font-medium">项目文档</span>
         <span className="hidden text-[10px] text-muted-foreground sm:inline">
@@ -171,9 +174,9 @@ export function ProjectDocsPanel({
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-[230px_1fr]">
-        <aside className="border-b border-border md:border-b-0 md:border-r">
-          <div className="max-h-[640px] overflow-y-auto p-1.5" data-testid="project-docs-tree-scroll">
+      <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[230px_1fr]">
+        <aside className="flex min-h-0 flex-col border-b border-border/50 md:border-b-0 md:border-r">
+          <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="project-docs-tree-scroll">
             <DocTree
               nodes={tree}
               docs={docs}
@@ -186,12 +189,12 @@ export function ProjectDocsPanel({
               onMove={(doc, direction) => void handleMove(doc, direction)}
             />
           </div>
-          <div className="border-t border-border px-2 py-1.5 text-[10px] text-muted-foreground">
+          <div className="flex-shrink-0 border-t border-border/40 px-2 py-1.5 text-[10px] text-muted-foreground">
             悬停页面可新建子页 / 排序 / 删除
           </div>
         </aside>
 
-        <section className="min-w-0">
+        <section className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
           {docLoading && !activeDoc ? (
             <div className="flex items-center justify-center py-16 text-xs text-muted-foreground">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />

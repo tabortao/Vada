@@ -187,6 +187,30 @@ describe("AttachmentPanel", () => {
       );
     });
   });
+
+  it("v2.37.1：空态显示紧凑拖拽上传区（含 attachment-empty）", async () => {
+    mockList.mockReturnValue([]);
+    mockOpenDialog.mockResolvedValue(null);
+    render(wrap(<AttachmentPanel projectId="p1" category="contract" />));
+    expect(screen.getByTestId("attachment-dropzone")).toBeInTheDocument();
+    expect(screen.getByTestId("attachment-empty")).toBeInTheDocument();
+    // 拖入带本地 path 的文件可直接上传
+    const file = Object.assign(new File(["x"], "contract.pdf", { type: "application/pdf" }), {
+      path: "C:/tmp/contract.pdf",
+    });
+    mockUpload.mockResolvedValue({});
+    fireEvent.drop(screen.getByTestId("attachment-dropzone"), {
+      dataTransfer: { files: [file] },
+    });
+    await waitFor(() => {
+      expect(mockUpload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source_path: "C:/tmp/contract.pdf",
+          category: "contract",
+        }),
+      );
+    });
+  });
 });
 
 describe("AttachmentPanel - rename (v1.8.0)", () => {

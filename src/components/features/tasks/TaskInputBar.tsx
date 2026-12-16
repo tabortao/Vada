@@ -61,11 +61,15 @@ interface Props {
    * 未选择项目时作为默认项目；AI 解析也使用该值，避免被跨项目匹配覆盖。
    */
   defaultProjectId?: string;
+  /**
+   * v2.37.1：隐藏项目下拉框（项目详情页内冗余），改为当前项目微标签
+   */
+  hideProjectSelect?: boolean;
 }
 
 const DEFAULT_TAG_COLOR = "#A7D8F0"; // macaron 首位
 
-export function TaskInputBar({ projects, onCreate, defaultProjectId }: Props) {
+export function TaskInputBar({ projects, onCreate, defaultProjectId, hideProjectSelect }: Props) {
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
@@ -374,19 +378,29 @@ export function TaskInputBar({ projects, onCreate, defaultProjectId }: Props) {
             onClose={handlePopoverClose}
           />
         </div>
-        <Select value={projectId} onValueChange={setProjectId}>
-          <SelectTrigger className="w-[160px]" data-testid="task-input-project-select">
-            <SelectValue placeholder="选择项目" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="">📥 收件箱</SelectItem>
-            {projects.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {hideProjectSelect ? (
+          // v2.37.1：项目详情内不再显示「选择项目」下拉，避免冗余操作
+          <span
+            className="flex h-9 max-w-[160px] items-center gap-1 rounded-md border border-primary/20 bg-primary/5 px-2 text-[11px] text-primary"
+            data-testid="task-input-project-chip"
+          >
+            <span className="truncate">{projects[0]?.name ?? "当前项目"}</span>
+          </span>
+        ) : (
+          <Select value={projectId} onValueChange={setProjectId}>
+            <SelectTrigger className="w-[160px]" data-testid="task-input-project-select">
+              <SelectValue placeholder="选择项目" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">📥 收件箱</SelectItem>
+              {projects.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         {/* v2.33.0：AI 智能解析按钮（仅图标，位于「添加」左侧） */}
         <Button
           type="button"

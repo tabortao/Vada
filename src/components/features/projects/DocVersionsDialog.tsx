@@ -154,7 +154,7 @@ export function DocVersionsDialog({
                       {error}
                     </span>
                   ) : hasUnsavedChanges ? (
-                    <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                    <span className="text-[10px] text-primary">
                       有未保存修改，恢复会丢弃草稿
                     </span>
                   ) : (

@@ -30,7 +30,6 @@ import { useProjects, useReorderProjects } from "@/hooks/useProjects";
 import { useProjectsUIStore } from "@/stores/feature";
 import { Plus, Folder, GripVertical } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useNavigate, useParams } from "react-router-dom";
 import { computeProjectReorderItems } from "@/lib/projectReorder";
@@ -205,9 +204,11 @@ function ProjectItem({
           {taskCount}
         </span>
       )}
-      <Badge variant="outline" className="text-[9px] opacity-60">
+      {/* v2.37.1：分类标签弱化为「色点 + 低饱和文字」，减少侧栏拥挤感 */}
+      <span className="flex flex-shrink-0 items-center gap-1 text-[9px] text-muted-foreground/70">
+        <span className="h-1.5 w-1.5 rounded-full bg-primary/40" aria-hidden />
         {typeLabel(type)}
-      </Badge>
+      </span>
     </div>
   );
 }

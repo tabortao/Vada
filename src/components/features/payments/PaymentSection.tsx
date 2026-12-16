@@ -98,8 +98,7 @@ export function PaymentSection({ projectId, className }: Props) {
               <SummaryItem
                 label="实收合计"
                 value={formatCurrency(summary.received_amount)}
-                icon={<CheckCircle2 className="h-3.5 w-3.5 text-green-600" />}
-                highlight
+                icon={<CheckCircle2 className="h-3.5 w-3.5 text-primary" />}
               />
               <SummaryItem
                 label="剩余应收"
@@ -111,7 +110,7 @@ export function PaymentSection({ projectId, className }: Props) {
                 }
                 warning={summary.overdue_count > 0}
               />
-              <div className="rounded-md border border-border bg-card p-3">
+              <div className="rounded-lg border border-border/70 bg-card p-3">
                 <div className="mb-1 text-[10px] text-muted-foreground">收款率</div>
                 <div className="mb-1 flex items-baseline justify-between">
                   <span className="text-base font-semibold tabular-nums">
@@ -149,7 +148,7 @@ export function PaymentSection({ projectId, className }: Props) {
                 return (
                   <div
                     key={n.id}
-                    className="group flex items-center gap-3 rounded-md border border-transparent px-2 py-2 hover:border-border hover:bg-secondary/30"
+                    className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-secondary/40"
                     data-testid="payment-item"
                   >
                     <div className="flex-1 min-w-0">
@@ -167,7 +166,7 @@ export function PaymentSection({ projectId, className }: Props) {
                           <span>· 到期 {formatDate(n.expected_date)}</span>
                         )}
                         {n.actual_date && n.actual_amount != null && (
-                          <span className="text-green-600">
+                          <span className="text-primary">
                             已收 {formatCurrency(n.actual_amount)} ·{" "}
                             {formatDate(n.actual_date)}
                           </span>
@@ -243,23 +242,15 @@ function SummaryItem({
   label,
   value,
   icon,
-  highlight,
   warning,
 }: {
   label: string;
   value: string;
   icon?: React.ReactNode;
-  highlight?: boolean;
   warning?: boolean;
 }) {
   return (
-    <div
-      className={
-        "rounded-md border border-border bg-card p-3" +
-        (highlight ? " ring-1 ring-green-600/30" : "") +
-        (warning ? " ring-1 ring-destructive/30" : "")
-      }
-    >
+    <div className="rounded-lg border border-border/70 bg-card p-3">
       <div className="mb-1 flex items-center gap-1 text-[10px] text-muted-foreground">
         {icon}
         {label}

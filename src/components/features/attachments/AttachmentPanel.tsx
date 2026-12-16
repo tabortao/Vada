@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type DragEvent as ReactDragEvent } from "react";
 import { toast } from "sonner";
-import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon, X, Pencil, Check } from "lucide-react";
+import { FileText, Trash2, Upload, FolderOpen, Image as ImageIcon, X, Pencil, Check, UploadCloud } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { utilOpen } from "@/lib/system";
 import { errorMessage } from "@/lib/errors";
@@ -273,73 +273,116 @@ export function AttachmentPanel({
    * 后续若需恢复拖拽上传，需用 HTML5 File API + 临时文件方案。
    */
 
+  /** v2.37.1：HTML5 拖入文件（Tauri WebView 中部分 File 带本地 path，可直传） */
+  const handleDropFiles = async (e: ReactDragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    const paths: string[] = [];
+    for (const f of files) {
+      const maybePath = (f as File & { path?: string }).path;
+      if (maybePath) paths.push(maybePath);
+    }
+    if (paths.length === 0) {
+      if (files.length > 0) {
+        toast.error("无法读取拖入文件路径，请点击上传按钮选择文件");
+      }
+      return;
+    }
+    await uploadPaths(paths);
+  };
+
+  /** 极简浮层遮罩（多主题：跟随 foreground/card 变量，不写死黑白色） */
+  const lightboxOverlay = "bg-foreground/70 backdrop-blur-sm";
+
   return (
     <>
-    {/*
-      v2.2.9：移除 overflow-hidden，否则每行右侧的「打开所在位置 / 重命名 / 删除」按钮
-      在 hover 展开时会被 Card 边界裁剪掉，点击不到。
-    */}
     <Card
       className={cn(
-        "relative transition-colors",
+        "relative border-border/60 shadow-sm transition-colors",
         className
       )}
       data-testid="attachment-panel"
     >
-      <CardHeader className="pb-2">
+      <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pb-2 pt-3">
         <CardTitle className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
           <FolderOpen className="h-4 w-4" />
           {title}
         </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 pb-4">
-        {/* 上传栏：readonly 时整块隐藏；外部锁定时仅隐藏分类下拉，保留上传按钮 */}
+        {/* v2.37.1：紧凑「+ 上传附件」按钮收进标题栏，不再通栏巨型长条 */}
         {!readonly && (
-          <>
-            <div className="flex items-center gap-2">
-              {!categoryLocked && (
-                <Select value={effectiveCategory} onValueChange={setInnerCategory}>
-                  <SelectTrigger className="h-8 w-32 text-xs" data-testid="attachment-category">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ATTACHMENT_CATEGORIES.map((c) => (
-                      <SelectItem key={c.value} value={c.value}>
-                        {c.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-              <Button
-                size="sm"
-                onClick={handlePick}
-                disabled={uploading || uploadMutation.isPending}
-                data-testid="attachment-upload"
-                className="flex-1"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                {uploading ? "上传中…" : "选择文件上传"}
-              </Button>
-            </div>
-
-            <p className="text-[10px] text-muted-foreground">
-              提示：点击「选择文件上传」可多选
-              {taskId ? "；也可 Ctrl+V 直接粘贴图片" : ""}
-              {categoryLocked ? `（${ATTACHMENT_CATEGORIES.find((c) => c.value === effectiveCategory)?.label ?? effectiveCategory}）` : ""}
-            </p>          </>
+          <div className="flex items-center gap-1.5">
+            {!categoryLocked && (
+              <Select value={effectiveCategory} onValueChange={setInnerCategory}>
+                <SelectTrigger className="h-7 w-28 text-[11px]" data-testid="attachment-category">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ATTACHMENT_CATEGORIES.map((c) => (
+                    <SelectItem key={c.value} value={c.value}>
+                      {c.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handlePick}
+              disabled={uploading || uploadMutation.isPending}
+              data-testid="attachment-upload"
+              className="h-7 gap-1 rounded-full px-2.5 text-[11px]"
+            >
+              <Upload className="h-3 w-3" />
+              {uploading ? "上传中…" : "上传附件"}
+            </Button>
+          </div>
         )}
-
+      </CardHeader>
+      <CardContent className="space-y-3 px-4 pb-4 pt-0">
         {/* 列表 */}
         {isLoading ? (
           <div className="py-4 text-center text-xs text-muted-foreground">加载中…</div>
         ) : attachments.length === 0 ? (
-          <div
-            className="py-6 text-center text-xs text-muted-foreground"
-            data-testid="attachment-empty"
-          >
-            暂无附件
-          </div>
+          !readonly ? (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => void handlePick()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  void handlePick();
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+              }}
+              onDrop={(e) => void handleDropFiles(e)}
+              data-testid="attachment-dropzone"
+              className="flex min-h-[100px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/80 bg-secondary/20 text-center transition-colors hover:border-primary/40 hover:bg-primary/5"
+            >
+              <UploadCloud className="h-5 w-5 text-muted-foreground/70" />
+              <div className="text-xs text-muted-foreground">
+                <span data-testid="attachment-empty">暂无附件</span>，点击或拖入文件上传
+              </div>
+              <div className="text-[10px] text-muted-foreground/70">
+                支持多选
+                {taskId ? " · 也可 Ctrl+V 粘贴图片" : ""}
+                {" · "}
+                {ATTACHMENT_CATEGORIES.find((c) => c.value === effectiveCategory)?.label ??
+                  effectiveCategory}
+              </div>
+            </div>
+          ) : (
+            <div
+              className="py-6 text-center text-xs text-muted-foreground"
+              data-testid="attachment-empty"
+            >
+              暂无附件
+            </div>
+          )
         ) : (
           <div className="space-y-1" data-testid="attachment-list">
             {attachments.map((a) => {
@@ -440,7 +483,7 @@ export function AttachmentPanel({
                             data-testid="attachment-rename-confirm"
                             title="确认（Enter）"
                           >
-                            <Check className="h-3 w-3 text-emerald-600" />
+                            <Check className="h-3 w-3 text-primary" />
                           </Button>
                           <Button
                             variant="ghost"
@@ -498,14 +541,14 @@ export function AttachmentPanel({
       {/* 图片灯箱（放大预览）— 放在 Card 外部避免 overflow:hidden 截断 */}
       {lightboxPath && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm"
+          className={`fixed inset-0 z-[60] flex items-center justify-center ${lightboxOverlay}`}
           onClick={() => setLightboxPath(null)}
           data-testid="attachment-lightbox"
         >
           {/* 点击背景关闭；点击图片本身不关闭 */}
           <button
             type="button"
-            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-card/80 text-foreground hover:bg-card"
             onClick={() => setLightboxPath(null)}
             title="关闭 (Esc)"
             data-testid="attachment-lightbox-close"

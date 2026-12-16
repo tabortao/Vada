@@ -90,8 +90,8 @@ export function DocEditor({ doc, tasks, onOpenTask }: Props) {
 
   return (
     <div className="flex min-w-0 flex-col" data-testid="doc-editor">
-      {/* 标题行 */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+      {/* 标题行（v2.37.1：清爽顶栏，去盒中盒边框堆叠） */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border/50 px-4 py-2.5">
         <input
           value={autosave.title}
           onChange={(e) => autosave.changeTitle(e.target.value)}
@@ -183,7 +183,7 @@ export function DocEditor({ doc, tasks, onOpenTask }: Props) {
       )}
 
       {mode === "edit" && (
-        <div className="flex flex-wrap items-center gap-0.5 border-b border-border px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-0.5 border-b border-border/40 bg-secondary/20 px-3 py-1.5">
           <ToolButton title="二级标题" onClick={() => applyEdit((t, s) => prefixLine(t, s, "## "))} testId="doc-tool-heading">
             <Heading2 className="h-3.5 w-3.5" />
           </ToolButton>
@@ -242,7 +242,7 @@ export function DocEditor({ doc, tasks, onOpenTask }: Props) {
         </div>
       )}
 
-      <div className="min-h-[360px] px-3 py-2">
+      <div className="min-h-[360px] flex-1 px-4 py-3">
         {mode === "edit" ? (
           <textarea
             ref={textareaRef}
@@ -265,7 +265,7 @@ export function DocEditor({ doc, tasks, onOpenTask }: Props) {
         )}
       </div>
 
-      <div className="border-t border-border p-3">
+      <div className="border-t border-border/40 bg-secondary/10 px-3 py-2">
         <DocTaskLinks docId={doc.id} tasks={tasks} onOpenTask={onOpenTask} />
       </div>
 
@@ -349,7 +349,7 @@ function SaveStatus({
     );
   }
   return (
-    <span className="flex items-center gap-1 text-[10px] text-emerald-600" data-testid="doc-save-status">
+    <span className="flex items-center gap-1 text-[10px] text-success" data-testid="doc-save-status">
       <CheckCircle2 className="h-3 w-3" />
       已保存{time ? ` · ${time}` : ""}
     </span>
@@ -369,7 +369,7 @@ function DraftBanner({
 }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400"
+      className="flex flex-wrap items-center gap-2 border-b border-primary/30 bg-primary/5 px-3 py-2 text-[11px] text-primary"
       data-testid="doc-draft-banner"
     >
       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

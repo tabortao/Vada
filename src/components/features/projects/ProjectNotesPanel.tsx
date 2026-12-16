@@ -270,14 +270,14 @@ export function ProjectNotesPanel({ projectId }: Props) {
 
   return (
     <div className="space-y-4" data-testid="project-memo-panel">
-      {/* 添加备忘录区域 */}
-      <div className="rounded-lg border border-border bg-card p-3">
+      {/* 添加备忘录区域（v2.37.1：动态发布卡片质感） */}
+      <div className="rounded-xl border border-border/60 bg-card p-4 shadow-sm transition-colors focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="记录项目重要事件、会议决策、甲方决策等..."
           rows={3}
-          className="w-full resize-none rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-primary"
+          className="w-full resize-none rounded-lg border border-border/50 bg-secondary/20 px-3 py-2 text-sm outline-none transition-colors focus:border-primary/50 focus:bg-background"
           data-testid="memo-input"
         />
         {selectedPaths.length > 0 && (
@@ -317,10 +317,11 @@ export function ProjectNotesPanel({ projectId }: Props) {
             })}
           </div>
         )}
-        <div className="mt-2 flex items-center justify-between">
+        <div className="mt-3 flex items-center justify-between">
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            className="h-8 text-[11px]"
             onClick={handlePickAttachments}
             disabled={uploading}
           >
@@ -329,6 +330,7 @@ export function ProjectNotesPanel({ projectId }: Props) {
           </Button>
           <Button
             size="sm"
+            className="h-8 rounded-full px-4 text-[11px]"
             onClick={handlePublish}
             disabled={uploading || (!text.trim() && selectedPaths.length === 0)}
             data-testid="memo-publish"
@@ -342,10 +344,13 @@ export function ProjectNotesPanel({ projectId }: Props) {
       {/* 备忘录列表 */}
       {groups.length === 0 ? (
         <div
-          className="py-8 text-center text-sm text-muted-foreground"
+          className="rounded-xl border border-dashed border-border/70 bg-secondary/10 px-6 py-10 text-center"
           data-testid="memo-empty"
         >
-          还没有备忘录，在上方输入框记录第一条吧
+          <div className="text-xs font-medium">还没有备忘录</div>
+          <div className="mt-1 text-[11px] text-muted-foreground">
+            在上方输入框记录第一条吧
+          </div>
         </div>
       ) : (
         groups.map((g) => (
@@ -394,13 +399,13 @@ export function ProjectNotesPanel({ projectId }: Props) {
       {/* 图片灯箱 */}
       {lightboxSrc && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-foreground/70 backdrop-blur-sm"
           onClick={() => setLightboxSrc(null)}
           data-testid="memo-lightbox"
         >
           <button
             type="button"
-            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-card/80 text-foreground hover:bg-card"
             onClick={() => setLightboxSrc(null)}
             title="关闭 (Esc)"
           >
@@ -471,7 +476,7 @@ function MemoCard({
 
   return (
     <div
-      className="group rounded-lg border border-border bg-card p-3"
+      className="group rounded-xl border border-border/60 bg-card p-3.5 shadow-sm transition-colors hover:border-primary/30"
       data-testid="memo-card"
       data-note-id={note.id}
     >
@@ -528,7 +533,7 @@ function MemoCard({
                         disabled={renamePending || !renameValue.trim()}
                         title="确认"
                       >
-                        <Check className="h-3 w-3 text-emerald-600" />
+                        <Check className="h-3 w-3 text-primary" />
                       </Button>
                       <Button
                         variant="ghost"
@@ -653,7 +658,7 @@ function MemoCard({
                       disabled={renamePending || !renameValue.trim()}
                       title="确认"
                     >
-                      <Check className="h-3 w-3 text-emerald-600" />
+                      <Check className="h-3 w-3 text-primary" />
                     </Button>
                     <Button
                       variant="ghost"

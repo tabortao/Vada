@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-16（v2.37.0：工作台页面 UI 美化与非对称 Bento 重构，见 D-177；此前 2026-12-15：悬浮球透明区域点击穿透，见 D-176）
+> 上次更新：2026-12-16（v2.38.0：项目模块 UI 重构与体验优化，见 D-178；同日 2026-12-16：工作台页面 UI 美化，见 D-177）
 
 ---
 
@@ -1445,6 +1445,21 @@ src-tauri/src/
   6. **新增通用组件**：`components/ui/tooltip.tsx`（基于已安装的 `@radix-ui/react-tooltip`）；`Progress` 增加可选 `indicatorClassName`。
 - **备选方案（未选）**：修改后端 dashboard 返回已完成任务列表（违反「不改后端接口」约束）；引入图表库（体积过大，纯 CSS/SVG 已足够）。
 - **影响**：`src/routes/Dashboard.tsx`、`src/components/features/dashboard/{DashboardKpiStrip,DashboardTodoCard,DashboardProjectsCard}.tsx`、`src/components/features/water-reminder/WaterStationCard.tsx`、`src/components/ui/{tooltip.tsx,progress.tsx}`、`src/routes/__tests__/Dashboard.test.tsx`；版本 `2.36.1` → `2.37.0`
+
+### D-178：项目模块（总览 + 详情 6 Tab）UI 重构与体验优化（v2.38.0 / T-3134）
+
+- **日期**：2026-12-16
+- **依据**：`docs/20261216 项目UI美化.md`
+- **决策**：
+  1. **详情页瘦身**：移除顶部两张信息大卡，摘要并入 TopBar 副标题（状态徽章、类型 · 阶段、4px 进度条 + `completed/total · rate%`、待办 / 逾期）；Tab 改为一体化下划线样式（激活态 `border-primary`）。
+  2. **内容宽度分层**：任务 / 文档 Tab 全宽；基本信息 / 合同与收款最大宽度 1040px；复盘 / 备忘录最大宽度 960px 居中，避免宽屏拉伸。
+  3. **基本信息档案卡**：左 7 列两栏键值对（代号 / 类型 / 客户 / 阶段 / 起止日期 / 物理路径含打开与复制按钮 / 备注），右 3 列等高等视觉封面区（点击上传 / 更换 / 点击放大，复用 `attachment_upload` + `updateProject`）。
+  4. **任务栏去冗余**：`TaskInputBar` 新增 `hideProjectSelect`，项目详情内改为当前项目微标签，不再出现「选择项目」下拉。
+  5. **合同与收款统一**：`PaymentSection` 四张统计卡去掉绿色外圈 / 硬编码色，统一主题边框与表面，仅通过图标 / 数值语义轻微区分；`AttachmentPanel` 通栏按钮收敛到标题栏右侧紧凑按钮，空态为约 100px 虚线拖拽上传区（点击 / 拖入 / 多选），有附件后展示紧凑文件列表。
+  6. **总览页工具条与卡片**：新增状态（进行中 / 已归档 / 全部）、分类胶囊、搜索、排序（默认 / 有待办优先 / 按编号）；卡片统一三段式结构（标题 + 类型/阶段低饱和标签；客户固定节奏行；底部统一进度区，无任务显示「暂无关联任务」）；侧栏项目分类标签弱化为色点 + 低饱和文字。
+  7. **文档 / 复盘 / 备忘录**：文档面板去盒中盒边框堆叠并撑满可用高度；复盘与备忘录发布卡统一动态卡片质感，心情胶囊未选中低饱和、选中主色，录制时间线节点；移除 `emerald / amber / bg-black / text-white` 等硬编码颜色，全部主题化。
+- **备选方案（未选）**：改后端接口返回已完成任务列表 / 增加筛选参数（约束明确保持接口不动，全部前端过滤排序）；拖拽上传依赖后端新增接口（复用现有 `attachment_upload`，拖入无本地 path 时提示点击上传）。
+- **影响**：`src/routes/{Projects,ProjectDetail}.tsx`、`src/components/features/projects/{ProjectsSecondaryPanel,ProjectReviewsPanel,ProjectNotesPanel,DocEditor,DocVersionsDialog,ColorPicker}.tsx`、`src/components/features/payments/PaymentSection.tsx`、`src/components/features/attachments/AttachmentPanel.tsx`、`src/components/features/tasks/TaskInputBar.tsx` 及相关测试；版本 `2.37.0` → `2.38.0`
 
 ---
 

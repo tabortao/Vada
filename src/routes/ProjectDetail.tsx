@@ -6,7 +6,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   ArrowLeft,
@@ -27,7 +26,13 @@ import { useTaxonomyStore } from "@/stores/taxonomy";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { toast } from "sonner";
+import { Copy, FolderOpen, ImagePlus } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { utilOpen } from "@/lib/system";
+import { useUploadAttachment } from "@/hooks/useAttachments";
+import type { ProjectInput } from "@/types/project";
 import { ProjectFormDialog } from "@/components/features/projects/ProjectFormDialog";
 import { TaskItem } from "@/components/features/tasks/TaskItem";
 import { TaskInputBar } from "@/components/features/tasks/TaskInputBar";
@@ -53,6 +58,8 @@ export function ProjectDetail() {
   const deleteProject = useDeleteProject();
   // v2.2.8：修复编辑提交空壳 mutation（原来传空函数导致 notes/任何字段不保存）
   const updateProject = useUpdateProject();
+  const uploadAttachment = useUploadAttachment();
+  const [coverUploading, setCoverUploading] = useState(false);
   const { data: tasks = [] } = useTasks({ project_id: id });
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
@@ -185,17 +192,123 @@ export function ProjectDetail() {
     );
   }
 
+  /** 构造完整 ProjectInput（避免只传局部字段把其它字段覆盖为空） */
+  function toProjectInput(
+    p: Project,
+    thumbnailPath: string | null,
+  ): ProjectInput {
+    return {
+      name: p.name,
+      code: p.code ?? null,
+      type: p.type,
+      phase: p.phase,
+      client: p.client ?? null,
+      start_date: p.start_date ?? null,
+      end_date: p.end_date ?? null,
+      notes: p.notes ?? null,
+      color: p.color ?? null,
+      thumbnail_path: thumbnailPath,
+    };
+  }
+
+  /** 复制物理路径 */
+  async function handleCopyPath() {
+    try {
+      await navigator.clipboard.writeText(project!.folder_path);
+      toast.success("路径已复制");
+    } catch {
+      toast.error("复制失败，请手动选择路径复制");
+    }
+  }
+
+  /** 用系统文件管理器打开项目文件夹 */
+  async function handleOpenFolder() {
+    try {
+      await utilOpen(project!.folder_path);
+    } catch (e) {
+      toast.error(`打开文件夹失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** v2.37.1：点击封面区直接选择图片并设为项目封面 */
+  async function handlePickCover() {
+    try {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        filters: [
+          {
+            name: "图片",
+            extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp"],
+          },
+        ],
+      });
+      if (!selected || Array.isArray(selected)) return;
+      setCoverUploading(true);
+      const att = await uploadAttachment.mutateAsync({
+        project_id: project!.id,
+        task_id: null,
+        source_path: selected,
+        category: "reference",
+      });
+      await updateProject.mutateAsync({
+        id: project!.id,
+        input: toProjectInput(project!, att.absolute_path),
+      });
+      toast.success("封面已更新");
+    } catch (e) {
+      toast.error(`设置封面失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setCoverUploading(false);
+    }
+  }
+
   return (
     <>
       <TopBar
-        title={project.name}
-        subtitle={
-          <span className="flex items-center gap-2 text-xs">
-            <Badge variant={project.status === "active" ? "default" : "secondary"}>
+        title={
+          <span className="flex items-center gap-2">
+            <span className="truncate">{project.name}</span>
+            <Badge
+              variant={project.status === "active" ? "default" : "secondary"}
+              className="h-4 px-1.5 text-[10px] font-normal"
+            >
               {project.status === "active" ? "进行中" : "已归档"}
             </Badge>
-            <span>· {typeLabels[project.type] ?? project.type}</span>
-            <span>· {phaseLabels[project.phase] ?? project.phase}</span>
+          </span>
+        }
+        subtitle={
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+            <span>{typeLabels[project.type] ?? project.type}</span>
+            <span className="opacity-60">·</span>
+            <span>{phaseLabels[project.phase] ?? project.phase}</span>
+            <span className="opacity-60">·</span>
+            <span className="inline-flex items-center gap-1">
+              进度
+              <span className="inline-block h-1 w-14 overflow-hidden rounded-full bg-secondary">
+                <span
+                  className="block h-full rounded-full bg-primary"
+                  style={{ width: `${progress?.completion_rate ?? 0}%` }}
+                />
+              </span>
+              <span className="text-foreground" data-testid="project-header-progress">
+                {progress?.completed ?? 0}/{progress?.total ?? 0} ·{" "}
+                {progress?.completion_rate.toFixed(0) ?? 0}%
+              </span>
+            </span>
+            <span className="opacity-60">·</span>
+            <span>
+              待办{" "}
+              {Math.max(
+                0,
+                (progress?.total ?? 0) -
+                  (progress?.completed ?? 0) -
+                  (progress?.in_progress ?? 0),
+              )}
+            </span>
+            {(progress?.overdue ?? 0) > 0 && (
+              <span className="text-destructive">逾期 {progress?.overdue}</span>
+            )}
           </span>
         }
         right={
@@ -259,139 +372,166 @@ export function ProjectDetail() {
       />
 
       <ScrollArea className="flex-1">
-        <div className="mx-auto max-w-5xl space-y-4 p-6">
-          {/* 顶部信息 */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Card className="md:col-span-2">
-              <CardContent className="p-4">
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <InfoRow label="项目代号" value={project.code ?? "—"} />
-                  <InfoRow label="客户" value={project.client ?? "—"} />
-                  <InfoRow
-                    label="起始日期"
-                    value={project.start_date ? formatDate(project.start_date) : "—"}
-                    icon={<Calendar className="h-3.5 w-3.5" />}
-                  />
-                  <InfoRow
-                    label="截止日期"
-                    value={project.end_date ? formatDate(project.end_date) : "—"}
-                    icon={<Calendar className="h-3.5 w-3.5" />}
-                  />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="p-4">
-                <div className="mb-2 text-xs text-muted-foreground">任务进度</div>
-                <div className="mb-1 flex justify-between text-sm">
-                  <span className="font-medium">
-                    {progress?.completed ?? 0} / {progress?.total ?? 0}
-                  </span>
-                  <span className="text-mono text-muted-foreground">
-                    {progress?.completion_rate.toFixed(0) ?? 0}%
-                  </span>
-                </div>
-                <Progress value={progress?.completion_rate ?? 0} />
-                <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-muted-foreground">
-                  <div>进行中 {progress?.in_progress ?? 0}</div>
-                  <div>待办 {(progress?.total ?? 0) - (progress?.completed ?? 0) - (progress?.in_progress ?? 0)}</div>
-                  <div className={(progress?.overdue ?? 0) > 0 ? "text-destructive" : ""}>
-                    逾期 {progress?.overdue ?? 0}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Tabs */}
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList>
-              <TabsTrigger value="basic">基本信息</TabsTrigger>
-              <TabsTrigger value="tasks">
+        <div className="mx-auto flex h-full max-w-[1440px] flex-col px-6 pb-6 pt-0">
+          {/* Tabs（v2.37.1：一体化下划线 Tab，贴合摘要头） */}
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
+            <TabsList className="h-auto w-full flex-shrink-0 justify-start gap-1 rounded-none border-b border-border bg-transparent p-0">
+              <TabsTrigger
+                value="basic"
+                className="relative rounded-none border-b-2 border-transparent bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+              >
+                基本信息
+              </TabsTrigger>
+              <TabsTrigger
+                value="tasks"
+                className="relative rounded-none border-b-2 border-transparent bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+              >
                 <ListChecks className="mr-1 h-3.5 w-3.5" />
                 任务 ({tasks.length})
               </TabsTrigger>
-              <TabsTrigger value="contract">
+              <TabsTrigger
+                value="contract"
+                className="relative rounded-none border-b-2 border-transparent bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+              >
                 <Receipt className="mr-1 h-3.5 w-3.5" />
                 合同与收款
               </TabsTrigger>
-              <TabsTrigger value="docs">
+              <TabsTrigger
+                value="docs"
+                className="relative rounded-none border-b-2 border-transparent bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+              >
                 <BookOpen className="mr-1 h-3.5 w-3.5" />
                 项目文档
               </TabsTrigger>
-              <TabsTrigger value="review">
+              <TabsTrigger
+                value="review"
+                className="relative rounded-none border-b-2 border-transparent bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+              >
                 <FileText className="mr-1 h-3.5 w-3.5" />
                 复盘
               </TabsTrigger>
-              <TabsTrigger value="notes">
+              <TabsTrigger
+                value="notes"
+                className="relative rounded-none border-b-2 border-transparent bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+              >
                 <StickyNote className="mr-1 h-3.5 w-3.5" />
                 备忘录
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="basic" className="mt-4">
-              {/*
-                v2.2.8：基本信息改为左右两栏布局：左侧字段，右侧项目缩略图。
-                缩略图字段来自 project.thumbnail_path（绝对路径）。
-              */}
-              <Card>
-                <CardContent className="p-4 text-sm">
-                  <div className="flex gap-4">
-                    <div className="flex-1 space-y-3">
-                      {project.code && (
+            <TabsContent value="basic" className="mt-4 min-h-0">
+              {/* v2.37.1：项目档案（左 7 列键值对 + 右 3 列封面），左右等高等高视觉 */}
+              <div className="mx-auto w-full max-w-[1040px]">
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
+                  <Card className="border-border/60 shadow-sm">
+                    <CardContent className="p-4 text-sm">
+                      <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+                        <InfoRow label="项目代号" value={project.code ?? "—"} />
+                        <InfoRow label="项目类型" value={typeLabels[project.type] ?? "—"} />
+                        <InfoRow label="客户" value={project.client ?? "—"} />
+                        <InfoRow label="项目阶段" value={phaseLabels[project.phase] ?? "—"} />
                         <InfoRow
-                          label="项目编号"
-                          value={project.code}
+                          label="起始日期"
+                          value={project.start_date ? formatDate(project.start_date) : "—"}
+                          icon={<Calendar className="h-3 w-3" />}
                         />
-                      )}
-                      <InfoRow label="项目类型" value={typeLabels[project.type] ?? "—"} />
-                      <InfoRow label="项目阶段" value={phaseLabels[project.phase] ?? "—"} />
-                      <InfoRow label="客户" value={project.client ?? "—"} />
-                      <InfoRow label="物理路径" value={project.folder_path} mono />
-                      <div>
-                        <div className="text-xs text-muted-foreground">备注</div>
-                        <div className="mt-1 whitespace-pre-wrap text-sm">
-                          {project.notes || <span className="text-muted-foreground">暂无备注</span>}
+                        <InfoRow
+                          label="截止日期"
+                          value={project.end_date ? formatDate(project.end_date) : "—"}
+                          icon={<Calendar className="h-3 w-3" />}
+                        />
+                        <div className="sm:col-span-2">
+                          <div className="mb-1 text-xs text-muted-foreground">物理路径</div>
+                          <div className="flex items-center gap-1.5 rounded-md bg-secondary/30 px-2 py-1.5">
+                            <span className="min-w-0 flex-1 truncate text-mono text-xs">
+                              {project.folder_path}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenFolder()}
+                              title="打开文件夹"
+                              data-testid="project-open-folder"
+                              className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyPath()}
+                              title="复制路径"
+                              data-testid="project-copy-path"
+                              className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <div className="mb-1 text-xs text-muted-foreground">备注</div>
+                          <div className="min-h-[48px] whitespace-pre-wrap rounded-md bg-secondary/20 p-2 text-xs">
+                            {project.notes || (
+                              <span className="text-muted-foreground">暂无备注</span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    {/* 项目缩略图（右侧，v2.2.8 可点击放大） */}
-                    <div className="flex w-32 flex-shrink-0 flex-col items-center gap-1.5">
+                    </CardContent>
+                  </Card>
+
+                  {/* 项目视觉封面：点击上传 / 有图可点击放大 */}
+                  <div
+                    className={cn(
+                      "flex min-h-[220px] flex-col items-center justify-center gap-2 rounded-xl border p-4 text-center transition-colors",
+                      project.thumbnail_path
+                        ? "border-border/60 bg-card"
+                        : "border-dashed border-border/80 bg-secondary/20 hover:border-primary/40",
+                    )}
+                    onClick={
+                      project.thumbnail_path
+                        ? () => setThumbnailLightbox(project.thumbnail_path!)
+                        : () => void handlePickCover()
+                    }
+                    data-testid="project-cover"
+                  >
+                    {project.thumbnail_path ? (
+                      <img
+                        src={convertFileSrc(project.thumbnail_path)}
+                        alt="项目封面"
+                        className="h-full max-h-[260px] w-full rounded-lg object-cover"
+                        data-testid="project-thumbnail"
+                      />
+                    ) : (
+                      <>
+                        <ImagePlus className="h-6 w-6 text-muted-foreground/60" />
+                        <div className="text-[11px] text-muted-foreground">
+                          {coverUploading ? "上传中…" : "点击设置项目封面"}
+                        </div>
+                      </>
+                    )}
+                    {project.thumbnail_path && (
                       <button
                         type="button"
-                        className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30 transition-opacity hover:opacity-80 disabled:opacity-100"
-                        disabled={!project.thumbnail_path}
-                        onClick={() =>
-                          project.thumbnail_path && setThumbnailLightbox(project.thumbnail_path)
-                        }
-                        title={project.thumbnail_path ? "点击放大查看" : undefined}
+                        className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground hover:border-primary/40 hover:text-primary"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handlePickCover();
+                        }}
+                        disabled={coverUploading}
                       >
-                        {project.thumbnail_path ? (
-                          <img
-                            src={convertFileSrc(project.thumbnail_path)}
-                            alt="项目缩略图"
-                            className="h-full w-full object-cover"
-                            data-testid="project-thumbnail"
-                          />
-                        ) : (
-                          <span className="px-2 text-center text-[10px] text-muted-foreground">
-                            未设置项目图
-                          </span>
-                        )}
+                        {coverUploading ? "上传中…" : "更换封面"}
                       </button>
-                      <span className="text-[10px] text-muted-foreground">项目图片</span>
-                    </div>
+                    )}
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             </TabsContent>
 
-            <TabsContent value="tasks" className="mt-4 space-y-3">
-              <div className="rounded-md border border-border bg-card p-3">
+            <TabsContent value="tasks" className="mt-4 min-h-0 flex-1 space-y-3">
+              <div className="rounded-lg border border-border/60 bg-card p-2.5 shadow-sm">
                 <TaskInputBar
                   projects={[project]}
                   defaultProjectId={project.id}
+                  hideProjectSelect
                   onCreate={async (input) => {
                     await createTask.mutateAsync({ ...input, project_id: project.id, inbox: false });
                   }}
@@ -421,17 +561,20 @@ export function ProjectDetail() {
               )}
             </TabsContent>
 
-            <TabsContent value="contract" className="mt-4 space-y-4">
-              <PaymentSection projectId={project.id} />
-              {/* v2.2.8：项目合同附件（合同 PDF / 扫描件 / 补充协议等） */}
-              <AttachmentPanel
-                projectId={project.id}
-                category="contract"
-                title={`合同附件：${project.name}`}
-              />
+            <TabsContent value="contract" className="mt-4 min-h-0">
+              {/* v2.37.1：表单/内容流类 Tab 限制最大宽度，避免宽屏横向拉伸 */}
+              <div className="mx-auto w-full max-w-[1040px] space-y-4">
+                <PaymentSection projectId={project.id} />
+                {/* 项目合同附件（合同 PDF / 扫描件 / 补充协议等） */}
+                <AttachmentPanel
+                  projectId={project.id}
+                  category="contract"
+                  title={`合同附件：${project.name}`}
+                />
+              </div>
             </TabsContent>
 
-            <TabsContent value="docs" className="mt-4">
+            <TabsContent value="docs" className="mt-4 min-h-0 flex-1">
               <ProjectDocsPanel
                 projectId={project.id}
                 tasks={tasks}
@@ -441,12 +584,16 @@ export function ProjectDetail() {
               />
             </TabsContent>
 
-            <TabsContent value="review" className="mt-4">
-              <ProjectReviewsPanel projectId={project.id} />
+            <TabsContent value="review" className="mt-4 min-h-0">
+              <div className="mx-auto w-full max-w-[960px]">
+                <ProjectReviewsPanel projectId={project.id} />
+              </div>
             </TabsContent>
 
-            <TabsContent value="notes" className="mt-4">
-              <ProjectNotesPanel projectId={project.id} />
+            <TabsContent value="notes" className="mt-4 min-h-0">
+              <div className="mx-auto w-full max-w-[960px]">
+                <ProjectNotesPanel projectId={project.id} />
+              </div>
             </TabsContent>
           </Tabs>
         </div>
@@ -455,13 +602,13 @@ export function ProjectDetail() {
       {/* v2.2.8：项目缩略图灯箱 */}
       {thumbnailLightbox && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-foreground/70 backdrop-blur-sm"
           onClick={() => setThumbnailLightbox(null)}
           data-testid="project-thumbnail-lightbox"
         >
           <button
             type="button"
-            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-card/80 text-foreground hover:bg-card"
             onClick={() => setThumbnailLightbox(null)}
             title="关闭 (Esc)"
             data-testid="project-thumbnail-lightbox-close"
@@ -514,7 +661,7 @@ export function ProjectDetail() {
       {/* 点击面板外部区域（遮罩）关闭面板 */}
       {detailTaskId && (
         <div
-          className="fixed inset-0 z-30 bg-black/20"
+          className="fixed inset-0 z-30 bg-foreground/20"
           onClick={() => setDetailTaskId(null)}
           data-testid="task-detail-backdrop"
         />

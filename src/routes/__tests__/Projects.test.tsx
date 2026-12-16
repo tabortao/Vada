@@ -310,3 +310,56 @@ describe("Projects (v2.25.0 项目卡片拖拽排序)", () => {
     expect(screen.getAllByLabelText("拖拽排序")).toHaveLength(4);
   });
 });
+
+describe("Projects（v2.37.1 总览美化：筛选排序 + 统一卡片结构）", () => {
+  beforeEach(() => {
+    mockProjects.length = 0;
+    mockArchived.length = 0;
+  });
+
+  it("顶部工具条：状态 / 分类 / 搜索 / 排序齐全", () => {
+    mockProjects.push(makeProject({ id: "p1", name: "Alpha" }));
+    render(<Projects />, { wrapper: wrap() });
+    expect(screen.getByTestId("projects-toolbar")).toBeInTheDocument();
+    expect(screen.getByTestId("projects-filter-status-active")).toBeInTheDocument();
+    expect(screen.getByTestId("projects-filter-status-archived")).toBeInTheDocument();
+    expect(screen.getByTestId("projects-search")).toBeInTheDocument();
+    expect(screen.getByTestId("projects-sort")).toBeInTheDocument();
+  });
+
+  it("快捷搜索：按名称过滤卡片", () => {
+    mockProjects.push(
+      makeProject({ id: "p1", name: "Alpha 项目" }),
+      makeProject({ id: "p2", name: "Beta 项目" }),
+    );
+    render(<Projects />, { wrapper: wrap() });
+    fireEvent.change(screen.getByTestId("projects-search"), {
+      target: { value: "alpha" },
+    });
+    expect(screen.getByTestId("project-card-p1")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-card-p2")).not.toBeInTheDocument();
+  });
+
+  it("无任务项目统一显示「暂无关联任务」", () => {
+    mockProjects.push(makeProject({ id: "p1", task_count: 0 }));
+    render(<Projects />, { wrapper: wrap() });
+    const card = screen.getByTestId("project-card-p1");
+    expect(within(card).getByText("暂无关联任务")).toBeInTheDocument();
+  });
+
+  it("状态切换「已归档」只展示归档项目", () => {
+    mockProjects.push(makeProject({ id: "p1", name: "进行中项目" }));
+    mockArchived.push(
+      makeProject({
+        id: "p_old",
+        name: "归档项目",
+        status: "archived",
+        archived_at: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    render(<Projects />, { wrapper: wrap() });
+    fireEvent.click(screen.getByTestId("projects-filter-status-archived"));
+    expect(screen.queryByTestId("project-card-grid")).not.toBeInTheDocument();
+    expect(screen.getByText("归档项目")).toBeInTheDocument();
+  });
+});

@@ -145,4 +145,14 @@ describe("PaymentSection", () => {
       firstRow.querySelector('[data-testid="payment-mark-received"]')
     ).toBeNull();
   });
+
+  it("v2.37.1：四张财务统计卡风格统一（不再有绿色/红色高亮外圈）", () => {
+    mockSummary.mockReturnValue(sampleSummary);
+    mockList.mockReturnValue(sampleNodes);
+    render(wrap(<PaymentSection projectId="p1" />));
+    const summary = screen.getByTestId("payment-summary");
+    expect(summary.innerHTML).not.toContain("ring-green");
+    expect(summary.innerHTML).not.toContain("ring-destructive");
+    expect(summary.innerHTML).not.toContain("text-green");
+  });
 });

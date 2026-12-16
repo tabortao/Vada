@@ -72,7 +72,7 @@ export function ColorPicker({ value, onChange, onClose, compact }: Props) {
             >
               {active && (
                 <Check
-                  className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-white drop-shadow"
+                  className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-background drop-shadow"
                   style={{ filter: "drop-shadow(0 0 1px rgba(0,0,0,0.5))" }}
                 />
               )}

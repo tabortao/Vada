@@ -152,6 +152,20 @@ describe("TaskInputBar", () => {
     expect(screen.getByTestId("task-input-project-select")).toBeInTheDocument();
   });
 
+  it("v2.37.1：hideProjectSelect 隐藏项目下拉，改为当前项目微标签", () => {
+    render(
+      <TaskInputBar
+        projects={sampleProjects}
+        onCreate={mockCreate}
+        defaultProjectId="p1"
+        hideProjectSelect
+      />,
+      { wrapper: wrap() },
+    );
+    expect(screen.queryByTestId("task-input-project-select")).not.toBeInTheDocument();
+    expect(screen.getByTestId("task-input-project-chip")).toHaveTextContent("Vada");
+  });
+
   // ---- 弹窗筛选（v2.6.24 第五次重构核心）----
 
   it("输入 # 触发 tag 弹窗（空 query → 显示所有 4 个标签）", async () => {

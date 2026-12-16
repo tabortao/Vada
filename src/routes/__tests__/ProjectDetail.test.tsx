@@ -163,7 +163,7 @@ const mockSetTaskStatus = vi.fn();
 vi.mock("@/hooks/useProjects", () => ({
   useProjects: () => ({ data: mockProjectList() }),
   useProject: () => ({ data: sampleProject, isLoading: false }),
-  useProjectProgress: () => mockProjectProgress(),
+  useProjectProgress: () => ({ data: mockProjectProgress() }),
   useArchiveProject: () => ({ mutate: mockArchive, mutateAsync: mockArchive }),
   useDeleteProject: () => ({ mutate: mockDelete, mutateAsync: mockDelete }),
   useUpdateProject: () => ({ mutate: mockUpdateProject, mutateAsync: mockUpdateProject }),
@@ -466,5 +466,32 @@ describe("ProjectDetail - 搜索跳转（v2.8.1）", () => {
   it("URL ?tab=contract 切到合同与收款 Tab", () => {
     render(wrap("/projects/p1?tab=contract"));
     expect(activeTabValue()).toBe("contract");
+  });
+});
+
+/**
+ * v2.37.1：项目模块 UI 重构（紧凑摘要头 + 下划线 Tab + 任务栏去项目选择 + 档案卡）
+ */
+describe("ProjectDetail - v2.37.1 UI 重构", () => {
+  it("摘要头：问候摘要里展示进度百分比与待办数（不再渲染两张大卡）", () => {
+    render(wrap("/projects/p1"));
+    // 进度 1/6 · 17%（completion_rate=17）
+    expect(screen.getByTestId("project-header-progress")).toHaveTextContent("1/6");
+    expect(screen.getByTestId("project-header-progress")).toHaveTextContent("17%");
+    expect(screen.getByText(/待办 4/)).toBeInTheDocument();
+  });
+
+  it("项目内快捷新建任务去掉「选择项目」下拉，显示当前项目微标签", () => {
+    render(wrap("/projects/p1?tab=tasks"));
+    expect(screen.getByTestId("task-input-project-chip")).toHaveTextContent("Vada");
+    expect(screen.queryByTestId("task-input-project-select")).not.toBeInTheDocument();
+  });
+
+  it("基本信息 Tab：档案卡只展示一次项目代号，并提供打开文件夹 / 复制路径 / 封面区", () => {
+    render(wrap("/projects/p1?tab=basic"));
+    expect(screen.getAllByText("项目代号")).toHaveLength(1);
+    expect(screen.getByTestId("project-open-folder")).toBeInTheDocument();
+    expect(screen.getByTestId("project-copy-path")).toBeInTheDocument();
+    expect(screen.getByTestId("project-cover")).toBeInTheDocument();
   });
 });
