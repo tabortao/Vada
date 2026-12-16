@@ -455,22 +455,33 @@ describe("KanbanView", () => {
 
   // ────────────── T-1072（v2.6.21）新增断言 ──────────────
 
-  it("列头部显示状态 emoji 图标（T-1072，v2.6.22：默认窗口下已取消不显示）", () => {
+  it("v2.38.1：列头部系统状态统一 Lucide 图标（非动森主题）", () => {
     render(<KanbanView tasks={sample} projects={sampleProjects} />, {
       wrapper: createWrapper(),
     });
-    // v2.6.22 T-1073：默认窗口下不渲染已取消列，所以无法断言其 icon
-    // 用 filterStatus="cancelled" 单独验证已取消列的 icon
-    expect(screen.getByTestId("kanban-col-icon-doing")).toHaveTextContent("⏳");
-    expect(screen.getByTestId("kanban-col-icon-short_term")).toHaveTextContent("📋");
-    expect(screen.getByTestId("kanban-col-icon-long_term")).toHaveTextContent("🤔");
-    expect(screen.getByTestId("kanban-col-icon-done")).toHaveTextContent("✅");
-    // 已取消列默认窗口下不渲染 → 用 filterStatus 单独验证
+    for (const v of ["doing", "short_term", "long_term", "done"]) {
+      const icon = screen.getByTestId(`kanban-col-icon-${v}`);
+      expect(icon.querySelector("svg")).not.toBeNull();
+    }
     render(
       <KanbanView tasks={sample} projects={sampleProjects} filterStatus="cancelled" />,
       { wrapper: createWrapper() },
     );
-    expect(screen.getByTestId("kanban-col-icon-cancelled")).toHaveTextContent("🚫");
+    expect(
+      screen.getByTestId("kanban-col-icon-cancelled").querySelector("svg"),
+    ).not.toBeNull();
+  });
+
+  it("v2.38.1：动森主题保留专属 Emoji 状态图标", () => {
+    document.documentElement.classList.add("theme-animal-island");
+    try {
+      render(<KanbanView tasks={sample} projects={sampleProjects} />, {
+        wrapper: createWrapper(),
+      });
+      expect(screen.getByTestId("kanban-col-icon-doing")).toHaveTextContent("⏳");
+    } finally {
+      document.documentElement.classList.remove("theme-animal-island");
+    }
   });
 
   // v2.6.22 T-1073：核心新功能 - 宽度阈值控制"已取消"列显示
@@ -481,7 +492,9 @@ describe("KanbanView", () => {
     );
     // 即便 jsdom 宽度 = 0 < 1500，filterStatus 模式下也强制显示"已取消"列
     expect(screen.getByTestId("kanban-col-cancelled")).toBeInTheDocument();
-    expect(screen.getByTestId("kanban-col-icon-cancelled")).toHaveTextContent("🚫");
+    expect(
+      screen.getByTestId("kanban-col-icon-cancelled").querySelector("svg"),
+    ).not.toBeNull();
     // 其他列不渲染
     expect(screen.queryByTestId("kanban-col-doing")).not.toBeInTheDocument();
     expect(screen.queryByTestId("kanban-col-done")).not.toBeInTheDocument();

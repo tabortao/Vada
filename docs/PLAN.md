@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-16（v2.38.0：项目模块 UI 重构与体验优化，见 D-178；同日 2026-12-16：工作台页面 UI 美化，见 D-177）
+> 上次更新：2026-12-16（v2.39.0：任务台 UI 重构与视觉优化，见 D-179；同日 2026-12-16：项目模块 UI 重构，见 D-178）
 
 ---
 
@@ -1460,6 +1460,20 @@ src-tauri/src/
   7. **文档 / 复盘 / 备忘录**：文档面板去盒中盒边框堆叠并撑满可用高度；复盘与备忘录发布卡统一动态卡片质感，心情胶囊未选中低饱和、选中主色，录制时间线节点；移除 `emerald / amber / bg-black / text-white` 等硬编码颜色，全部主题化。
 - **备选方案（未选）**：改后端接口返回已完成任务列表 / 增加筛选参数（约束明确保持接口不动，全部前端过滤排序）；拖拽上传依赖后端新增接口（复用现有 `attachment_upload`，拖入无本地 path 时提示点击上传）。
 - **影响**：`src/routes/{Projects,ProjectDetail}.tsx`、`src/components/features/projects/{ProjectsSecondaryPanel,ProjectReviewsPanel,ProjectNotesPanel,DocEditor,DocVersionsDialog,ColorPicker}.tsx`、`src/components/features/payments/PaymentSection.tsx`、`src/components/features/attachments/AttachmentPanel.tsx`、`src/components/features/tasks/TaskInputBar.tsx` 及相关测试；版本 `2.37.0` → `2.38.0`
+
+### D-179：任务台 UI 重构与视觉优化（v2.39.0 / T-3135）
+
+- **日期**：2026-12-16
+- **依据**：`docs/UI美化/20261216 任务台UI美化.md`
+- **决策**：
+  1. **项目视图 5 层去边框**：保留 `年 → 周 → 项目 → 状态 → 任务` 五层结构与每周已完成任务展示；年份改为无框加粗章节行（汇总任务/已完成数），周为唯一主卡片（圆角边框 + 阴影 + 进度条 + 复制本周完成清单按钮），项目用细分割线 + 色点/完成度，状态用左侧树形引导线，状态触发完成的小对勾图标。
+  2. **已完成可读性**：`TaskItem` 新增 `highlightCompleted`，周复盘下已完成任务去掉 `opacity` 压暗与删除线，仅标题轻微弱化 + 主色勾选；已完成 / 已取消折叠区默认收起（`DEFAULT_COLLAPSED` 全 true），避免淹没活跃任务。
+  3. **区分自定义 Emoji 与系统图标**：新增 `SystemStatusIcon`，5 个标准状态（含 doing / in_progress / todo 别名）统一 Lucide 图标；`html.theme-animal-island` 动森主题保留专属 Emoji；自定义状态保留用户 Emoji。任务列表、看板列头、周复盘状态分组统一接入。
+  4. **列表 / 看板主题化**：TaskItem 改单行紧凑布局 + 右侧对齐信息行（状态 / 项目 / 优先级 / 时间 / 提醒 / 标签）+ 悬浮编辑/删除；优先级胶囊主题化且已完成降饱和；看板列头去大面积色块改 `bg-secondary/25` + 浅边框，提醒/优先级颜色改用 `primary / destructive / secondary`。
+  5. **标签侧栏**：Emoji 使用固定 `h-5 w-5` 居中槽，名称 + Emoji 融入基于标签色的低透明微胶囊（`color-mix`），移除外侧孤立色点列。
+  6. **测试兼容**：更新 CompletedTaskSection（默认收起语义）、Tasks route（默认仅活跃任务）、KanbanView（Lucide + 动森主题双断言）测试，并新增 ProjectView 5 项回归测试。
+- **备选方案（未选）**：保留 `opacity-70 + line-through` 弱化已完成（用户明确要求清晰可读）；把用户自定义 Emoji 也替换为图标（违反约束 2）。
+- **影响**：`src/components/features/tasks/{ProjectView,TaskItem,KanbanView,KanbanCard,CompletedTaskSection,TagTreeItem,SystemStatusIcon}.tsx` 及相关测试；版本 `2.38.0` → `2.39.0`
 
 ---
 

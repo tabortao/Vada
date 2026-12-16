@@ -39,9 +39,12 @@ const LABELS: Record<Variant, string> = {
   cancelled: "已取消",
 };
 
-/** 默认折叠：done 不折叠（false），cancelled 折叠（true） */
+/**
+ * 默认折叠（v2.38.1）：已完成 / 已取消列表默认收起，
+ * 避免大量历史已完成任务淹没当前活跃任务与新建入口；展开后松弛可读。
+ */
 const DEFAULT_COLLAPSED: Record<Variant, boolean> = {
-  done: false,
+  done: true,
   cancelled: true,
 };
 
@@ -109,12 +112,17 @@ export function CompletedTaskSection({
           <ChevronDown className="h-3.5 w-3.5" />
         )}
         {variant === "done" ? (
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+          <CheckCircle2 className="h-3.5 w-3.5 text-primary" />
         ) : (
-          <XCircle className="h-3.5 w-3.5 text-red-500" />
+          <XCircle className="h-3.5 w-3.5 text-destructive" />
         )}
         <span>{label}</span>
         <span className="text-[10px] tabular-nums">({tasks.length})</span>
+        {collapsed && (
+          <span className="ml-auto hidden text-[10px] font-normal text-muted-foreground/80 group-hover:block sm:block">
+            点击展开查看
+          </span>
+        )}
       </button>
 
       {!collapsed && (

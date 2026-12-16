@@ -193,7 +193,7 @@ export function KanbanCard({
             className={cn(
               "text-sm font-medium leading-snug break-words line-clamp-2",
               isDone && "text-muted-foreground line-through",
-              isCancelled && "text-muted-foreground line-through opacity-70",
+              isCancelled && "text-muted-foreground line-through",
             )}
           >
             {task.title}
@@ -235,7 +235,7 @@ export function KanbanCard({
                 e.stopPropagation();
                 setReminderOpen(true);
               }}
-              className="mt-1 inline-flex items-center gap-0.5 rounded-sm px-1 text-amber-600 transition-colors hover:bg-amber-50 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-950/30"
+              className="mt-1 inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-primary transition-colors hover:bg-primary/20"
               title={`提醒：${formatDate(reminder.remind_at)}`}
               data-testid={`kanban-card-reminder-${task.id}`}
               aria-label="查看/修改提醒"
@@ -260,11 +260,14 @@ export function KanbanCard({
             <div className="flex items-center gap-1.5">
               <span
                 className={cn(
-                  "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                  task.priority === 0 && "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
-                  task.priority === 1 && "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
-                  task.priority === 2 && "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-                  task.priority === 3 && "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
+                  "rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                  isClosed
+                    ? "bg-secondary/70 text-muted-foreground"
+                    : task.priority === 0
+                      ? "bg-destructive/10 text-destructive"
+                      : task.priority === 1
+                        ? "bg-primary/10 text-primary"
+                        : "bg-secondary/70 text-muted-foreground",
                 )}
               >
                 {PRIORITY_LABELS[task.priority] ?? `P${task.priority}`}

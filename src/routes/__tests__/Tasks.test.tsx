@@ -232,6 +232,7 @@ function wrap(initialPath = "/tasks") {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   mockList.mockReturnValue(sampleTasks);
 });
 
@@ -256,19 +257,23 @@ describe("Tasks route - 任务详情面板集成", () => {
     expect(screen.getByText("任务台")).toBeInTheDocument();
     // 项目分组头（用 getAllByText 避免与项目选项匹配）
     expect(screen.getAllByText("Vada").length).toBeGreaterThan(0);
-    // 任务行：2 条（1 active + 1 done）
-    expect(screen.getAllByTestId("task-item").length).toBe(2);
+    // 任务行：默认只展示活跃任务（v2.38.1：已完成默认收起）
+    expect(screen.getAllByTestId("task-item").length).toBe(1);
   });
 
-  it("已完成任务出现在折叠区且默认展开", () => {
+  it("v2.38.1：已完成任务出现在折叠区且默认收起，点击可展开", () => {
     render(wrap());
     expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
+    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("completed-toggle"));
     expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
     expect(screen.getByText("复盘昨日")).toBeInTheDocument();
   });
 
   it("v2.30.1：活跃任务显示结束时间，已完成任务显示点击完成的时间", () => {
     render(wrap());
+    // v2.38.1：已完成默认收起，先展开
+    fireEvent.click(screen.getByTestId("completed-toggle"));
 
     // 活跃任务 t1：due_date 有值 → 显示结束时间
     const activeItem = screen
@@ -328,6 +333,8 @@ describe("Tasks route - 任务详情面板集成", () => {
 
   it("点击折叠区中的已完成任务行 → TaskDetailPanel 也渲染", () => {
     render(wrap());
+    // v2.38.1：先展开已完成折叠区
+    fireEvent.click(screen.getByTestId("completed-toggle"));
     // 点击折叠区中的「复盘昨日」
     const completedItem = screen
       .getByText("复盘昨日")

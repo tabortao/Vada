@@ -28,13 +28,14 @@
  * - 仅同分组内拖拽（DndContext 由 Tasks.tsx 在每个 project group 内包裹）
  */
 import { Checkbox } from "@/components/ui/checkbox";
-import { Badge } from "@/components/ui/badge";
 import {
   Bell,
-  Flag,
   GripVertical,
+  Pencil,
   Pin,
+  Trash2,
 } from "lucide-react";
+import { SystemStatusIcon } from "./SystemStatusIcon";
 import {
   formatDate,
   formatReminderTime,
@@ -71,6 +72,11 @@ interface Props {
   projects: Project[];
   /** v2.20.0：是否启用拖拽排序（Tasks.tsx 列表视图传 true；默认 false 向后兼容） */
   draggable?: boolean;
+  /**
+   * v2.38.1：周复盘视图用——已完成任务保持清晰可读
+   * （不加 opacity 压暗、不使用删除线，仅标题轻微弱化 + 主色勾选）
+   */
+  highlightCompleted?: boolean;
 }
 
 export function TaskItem({
@@ -83,6 +89,7 @@ export function TaskItem({
   onOpenDetail,
   projects,
   draggable = false,
+  highlightCompleted = false,
 }: Props) {
   // v2.6.20：从 task_statuses 字典拉取
   const statusMap = useTaskStatusMap();
@@ -201,9 +208,10 @@ export function TaskItem({
         <div
           ref={draggable ? setNodeRef : undefined}
           className={cn(
-            // v2.22.0：gap-2 → gap-1，拖拽手柄与复选框更接近（用户原话"非常接近"）
-            "group flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-secondary/40",
-            dimmed && "opacity-70",
+            // v2.22.0：gap-2 → gap-1，拖拽手柄与复选框更接近
+            // v2.38.1：去掉 hover 边框，改为轻盈行 + 浅底高亮
+            "group flex cursor-pointer items-center gap-1 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:bg-secondary/40",
+            dimmed && !highlightCompleted && "opacity-70",
             isDragging && "opacity-50",
           )}
           style={
@@ -250,34 +258,41 @@ export function TaskItem({
             <Checkbox checked={isDone} onCheckedChange={onComplete} />
           </div>
 
-          {/* v2.22.0：ml-1 补偿 gap-1 缩小，保持复选框到标题的间距不变（仅拖拽手柄到复选框更近） */}
-          <div className="ml-1 flex-1 min-w-0">
+          {/* v2.38.1：单行紧凑布局——左侧标题，右侧对齐信息行（状态 / 项目 / 优先级 /
+              时间 / 提醒 / 标签 / 悬浮操作）；已完成不再压暗或删除线（周复盘模式） */}
+          <div className="ml-1 flex min-w-0 flex-1 items-center gap-2">
             <div
               className={cn(
-                "truncate text-sm",
-                isDone && "line-through text-muted-foreground"
+                "min-w-0 flex-1 truncate text-sm",
+                isDone &&
+                  (highlightCompleted
+                    ? "text-foreground/80"
+                    : "line-through text-muted-foreground"),
+                isCancelled && "line-through text-muted-foreground",
               )}
+              data-testid="task-item-title"
             >
               {task.title}
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-              {/* 状态徽章：v2.6.20 用动态 color / icon / label
-                  v2.6.23 T-1078：文字色改为深色 #111827（之前 color: disp.color 在浅色状态上完全看不清） */}
+
+            <div className="flex min-w-0 flex-shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11px] text-muted-foreground">
+              {/* 状态徽章：系统状态用 Lucide（动森主题保留专属 emoji），自定义状态保留 emoji */}
               <span
-                className="inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium"
-                style={{ background: `${disp.color}26`, color: "#111827" }}
+                className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-medium text-foreground"
+                style={{ background: `${disp.color}26` }}
                 title={`状态: ${disp.label}`}
                 data-testid="task-status-badge"
               >
-                {disp.emoji ? (
-                  <span className="text-xs leading-none">{disp.emoji}</span>
-                ) : (
-                  <disp.Icon className="h-2.5 w-2.5" />
-                )}
+                <SystemStatusIcon
+                  value={task.status}
+                  icon={disp.emoji}
+                  completed={isDone}
+                  className="h-3 w-3"
+                />
                 {disp.label}
               </span>
               {projectName && (
-                <span className="flex items-center gap-1">
+                <span className="flex items-center gap-1 rounded-full bg-secondary/60 px-1.5 py-0.5">
                   <span
                     className="h-1.5 w-1.5 rounded-full"
                     style={{ background: projectColor }}
@@ -286,15 +301,29 @@ export function TaskItem({
                   {projectName}
                 </span>
               )}
-              {/* v2.30.1：未完成显示开始 / 结束时间（结束未定义则不显示）；
-                  已完成显示点击完成时写入的时间 */}
+              {/* 优先级胶囊：已完成任务弱化为中性色，降低 P0 刺眼度 */}
+              <span
+                className={cn(
+                  "rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                  dimmed
+                    ? "bg-secondary/60 text-muted-foreground"
+                    : task.priority === 0
+                      ? "bg-destructive/10 text-destructive"
+                      : task.priority === 1
+                        ? "bg-primary/10 text-primary"
+                        : "bg-secondary/70 text-muted-foreground",
+                )}
+                title={PRIORITY_LABELS[task.priority]}
+              >
+                {PRIORITY_LABELS[task.priority]}
+              </span>
+              {/* v2.30.1：未完成显示开始 / 结束时间；已完成显示完成时间 */}
               <TaskTimeMeta
                 task={task}
                 isDone={isDone}
                 overdue={isOverdue(task.due_date) && !dimmed}
               />
-              {/* v2.15.0 T-3062：闹钟图标（任务有提醒时显示；点击打开 ReminderDialog 查看/修改）
-                  v2.16.0 T-3063：当天提醒仅显示 HH:mm，非当天显示 MM-DD HH:mm */}
+              {/* 提醒：主色 token 替代硬编码 amber */}
               {reminder && (
                 <button
                   type="button"
@@ -302,24 +331,18 @@ export function TaskItem({
                     e.stopPropagation();
                     setReminderOpen(true);
                   }}
-                  className="inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 text-amber-600 transition-colors hover:bg-amber-50 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-950/30"
+                  className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-primary transition-colors hover:bg-primary/20"
                   title={`提醒：${formatDate(reminder.remind_at)}`}
                   data-testid="task-reminder-icon"
                   aria-label="查看/修改提醒"
                 >
-                  <Bell className="h-3 w-3 fill-current" />
-                  <span className="text-[10px] font-medium">
+                  <Bell className="h-3 w-3" />
+                  <span className="text-[10px] font-medium tabular-nums">
                     {formatReminderTime(reminder.remind_at)}
                   </span>
                 </button>
               )}
-              {task.priority <= 1 && (
-                <Badge variant={task.priority === 0 ? "destructive" : "warning"} className="text-[10px]">
-                  <Flag className="mr-1 h-2.5 w-2.5" />
-                  {PRIORITY_LABELS[task.priority]}
-                </Badge>
-              )}
-              {/* v2.6.23 T-1077.2：标签徽章列表（点击跳转到标签筛选） */}
+              {/* 标签徽章列表（保留用户自定义 Emoji） */}
               <TagBadgeList
                 tagIds={task.tag_ids}
                 tags={tags}
@@ -327,16 +350,40 @@ export function TaskItem({
                 onTagClick={(tag) => navigate(`/tasks?tag=${tag.id}`)}
                 size="sm"
               />
+              {/* 悬浮快捷操作（平时隐藏，hover 行淡入） */}
+              <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                <button
+                  type="button"
+                  aria-label="编辑任务"
+                  title="编辑"
+                  className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEdit();
+                  }}
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="删除任务"
+                  title="删除"
+                  className="rounded p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete();
+                  }}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* v2.28.4：置顶任务右侧显示 Pin 图标，方便用户识别哪些是置顶任务
-              - is_favorite=true 时渲染旋转 -45° 的 Pin（图钉斜插感）
-              - 琥珀色（amber-500）与"置顶"语义一致，hover 时加深
-              - flex-shrink-0 保证标题 truncate 时图标不被挤压 */}
+          {/* 置顶任务 Pin 图标（主色 token） */}
           {task.is_favorite && (
             <div
-              className="ml-1 flex-shrink-0 text-amber-500"
+              className="ml-1 flex-shrink-0 text-primary"
               title="已置顶"
               data-testid="task-pinned-icon"
             >

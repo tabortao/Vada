@@ -27,6 +27,7 @@ import { cn } from "@/lib/cn";
 import { isOverdue, isToday } from "@/lib/format";
 import { Empty } from "@/components/features/common/Empty";
 import { KanbanCard } from "@/components/features/tasks/KanbanCard";
+import { SystemStatusIcon } from "@/components/features/tasks/SystemStatusIcon";
 import {
   useTaskStatuses,
   useTaskStatusOptions,
@@ -146,31 +147,6 @@ function buildColumns(options: TaskStatusOption[]): Column[] {
       created_at: "2026-07-15T00:00:00Z",
     })),
   ).map((s) => ({ ...s, isFallback: false }));
-}
-
-/** 调整 hex 颜色的明度（v2.6.20 主题色变量 fallback） */
-function withAlpha(hex: string, alpha: number): string {
-  if (hex.startsWith("#") && (hex.length === 4 || hex.length === 7)) {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  return hex;
-}
-
-/**
- * v2.6.22 T-1073：取更深一档的色作为 header 背景。
- * 相比 v2.6.21 的 darken（-40），新版只调暗 18，配合"淡淡"色仍能保证白字可读。
- */
-function darken(hex: string): string {
-  if (hex.startsWith("#") && (hex.length === 4 || hex.length === 7)) {
-    const r = Math.max(0, parseInt(hex.slice(1, 3), 16) - 18);
-    const g = Math.max(0, parseInt(hex.slice(3, 5), 16) - 18);
-    const b = Math.max(0, parseInt(hex.slice(5, 7), 16) - 18);
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  return hex;
 }
 
 function bucketize(tasks: Task[], columns: Column[]): Record<string, Task[]> {
@@ -481,8 +457,6 @@ function KanbanColumn({
     <div
       data-testid={`kanban-col-${column.value}`}
       style={{
-        borderColor: withAlpha(column.color, 0.3),
-        background: withAlpha(column.color, 0.08),
         minWidth: 240,
         maxWidth: 320,
         flex: "1 1 240px",
@@ -490,17 +464,15 @@ function KanbanColumn({
         marginRight: isLast ? 16 : 0,
       }}
       className={cn(
-        "flex flex-col rounded-lg border transition-all",
+        // v2.38.1：列头去大面积色块，改用统一低饱和浅底（主题 token），更轻盈
+        "flex flex-col rounded-xl border border-border/50 bg-secondary/25 transition-all",
       )}
     >
-      {/* v2.6.21 T-1072：可点击头部（折叠/展开整个列） */}
+      {/* 可点击头部（折叠/展开整个列） */}
       <div
         data-testid={`kanban-col-header-${column.value}`}
-        style={{ background: withAlpha(column.color, 0.35) }}
-        // v2.6.22 T-1073：列头可拖动重排（draggable=true + onDragStart/End）
-        //   draggable 元素必须是 button/div 自身；按钮内联触发 onClick
         className={cn(
-          "flex w-full items-center justify-between rounded-t-[6px] px-2.5 py-1.5 text-left",
+          "flex w-full items-center justify-between rounded-t-xl border-b border-border/40 bg-card/50 px-2.5 py-1.5 text-left",
           dragOverColValue === column.value && dragColValue && dragColValue !== column.value
             ? "ring-2 ring-primary/60"
             : "",
@@ -555,21 +527,30 @@ function KanbanColumn({
           ) : (
             <ChevronDown className="h-3.5 w-3.5 text-foreground/70" />
           )}
-          {/* v2.6.21 T-1072：状态 emoji 图标（用户自定义） */}
-          {statusIcon && !statusIcon.startsWith("lucide:") ? (
+          {/* v2.38.1：系统状态统一 Lucide（动森主题保留专属 emoji），自定义状态保留 emoji */}
+          {(statusIcon || column.value) && (
             <span
-              className="text-sm leading-none"
-              aria-hidden
+              className={cn(
+                "flex items-center justify-center",
+                column.kind === "completed"
+                  ? "text-primary"
+                  : "text-muted-foreground",
+              )}
               data-testid={`kanban-col-icon-${column.value}`}
             >
-              {statusIcon}
+              <SystemStatusIcon
+                value={column.value}
+                icon={statusIcon}
+                completed={column.kind === "completed"}
+                className="h-3.5 w-3.5"
+              />
             </span>
-          ) : null}
+          )}
           <span className="text-sm font-semibold text-foreground/90">{column.label}</span>
         </button>
         <span
           data-testid={`kanban-col-count-${column.value}`}
-          className="rounded-full bg-white/60 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-foreground/70"
+          className="rounded-full bg-card/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-foreground/70"
         >
           {tasks.length}
         </span>

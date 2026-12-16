@@ -117,7 +117,7 @@ afterEach(() => {
 });
 
 describe("CompletedTaskSection", () => {
-  it("默认展开：渲染标题 + 计数 + 任务列表", () => {
+  it("v2.38.1 默认收起：渲染标题 + 计数，不渲染任务列表", () => {
     render(
       <CompletedTaskSection
         tasks={sampleTasks}
@@ -132,12 +132,10 @@ describe("CompletedTaskSection", () => {
     expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
     expect(screen.getByTestId("completed-toggle")).toHaveTextContent("已完成");
     expect(screen.getByTestId("completed-toggle")).toHaveTextContent("(2)");
-    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
-    expect(screen.getByText("完成 M3-C")).toBeInTheDocument();
-    expect(screen.getByText("复盘昨日")).toBeInTheDocument();
+    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
   });
 
-  it("默认 aria-expanded 为 true（展开）", () => {
+  it("默认 aria-expanded 为 false（收起）", () => {
     render(
       <CompletedTaskSection
         tasks={sampleTasks}
@@ -149,10 +147,10 @@ describe("CompletedTaskSection", () => {
         projects={sampleProjects}
       />, { wrapper: createWrapper() }
     );
-    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("点击 toggle 折叠：列表消失 + aria-expanded=false", async () => {
+  it("点击 toggle 展开：列表渲染 + aria-expanded=true", async () => {
     const user = userEvent.setup();
     render(
       <CompletedTaskSection
@@ -166,11 +164,13 @@ describe("CompletedTaskSection", () => {
       />, { wrapper: createWrapper() }
     );
     await user.click(screen.getByTestId("completed-toggle"));
-    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
-    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+    expect(screen.getByText("完成 M3-C")).toBeInTheDocument();
+    expect(screen.getByText("复盘昨日")).toBeInTheDocument();
+    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("再次点击 toggle 恢复展开", async () => {
+  it("再次点击 toggle 收起", async () => {
     const user = userEvent.setup();
     render(
       <CompletedTaskSection
@@ -186,7 +186,8 @@ describe("CompletedTaskSection", () => {
     const toggle = screen.getByTestId("completed-toggle");
     await user.click(toggle);
     await user.click(toggle);
-    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
   it("空任务数组：仅渲染标题，计数 0，不渲染列表", () => {
@@ -202,8 +203,7 @@ describe("CompletedTaskSection", () => {
       />, { wrapper: createWrapper() }
     );
     expect(screen.getByTestId("completed-toggle")).toHaveTextContent("(0)");
-    // 列表仍然渲染（空内容），不报错
-    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
   });
 
   it("点击任务行触发 onOpenDetail", async () => {
@@ -220,6 +220,7 @@ describe("CompletedTaskSection", () => {
         projects={sampleProjects}
       />, { wrapper: createWrapper() }
     );
+    await user.click(screen.getByTestId("completed-toggle"));
     await user.click(screen.getByText("完成 M3-C"));
     expect(onOpenDetail).toHaveBeenCalledWith("t1");
   });
@@ -237,14 +238,14 @@ describe("CompletedTaskSection", () => {
         projects={sampleProjects}
       />, { wrapper: createWrapper() }
     );
-    // 默认展开 → 0
-    expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("0");
-    await user.click(screen.getByTestId("completed-toggle"));
+    // v2.38.1：默认收起 → 1
     expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("1");
+    await user.click(screen.getByTestId("completed-toggle"));
+    expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("0");
   });
 
   it("初始化时从 localStorage 读取折叠状态", () => {
-    window.localStorage.setItem("tasks.completedCollapsed", "1");
+    window.localStorage.setItem("tasks.completedCollapsed", "0");
     render(
       <CompletedTaskSection
         tasks={sampleTasks}
@@ -256,8 +257,8 @@ describe("CompletedTaskSection", () => {
         projects={sampleProjects}
       />, { wrapper: createWrapper() }
     );
-    expect(screen.queryByTestId("completed-task-list")).not.toBeInTheDocument();
-    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("completed-task-list")).toBeInTheDocument();
+    expect(screen.getByTestId("completed-toggle")).toHaveAttribute("aria-expanded", "true");
   });
 });
 
@@ -370,7 +371,7 @@ describe("CompletedTaskSection - cancelled variant（v1.8.0）", () => {
     expect(screen.getByTestId("completed-task-section")).toBeInTheDocument();
     expect(screen.getByTestId("cancelled-task-section")).toBeInTheDocument();
     // 各自 localStorage 独立
-    expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("0");
+    expect(window.localStorage.getItem("tasks.completedCollapsed")).toBe("1");
     expect(window.localStorage.getItem("tasks.cancelledCollapsed")).toBe("1");
   });
 });

@@ -232,45 +232,53 @@ export function TagTreeItem({ node, onAddChild, onEdit, depth = 0, draggable = f
           <span className="h-4 w-4" />
         )}
 
-        {/* v2.19.0：emoji 图标（无图标时默认 Bookmark 书签，不再留空） */}
-        {node.icon ? (
-          <span className="text-sm leading-none" aria-hidden>
-            {node.icon}
-          </span>
-        ) : (
-          <Bookmark
-            className="h-3 w-3 flex-shrink-0 text-muted-foreground"
-            aria-hidden
-            data-testid={`tag-tree-default-icon-${node.id}`}
-          />
-        )}
-
-        {/* 名称 */}
-        <span className="truncate font-medium" data-testid={`tag-tree-name-${node.id}`}>
-          {node.name}
-        </span>
-
-        {/* 置顶标记（名称后、颜色前） */}
-        {node.pinned > 0 && (
-          <Pin className="h-3 w-3 flex-shrink-0 text-amber-500" aria-label="置顶" />
-        )}
-
-        {/* v2.21.0：颜色圆点 + 任务数分离为两个固定宽度的列，竖向对齐
-            v2.22.0：任务数与菜单重合 — 默认显示任务数，hover/菜单打开时切换为菜单
-            - 颜色圆点列（w-3 固定宽度，居中）→ 所有行竖向形成一列
-            - 任务数/菜单重合列（w-7 固定宽度，右对齐）→ 任务数和菜单共享同一位置
-            - 布局：[name][pin] ... ml-auto [color-col w-3][count/menu-col w-7] */}
-        {/* 标签颜色圆点 — 固定宽度列（紧挨任务数左侧） */}
+        {/* v2.38.1：自定义 Emoji + 名称融进颜色微胶囊（保留用户 Emoji 编辑能力） */}
         <span
-          className="ml-auto flex h-2.5 w-3 flex-shrink-0 items-center justify-center"
-          aria-hidden
+          className={cn(
+            "flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-0.5",
+            selected ? "bg-primary/15" : "",
+          )}
+          style={
+            selected
+              ? undefined
+              : {
+                  backgroundColor: `color-mix(in srgb, ${node.color} 14%, transparent)`,
+                }
+          }
         >
+          {/* Emoji 固定宽度居中槽：不同 Emoji 宽度混排也保持竖向对齐 */}
           <span
-            className="h-2.5 w-2.5 rounded-full"
+            className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md bg-background/60 text-sm leading-none"
+            aria-hidden
+          >
+            {node.icon ? (
+              node.icon
+            ) : (
+              <Bookmark
+                className="h-3 w-3 text-muted-foreground"
+                data-testid={`tag-tree-default-icon-${node.id}`}
+              />
+            )}
+          </span>
+          <span className="truncate font-medium" data-testid={`tag-tree-name-${node.id}`}>
+            {node.name}
+          </span>
+          {/* 颜色不再孤立飘在最右，改为融进胶囊的微型色点 */}
+          <span
+            className="h-1.5 w-1.5 flex-shrink-0 rounded-full opacity-80"
             style={{ backgroundColor: node.color }}
+            aria-hidden
             data-testid={`tag-tree-color-${node.id}`}
           />
         </span>
+
+        {/* 置顶标记（主色 token） */}
+        {node.pinned > 0 && (
+          <Pin className="h-3 w-3 flex-shrink-0 text-primary" aria-label="置顶" />
+        )}
+
+        {/* v2.38.1：移除右侧孤立颜色圆点列，任务数/菜单列右对齐即可 */}
+        <span className="ml-auto" />
         {/* v2.22.0：任务数 + 菜单重合列 — relative 容器，两者 absolute right-0
             - 任务数：默认 opacity-100，group-hover/menuOpen 时 opacity-0 + pointer-events-none
             - 菜单：默认 opacity-0 + pointer-events-none，group-hover/menuOpen 时 opacity-100
