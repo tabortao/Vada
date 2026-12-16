@@ -189,4 +189,68 @@ describe("Review page", () => {
     const dailyTab = screen.getByTestId("review-tab-daily");
     expect(dailyTab).toHaveAttribute("data-state", "active");
   });
+
+  // =================================================================
+  // v2.40.0：顶栏周期切换 + < > 历史周期翻页器 + 历史点击载入
+  // =================================================================
+
+  it("v2.40.0：顶栏周期切换与 < > 翻页器渲染，翻页后显示回到本期", () => {
+    mockList.mockReturnValue([]);
+    render(wrap(<Review />));
+    const label = screen.getByTestId("review-period-label");
+    const initial = label.textContent;
+    expect(initial).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(screen.queryByTestId("review-reset-period")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("review-prev-period"));
+    expect(label.textContent).not.toBe(initial);
+    expect(screen.getByTestId("review-reset-period")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("review-next-period"));
+    expect(label.textContent).toBe(initial);
+    expect(screen.queryByTestId("review-reset-period")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("review-prev-period"));
+    fireEvent.click(screen.getByTestId("review-reset-period"));
+    expect(label.textContent).toBe(initial);
+  });
+
+  it("v2.40.0：切换周复盘时周期标签切换为周键并重置历史翻页", () => {
+    mockList.mockReturnValue([]);
+    render(wrap(<Review />));
+    const weeklyTab = screen.getByTestId("review-tab-weekly");
+    fireEvent.mouseDown(weeklyTab, { button: 0 });
+    fireEvent.focus(weeklyTab);
+    expect(screen.getByTestId("review-period-label").textContent).toMatch(
+      /^\d{4}-W\d{2}$/,
+    );
+    fireEvent.click(screen.getByTestId("review-next-period"));
+    expect(screen.getByTestId("review-reset-period")).toBeInTheDocument();
+  });
+
+  it("v2.40.0：点击历史复盘项载入对应周期", () => {
+    mockList.mockReturnValue([
+      {
+        id: "r1",
+        review_type: "daily",
+        period_key: "2026-07-08",
+        period_start: "2026-07-08",
+        period_end: "2026-07-08",
+        mood: "good",
+        notes: "历史笔记",
+        completed_tasks: 4,
+        ai_summary: "AI 总结内容",
+        created_at: "2026-07-08T10:00:00Z",
+      },
+    ]);
+    render(wrap(<Review />));
+    fireEvent.click(screen.getAllByTestId("review-history-item")[0]);
+    expect(screen.getByTestId("review-period-label")).toHaveTextContent("2026-07-08");
+    expect(screen.getByTestId("review-reset-period")).toBeInTheDocument();
+    // 历史卡片展示完成数与 AI 标记
+    expect(screen.getAllByText("AI 总结").length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText(/完成\s*4\s*项/),
+    ).toBeInTheDocument();
+  });
 });

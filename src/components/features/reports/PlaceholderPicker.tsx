@@ -38,7 +38,7 @@ export function PlaceholderPicker({ placeholders, onInsert }: PlaceholderPickerP
 
   return (
     <div className="flex h-full flex-col gap-2" data-testid="placeholder-picker">
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
         <Hash className="h-3.5 w-3.5" />
         占位符面板（{placeholders.length}）
       </div>

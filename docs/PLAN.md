@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-16（v2.39.0：任务台 UI 重构与视觉优化，见 D-179；同日 2026-12-16：项目模块 UI 重构，见 D-178）
+> 上次更新：2026-12-16（v2.41.0：报告中心 UI 重构与体验优化，见 D-181；同日 2026-12-16：复盘中心 UI 重构，见 D-180）
 
 ---
 
@@ -1474,6 +1474,34 @@ src-tauri/src/
   6. **测试兼容**：更新 CompletedTaskSection（默认收起语义）、Tasks route（默认仅活跃任务）、KanbanView（Lucide + 动森主题双断言）测试，并新增 ProjectView 5 项回归测试。
 - **备选方案（未选）**：保留 `opacity-70 + line-through` 弱化已完成（用户明确要求清晰可读）；把用户自定义 Emoji 也替换为图标（违反约束 2）。
 - **影响**：`src/components/features/tasks/{ProjectView,TaskItem,KanbanView,KanbanCard,CompletedTaskSection,TagTreeItem,SystemStatusIcon}.tsx` 及相关测试；版本 `2.38.0` → `2.39.0`
+
+### D-180：复盘中心 UI 重构与体验优化（v2.40.0 / T-3136）
+
+- **日期**：2026-12-16
+- **依据**：`docs/UI美化/20261216 复盘UI美化.md`
+- **决策**：
+  1. **顶栏整合周期导航**：Radix Tabs 根节点上移至页面根，`TabsList` 与新建的 `< 当前周期 >` 步进器 + 「回到本期」放入 `TopBar` 右侧；切换周期类型重置为当期；历史项点击直接载入该周期。
+  2. **纯函数周期工具**：`lib/review.ts` 新增 `shiftPeriodKey`（日 / ISO 周 / 月 / 年翻页）、`REVIEW_PLACEHOLDERS`、`formatFocusDuration`（>=60 分钟转 `117.5 小时`）与 `formatFocusMinutesExact`（Tooltip 精确千分位分钟）。
+  3. **复盘编辑器重构**：三张浅底数据子卡 + 图标底衬；专注时长 Tooltip、平均能量来源说明；心情线性图标 + 主色选中胶囊微缩放；笔记占位按周期动态切换 + 结构模板；Textarea 默认柔和边框仅 focus-visible 显示主色环；AI 润色胶囊按钮（加载 / 无笔记禁用）、产品化占位文案、一键复制；保存栏左侧状态提示。
+  4. **双栏等高**：容器最大宽度 1100px，`lg:grid-cols-[7fr_5fr] items-stretch`；左右卡片 `h-full flex flex-col`，右侧历史列表内部局部滚动。
+  5. **历史卡片**：卡片质感展示周期 / 心情标签 / 两行摘要 / 完成数与 AI 总结标记；删除底部晦涩提示，空态引导用 `< >` 补写历史。
+  6. **主题化**：移除 `text-orange/blue/purple` 等硬编码统计图标色，所有表面 / 边框 / 胶囊 / 按钮走语义变量与 `--primary`；不修改后端接口。
+- **备选方案（未选）**：新增后端"当期完成任务明细"接口（约束明确边界不动，暂不引入新查询）。
+- **影响**：`src/routes/Review.tsx`、`src/components/features/review/DailyReviewSection.tsx`、`src/lib/review.ts` 及相关测试；版本 `2.39.0` → `2.40.0`
+
+### D-181：报告中心 UI 重构与体验优化（v2.41.0 / T-3137）
+
+- **日期**：2026-12-16
+- **依据**：`docs/UI美化/20261216 报告UI美化.md`
+- **决策**：
+  1. **顶部与工具栏去重**：报告数量收敛为 Tab 内角标、移除顶栏统计胶囊；模板管理 Tab 条件隐藏 `ProjectScopePicker`；删除生成栏重复日期区间胶囊；生成模式选择收敛为「模板 / AI」+ 动态主按钮（`生成周报` / `AI 生成周报`）。
+  2. **目录列表元信息**：`ReportHistoryPanel` 第二行改为 `更新 time · 项目` 与 AI 标记，不再重复周期日期；数字统一 `tabular-nums`。
+  3. **阅读区**：去掉预览内层边框，`ReportPreview` 将 ISO 长时间戳格式化为 `YYYY-MM-DD HH:mm`；`ReportViewer` 统一 `设为定稿 / 恢复草稿 / 导出 / 复制 / 删除` 按钮规范与图标。
+  4. **模板管理**：移除重复次级编辑栏与占位符独立 Tab；预览态保留 `{{key}}` 并通过 `highlightPlaceholders` 渲染为主色浅底胶囊；源码态右侧新增可折叠 `PlaceholderPicker` 面板，支持光标位置插入。
+  5. **多主题兼容**：`.vada-status-chip[data-status=final]` 改用 `success` 语义色，`.vada-ai-highlight` 改用 `--primary` 渐变，变量胶囊使用 `bg-primary/10 text-primary`，移除硬编码紫 / 琥珀色。
+  6. **接口边界**：仅前端展示层调整，复用现有 TanStack Query Hooks 与 Zustand 状态，不修改 Rust/Tauri 后端接口。
+- **备选方案（未选）**：新增后端报告时间格式化字段（约束禁止改接口，前端展示层处理即可）；保留占位符独立 Tab（与源码编辑割裂，已合并为侧栏）。
+- **影响**：`src/routes/Reports.tsx`、`src/components/features/reports/{AutoGenerateButton,ReportHistoryPanel,ReportViewer,ReportPreview,TemplateManagerTab,PeriodRangePicker,PlaceholderPicker,ReportList}.tsx`、`src/styles/globals.css` 及相关测试；版本 `2.40.0` → `2.41.0`
 
 ---
 

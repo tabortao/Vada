@@ -564,10 +564,11 @@
     @apply border-muted-foreground/30 bg-muted/30 text-muted-foreground;
   }
   .vada-status-chip[data-status="final"] {
-    @apply border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300;
+    /* v2.41.0：使用主题 success 变量，兼容 8 套主题（不用固定琥珀色） */
+    @apply border-success/40 bg-success/10 text-success;
   }
   .vada-status-chip[data-status="archived"] {
-    @apply border-zinc-500/30 bg-zinc-500/10 text-zinc-600 dark:text-zinc-400;
+    @apply border-border bg-muted/40 text-muted-foreground;
   }
 
   /* 工具栏：分隔元素的小竖线 */
@@ -594,12 +595,12 @@
     display: none;
   }
 
-  /* AI 模式高亮：sparkle + 细微渐变背景 */
+  /* AI 模式高亮：sparkle + 细微渐变背景（v2.41.0：复用 --primary 主题变量） */
   .vada-ai-highlight {
     background: linear-gradient(
       135deg,
-      hsl(250 70% 60% / 0.08) 0%,
-      hsl(290 70% 60% / 0.08) 100%
+      hsl(var(--primary) / 0.08) 0%,
+      hsl(var(--primary) / 0.02) 100%
     );
   }
 
@@ -642,6 +643,8 @@
    */
   .vada-markdown {
     @apply text-[13px] leading-[1.75] text-foreground;
+    /* v2.41.0：正文中的日期 / 周次 / 数值统一等宽数字 */
+    font-variant-numeric: tabular-nums;
   }
   .vada-markdown h1 {
     font-family: var(--font-serif);

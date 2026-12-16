@@ -23,7 +23,18 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, Edit3, Eye, FileText, Loader2, Save, Trash2 } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  FileText,
+  Loader2,
+  RotateCcw,
+  Save,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -153,6 +164,18 @@ export function ReportViewer({
     }
   }
 
+  // v2.41.0：导出 Markdown（前端 Blob 下载，不改后端接口）
+  function handleExport() {
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${titleText.replace(/[\\/:*?"<>|]/g, "_")}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("已导出 Markdown");
+  }
+
   // 删除报告
   async function handleDelete() {
     const ok = await confirm({
@@ -212,14 +235,9 @@ export function ReportViewer({
                 </span>
                 {report.ai_polished ? (
                   <span
-                    className="vada-status-chip"
+                    className="vada-status-chip border-primary/40 bg-primary/10 text-primary"
                     data-status="ai"
                     data-testid="viewer-ai-polished"
-                    style={{
-                      borderColor: "hsl(250 70% 60% / 0.4)",
-                      color: "hsl(250 70% 60%)",
-                      background: "hsl(250 70% 60% / 0.08)",
-                    }}
                   >
                     ✨ AI
                   </span>
@@ -235,11 +253,9 @@ export function ReportViewer({
                     · {Math.max(1, Math.round(report.file_size / 1024))} KB
                   </span>
                 ) : null}
-                {report.updated_at ? (
-                  <span className="text-muted-foreground/70">
-                    · 更新 {formatDateTime(report.updated_at)}
-                  </span>
-                ) : null}
+                <span className="text-muted-foreground/70">
+                  · 更新 {formatDateTime(report.updated_at ?? report.generated_at)}
+                </span>
               </div>
             </div>
           </div>
@@ -286,21 +302,43 @@ export function ReportViewer({
                   {saving ? "保存中…" : "2s 后自动保存"}
                 </span>
               ) : null}
+              {/* v2.41.0：统一按钮规范 — 定稿/恢复草稿主色描边，复制中性描边，删除图标危险态 */}
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                className="h-7 text-[11px]"
+                className={
+                  isFinal
+                    ? "h-7 border-border/70 text-[11px]"
+                    : "h-7 border-primary/40 bg-primary/5 text-[11px] text-primary hover:bg-primary/10"
+                }
                 onClick={handleToggleStatus}
                 data-testid="toggle-status"
               >
-                {isFinal ? "恢复草稿" : "定稿"}
+                {isFinal ? (
+                  <RotateCcw className="mr-1 h-3 w-3" />
+                ) : (
+                  <Check className="mr-1 h-3 w-3" />
+                )}
+                {isFinal ? "恢复草稿" : "设为定稿"}
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                className="h-7 text-[11px]"
+                className="h-7 border-border/70 text-[11px]"
+                onClick={handleExport}
+                data-testid="export-markdown"
+                title="导出 Markdown"
+              >
+                <Download className="mr-1 h-3 w-3" />
+                导出
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 border-border/70 text-[11px]"
                 onClick={handleCopy}
                 data-testid="copy-content"
               >
@@ -311,7 +349,7 @@ export function ReportViewer({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                className="h-7 w-7 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 onClick={handleDelete}
                 data-testid="delete-viewer"
                 aria-label="删除报告"
@@ -352,11 +390,12 @@ export function ReportViewer({
                 加载中…
               </div>
             ) : mode === "preview" ? (
+              // v2.41.0：去掉内层嵌套边框，内容直接融于外层纸张/卡片
               <div
-                className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border/40 bg-background/30"
+                className="min-h-0 flex-1 overflow-y-auto"
                 data-testid="viewer-preview-scroll"
               >
-                <div className="px-8 py-6" data-testid="viewer-preview">
+                <div className="px-7 py-5" data-testid="viewer-preview">
                   <ReportPreview content={content} embedded />
                 </div>
               </div>
@@ -365,7 +404,7 @@ export function ReportViewer({
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 placeholder="在此编辑 Markdown…"
-                className="min-h-0 flex-1 w-full resize-none rounded-md border border-border/40 bg-background/30 p-4 font-mono text-[12px] leading-relaxed focus-visible:ring-1 focus-visible:ring-primary/40"
+                className="min-h-0 flex-1 w-full resize-none border-0 bg-transparent p-4 font-mono text-[12px] leading-relaxed shadow-none focus-visible:ring-0"
                 data-testid="viewer-textarea"
               />
             )}

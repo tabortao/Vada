@@ -173,4 +173,20 @@ describe("ReportHistoryPanel", () => {
       expect(filter.report_type).toBe("adhoc");
     });
   });
+
+  it("列表第二行展示更新时间与元信息，不再重复日期区间（v2.41.0）", () => {
+    mockList.mockReturnValue([SAMPLE_REPORTS[0]]);
+    render(
+      <ReportHistoryPanel
+        scope={SCOPE_ALL}
+        onSelect={() => {}}
+        selectedId={null}
+        reportType="weekly"
+      />,
+      { wrapper: makeWrapper() },
+    );
+    const item = screen.getByTestId("history-item-w1");
+    expect(item.textContent).toContain("更新");
+    expect(item.textContent).not.toContain("2026-07-06 ~ 2026-07-12");
+  });
 });

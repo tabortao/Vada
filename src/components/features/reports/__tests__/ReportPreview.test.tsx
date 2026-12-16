@@ -108,4 +108,26 @@ describe("ReportPreview", () => {
     render(<ReportPreview content="x" />);
     expect(screen.getByText("预览")).toBeInTheDocument();
   });
+
+  it("formats raw ISO timestamps into readable time (v2.41.0)", () => {
+    const content = "生成时间：2026-11-02T17:06:27.919331400+08:00";
+    const { container } = render(<ReportPreview content={content} />);
+    expect(container.textContent).toContain("2026-11-02 17:06");
+    expect(container.textContent).not.toContain("2026-11-02T17:06");
+  });
+
+  it("highlights placeholder tokens when highlightPlaceholders enabled (v2.41.0)", () => {
+    const content = "# 周报 {{报告周期}}";
+    const { container } = render(
+      <ReportPreview content={content} highlightPlaceholders />,
+    );
+    const chip = container.querySelector(".vada-placeholder-chip");
+    expect(chip).not.toBeNull();
+    expect(chip?.textContent).toBe("{{报告周期}}");
+  });
+
+  it("does not wrap placeholder tokens by default", () => {
+    const { container } = render(<ReportPreview content="普通 {{文字}}" />);
+    expect(container.querySelector(".vada-placeholder-chip")).toBeNull();
+  });
 });

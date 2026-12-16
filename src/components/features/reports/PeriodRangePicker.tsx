@@ -80,7 +80,7 @@ function SelectPicker({
 
   return (
     <div
-      className="flex items-center gap-1.5"
+      className="flex items-center gap-1.5 tabular-nums"
       data-testid="period-range-picker"
       data-report-type={reportType}
     >
@@ -118,7 +118,7 @@ function AdhocPicker({
 }) {
   return (
     <div
-      className="flex items-center gap-1.5"
+      className="flex items-center gap-1.5 tabular-nums"
       data-testid="period-range-picker"
       data-report-type="adhoc"
     >

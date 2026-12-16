@@ -48,8 +48,80 @@ describe("DailyReviewSection", () => {
     expect(screen.getByTestId("daily-review-section")).toBeInTheDocument();
     expect(screen.getByTestId("review-stats")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
-    expect(screen.getByText("120")).toBeInTheDocument();
+    // v2.40.0：>= 60 分钟智能格式化为小时
+    expect(screen.getByText("2 小时")).toBeInTheDocument();
     expect(screen.getByText("7.5")).toBeInTheDocument();
+  });
+
+  it("v2.40.0：长周期专注分钟格式化为小时，Tooltip/title 保留精确分钟", () => {
+    mockAggregate.mockReturnValue({
+      completed_tasks: 12,
+      total_minutes: 7049,
+      energy_avg: 6.2,
+    });
+    render(wrap(<DailyReviewSection reviewType="yearly" periodKey="2026" />));
+    const value = screen.getByTestId("review-focus-value");
+    expect(value).toHaveTextContent("117.5 小时");
+    const tip = value.closest("[title]");
+    expect(tip?.getAttribute("title")).toContain("共 7,049 分钟");
+  });
+
+  it("v2.40.0：按日 / 周 / 月 / 年动态切换复盘笔记占位引导文案", () => {
+    const { unmount: u1 } = render(wrap(<DailyReviewSection reviewType="daily" />));
+    expect(screen.getByTestId("review-notes")).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("今天完成了哪些核心事项"),
+    );
+    u1();
+    const { unmount: u2 } = render(wrap(<DailyReviewSection reviewType="weekly" />));
+    expect(screen.getByTestId("review-notes")).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("本周推进了哪些关键成果"),
+    );
+    u2();
+    const { unmount: u3 } = render(wrap(<DailyReviewSection reviewType="monthly" />));
+    expect(screen.getByTestId("review-notes")).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("本月最重要的里程碑与收获"),
+    );
+    u3();
+    render(wrap(<DailyReviewSection reviewType="yearly" />));
+    expect(screen.getByTestId("review-notes")).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("这一年的高光时刻与关键成长"),
+    );
+  });
+
+  it("v2.40.0：套用结构模板填入 Markdown 小标题骨架", () => {
+    render(wrap(<DailyReviewSection reviewType="weekly" />));
+    fireEvent.click(screen.getByTestId("review-use-template"));
+    const ta = screen.getByTestId("review-notes") as HTMLTextAreaElement;
+    expect(ta.value).toContain("## 本周关键成果");
+    expect(ta.value).toContain("## 下周核心目标");
+  });
+
+  it("v2.40.0：AI 润色按钮无笔记时禁用，AI 总结占位文案产品化", () => {
+    render(wrap(<DailyReviewSection />));
+    expect(screen.getByTestId("review-ai-generate")).toBeDisabled();
+    expect(screen.getByTestId("review-ai-summary")).toHaveAttribute(
+      "placeholder",
+      expect.not.stringContaining("手动或调用 AI 后端"),
+    );
+    fireEvent.change(screen.getByTestId("review-notes"), {
+      target: { value: "今天完成了核心任务" },
+    });
+    expect(screen.getByTestId("review-ai-generate")).not.toBeDisabled();
+  });
+
+  it("v2.40.0：底部保存状态随编辑变化", () => {
+    render(wrap(<DailyReviewSection />));
+    expect(screen.getByTestId("review-save-status")).toHaveTextContent("尚未保存");
+    fireEvent.change(screen.getByTestId("review-notes"), {
+      target: { value: "修改内容" },
+    });
+    expect(screen.getByTestId("review-save-status")).toHaveTextContent("有尚未保存的更改");
+    fireEvent.click(screen.getByTestId("review-save"));
+    expect(screen.getByTestId("review-save-status")).toHaveTextContent("尚未保存");
   });
 
   it("renders mood options", () => {

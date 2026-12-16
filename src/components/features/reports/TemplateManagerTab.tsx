@@ -25,7 +25,7 @@
  * - 「重置默认」→ 弹 ConfirmDialog 二次确认
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Edit3, Eye, Hash, Loader2, RotateCcw, Save, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
@@ -55,7 +55,6 @@ import {
   defaultTemplates,
   extractPlaceholderKeys,
   loadAiPrompt,
-  renderTemplate,
   saveAiPrompt,
 } from "@/lib/report";
 
@@ -68,11 +67,10 @@ interface TemplateManagerTabProps {
 
 const TEMPLATE_TYPES: ReportType[] = ["weekly", "monthly", "yearly", "adhoc"];
 
-/** v2.5.5：3 个 Tab 的固定 id */
+/** v2.5.5：Tab 固定 id（v2.41.0 起占位符 Tab 改为源码态侧边变量面板） */
 const TAB_PREVIEW = "preview";
 const TAB_SOURCE = "source";
-const TAB_PLACEHOLDERS = "placeholders";
-/** v2.5.6 / T-1039：新增第 4 个 Tab（AI 提示词编辑） */
+/** v2.5.6 / T-1039：AI 提示词编辑 Tab */
 const TAB_AI_PROMPT = "ai-prompt";
 
 /** localStorage key 模板前缀 */
@@ -119,6 +117,9 @@ export function TemplateManagerTab({
   }));
   // v2.5.5：默认 Tab = 预览
   const [activeTab, setActiveTab] = useState<string>(TAB_PREVIEW);
+  // v2.41.0：源码态右侧「可用变量」面板折叠状态（默认展开）
+  const [showPlaceholderPanel, setShowPlaceholderPanel] = useState(true);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // v2.5.6 / T-1039：4 套 AI 提示词 state（与 templates 一样按 type 存，初始化从 localStorage 加载）
   const [aiPrompts, setAiPrompts] = useState<Record<ReportType, string>>(() => ({
@@ -132,11 +133,8 @@ export function TemplateManagerTab({
 
   const current = templates[activeType];
   const usedKeys = useMemo(() => extractPlaceholderKeys(current), [current]);
-  // 预览：把模板用空字符串渲染（保留 key 列表），方便用户看结构
-  const previewContent = useMemo(
-    () => renderTemplate(current, {}),
-    [current],
-  );
+  // v2.41.0：预览保留原始 `{{key}}` 标记，交给 ReportPreview 高亮成变量胶囊
+  const previewContent = current;
   // v2.5.6：AI 提示词里也用 extractPlaceholderKeys 检测用了多少占位符
   const aiPromptUsedKeys = useMemo(
     () => extractPlaceholderKeys(currentAiPrompt),
@@ -148,10 +146,28 @@ export function TemplateManagerTab({
     setActiveTab(TAB_PREVIEW);
   }, [activeType]);
 
+  /**
+   * 插入占位符（v2.41.0：源码态插入到光标位置；其他 Tab 追加到末尾并跳到源码）
+   */
   function handleInsert(key: string) {
+    const token = `{{${key}}}`;
+    const ta = textareaRef.current;
+    // 仅在用户确实定位过光标（非初始 0/0 或仍聚焦）时插入光标处，否则追加到末尾
+    const hasCursor =
+      !!ta &&
+      (ta.selectionStart !== 0 ||
+        ta.selectionEnd !== 0 ||
+        document.activeElement === ta);
+    if (activeTab === TAB_SOURCE && ta && hasCursor) {
+      const start = ta.selectionStart ?? current.length;
+      const end = ta.selectionEnd ?? current.length;
+      const next = current.slice(0, start) + token + current.slice(end);
+      setTemplates((prev) => ({ ...prev, [activeType]: next }));
+      return;
+    }
     setTemplates((prev) => ({
       ...prev,
-      [activeType]: `${prev[activeType]}\n{{${key}}}`,
+      [activeType]: `${prev[activeType]}\n${token}`,
     }));
     // 插入占位符后自动跳到「源码」Tab，方便用户继续编辑
     setActiveTab(TAB_SOURCE);
@@ -264,17 +280,17 @@ export function TemplateManagerTab({
               </Button>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-            <Badge variant="outline" className="text-[10px]" data-testid="template-used">
+          <div className="flex items-center gap-2 text-[10px] text-muted-foreground tabular-nums">
+            <Badge variant="outline" className="text-[10px] tabular-nums" data-testid="template-used">
               {usedKeys.length} 占位符
             </Badge>
             <span>
-              {current.length} 字符 · {activeType === "weekly" ? "周报" : activeType === "monthly" ? "月报" : activeType === "yearly" ? "年报" : "临时"}
+              {current.length} 字符 · {REPORT_TYPE_LABELS[activeType] ?? activeType}
             </span>
           </div>
         </CardHeader>
         <CardContent>
-          {/* v2.5.5 (T-1038)：3 个独立 Tabs（默认「预览」） */}
+          {/* v2.5.5 (T-1038)：3 个独立 Tabs（默认「预览」；v2.41.0 占位符改为源码态侧边面板） */}
           <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList data-testid="template-tabs">
               <TabsTrigger
@@ -293,15 +309,7 @@ export function TemplateManagerTab({
                 <Edit3 className="mr-1 h-3 w-3" />
                 源码
               </TabsTrigger>
-              <TabsTrigger
-                value={TAB_PLACEHOLDERS}
-                className="h-7 text-[11px]"
-                data-testid="template-tab-placeholders"
-              >
-                <Hash className="mr-1 h-3 w-3" />
-                占位符（{placeholders.length}）
-              </TabsTrigger>
-              {/* v2.5.6 / T-1039：第 4 个 Tab — AI 提示词编辑 */}
+              {/* v2.5.6 / T-1039：AI 提示词编辑 Tab */}
               <TabsTrigger
                 value={TAB_AI_PROMPT}
                 className="h-7 text-[11px]"
@@ -312,64 +320,83 @@ export function TemplateManagerTab({
               </TabsTrigger>
             </TabsList>
 
-            {/* 预览 Tab：默认 Tab；显示渲染结果 + 「编辑」按钮 */}
+            {/* 预览 Tab：默认 Tab；v2.41.0 去掉重复次级编辑栏 + 内层边框，占位符高亮 */}
             <TabsContent
               value={TAB_PREVIEW}
               className="mt-2"
               data-testid="template-preview-pane"
             >
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[10px] text-muted-foreground">
-                  预览（用空字符串渲染占位符，结构示意）
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 text-[11px]"
-                  onClick={() => setActiveTab(TAB_SOURCE)}
-                  data-testid="template-edit-from-preview"
-                >
-                  <Edit3 className="mr-1 h-3 w-3" />
-                  编辑
-                </Button>
+              <div className="max-h-[560px] overflow-y-auto rounded-lg bg-secondary/20 p-4">
+                <ReportPreview
+                  content={previewContent}
+                  embedded
+                  highlightPlaceholders
+                />
               </div>
-              <ReportPreview content={previewContent} />
             </TabsContent>
 
-            {/* 源码 Tab：Textarea 编辑 */}
+            {/* 源码 Tab：Textarea + 右侧可折叠「可用变量」面板（v2.41.0） */}
             <TabsContent
               value={TAB_SOURCE}
               className="mt-2"
               data-testid="template-source-pane"
             >
-              <Textarea
-                value={current}
-                onChange={(e) => handleChange(e.target.value)}
-                placeholder="编辑 Markdown 模板，可使用 {{占位符}}…"
-                rows={20}
-                className="font-mono text-[11px] leading-relaxed"
-                data-testid="template-textarea"
-              />
-            </TabsContent>
-
-            {/* 占位符 Tab：所有可用占位符列表 */}
-            <TabsContent
-              value={TAB_PLACEHOLDERS}
-              className="mt-2"
-              data-testid="template-placeholders-pane"
-            >
-              {placeholders.length === 0 ? (
-                <div
-                  className="flex h-[200px] flex-col items-center justify-center gap-2 text-[11px] text-muted-foreground"
-                  data-testid="template-placeholders-loading"
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-muted-foreground">
+                  源码编辑 · 点击右侧变量插入到光标位置
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-[10px]"
+                  onClick={() => setShowPlaceholderPanel((v) => !v)}
+                  data-testid="toggle-placeholder-panel"
                 >
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  正在从后端加载占位符列表…
-                </div>
-              ) : (
-                <PlaceholderPicker placeholders={placeholders} onInsert={handleInsert} />
-              )}
+                  <Hash className="mr-1 h-3 w-3" />
+                  {showPlaceholderPanel
+                    ? "隐藏变量"
+                    : `可用变量（${placeholders.length}）`}
+                </Button>
+              </div>
+              <div
+                className={
+                  showPlaceholderPanel
+                    ? "grid gap-3 md:grid-cols-[minmax(0,1fr)_240px]"
+                    : "grid gap-3"
+                }
+              >
+                <Textarea
+                  ref={textareaRef}
+                  value={current}
+                  onChange={(e) => handleChange(e.target.value)}
+                  placeholder="编辑 Markdown 模板，可使用 {{占位符}}…"
+                  rows={20}
+                  className="font-mono text-[11px] leading-relaxed"
+                  data-testid="template-textarea"
+                />
+                {showPlaceholderPanel ? (
+                  <div
+                    className="rounded-lg border border-border/60 bg-secondary/20 p-2"
+                    data-testid="template-placeholder-side-panel"
+                  >
+                    {placeholders.length === 0 ? (
+                      <div
+                        className="flex h-[200px] flex-col items-center justify-center gap-2 text-[11px] text-muted-foreground"
+                        data-testid="template-placeholders-loading"
+                      >
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        正在从后端加载占位符列表…
+                      </div>
+                    ) : (
+                      <PlaceholderPicker
+                        placeholders={placeholders}
+                        onInsert={handleInsert}
+                      />
+                    )}
+                  </div>
+                ) : null}
+              </div>
             </TabsContent>
 
             {/* v2.5.6 / T-1039：AI 提示词 Tab — 自定义 LLM 提示词（喂给 report_ai_generate） */}

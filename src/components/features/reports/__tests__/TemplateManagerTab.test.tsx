@@ -49,11 +49,6 @@ async function switchToSourceTab() {
   await switchTab("template-tab-source");
 }
 
-/** 切到「占位符」Tab */
-async function switchToPlaceholdersTab() {
-  await switchTab("template-tab-placeholders");
-}
-
 describe("TemplateManagerTab - 3 Tabs (v2.5.5)", () => {
   beforeEach(() => {
     mockConfirm.mockResolvedValue(true);
@@ -85,42 +80,54 @@ describe("TemplateManagerTab - 3 Tabs (v2.5.5)", () => {
     expect(ta.value).toContain("{{报告周期}}");
   });
 
-  it("切到「占位符」Tab 后 PlaceholderPicker 出现，显示所有占位符", async () => {
+  it("切到「源码」Tab 后右侧变量面板出现，显示所有占位符（v2.41.0）", async () => {
     render(wrap(<TemplateManagerTab placeholders={PLACEHOLDERS} />));
-    await switchToPlaceholdersTab();
-    // 用时占比 / 收件箱用时 等 v2.5.5 新增占位符可见
+    await switchToSourceTab();
+    expect(screen.getByTestId("template-placeholder-side-panel")).toBeVisible();
+    // 用时占比 / 收件箱用时 等占位符可见
     expect(screen.getByTestId("placeholder-用时占比")).toBeInTheDocument();
     expect(screen.getByTestId("placeholder-收件箱用时")).toBeInTheDocument();
     expect(screen.getByTestId("placeholder-项目名称")).toBeInTheDocument();
   });
 
-  it("预览 Tab 的「编辑」按钮可跳到源码 Tab", async () => {
-    const user = userEvent.setup();
+  it("模板管理不再显示重复的次级「编辑」栏，占位符 Tab 已合并进源码侧栏（v2.41.0）", async () => {
     render(wrap(<TemplateManagerTab placeholders={PLACEHOLDERS} />));
-    // 默认在预览 Tab
-    expect(screen.getByTestId("template-edit-from-preview")).toBeInTheDocument();
-    await user.click(screen.getByTestId("template-edit-from-preview"));
-    // 跳到源码 Tab
-    const ta = screen.getByTestId("template-textarea") as HTMLTextAreaElement;
-    expect(ta).toBeVisible();
+    expect(screen.queryByTestId("template-edit-from-preview")).toBeNull();
+    expect(screen.queryByTestId("template-tab-placeholders")).toBeNull();
   });
 
-  it("点击占位符后自动跳到源码 Tab + 模板末尾追加 {{key}}", async () => {
+  it("预览态把 {{占位符}} 高亮为变量胶囊（v2.41.0）", () => {
+    const { container } = render(
+      wrap(<TemplateManagerTab placeholders={PLACEHOLDERS} />),
+    );
+    const chips = container.querySelectorAll(".vada-placeholder-chip");
+    expect(chips.length).toBeGreaterThan(0);
+    expect(container.textContent).toContain("{{报告周期}}");
+  });
+
+  it("源码态侧边变量面板可折叠（v2.41.0）", async () => {
     const user = userEvent.setup();
     render(wrap(<TemplateManagerTab placeholders={PLACEHOLDERS} />));
-    // 先切到占位符 Tab
-    await user.click(screen.getByTestId("template-tab-placeholders"));
-    // 点「用时占比」占位符
+    await switchToSourceTab();
+    expect(screen.getByTestId("template-placeholder-side-panel")).toBeVisible();
+    await user.click(screen.getByTestId("toggle-placeholder-panel"));
+    expect(screen.queryByTestId("template-placeholder-side-panel")).toBeNull();
+  });
+
+  it("点击占位符后追加到源码模板末尾", async () => {
+    const user = userEvent.setup();
+    render(wrap(<TemplateManagerTab placeholders={PLACEHOLDERS} />));
+    await switchToSourceTab();
+    // 点侧边变量面板的「用时占比」占位符
     await user.click(screen.getByTestId("placeholder-用时占比"));
-    // 应自动跳到源码 Tab + 模板末尾追加
     const ta = screen.getByTestId("template-textarea") as HTMLTextAreaElement;
     expect(ta).toBeVisible();
     expect(ta.value.trim().endsWith("{{用时占比}}")).toBe(true);
   });
 
-  it("占位符列表为空时显示 Loading 提示", async () => {
+  it("占位符列表为空时源码侧栏显示 Loading 提示", async () => {
     render(wrap(<TemplateManagerTab placeholders={[]} />));
-    await switchToPlaceholdersTab();
+    await switchToSourceTab();
     expect(screen.getByTestId("template-placeholders-loading")).toBeInTheDocument();
   });
 

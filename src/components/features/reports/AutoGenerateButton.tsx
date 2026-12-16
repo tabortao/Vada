@@ -157,7 +157,7 @@ export function AutoGenerateButton({
           onValueChange={(v) => setMode(v as GenerationMode)}
         >
           <SelectTrigger
-            className="h-7 w-[120px] text-[11px]"
+            className="h-7 w-[84px] text-[11px]"
             data-testid="generation-mode"
             data-mode={mode}
           >
@@ -165,10 +165,10 @@ export function AutoGenerateButton({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="template" data-testid="generation-mode-template">
-              模板生成
+              模板
             </SelectItem>
             <SelectItem value="ai" data-testid="generation-mode-ai">
-              AI 生成
+              AI
             </SelectItem>
           </SelectContent>
         </Select>
@@ -183,8 +183,8 @@ export function AutoGenerateButton({
           variant="default"
           className={cn(
             "h-7 text-[11px] font-medium",
-            mode === "ai" &&
-              "bg-gradient-to-r from-violet-500 via-purple-500 to-fuchsia-500 text-white shadow-sm hover:from-violet-600 hover:via-purple-600 hover:to-fuchsia-600",
+            // v2.41.0：移除硬编码紫渐变，统一主色 + AI 模式主色描边增强
+            mode === "ai" && "ring-1 ring-primary/40 ring-offset-1 ring-offset-background",
           )}
           onClick={handleClick}
           disabled={disabled}
@@ -204,8 +204,8 @@ export function AutoGenerateButton({
           {isPending
             ? "生成中…"
             : mode === "ai"
-              ? "AI 生成"
-              : "模板生成"}
+              ? `AI 生成${labelOf(reportType)}`
+              : `生成${labelOf(reportType)}`}
         </Button>
       </div>
       {errMsg && (

@@ -125,9 +125,10 @@ describe("Reports page (v2.5.0 dual-panel)", () => {
     expect(screen.getByTestId("report-tab-templates")).toBeInTheDocument();
   });
 
-  it("shows stats in TopBar actions", () => {
+  it("shows report counts as tab badges (v2.41.0)", () => {
     render(wrap(<Reports />));
-    expect(screen.getByText(/共 5 份/)).toBeInTheDocument();
+    expect(screen.getByTestId("report-tab-count-weekly").textContent).toBe("3");
+    expect(screen.getByTestId("report-tab-count-monthly").textContent).toBe("2");
   });
 
   it("renders dual-panel layout: history left + empty state right (no template preview)", () => {
@@ -189,9 +190,17 @@ describe("Reports page (v2.5.0 dual-panel)", () => {
     expect(screen.getByTestId("auto-generate")).toBeInTheDocument();
   });
 
-  it("renders project scope picker", () => {
+  it("renders project scope picker on report tabs", () => {
     render(wrap(<Reports />));
     expect(screen.getByTestId("project-scope-picker")).toBeInTheDocument();
+  });
+
+  it("hides project scope picker under templates tab (v2.41.0)", async () => {
+    const user = userEvent.setup();
+    render(wrap(<Reports />));
+    await user.click(screen.getByTestId("report-tab-templates"));
+    expect(screen.queryByTestId("project-scope-picker")).toBeNull();
+    expect(screen.getByTestId("template-manager-tab")).toBeInTheDocument();
   });
 
   it("clicking auto-generate triggers run + selects new report in viewer", async () => {

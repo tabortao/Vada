@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { FileText, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 
 import { TopBar } from "@/components/layout/TopBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Badge } from "@/components/ui/badge";
 import { ReportViewer } from "@/components/features/reports/ReportViewer";
 import { ReportHistoryPanel } from "@/components/features/reports/ReportHistoryPanel";
 import { ProjectScopePicker } from "@/components/features/reports/ProjectScopePicker";
@@ -132,33 +131,8 @@ export function Reports() {
 
   return (
     <>
-      <TopBar
-        title="报告中心"
-        right={
-          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-            <FileText className="h-3 w-3" />
-            {stats ? (
-              <>
-                <Badge
-                  variant="secondary"
-                  className="h-5 px-1.5 text-[10px] tabular-nums"
-                >
-                  共 {stats.total} 份
-                </Badge>
-                {Object.entries(stats.by_type).map(([t, n]) => (
-                  <Badge
-                    key={t}
-                    variant="outline"
-                    className="h-5 px-1.5 text-[10px] tabular-nums"
-                  >
-                    {REPORT_TYPE_LABELS[t] ?? t}: {n}
-                  </Badge>
-                ))}
-              </>
-            ) : null}
-          </div>
-        }
-      />
+      {/* v2.41.0：去掉顶栏零碎统计胶囊，计数收敛为 Tab 角标 */}
+      <TopBar title="报告中心" />
 
       {/* v2.5.7 / T-1044：主内容容器 — flex 链路确保子元素可 h-full
        *
@@ -183,10 +157,18 @@ export function Reports() {
                   <TabsTrigger
                     key={t}
                     value={t}
-                    className="vada-tabs-trigger"
+                    className="vada-tabs-trigger tabular-nums"
                     data-testid={`report-tab-${t}`}
                   >
                     {REPORT_TYPE_LABELS[t]}
+                    {stats ? (
+                      <span
+                        className="ml-1 text-[10px] tabular-nums opacity-60"
+                        data-testid={`report-tab-count-${t}`}
+                      >
+                        {stats.by_type[t] ?? 0}
+                      </span>
+                    ) : null}
                   </TabsTrigger>
                 ))}
                 <TabsTrigger
@@ -197,11 +179,14 @@ export function Reports() {
                   模板管理
                 </TabsTrigger>
               </TabsList>
-              <ProjectScopePicker
-                value={scope}
-                onChange={setScope}
-                className="flex shrink-0 items-center gap-2"
-              />
+              {/* v2.41.0：模板管理 Tab 下隐藏无意义的「项目范围」下拉 */}
+              {activeTab !== "templates" && (
+                <ProjectScopePicker
+                  value={scope}
+                  onChange={setScope}
+                  className="flex shrink-0 items-center gap-2"
+                />
+              )}
             </div>
 
             {/* 周 / 月 / 年 / 临时 Tab 内容
@@ -252,13 +237,6 @@ export function Reports() {
                             if (r) setSelectedRange(r);
                           }}
                         />
-                        <span className="vada-divider-dot" />
-                        <Badge
-                          variant="outline"
-                          className="h-5 px-1.5 text-[10px] tabular-nums"
-                        >
-                          {selectedRange.start} ~ {selectedRange.end}
-                        </Badge>
                       </div>
                       {/* v2.5.2 / T-1033：传 scope → 透传到后端 aggregate */}
                       <AutoGenerateButton
@@ -304,8 +282,8 @@ export function Reports() {
                                  * v2.5.7 / T-1044：与项目实际功能对齐的描述
                                  * 旧版说"点击 AI 自动生成"——但实际有「模板生成 / AI 生成」两种
                                  */}
-                                在工具栏选定时间范围后，点击「模板生成」快速产出结构化报告，
-                                或切换为「AI 生成」获得带总结洞察的版本。
+                                在工具栏选定时间范围与生成模式后，点击「生成{REPORT_TYPE_LABELS[t]}」快速产出结构化报告，
+                                或切换为「AI」获得带总结洞察的版本。
                               </p>
                             </div>
                           </div>
@@ -325,8 +303,8 @@ export function Reports() {
             >
               {/* v2.5.6 / T-1039：把 useReportPlaceholders() 拉到的占位符列表传下去 */}
               <div className="flex min-h-0 flex-1 flex-col">
-                <ScrollArea className="flex-1 rounded-md border bg-card p-4">
-                  <TemplateManagerTab placeholders={placeholders} />
+                <ScrollArea className="flex-1 rounded-xl">
+                  <TemplateManagerTab placeholders={placeholders} className="space-y-3 p-0.5" />
                 </ScrollArea>
               </div>
             </TabsContent>

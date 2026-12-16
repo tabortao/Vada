@@ -21,7 +21,8 @@ import {
   type ReportStatus,
   type ReportType,
 } from "@/types/report";
-import { History, Search } from "lucide-react";
+import { Clock, History, Search } from "lucide-react";
+import { formatDateTime } from "@/lib/format";
 
 interface ReportHistoryPanelProps {
   /** 当前选中的项目范围（决定拉哪个 scope 的历史） */
@@ -208,7 +209,7 @@ export function ReportHistoryPanel({
                 >
                   <div className="flex w-full items-center justify-between gap-1">
                     <span
-                      className="truncate font-medium text-foreground"
+                      className="truncate font-medium text-foreground tabular-nums"
                       style={{ fontFamily: "var(--font-serif)" }}
                     >
                       {r.title ??
@@ -224,15 +225,17 @@ export function ReportHistoryPanel({
                       </span>
                     ) : null}
                   </div>
-                  <div className="flex w-full items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
-                    <span>
-                      {r.period_start} ~ {r.period_end}
+                  {/* v2.41.0：去掉第二行重复日期区间，改为更新时间 + 元信息 */}
+                  <div className="flex w-full items-center gap-1.5 text-[10px] text-muted-foreground tabular-nums">
+                    <span className="inline-flex items-center gap-0.5">
+                      <Clock className="h-2.5 w-2.5" />
+                      更新 {formatDateTime(r.updated_at ?? r.generated_at)}
                     </span>
-                    {proj ? <span>· {proj.name}</span> : null}
+                    {proj ? <span className="truncate">· {proj.name}</span> : null}
                     {r.ai_polished ? (
                       <Badge
                         variant="outline"
-                        className="ml-auto h-4 px-1 py-0 text-[9px] font-normal text-primary/80"
+                        className="ml-auto h-4 border-primary/30 px-1 py-0 text-[9px] font-normal text-primary"
                       >
                         AI
                       </Badge>

@@ -117,7 +117,7 @@ export function ReportList({ reports, onSelect }: ReportListProps) {
                     {statusLabel}
                   </Badge>
                   {r.ai_polished === 1 && (
-                    <Sparkles className="h-3 w-3 text-purple-500" aria-label="AI 已润色" />
+                    <Sparkles className="h-3 w-3 text-primary" aria-label="AI 已润色" />
                   )}
                 </div>
                 <div className="flex items-center gap-1 text-[10px] text-muted-foreground">

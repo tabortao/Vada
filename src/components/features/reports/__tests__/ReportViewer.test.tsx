@@ -187,4 +187,11 @@ describe("ReportViewer", () => {
     render(<ReportViewer report={SAMPLE_REPORT} />);
     expect(screen.getByTestId("report-preview")).toBeInTheDocument();
   });
+
+  it("uses unified '设为定稿' label and exposes export action (v2.41.0)", () => {
+    render(<ReportViewer report={SAMPLE_REPORT} />);
+    expect(screen.getByTestId("toggle-status").textContent).toContain("设为定稿");
+    expect(screen.getByTestId("export-markdown")).toBeInTheDocument();
+    expect(screen.getByTestId("copy-content").textContent).toContain("复制");
+  });
 });
