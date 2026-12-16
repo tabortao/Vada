@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-15（v2.36.1：悬浮球透明区域点击穿透，见 D-176；同日 2026-12-15：任务编辑粘贴图片附件，见 D-175）
+> 上次更新：2026-12-16（v2.37.0：工作台页面 UI 美化与非对称 Bento 重构，见 D-177；此前 2026-12-15：悬浮球透明区域点击穿透，见 D-176）
 
 ---
 
@@ -1430,6 +1430,21 @@ src-tauri/src/
   4. **不选缩小窗口方案**：把窗口缩到 64x64 再按需放大虽然简单，但菜单在屏幕右 / 下边缘会被裁剪，且拖动到屏幕边缘后菜单不可用，属于新回归。
 - **备选方案（未选）**：缩小窗口 + 菜单时 resize（边缘裁剪回归）；独立菜单子窗口（新增窗口 / 路由 / IPC，复杂度高）；Windows 分层窗口逐像素命中（Tauri 无稳定 API）。
 - **影响**：`src-tauri/src/commands/floating_ball.rs`（轮询线程 + 新命令 + 状态复位）、`lib.rs`（命令注册）、`src/routes/FloatingBall.tsx`（菜单态 IPC + 移出兜底）、`src/routes/__tests__/FloatingBall.test.tsx`；版本 `2.36.0` → `2.36.1`
+
+### D-177：工作台页面 UI 美化与非对称 Bento 重构（v2.37.0 / T-3133）
+
+- **日期**：2026-12-16
+- **依据**：`docs/20261216 工作台UI美化.md`（V2 多主题适配方案）
+- **场景**：工作台色彩硬编码分裂（emerald / destructive 纯红）、顶部栏右侧大片空白、KPI 卡片偏高右侧空洞、补水站通栏导致 7 天柱状图被拉扁、项目总览盒中盒且 100% 已完成项目占满视口、周报卡缺少转化入口、今日待办无快捷录入。
+- **决策**：
+  1. **四层非对称布局**：TopBar（问候 · 工作台 + 日期周次 + 搜索触发器 + 新建任务）→ 紧凑 KPI 条（左文右视/右控，高度收紧约 30%）→ 主体 7:5 双栏（左今日待办；右项目总览 + 云朵猫补水站上下堆叠）→ 窄屏自动降级 2×2 / 单栏。
+  2. **严格主题 Token**：移除所有硬编码颜色（emerald-600、PRIORITY_COLORS 等），统一走 `primary / destructive / success / muted / border` CSS 变量；KPI 卡片 2 用 SVG 迷你环形进度、卡片 3 逾期 >0 时低透明度珊瑚红底、卡片 4 增加「去生成 / 查看」胶囊入口。
+  3. **今日待办增强**：内联快捷录入（`useCreateTask`，默认当天 18:00）；任务按「已逾期 / 今日计划」分组；复选框改为主色边框；悬浮显示「打开任务 / 打开项目」微操作（Radix Tooltip）；底部「已完成 (N)」折叠区（不新增后端接口，链接到任务台已完成视图）。
+  4. **项目总览去盒中盒**：移除行外框改 hover 高亮；按「有逾期 > 有待办 > 未达 100%」智能排序并限制 5 条；进度条 4px，100% 项目用 `success/70`。
+  5. **补水站双区紧凑化**：上半区环形进度 + 累计/杯数 + 主色圆润按钮；下半区 7 天柱状图带 Radix Tooltip（日期 + ml）；颜色全部走 primary token。
+  6. **新增通用组件**：`components/ui/tooltip.tsx`（基于已安装的 `@radix-ui/react-tooltip`）；`Progress` 增加可选 `indicatorClassName`。
+- **备选方案（未选）**：修改后端 dashboard 返回已完成任务列表（违反「不改后端接口」约束）；引入图表库（体积过大，纯 CSS/SVG 已足够）。
+- **影响**：`src/routes/Dashboard.tsx`、`src/components/features/dashboard/{DashboardKpiStrip,DashboardTodoCard,DashboardProjectsCard}.tsx`、`src/components/features/water-reminder/WaterStationCard.tsx`、`src/components/ui/{tooltip.tsx,progress.tsx}`、`src/routes/__tests__/Dashboard.test.tsx`；版本 `2.36.1` → `2.37.0`
 
 ---
 
