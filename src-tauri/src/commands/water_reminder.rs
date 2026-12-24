@@ -217,7 +217,9 @@ async fn create_popup_window(app: &AppHandle) -> Result<WebviewWindow, String> {
                 .transparent(true)
                 .always_on_top(true)
                 .skip_taskbar(true)
+                // v2.42.0：通知弹窗彻底不激活（Windows: WS_EX_NOACTIVATE）
                 .focused(false)
+                .focusable(false)
                 .shadow(false)
                 .visible(false)
                 .build();

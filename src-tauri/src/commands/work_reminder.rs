@@ -137,8 +137,8 @@ pub(crate) async fn show_work_reminder(
     if let Some(win) = app.get_webview_window(WINDOW_LABEL) {
         tracing::info!("show_work_reminder: 复用已存在的作息提醒窗口");
         let _ = win.emit("work-reminder:popup-data", payload);
+        // v2.42.0：通知弹窗不抢焦点（避免打断用户正在进行的输入）
         let _ = win.show();
-        let _ = win.set_focus();
         return Ok(());
     }
 
@@ -169,6 +169,9 @@ async fn create_popup_window(app: &AppHandle) -> Result<WebviewWindow, String> {
                 .transparent(true)
                 .always_on_top(true)
                 .skip_taskbar(true)
+                // v2.42.0：通知弹窗不抢焦点（Windows: WS_EX_NOACTIVATE，show 不激活窗口）
+                .focused(false)
+                .focusable(false)
                 .shadow(false)
                 .visible(false)
                 .build();

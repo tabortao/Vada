@@ -3,7 +3,18 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-12-16（v2.41.0：报告中心 UI 重构与体验优化（T-3137）；详见 ChangeLog / PLAN D-181）
+> 上次更新：2026-12-23（v2.42.0：通知弹窗不抢焦点 + 任务台项目选择支持搜索（T-3138）；详见 ChangeLog / PLAN D-182）
+
+---
+
+## T-3138 / v2.42.0：通知弹窗不抢焦点 + 任务台项目选择支持搜索 ✅
+
+- **需求**：1) 通知弹窗显示时不要抢夺输入焦点；2) 任务台「选择项目」支持搜索选择与下拉选择。
+- **状态**：✅ 完成（2026-12-23）
+
+- [x] **T-3138-1**（通知不抢焦点）：`reminder.rs` / `work_reminder.rs` / `water_reminder.rs` 弹窗构造加 `.focused(false).focusable(false)`（Windows `WS_EX_NOACTIVATE`），移除复用路径 `set_focus()`；`src/main.tsx` 仅 `main` / `quick-add` 窗口在 mount 后调用 `setFocus()`
+- [x] **T-3138-2**（项目搜索下拉）：新增 `ProjectCombobox`（Popover + 搜索框 + 过滤列表 + 键盘导航），`TaskInputBar` 替换原 Radix Select
+- [x] **T-3138-3**（测试 / 文档 / 版本）：TaskInputBar 新增 5 个用例（共 39 通过）；`pnpm tsc -b`、`cargo check` 通过；ChangeLog `[2.42.0]`、PLAN D-182、README；版本 `2.41.0` → `2.42.0`
 
 ---
 

@@ -27,6 +27,9 @@ const queryClient = new QueryClient({
   },
 });
 
+/** v2.42.0：React mount 后允许主动获取焦点的窗口标签（其余窗口静默显示） */
+const FOCUS_ON_MOUNT_LABELS: Record<string, true> = { main: true, "quick-add": true };
+
 function Root() {
   // 初始化主题
   useEffect(() => {
@@ -50,8 +53,10 @@ function Root() {
         );
         if (cancelled) return;
         await getCurrentWindow().show();
-        // v2.32.0 / T-3126：喝水提醒是右下角 toast，不抢焦点，避免打断输入
-        if (getCurrentWindow().label !== "water-reminder") {
+        // v2.42.0：仅主窗口与快捷录入窗口允许抢焦点；
+        // 所有通知类弹窗（任务提醒 / 稍后提醒 / 作息提醒 / 喝水提醒）与悬浮球
+        // 显示时不激活窗口，避免打断用户正在进行的输入。
+        if (FOCUS_ON_MOUNT_LABELS[getCurrentWindow().label]) {
           await getCurrentWindow().setFocus();
         }
       } catch {

@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-16（v2.41.0：报告中心 UI 重构与体验优化，见 D-181；同日 2026-12-16：复盘中心 UI 重构，见 D-180）
+> 上次更新：2026-12-23（v2.42.0：通知弹窗不抢焦点 + 任务台项目选择支持搜索，见 D-182；2026-12-16：报告中心 UI 重构见 D-181、复盘中心 UI 重构见 D-180）
 
 ---
 
@@ -1502,6 +1502,18 @@ src-tauri/src/
   6. **接口边界**：仅前端展示层调整，复用现有 TanStack Query Hooks 与 Zustand 状态，不修改 Rust/Tauri 后端接口。
 - **备选方案（未选）**：新增后端报告时间格式化字段（约束禁止改接口，前端展示层处理即可）；保留占位符独立 Tab（与源码编辑割裂，已合并为侧栏）。
 - **影响**：`src/routes/Reports.tsx`、`src/components/features/reports/{AutoGenerateButton,ReportHistoryPanel,ReportViewer,ReportPreview,TemplateManagerTab,PeriodRangePicker,PlaceholderPicker,ReportList}.tsx`、`src/styles/globals.css` 及相关测试；版本 `2.40.0` → `2.41.0`
+
+---
+
+### D-182：通知弹窗不抢焦点 + 任务台项目选择支持搜索（v2.42.0 / T-3138）
+
+- **日期**：2026-12-23
+- **决策**：
+  1. **通知弹窗不激活窗口**：任务提醒 / 稍后提醒 / 作息提醒 / 喝水提醒统一在 Tauri 构造器设置 `.focused(false).focusable(false)`（Windows 映射 `WS_EX_NOACTIVATE`），移除复用路径 `set_focus()`；前端 `src/main.tsx` 仅 `main` / `quick-add` 在 mount 后调用 `setFocus()`，其余窗口（含悬浮球）只 `show()`。
+  2. **任务台项目选择可搜索**：新增 `ProjectCombobox`（Radix Popover + 搜索框 + 过滤列表 + ↑/↓/Enter/Esc），按项目名 / 编号子串过滤，保留「收件箱」项；选中后焦点交还任务输入框。
+  3. **接口边界**：仅复用现有 `projects` 列表与 `TaskInputBar` 状态，不新增 IPC / API / MCP 端点。
+- **备选方案（未选）**：沿用 Radix Select（不支持输入搜索）；改用 `win.show()` 前临时 `set_focusable(false)`（时序脆弱，构造期一次设置更稳）。
+- **影响**：`src-tauri/src/commands/{reminder,work_reminder,water_reminder}.rs`、`src/main.tsx`、`src/components/features/tasks/{ProjectCombobox,TaskInputBar}.tsx` 及相关测试；版本 `2.41.0` → `2.42.0`
 
 ---
 

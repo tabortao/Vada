@@ -40,13 +40,12 @@ static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// 弹出悬浮球窗口的核心逻辑（v2.2.5：提取为公开函数，供 focus_start 直接调用）
 ///
-/// 已存在则 show + set_focus；不存在则创建新窗口。
+/// 已存在则显示（不激活窗口）；不存在则创建新窗口。
 pub fn show_floating_ball(app: &AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(BALL_LABEL) {
-        // 已存在：取消最小化 + 显示 + 聚焦
+        // 已存在：取消最小化 + 显示（v2.42.0：不抢焦点）
         let _ = win.unminimize();
         let _ = win.show();
-        let _ = win.set_focus();
         // v2.37.0：重新弹出时菜单必然是关闭状态，避免停在「全窗口可交互」
         MENU_OPEN.store(false, Ordering::Relaxed);
         spawn_interactive_watcher(app.clone());
@@ -63,7 +62,9 @@ pub fn show_floating_ball(app: &AppHandle) -> Result<(), String> {
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
+        // v2.42.0：悬浮球不抢焦点（Windows: WS_EX_NOACTIVATE）
         .focused(false)
+        .focusable(false)
         .shadow(false)
         .build()
         .map_err(|e| format!("创建悬浮球失败: {e}"))?;

@@ -34,16 +34,10 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { Loader2, Plus, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/components/ui/select";
 import { useTags, useCreateTag } from "@/hooks/useTags";
 import { useAiProcessTask } from "@/hooks/useTasks";
 import { TagSuggestPopover } from "@/components/features/tasks/TagSuggestPopover";
+import { ProjectCombobox } from "@/components/features/tasks/ProjectCombobox";
 import { detectTagTrigger, parseHashInput, isValidTagName } from "@/lib/tags";
 import { todayDefaultDueDate } from "@/lib/format";
 import { errorMessage } from "@/lib/errors";
@@ -387,19 +381,14 @@ export function TaskInputBar({ projects, onCreate, defaultProjectId, hideProject
             <span className="truncate">{projects[0]?.name ?? "当前项目"}</span>
           </span>
         ) : (
-          <Select value={projectId} onValueChange={setProjectId}>
-            <SelectTrigger className="w-[160px]" data-testid="task-input-project-select">
-              <SelectValue placeholder="选择项目" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="">📥 收件箱</SelectItem>
-              {projects.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ProjectCombobox
+            projects={projects}
+            value={projectId}
+            onChange={setProjectId}
+            placeholder="选择项目"
+            testId="task-input-project-select"
+            onAfterSelect={() => inputRef.current?.focus()}
+          />
         )}
         {/* v2.33.0：AI 智能解析按钮（仅图标，位于「添加」左侧） */}
         <Button

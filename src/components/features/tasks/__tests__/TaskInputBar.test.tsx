@@ -28,6 +28,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { TaskInputBar } from "../TaskInputBar";
@@ -993,5 +994,93 @@ describe("TaskInputBar - AI 智能解析（v2.33.0）", () => {
     });
     const created = mockCreate.mock.calls[0][0];
     expect(created.due_date).toMatch(/T18:00$/);
+  });
+});
+
+describe("TaskInputBar - 项目搜索下拉（v2.42.0 / T-3138）", () => {
+  const multiProjects: Project[] = [
+    sampleProjects[0],
+    {
+      ...sampleProjects[0],
+      id: "p2",
+      name: "ArcMD",
+      code: "ARCMD",
+      folder_path: "D:/VadaData/ArcMD",
+    },
+    {
+      ...sampleProjects[0],
+      id: "p3",
+      name: "期末复习",
+      code: "REVIEW",
+      folder_path: "D:/VadaData/REVIEW",
+    },
+  ];
+
+  it("点击触发器打开下拉：显示搜索框、收件箱与全部项目", async () => {
+    const user = userEvent.setup();
+    render(<TaskInputBar projects={multiProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    await user.click(screen.getByTestId("task-input-project-select"));
+    expect(await screen.findByTestId("project-combobox-search")).toBeInTheDocument();
+    expect(screen.getByTestId("project-combobox-option-inbox")).toBeInTheDocument();
+    expect(screen.getByTestId("project-combobox-option-p1")).toBeInTheDocument();
+    expect(screen.getByTestId("project-combobox-option-p2")).toBeInTheDocument();
+    expect(screen.getByTestId("project-combobox-option-p3")).toBeInTheDocument();
+  });
+
+  it("搜索关键字过滤项目，选中后创建任务携带该项目 ID", async () => {
+    const user = userEvent.setup();
+    render(<TaskInputBar projects={multiProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    await user.click(screen.getByTestId("task-input-project-select"));
+    await user.type(await screen.findByTestId("project-combobox-search"), "arc");
+    await waitFor(() => {
+      expect(screen.queryByTestId("project-combobox-option-p1")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("project-combobox-option-p3")).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId("project-combobox-option-p2")).toBeInTheDocument();
+    await user.click(screen.getByTestId("project-combobox-option-p2"));
+
+    fireEvent.change(screen.getByTestId("task-input"), { target: { value: "搜项目建任务" } });
+    fireEvent.keyDown(screen.getByTestId("task-input"), { key: "Enter" });
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    const created = mockCreate.mock.calls[0][0];
+    expect(created.project_id).toBe("p2");
+    expect(created.inbox).toBe(false);
+  });
+
+  it("不输入关键字直接下拉点选项目（无需搜索）", async () => {
+    const user = userEvent.setup();
+    render(<TaskInputBar projects={multiProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    await user.click(screen.getByTestId("task-input-project-select"));
+    await user.click(await screen.findByTestId("project-combobox-option-p3"));
+    // 触发器展示已选项目
+    expect(screen.getByTestId("task-input-project-select")).toHaveTextContent("期末复习");
+  });
+
+  it("搜索无匹配时展示空状态", async () => {
+    const user = userEvent.setup();
+    render(<TaskInputBar projects={multiProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    await user.click(screen.getByTestId("task-input-project-select"));
+    await user.type(await screen.findByTestId("project-combobox-search"), "zzz");
+    expect(await screen.findByTestId("project-combobox-empty")).toHaveTextContent("未找到匹配的项目");
+  });
+
+  it("键盘 ↓ + Enter 选择高亮项目，选择收件箱回到 inbox", async () => {
+    const user = userEvent.setup();
+    render(<TaskInputBar projects={multiProjects} onCreate={mockCreate} />, { wrapper: wrap() });
+    await user.click(screen.getByTestId("task-input-project-select"));
+    await screen.findByTestId("project-combobox-search");
+    // 选项顺序：收件箱 / p1 / p2 / p3 → ↓ 一次到 p1
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(screen.queryByTestId("project-combobox-search")).not.toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByTestId("task-input"), { target: { value: "键盘选项目" } });
+    fireEvent.keyDown(screen.getByTestId("task-input"), { key: "Enter" });
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreate.mock.calls[0][0].project_id).toBe("p1");
   });
 });

@@ -162,8 +162,8 @@ pub(crate) async fn show_reminder_popup(
     if let Some(win) = app.get_webview_window(POPUP_LABEL) {
         tracing::info!("show_reminder_popup: 复用已存在的提醒窗口");
         let _ = win.emit("reminder:popup-data", data);
+        // v2.42.0：通知弹窗不抢焦点（避免打断用户正在进行的输入）
         let _ = win.show();
-        let _ = win.set_focus();
         return Ok(());
     }
 
@@ -193,6 +193,9 @@ pub(crate) async fn show_reminder_popup(
             .transparent(true)
             .always_on_top(true)
             .skip_taskbar(true)
+            // v2.42.0：通知弹窗不抢焦点（Windows: WS_EX_NOACTIVATE，show 不激活窗口）
+            .focused(false)
+            .focusable(false)
             .shadow(false)
             .visible(false)
             .build()
@@ -413,8 +416,8 @@ pub(crate) async fn show_snooze_popup(
         tracing::info!("show_snooze_popup: 复用已存在的 snooze 窗口");
         let _ = win.set_position(tauri::LogicalPosition::new(snooze_x, snooze_y));
         let _ = win.emit("snooze:popup-data", data);
+        // v2.42.0：通知弹窗不抢焦点（避免打断用户正在进行的输入）
         let _ = win.show();
-        let _ = win.set_focus();
         return Ok(());
     }
 
@@ -433,6 +436,9 @@ pub(crate) async fn show_snooze_popup(
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
+        // v2.42.0：通知弹窗不抢焦点（Windows: WS_EX_NOACTIVATE，show 不激活窗口）
+        .focused(false)
+        .focusable(false)
         .shadow(false)
         .visible(false)
         .build()
