@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -31,6 +32,8 @@ jobs:
 
   rust:
     name: Rust (check + test)
+    # 只在 PR 或手动触发时跑（push 到 main 不跑，避免每次推送 ~1 小时）
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
