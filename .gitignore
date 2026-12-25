@@ -45,6 +45,8 @@ Thumbs.db
 /docs/Reference/*
 test-output.txt
 temp_kanban_orig.txt
-.trae/documents/*.txt
+.trae/
+.workbuddy/
+.trae-html-share-packages/
 cargo_out.txt
 src-tauri/bin/*
