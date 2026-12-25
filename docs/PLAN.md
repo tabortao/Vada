@@ -4,7 +4,7 @@
 > 本文件是单一信息源（SSOT），与 `docs/TASKS.md`（任务清单）、`docs/ChangeLog.md`（变更日志）配合使用。
 >
 > 制定日期：2026-07-07
-> 上次更新：2026-12-23（v2.42.0：通知弹窗不抢焦点 + 任务台项目选择支持搜索，见 D-182；2026-12-16：报告中心 UI 重构见 D-181、复盘中心 UI 重构见 D-180）
+> 上次更新：2026-12-25（v2.42.1：项目备忘录倒序展示修复，见 D-183；2026-12-23：通知弹窗不抢焦点 + 任务台项目选择支持搜索，见 D-182；2026-12-16：报告中心 UI 重构见 D-181、复盘中心 UI 重构见 D-180）
 
 ---
 
@@ -1514,6 +1514,18 @@ src-tauri/src/
   3. **接口边界**：仅复用现有 `projects` 列表与 `TaskInputBar` 状态，不新增 IPC / API / MCP 端点。
 - **备选方案（未选）**：沿用 Radix Select（不支持输入搜索）；改用 `win.show()` 前临时 `set_focusable(false)`（时序脆弱，构造期一次设置更稳）。
 - **影响**：`src-tauri/src/commands/{reminder,work_reminder,water_reminder}.rs`、`src/main.tsx`、`src/components/features/tasks/{ProjectCombobox,TaskInputBar}.tsx` 及相关测试；版本 `2.41.0` → `2.42.0`
+
+---
+
+### D-183：项目备忘录倒序展示修复（v2.42.1 / T-3139）
+
+- **日期**：2026-12-25
+- **决策**：
+  1. **年月分组按数值倒序**：`ProjectNotesPanel` 的 `groupByYearMonth` 不再用 `label.localeCompare`（会把「2026 年 12 月」排在「2026 年 7 月」之后），改为解析 `YYYY-M` 键按年、月数值倒序。
+  2. **组内按创建时间倒序**：每个分组内的备忘录按 `created_at` 时间戳倒序排列，不再依赖后端返回顺序。
+  3. **接口边界**：仅前端展示层排序调整，后端 `ProjectNoteService::list` 仍按 `created_at` 倒序返回，不新增 IPC / API / MCP 端点。
+- **备选方案（未选）**：改后端返回结构（接口契约变动成本高）；只在后端排序（分组与组内顺序仍受前端字符串排序影响）。
+- **影响**：`src/components/features/projects/ProjectNotesPanel.tsx` 及相关测试；版本 `2.42.0` → `2.42.1`
 
 ---
 

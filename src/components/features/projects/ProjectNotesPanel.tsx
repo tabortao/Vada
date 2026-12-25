@@ -71,7 +71,7 @@ function fileNameOf(path: string): string {
   return m ? m[1] : path;
 }
 
-/** 按年月分组（倒序：最新在前） */
+/** 按年月分组（倒序：最新在前，组内按创建时间倒序） */
 function groupByYearMonth(notes: ProjectNote[]): NoteGroup[] {
   const map = new Map<string, NoteGroup>();
   for (const n of notes) {
@@ -86,7 +86,18 @@ function groupByYearMonth(notes: ProjectNote[]): NoteGroup[] {
     }
     map.get(key)!.notes.push(n);
   }
-  return Array.from(map.values()).sort((a, b) => b.label.localeCompare(a.label));
+  // 按年月数值倒序（避免字符串排序把「12 月」排在「7 月」之后）
+  const entries = Array.from(map.entries()).sort(([a], [b]) => {
+    const [ay, am] = a.split("-").map(Number);
+    const [by, bm] = b.split("-").map(Number);
+    return by - ay || bm - am;
+  });
+  return entries.map(([, g]) => ({
+    label: g.label,
+    notes: [...g.notes].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    ),
+  }));
 }
 
 export function ProjectNotesPanel({ projectId }: Props) {

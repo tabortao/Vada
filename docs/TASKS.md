@@ -3,7 +3,17 @@
 > 当前活跃任务清单。每个任务遵循 CLAUDE.md 的 10 条原则（测试先行、文件 ≤ 500 行、函数 ≤ 50 行、文档同步）。
 > 完成任务后立刻：勾选状态 + 记录完成时间 + 更新 `docs/ChangeLog.md` 版本号。
 >
-> 上次更新：2026-12-23（v2.42.0：通知弹窗不抢焦点 + 任务台项目选择支持搜索（T-3138）；详见 ChangeLog / PLAN D-182）
+> 上次更新：2026-12-25（v2.42.1：项目备忘录倒序展示修复（T-3139）；详见 ChangeLog / PLAN D-183）
+
+---
+
+## T-3139 / v2.42.1：项目备忘录倒序展示修复 ✅
+
+- **需求**：项目「备忘录」按倒序展示备忘内容。
+- **状态**：✅ 完成（2026-12-25）
+
+- [x] **T-3139-1**（修复）：`src/components/features/projects/ProjectNotesPanel.tsx` 的 `groupByYearMonth` 年月分组由 `label.localeCompare` 字符串排序改为年月数值倒序，组内备忘录按 `created_at` 倒序
+- [x] **T-3139-2**（测试 / 文档 / 版本）：`ProjectNotesPanel.test.tsx` 9/9 通过；ChangeLog `[2.42.1]`、PLAN D-183、README；版本 `2.42.0` → `2.42.1`
 
 ---
 
