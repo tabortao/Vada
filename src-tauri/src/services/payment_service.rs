@@ -372,7 +372,7 @@ mod tests {
                 project_id: pid.clone(),
                 node_name: "首付款".to_string(),
                 amount: 10000.0,
-                expected_date: Some("2026-12-01".to_string()),
+                expected_date: Some("2099-01-01".to_string()),
                 actual_date: None,
                 actual_amount: None,
                 notes: None,
