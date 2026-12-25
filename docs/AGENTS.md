@@ -8,7 +8,7 @@
 
 | 文档 | 何时读 |
 |---|---|
-| **[`README.md`](./README.md)** | 项目门面（特性 / 技术栈 / 快速开始 / 目录结构） |
+| **[`README.md`](./README.md)** | 项目门面（特性 / 界面预览 / 技术栈 / 快速开始 / 文档） |
 | [`docs/PLAN.md`](./docs/PLAN.md) | 总体计划 + 决策记录 + 里程碑进度 |
 | [`docs/TASKS.md`](./docs/TASKS.md) | 当前任务清单 + 进度 |
 | [`docs/ChangeLog.md`](./docs/ChangeLog.md) | 变更日志（按版本） |
@@ -72,7 +72,7 @@
 - 完成代码改动 → 立刻更新 `docs/TASKS.md`（勾选完成、记录时间）。
 - 阶段完成 → 更新 `docs/PLAN.md`（里程碑进度百分比）。
 - 任何变更 → 更新 `docs/ChangeLog.md` 版本号。
-- README 引用文档（[README.md §文档导航](./README.md)）必须保持链接可点击、章节名一致。
+- README 的文档链接（[README.md §文档](./README.md)）必须保持可点击、章节名一致。
 
 ### 8. 最小改动 — 只改当前任务相关的代码
 
